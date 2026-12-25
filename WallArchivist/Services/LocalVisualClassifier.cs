@@ -369,14 +369,28 @@ internal sealed class LocalVisualClassifier : IDisposable
         }));
     }
 
-    internal bool TryComputeImageEmbedding(ReadOnlySpan<byte> bgra, int width, int height, Span<float> destination)
+    internal bool TryComputeImageEmbedding(ReadOnlySpan<byte> bgra, int width, int height, Span<float> destination) =>
+        TryComputeRegionEmbedding(bgra, width, height, region: null, destination);
+
+    internal bool TryComputeRegionEmbedding(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        CoverRegionRect? region,
+        Span<float> destination)
     {
+        if (width < 8 || height < 8 || bgra.Length < width * height * 4 || destination.Length < EmbeddingDim)
+            return false;
+
         int tensorLen = 3 * InputSize * InputSize;
         float[] buffer = ArrayPool<float>.Shared.Rent(tensorLen);
         float[] embBuf = ArrayPool<float>.Shared.Rent(EmbeddingDim);
         try
         {
-            FillClipCenterCropTensor(bgra, width, height, buffer);
+            if (region is { IsEmpty: false } r)
+                FillClipRegionTensor(bgra, width, height, r, buffer);
+            else
+                FillClipCenterCropTensor(bgra, width, height, buffer);
             var pixelTensor = new DenseTensor<float>(buffer.AsMemory(0, tensorLen), [1, 3, InputSize, InputSize]);
             NamedOnnxValue[] inputs =
             [
@@ -422,6 +436,65 @@ internal sealed class LocalVisualClassifier : IDisposable
         {
             ArrayPool<float>.Shared.Return(embBuf);
             ArrayPool<float>.Shared.Return(buffer);
+        }
+    }
+
+    private static void FillClipRegionTensor(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        CoverRegionRect region,
+        float[] dst)
+    {
+        var r = region.Clamp01();
+        float rx = r.X * width;
+        float ry = r.Y * height;
+        float rw = MathF.Max(4f, r.Width * width);
+        float rh = MathF.Max(4f, r.Height * height);
+
+        int plane = InputSize * InputSize;
+        const float inv255 = 1f / 255f;
+        float meanR = ClipMean[0], meanG = ClipMean[1], meanB = ClipMean[2];
+        float invStdR = 1f / ClipStd[0], invStdG = 1f / ClipStd[1], invStdB = 1f / ClipStd[2];
+
+        for (int y = 0; y < InputSize; y++)
+        {
+            float sy = ry + (y + 0.5f) * rh / InputSize - 0.5f;
+            int y0 = Math.Clamp((int)MathF.Floor(sy), 0, height - 1);
+            int y1 = Math.Clamp(y0 + 1, 0, height - 1);
+            float fy = Math.Clamp(sy - y0, 0f, 1f);
+            float oneMinusFy = 1f - fy;
+            int row0 = y0 * width;
+            int row1 = y1 * width;
+            int dstRow = y * InputSize;
+
+            for (int x = 0; x < InputSize; x++)
+            {
+                float sx = rx + (x + 0.5f) * rw / InputSize - 0.5f;
+                int x0 = Math.Clamp((int)MathF.Floor(sx), 0, width - 1);
+                int x1 = Math.Clamp(x0 + 1, 0, width - 1);
+                float fx = Math.Clamp(sx - x0, 0f, 1f);
+                float oneMinusFx = 1f - fx;
+
+                int i00 = (row0 + x0) * 4;
+                int i10 = (row0 + x1) * 4;
+                int i01 = (row1 + x0) * 4;
+                int i11 = (row1 + x1) * 4;
+
+                float w00 = oneMinusFx * oneMinusFy;
+                float w10 = fx * oneMinusFy;
+                float w01 = oneMinusFx * fy;
+                float w11 = fx * fy;
+
+                float b = (bgra[i00] * w00 + bgra[i10] * w10 + bgra[i01] * w01 + bgra[i11] * w11) * inv255;
+                float g = (bgra[i00 + 1] * w00 + bgra[i10 + 1] * w10 + bgra[i01 + 1] * w01 + bgra[i11 + 1] * w11) * inv255;
+                float rCh = (bgra[i00 + 2] * w00 + bgra[i10 + 2] * w10 + bgra[i01 + 2] * w01 + bgra[i11 + 2] * w11) * inv255;
+
+                int p = dstRow + x;
+                dst[p] = (rCh - meanR) * invStdR;
+                dst[plane + p] = (g - meanG) * invStdG;
+                dst[plane * 2 + p] = (b - meanB) * invStdB;
+            }
         }
     }
 

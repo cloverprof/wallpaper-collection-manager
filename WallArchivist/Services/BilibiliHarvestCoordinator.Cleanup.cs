@@ -82,8 +82,8 @@ internal sealed partial class BilibiliHarvestCoordinator
     /// <summary>
     /// V3 CleanupIntent transition on explicit user candidate selection (Astra Section 06.2):
     /// - ExplicitKeep always stays unchecked.
-    /// - None / ExplicitRemoval / AfterSuccessfulSubscription default to AfterSuccessfulSubscription
-    ///   unless caller explicitly passed autoCleanupOnSelect=false.
+    /// - When autoCleanupOnSelect is enabled, transitions to AfterSuccessfulSubscription.
+    /// - When autoCleanupOnSelect is disabled, NEVER auto-enables removal (preserves existing AfterSuccessfulSubscription).
     /// </summary>
     internal static void TransitionCleanupOnManualSelect(BilibiliHarvestItem item, bool? explicitAutoCleanup)
     {
@@ -99,7 +99,7 @@ internal sealed partial class BilibiliHarvestCoordinator
             return;
         }
 
-        bool enableAuto = explicitAutoCleanup ?? true;
+        bool enableAuto = explicitAutoCleanup ?? false;
         if (enableAuto)
         {
             item.ShouldCleanup = true;

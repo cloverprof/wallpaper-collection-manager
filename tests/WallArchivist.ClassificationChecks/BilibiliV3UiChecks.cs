@@ -150,8 +150,8 @@ internal static class BilibiliV3UiChecks
         check(drawerSrc.Contains("GetExecutionSummary()", StringComparison.Ordinal)
             && drawerSrc.Contains("ItemsLargestFirst", StringComparison.Ordinal)
             && drawerSrc.Contains("TriggerCardHighlightPulse", StringComparison.Ordinal)
-            && drawerSrc.Contains("DeselectCandidate", StringComparison.Ordinal)
-            && drawerSrc.Contains("_drawerLastRemoveCount", StringComparison.Ordinal)
+            && drawerSrc.Contains("RemovePendingSubscriptionAcrossSources", StringComparison.Ordinal)
+            && drawerSrc.Contains("_drawerLastUndoOperationId", StringComparison.Ordinal)
             && drawerSrc.Contains("CloseInspector();", StringComparison.Ordinal)
             && inspSrc.Contains("WorkspaceContentGrid.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
             && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
@@ -159,7 +159,7 @@ internal static class BilibiliV3UiChecks
             && execSrc.Contains("订阅成功后移出视频", StringComparison.Ordinal)
             && execSrc.Contains("订阅失败的视频会保留在原列表", StringComparison.Ordinal)
             && !execSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal),
-            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, multi-source undo, and source-agnostic copy contracts");
+            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, compound undo, and source-agnostic copy contracts");
 
         // Round 1 P0/P1/P2 regressions: zero _wsSearchHost reparenting, collapsed cover/toolbar for IgnoredNonWallpaper,
         // wheel ShowErrorOverlay=false, zero Task.Delay(12) polling, reused RectangleGeometry, clean teardown, and V3 copy.
@@ -175,7 +175,7 @@ internal static class BilibiliV3UiChecks
             && bindSrc.Contains("public bool ShowErrorOverlay", StringComparison.Ordinal)
             && !cacheSrc.Contains("Task.Delay(12)", StringComparison.Ordinal)
             && cacheSrc.Contains("_decodeGate.Dispose()", StringComparison.Ordinal)
-            && cacheSrc.Contains("_downloadGate.Dispose()", StringComparison.Ordinal)
+            && cacheSrc.Contains("_steamDiskCache?.Dispose()", StringComparison.Ordinal)
             && winSrc.Contains("DisposePulseTimer();", StringComparison.Ordinal)
             && winSrc.Contains("ClearDrawerThumbs();", StringComparison.Ordinal)
             && winSrc.Contains("_wsSourceCover?.ClearAll();", StringComparison.Ordinal)

@@ -178,7 +178,7 @@ internal static class BilibiliCandidateRankerChecks
         var exactPass70 = MakeRanked(MakeWs(306, "Exact 70%", "scene", "3840 x 2160", 30_000_000, subs: 500, hasVotes: false), visual: 0.70f);
         var gateItem = MakeHarvestItem("BV1gate01", BilibiliHarvestBucket.HighConfidence, [wrongMega, nearMiss, exactPass70]);
 
-        var eval60 = BilibiliCandidateRanker.Evaluate(gateItem, BilibiliCandidatePolicy.DefaultHighConfidence);
+        var eval60 = BilibiliCandidateRanker.Evaluate(gateItem, BilibiliCandidatePolicy.DefaultHighConfidence with { MinVisualPercent = 60 });
         var exNear = eval60.Excluded.Single(e => e.Candidate.Item.Id == 305);
         check(eval60.Eligible.Length == 1
             && eval60.RecommendedId == 306
@@ -188,7 +188,7 @@ internal static class BilibiliCandidateRankerChecks
             $"Wrong high-sub cover (45%) & 59.6% near-miss rejected by 60% gate with 1-decimal text ('{exNear.SummaryText}')");
 
         // Exact 0.70f MUST pass 70% gate (IEEE-754 float precision safety check!)
-        var eval70 = BilibiliCandidateRanker.Evaluate(gateItem, BilibiliCandidatePolicy.DefaultNeedsReview);
+        var eval70 = BilibiliCandidateRanker.Evaluate(gateItem, BilibiliCandidatePolicy.DefaultNeedsReview with { MinVisualPercent = 70 });
         check(eval70.Eligible.Length == 1 && eval70.RecommendedId == 306,
             "Exact 0.70f visual score passes 70% MinVisualPercent gate without IEEE-754 precision drop");
     }
@@ -333,13 +333,13 @@ internal static class BilibiliCandidateRankerChecks
     {
         var customReview = BilibiliCandidatePolicy.DefaultNeedsReview with { MinVisualPercent = 78 };
 
-        // Balanced restores bucket default (70 for NeedsReview, 60 for HighConfidence)
+        // Balanced restores bucket default (55 for HighConfidence / NeedsReview in V2.1)
         var balancedReview = customReview.ApplyPreset(CandidatePolicyPreset.Balanced, BilibiliHarvestBucket.NeedsReview);
         var balancedHigh = customReview.ApplyPreset(CandidatePolicyPreset.Balanced, BilibiliHarvestBucket.HighConfidence);
-        check(balancedReview.MinVisualPercent == 70
-            && balancedHigh.MinVisualPercent == 60
+        check(balancedReview.MinVisualPercent == BilibiliCandidatePolicy.DefaultNeedsReviewMinVisualPercent
+            && balancedHigh.MinVisualPercent == BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent
             && balancedReview.DetectPreset(BilibiliHarvestBucket.NeedsReview) == CandidatePolicyPreset.Balanced,
-            "Balanced preset restores bucket default MinVisualPercent (60 HighConfidence / 70 NeedsReview)");
+            "Balanced preset restores bucket default MinVisualPercent (55)");
 
         // Last 3 presets PRESERVE user's current MinVisualPercent (78)!
         var qScene = customReview.ApplyPreset(CandidatePolicyPreset.QualityScene, BilibiliHarvestBucket.NeedsReview);
@@ -378,9 +378,9 @@ internal static class BilibiliCandidateRankerChecks
             check(def.AutoCleanupOnSelect
                 && !def.LinkTabs
                 && def.DisplayLimit == 5
-                && def.EffectiveHighConfidence.MinVisualPercent == 60
-                && def.EffectiveNeedsReview.MinVisualPercent == 70,
-                "PreferencesStore defaults: AutoCleanupOnSelect=true, LinkTabs=false, DisplayLimit=5, MinVisual 60/70");
+                && def.EffectiveHighConfidence.MinVisualPercent == BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent
+                && def.EffectiveNeedsReview.MinVisualPercent == BilibiliCandidatePolicy.DefaultNeedsReviewMinVisualPercent,
+                "PreferencesStore defaults: AutoCleanupOnSelect=true, LinkTabs=false, DisplayLimit=5, MinVisual 55");
 
             var customized = def with
             {
@@ -516,7 +516,7 @@ internal static class BilibiliCandidateRankerChecks
         {
             ulong primaryId = 90000UL + (ulong)(i % 40);
             ulong altId = 95000UL + (ulong)i;
-            float vis = i < 80 ? 0.80f : 0.55f;
+            float vis = i < 80 ? 0.80f : 0.40f;
             var cPrimary = MakeRanked(MakeWs(primaryId, $"Batch Primary {i}", "scene", "3840 x 2160", 25_000_000, subs: 2000, hasVotes: false), visual: vis);
             var cAlt = MakeRanked(MakeWs(altId, $"Batch Alt {i}", "scene", "1920 x 1080", 25_000_000, subs: 100, hasVotes: false), visual: vis);
             items.Add(MakeHarvestItem($"BV1batch{i:D3}", BilibiliHarvestBucket.NeedsReview, [cAlt, cPrimary]));

@@ -134,8 +134,6 @@ internal sealed partial class BilibiliHarvestCoordinator
         if (scopeItems.Length == 0)
             return new WorkbenchLookupResult(0, 0, 0, [], null);
 
-        var bucket = MapTabToBucket(scope.Tab) ?? BilibiliHarvestBucket.Unmatched;
-        var undo = CaptureBucketSnapshot(bucket, scopeItems);
         var options = new BilibiliHarvestOptions(IsDryRun: true, FetchDetailsAndPinnedComments: false, EnableCoverOcrFallback: false);
 
         int completed = 0;
@@ -169,51 +167,90 @@ internal sealed partial class BilibiliHarvestCoordinator
                     {
                         RankedCandidateResult[] existingSnapshot;
                         HashSet<ulong> existingIds;
+                        HashSet<ulong> pinnedIds;
                         var mergedRaw = new List<WorkshopRemoteItem>();
                         lock (_itemsSync)
                         {
                             existingSnapshot = item.Candidates.ToArray();
                             existingIds = new HashSet<ulong>(existingSnapshot.Select(c => c.Item.Id));
+                            pinnedIds = new HashSet<ulong>(item.SelectedWorkshopIds);
+                            if (item.ManualWorkshopId is { } mid and > 0) pinnedIds.Add(mid);
                             mergedRaw.AddRange(existingSnapshot.Select(c => c.Item));
                         }
+                        var newHits = new List<WorkshopRemoteItem>();
                         foreach (var h in hits)
                         {
                             if (existingIds.Add(h.Id))
+                            {
                                 mergedRaw.Add(h);
+                                newHits.Add(h);
+                            }
                         }
-                        var srcFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, token);
-                        var newOnly = mergedRaw.Where(w => existingSnapshot.All(c => c.Item.Id != w.Id))
-                            .Take(MaxRetainedCandidatesPerVideo)
-                            .ToArray();
-                        var candFeatures = srcFeature is not null && newOnly.Length > 0
-                            ? await LoadCandidateFeaturesParallelAsync(srcFeature, newOnly, token, maxParallelism: 2)
-                            : new Dictionary<ulong, CoverFeatureProfile>();
-                        var evidence = ComputeCoverEvidence(srcFeature, candFeatures);
-                        var analysis = ScreenshotTitleCleaner.Analyze(query);
-                        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
-                            analysis, mergedRaw, evidence, new HashSet<ulong>(item.DirectIds.ExplicitIds));
 
-                        // Append-only under lock: NEVER replay a pre-await snapshot over concurrent user choices/cleanup toggles.
-                        lock (_itemsSync)
+                        if (newHits.Count > 0)
                         {
-                            var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
-                            var mergedIds = new HashSet<ulong>();
-                            foreach (var old in item.Candidates)
+                            var srcFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, token);
+                            var newOnly = newHits.Take(MaxRetainedCandidatesPerVideo).ToArray();
+                            var candFeatures = srcFeature is not null && newOnly.Length > 0
+                                ? await LoadCandidateFeaturesParallelAsync(srcFeature, newOnly, token, maxParallelism: 2)
+                                : new Dictionary<ulong, CoverFeatureProfile>();
+                            var evidence = ComputeCoverEvidence(srcFeature, candFeatures, item.Video.CoverUrl);
+                            var analysis = ScreenshotTitleCleaner.Analyze(query);
+                            var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+                                analysis, mergedRaw, evidence, new HashSet<ulong>(item.DirectIds.ExplicitIds));
+
+                            // Incremental merge + dedup + rerank under lock: preserve user-selected IDs & ExplicitKeep!
+                            lock (_itemsSync)
                             {
-                                if (mergedIds.Add(old.Item.Id)) merged.Add(old);
-                            }
-                            foreach (var ranked in ranking.Candidates)
-                            {
-                                if (merged.Count >= MaxRetainedCandidatesPerVideo) break;
-                                if (mergedIds.Add(ranked.Item.Id))
+                                var livePinned = new HashSet<ulong>(item.SelectedWorkshopIds);
+                                if (item.ManualWorkshopId is { } mid and > 0) livePinned.Add(mid);
+                                var oldById = item.Candidates.ToDictionary(c => c.Item.Id);
+                                var rankedById = ranking.Candidates.ToDictionary(c => c.Item.Id);
+
+                                var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
+                                var mergedIds = new HashSet<ulong>();
+
+                                // 1. Keep user's pinned/selected candidates first so they can never be evicted.
+                                foreach (ulong pid in livePinned)
                                 {
-                                    merged.Add(ranked);
-                                    item.CandidateMatchOrigins.TryAdd(ranked.Item.Id, CandidateMatchOrigin.SearchMatch);
+                                    if (mergedIds.Add(pid))
+                                    {
+                                        if (oldById.TryGetValue(pid, out var existingCand))
+                                            merged.Add(existingCand);
+                                        else if (rankedById.TryGetValue(pid, out var rankedCand))
+                                            merged.Add(rankedCand);
+                                    }
                                 }
+
+                                // 2. Merge reranked pool (prefer existing computed visual score if new pass lacked it).
+                                foreach (var ranked in ranking.Candidates)
+                                {
+                                    if (merged.Count >= MaxRetainedCandidatesPerVideo) break;
+                                    if (!mergedIds.Add(ranked.Item.Id)) continue;
+                                    if (oldById.TryGetValue(ranked.Item.Id, out var prev)
+                                        && prev.VisualScore.HasValue && !ranked.VisualScore.HasValue)
+                                    {
+                                        merged.Add(prev);
+                                    }
+                                    else
+                                    {
+                                        merged.Add(ranked);
+                                        item.CandidateMatchOrigins.TryAdd(ranked.Item.Id, CandidateMatchOrigin.SearchMatch);
+                                    }
+                                }
+
+                                // 3. Ensure any remaining existing candidates up to cap aren't silently lost.
+                                foreach (var old in item.Candidates)
+                                {
+                                    if (merged.Count >= MaxRetainedCandidatesPerVideo) break;
+                                    if (mergedIds.Add(old.Item.Id))
+                                        merged.Add(old);
+                                }
+
+                                item.Candidates = merged.ToArray();
                             }
-                            item.Candidates = merged.ToArray();
+                            ok = true;
                         }
-                        ok = true;
                     }
                 }
             }
@@ -244,8 +281,9 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         string[] failedArray;
         lock (failedSync) failedArray = failedKeys.ToArray();
-        PushBatchUndo(undo);
-        return new WorkbenchLookupResult(scopeItems.Length, succeeded, failedArray.Length, failedArray, undo);
+        // Do NOT push a pre-lookup selection snapshot to _undoStack: batch lookup only appends candidates
+        // and must never roll back concurrent user picks/ExplicitKeep toggles on Ctrl+Z.
+        return new WorkbenchLookupResult(scopeItems.Length, succeeded, failedArray.Length, failedArray, null);
     }
 
     public int RestoreBucketSelectionSnapshot(BucketSelectionUndoSnapshot snapshot)
@@ -313,12 +351,78 @@ internal sealed partial class BilibiliHarvestCoordinator
             item.ManualSoftOverrides.Clear();
             item.SelectedWorkshopIds.Clear();
 
-            if (eval.Eligible.Length > 0)
+            if (BilibiliCompareViewModel.ResolveCardTemplate(item) == BilibiliCardTemplateKind.Compilation)
             {
-                eligibleItems++;
-                if (BilibiliCompareViewModel.ResolveCardTemplate(item) == BilibiliCardTemplateKind.Compilation
-                    && item.DirectIds.ExplicitIds.Length >= 2)
+                var entries = EnsureCompilationEntries(item);
+                if (entries.Length > 0)
                 {
+                    var updated = entries.ToArray();
+                    var pickedIds = new List<ulong>();
+                    var seenIds = new HashSet<ulong>();
+                    for (int i = 0; i < updated.Length; i++)
+                    {
+                        var entry = updated[i];
+                        if (entry.IsExplicitlySkipped)
+                        {
+                            updated[i] = entry with { SelectedWorkshopId = null };
+                            continue;
+                        }
+                        RankedCandidateResult? chosen = null;
+                        for (int j = 0; j < entry.Candidates.Count; j++)
+                        {
+                            var cand = entry.Candidates[j];
+                            if (cand.Item.Id == 0 || item.AlreadyOwnedWorkshopIds.Contains(cand.Item.Id)
+                                || IsOwned(cand.Item) || cand.HasTitleConflict || !_activeFilter.Allows(cand.Item))
+                            {
+                                continue;
+                            }
+                            chosen = cand;
+                            break;
+                        }
+                        if (chosen is not null)
+                        {
+                            updated[i] = entry with { SelectedWorkshopId = chosen.Item.Id };
+                            if (seenIds.Add(chosen.Item.Id))
+                            {
+                                pickedIds.Add(chosen.Item.Id);
+                                uniqueIds.Add(chosen.Item.Id);
+                                if (item.Candidates.All(c => c.Item.Id != chosen.Item.Id))
+                                {
+                                    var merged = item.Candidates.ToList();
+                                    merged.Add(chosen);
+                                    item.Candidates = merged.ToArray();
+                                    item.CandidateMatchOrigins.TryAdd(chosen.Item.Id, CandidateMatchOrigin.CompilationItem);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            updated[i] = entry with { SelectedWorkshopId = null };
+                        }
+                    }
+
+                    item.CompilationEntries = updated;
+                    item.SelectedWorkshopIds.AddRange(pickedIds);
+                    if (pickedIds.Count > 0)
+                    {
+                        eligibleItems++;
+                        item.ShouldSubscribe = true;
+                        item.SubscribedInSession = false;
+                        item.ActiveWorkshopId = pickedIds[0];
+                        selectedVideos++;
+                        TransitionCleanupOnAutoSelect(item, effectiveAutoCleanup);
+                    }
+                    else
+                    {
+                        ineligibleItems++;
+                        item.ShouldSubscribe = false;
+                        item.ActiveWorkshopId = item.Candidates.FirstOrDefault()?.Item.Id;
+                        TransitionCleanupOnAutomaticUnselect(item);
+                    }
+                }
+                else if (eval.Eligible.Length > 0 && item.DirectIds.ExplicitIds.Length >= 2)
+                {
+                    eligibleItems++;
                     foreach (var cand in eval.Eligible)
                     {
                         var origin = item.GetCandidateMatchOrigin(cand);
@@ -334,6 +438,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                         item.SelectedWorkshopIds.Add(topId);
                         uniqueIds.Add(topId);
                     }
+                    SyncCompilationEntriesToSelectedIds(item);
                     item.ShouldSubscribe = true;
                     item.SubscribedInSession = false;
                     item.ActiveWorkshopId = item.SelectedWorkshopIds[0];
@@ -342,15 +447,25 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
                 else
                 {
-                    ulong topId = eval.Eligible[0].Item.Id;
-                    item.SelectedWorkshopIds.Add(topId);
-                    item.ShouldSubscribe = true;
-                    item.SubscribedInSession = false;
-                    item.ActiveWorkshopId = topId;
-                    selectedVideos++;
-                    uniqueIds.Add(topId);
-                    TransitionCleanupOnAutoSelect(item, effectiveAutoCleanup);
+                    ineligibleItems++;
+                    item.ShouldSubscribe = false;
+                    item.ActiveWorkshopId = item.Candidates.FirstOrDefault()?.Item.Id;
+                    TransitionCleanupOnAutomaticUnselect(item);
                 }
+                continue;
+            }
+
+            if (eval.Eligible.Length > 0)
+            {
+                eligibleItems++;
+                ulong topId = eval.Eligible[0].Item.Id;
+                item.SelectedWorkshopIds.Add(topId);
+                item.ShouldSubscribe = true;
+                item.SubscribedInSession = false;
+                item.ActiveWorkshopId = topId;
+                selectedVideos++;
+                uniqueIds.Add(topId);
+                TransitionCleanupOnAutoSelect(item, effectiveAutoCleanup);
             }
             else
             {

@@ -16,7 +16,8 @@ internal sealed record PendingSubscriptionEntry(
     string? Resolution,
     string PreviewUrl,
     int SourceCount,
-    PendingSubscriptionSource[] Sources);
+    PendingSubscriptionSource[] Sources,
+    long UpdatedUnix = 0);
 
 internal sealed record TypeSpaceBreakdown(
     string NormalizedType,
@@ -108,13 +109,19 @@ internal static class BilibiliHarvestSpaceStats
                         FileSizeBytes: ws.FileSizeBytes > 0 ? ws.FileSizeBytes : 0L,
                         IsSizeKnown: ws.FileSizeBytes > 0,
                         Resolution: ws.Resolution,
-                        PreviewUrl: ws.PreviewUrl ?? "");
+                        PreviewUrl: ws.PreviewUrl ?? "",
+                        UpdatedUnix: ws.UpdatedUnix);
                     byWorkshopId[wsId] = acc;
                 }
-                else if (!acc.IsSizeKnown && candidate.Item.FileSizeBytes > 0)
+                else
                 {
-                    acc.FileSizeBytes = candidate.Item.FileSizeBytes;
-                    acc.IsSizeKnown = true;
+                    if (!acc.IsSizeKnown && candidate.Item.FileSizeBytes > 0)
+                    {
+                        acc.FileSizeBytes = candidate.Item.FileSizeBytes;
+                        acc.IsSizeKnown = true;
+                    }
+                    if (acc.UpdatedUnix <= 0 && candidate.Item.UpdatedUnix > 0)
+                        acc.UpdatedUnix = candidate.Item.UpdatedUnix;
                 }
 
                 if (entryIds.Count == 0)
@@ -179,7 +186,8 @@ internal static class BilibiliHarvestSpaceStats
                 Resolution: acc.Resolution,
                 PreviewUrl: acc.PreviewUrl,
                 SourceCount: acc.Sources.Count,
-                Sources: acc.Sources.ToArray()));
+                Sources: acc.Sources.ToArray(),
+                UpdatedUnix: acc.UpdatedUnix));
         }
 
         // Known sizes sorted largest-first; unknown sizes always sort after known sizes (never disguised as 0).
@@ -287,7 +295,8 @@ internal static class BilibiliHarvestSpaceStats
         long FileSizeBytes,
         bool IsSizeKnown,
         string? Resolution,
-        string PreviewUrl)
+        string PreviewUrl,
+        long UpdatedUnix)
     {
         public ulong WorkshopId { get; } = WorkshopId;
         public string Title { get; } = Title;
@@ -296,6 +305,7 @@ internal static class BilibiliHarvestSpaceStats
         public bool IsSizeKnown { get; set; } = IsSizeKnown;
         public string? Resolution { get; } = Resolution;
         public string PreviewUrl { get; } = PreviewUrl;
+        public long UpdatedUnix { get; set; } = UpdatedUnix;
         public List<PendingSubscriptionSource> Sources { get; } = [];
 
         public bool ContainsSource(string itemKey, string? entryId)

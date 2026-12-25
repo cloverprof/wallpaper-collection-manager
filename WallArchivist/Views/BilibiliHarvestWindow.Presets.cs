@@ -184,9 +184,11 @@ public sealed partial class BilibiliHarvestWindow
         return true;
     }
 
-    private void PersistRememberedScanOptions()
+    private void PersistRememberedScanOptions() => PersistRememberedScanOptionsCore(ignoreClosed: false);
+
+    private void PersistRememberedScanOptionsCore(bool ignoreClosed)
     {
-        if (_isClosed || !_preferencesLoaded) return;
+        if ((!ignoreClosed && _isClosed) || !_preferencesLoaded) return;
         var current = Preferences.LastScanOptions;
         bool includeWatchLater = _watchLaterCheck is not null
             ? _watchLaterCheck.IsChecked == true

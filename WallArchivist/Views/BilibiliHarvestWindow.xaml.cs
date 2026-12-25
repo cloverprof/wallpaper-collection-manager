@@ -451,6 +451,8 @@ public sealed partial class BilibiliHarvestWindow : Window
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        try { PersistRememberedScanOptionsCore(ignoreClosed: true); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
         _isClosed = true;
         ApplyWindowAppUserModelId(WindowNative.GetWindowHandle(this), null);
         WindowMaterialHelper.ClearTitleBarSafely(this);
@@ -476,13 +478,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         DisposeWheel();
         DisposeInspector();
         ReleaseActiveCards();
+        ReleaseCompilationSlots();
         _cardPool.Clear();
         DisposeImagePipeline();
         DisposeVoteHydration();
 
         try
         {
-            PersistRememberedScanOptions();
+            PersistRememberedScanOptionsCore(ignoreClosed: true);
             if (_coordinator.Items.Count > 0 || _coordinator.PendingVideoQueue.Count > 0)
                 PersistCheckpointSync(isComplete: !wasScanning && _scanCompletedCleanly);
         }

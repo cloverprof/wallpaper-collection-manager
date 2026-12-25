@@ -192,7 +192,7 @@ internal sealed partial class BilibiliHarvestCoordinator
             {
                 entries[idx] = entry with { SelectedWorkshopId = null };
                 item.CompilationEntries = entries;
-                SyncCompilationSelectionToItem(item, entries, isSelectionAction: false);
+                SyncCompilationSelectionToItem(item, entries, isSelectionAction: false, autoCleanupOnSelect: false);
             }
             else
             {
@@ -217,7 +217,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
 
                 item.ActiveWorkshopId = workshopId.Value;
-                SyncCompilationSelectionToItem(item, entries, isSelectionAction: true);
+                SyncCompilationSelectionToItem(item, entries, isSelectionAction: true, autoCleanupOnSelect: _activePreferences.AutoCleanupOnSelect);
             }
         }
 
@@ -228,7 +228,8 @@ internal sealed partial class BilibiliHarvestCoordinator
     private static void SyncCompilationSelectionToItem(
         BilibiliHarvestItem item,
         CompilationEntry[] entries,
-        bool isSelectionAction)
+        bool isSelectionAction,
+        bool autoCleanupOnSelect)
     {
         var deduped = new List<ulong>(entries.Length);
         var seen = new HashSet<ulong>();
@@ -249,7 +250,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         item.IsManualPickFilteredOut = false;
 
         if (isSelectionAction && deduped.Count > 0)
-            TransitionCleanupOnManualSelect(item, explicitAutoCleanup: true);
+            TransitionCleanupOnManualSelect(item, explicitAutoCleanup: autoCleanupOnSelect);
         else
             TransitionCleanupOnUserDeselect(item);
     }
@@ -491,8 +492,65 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         lock (_itemsSync)
         {
-            item.Candidates = resolvedCandidates.ToArray();
-            item.CompilationEntries = builtEntries.ToArray();
+            // Merge & preserve any user-made entry selections, skips, or alternative lookups made concurrently!
+            var prevEntries = item.CompilationEntries;
+            var prevByEntryId = prevEntries is { Count: > 0 }
+                ? prevEntries.ToDictionary(e => e.EntryId, StringComparer.Ordinal)
+                : new Dictionary<string, CompilationEntry>(StringComparer.Ordinal);
+            var prevCandsById = item.Candidates.ToDictionary(c => c.Item.Id);
+
+            var mergedEntries = new CompilationEntry[builtEntries.Count];
+            var mergedCandList = new List<RankedCandidateResult>(resolvedCandidates.Count + prevCandsById.Count);
+            var mergedCandIds = new HashSet<ulong>();
+
+            for (int i = 0; i < builtEntries.Count; i++)
+            {
+                var next = builtEntries[i];
+                if (prevByEntryId.TryGetValue(next.EntryId, out var prev))
+                {
+                    var combinedCands = new List<RankedCandidateResult>(next.Candidates.Count + prev.Candidates.Count);
+                    var seenEntryIds = new HashSet<ulong>();
+                    foreach (var c in prev.Candidates)
+                    {
+                        if (seenEntryIds.Add(c.Item.Id)) combinedCands.Add(c);
+                    }
+                    foreach (var c in next.Candidates)
+                    {
+                        if (seenEntryIds.Add(c.Item.Id)) combinedCands.Add(c);
+                    }
+                    mergedEntries[i] = next with
+                    {
+                        Candidates = combinedCands.ToArray(),
+                        SelectedWorkshopId = prev.SelectedWorkshopId,
+                        IsExplicitlySkipped = prev.IsExplicitlySkipped,
+                        LookupState = prev.LookupState == AlternativeLookupState.Loaded ? AlternativeLookupState.Loaded : next.LookupState
+                    };
+                }
+                else
+                {
+                    mergedEntries[i] = next;
+                }
+
+                foreach (var c in mergedEntries[i].Candidates)
+                {
+                    if (mergedCandIds.Add(c.Item.Id))
+                        mergedCandList.Add(c);
+                }
+            }
+
+            foreach (ulong selId in item.SelectedWorkshopIds)
+            {
+                if (mergedCandIds.Add(selId) && prevCandsById.TryGetValue(selId, out var keptCand))
+                    mergedCandList.Add(keptCand);
+            }
+            foreach (var rc in resolvedCandidates)
+            {
+                if (mergedCandIds.Add(rc.Item.Id))
+                    mergedCandList.Add(rc);
+            }
+
+            item.Candidates = mergedCandList.ToArray();
+            item.CompilationEntries = mergedEntries;
             item.CandidateMatchOrigins = BuildMatchOriginMap(
                 item.Candidates,
                 trustedDirectIds: null,
@@ -506,8 +564,8 @@ internal sealed partial class BilibiliHarvestCoordinator
                 item.CleanupIntent = CleanupIntent.None;
             }
             item.CompilationResolved = true;
-            item.StatusNote = resolvedCandidates.Count > 0
-                ? UiText.Format($"已匹配 {resolvedCandidates.Count} 张工坊壁纸（可展开勾选订阅）")
+            item.StatusNote = mergedCandList.Count > 0
+                ? UiText.Format($"已匹配 {mergedCandList.Count} 张工坊壁纸（可展开勾选订阅）")
                 : UiText.Get("未在工坊找到匹配条目");
         }
 

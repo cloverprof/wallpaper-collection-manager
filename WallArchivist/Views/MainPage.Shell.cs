@@ -261,10 +261,9 @@ public sealed partial class MainPage
         };
         _publicModeShortcut.Invoked += (_, args) =>
         {
-            if (!Available() || _editingSceneryShortcut) return;
-            if (XamlRoot is { } r && FocusManager.GetFocusedElement(r) is DependencyObject focused
-                && FindParentOfType<TextBox>(focused) is not null)
-                return;
+            // Boss key (Ctrl+Shift+G) MUST work unconditionally in search box, WallpaperSets, and open flyouts/dialogs;
+            // only skip while recording a custom scenery shortcut key.
+            if (_editingSceneryShortcut) return;
             args.Handled = true;
             TogglePublicMode(showToast: true);
         };

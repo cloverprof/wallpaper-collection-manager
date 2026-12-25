@@ -19,12 +19,16 @@ internal static class BilibiliCoverAlignment
     internal const int DiverseSeedCount = 6;
     internal const float MinMaxCoverage = 0.62f;
     internal const float MinMinCoverage = 0.20f;
+    // Allow 0.50x–0.75x zoomed 1:1 close-up crops (cA ~ 0.14–0.32) ONLY when one image is cleanly contained
+    // inside the other (max(cA, cB) >= 0.88), avoiding edge-sliding explosion in coarse search!
+    internal const float MinContainedCoverage = 0.13f;
+    internal const float ContainedHighCoverageThreshold = 0.88f;
     internal const float MaxOutlierWeightFraction = 0.12f;
     internal const float HuberDelta = 1.5f;
     internal const float Epsilon = 1e-4f;
 
     private static readonly float[] CoarseScaleFactors =
-        [0.56f, 0.65f, 0.75f, 0.85f, 0.94f, 1.00f, 1.08f, 1.18f, 1.30f, 1.45f, 1.60f];
+        [0.58f, 0.68f, 0.78f, 0.88f, 1.00f, 1.12f, 1.28f, 1.48f];
 
     internal readonly record struct OverlapTransform(
         float Scale, float Tx, float Ty, float SourceCoverage, float CandidateCoverage,
@@ -94,6 +98,36 @@ internal static class BilibiliCoverAlignment
                         { hasFallback = true; fallbackScore = score; fallbackTransform = tr; }
                         if (score > -0.5f)
                             InsertDiverseSeed(seeds, ref seedCount, new CoarseCandidate(tr, score), shortA);
+                    }
+                }
+            }
+
+            // Explicit multi-scale local sub-crop anchor injection (0.55x / 0.75x at center & off-center anchors)
+            // when aspect ratios differ (e.g. 16:9 Bilibili cover vs 1:1 Workshop zoomed crop) and coarse hasn't already locked >= 0.75.
+            if ((seedCount == 0 || seeds[0].Score < 0.75f)
+                && MathF.Abs(source.ContentAspect - candidate.ContentAspect) >= 0.15f)
+            {
+                ReadOnlySpan<float> anchorScales = [0.55f, 0.75f];
+                ReadOnlySpan<float> anchorFracsX = [0.28f, 0.50f, 0.72f];
+                ReadOnlySpan<float> anchorFracsY = [0.42f, 0.55f];
+                for (int asi = 0; asi < anchorScales.Length && coarseEvaluated < MaxCoarseCandidates; asi++)
+                {
+                    float s = sFit * anchorScales[asi];
+                    float bw = s * wB, bh = s * hB;
+                    for (int ay = 0; ay < anchorFracsY.Length && coarseEvaluated < MaxCoarseCandidates; ay++)
+                    {
+                        float ty = Math.Clamp(hA * anchorFracsY[ay] - bh * 0.5f, 0f, MathF.Max(0f, hA - bh));
+                        for (int ax = 0; ax < anchorFracsX.Length && coarseEvaluated < MaxCoarseCandidates; ax++)
+                        {
+                            float tx = Math.Clamp(wA * anchorFracsX[ax] - bw * 0.5f, 0f, MathF.Max(0f, wA - bw));
+                            if (!TryBuildOverlapTransform(wA, hA, wB, hB, s, tx, ty, out var tr)) continue;
+                            coarseEvaluated++;
+                            float score = EvaluateCoarse12(source, candidate, tr, scratch, hist, idxScratch);
+                            if (!hasFallback || score > fallbackScore)
+                            { hasFallback = true; fallbackScore = score; fallbackTransform = tr; }
+                            if (score > -0.5f)
+                                InsertDiverseSeed(seeds, ref seedCount, new CoarseCandidate(tr, score), shortA);
+                        }
                     }
                 }
             }
@@ -203,12 +237,19 @@ internal static class BilibiliCoverAlignment
             }
 
             // Final exact Stage D evaluation (including 4x4 spatial support) on the top 4 distinct fine candidates.
+            // Prefer alignments that pass overlap texture thresholds so a smooth pocket never beats a real match!
             WindowEvaluation bestFinal = default;
+            float bestFinalEffective = float.NegativeInfinity;
             bool hasFinal = false;
             for (int i = 0; i < fineTopCount; i++)
             {
                 var eval = EvaluateWindow(source, candidate, fineTop[i].Transform, FineGrid, false, computeSpatial: true, computeChroma: true, scratch, hist, idxScratch);
-                if (!hasFinal || eval.RankScore > bestFinal.RankScore) { hasFinal = true; bestFinal = eval; }
+                bool lowTex = eval.StdA < 6f || eval.StdB < 6f
+                    || eval.GradRmsA < BilibiliCoverFeatures.LowTextureGradRmsThreshold
+                    || eval.GradRmsB < BilibiliCoverFeatures.LowTextureGradRmsThreshold
+                    || eval.ValidBlockCount < 2;
+                float effective = lowTex ? MathF.Min(eval.RankScore, BilibiliCoverMatcher.InsufficientTextureScoreCap) - 0.5f : eval.RankScore;
+                if (!hasFinal || effective > bestFinalEffective) { hasFinal = true; bestFinal = eval; bestFinalEffective = effective; }
             }
             return hasFinal ? bestFinal : bestFast;
         }
@@ -264,8 +305,16 @@ internal static class BilibiliCoverAlignment
         minTx = maxTx = minTy = maxTy = 0f;
         float maxOh = MathF.Min(hA, bh), maxOw = MathF.Min(wA, bw);
         if (maxOh <= 1e-4f || maxOw <= 1e-4f) return false;
-        float minW = MathF.Max(MinMinCoverage * wA * hA / maxOh, MinMinCoverage * bw * bh / maxOh);
-        float minH = MathF.Max(MinMinCoverage * wA * hA / maxOw, MinMinCoverage * bw * bh / maxOw);
+        float areaA = wA * hA, areaB = bw * bh;
+        // Small zoomed sub-crop fully contained inside source: search cleanly within [0, wA - bw] x [0, hA - bh]!
+        if (bw <= wA + 1e-4f && bh <= hA + 1e-4f && areaB < MinMinCoverage * areaA && areaB >= MinContainedCoverage * areaA)
+        {
+            minTx = 0f; maxTx = MathF.Max(0f, wA - bw);
+            minTy = 0f; maxTy = MathF.Max(0f, hA - bh);
+            return true;
+        }
+        float minW = MathF.Max(MinMinCoverage * areaA / maxOh, MinMinCoverage * areaB / maxOh);
+        float minH = MathF.Max(MinMinCoverage * areaA / maxOw, MinMinCoverage * areaB / maxOw);
         if (minW > maxOw + 1e-4f || minH > maxOh + 1e-4f) return false;
         minTx = minW - bw; maxTx = wA - minW; minTy = minH - bh; maxTy = hA - minH;
         return minTx <= maxTx + 1e-4f && minTy <= maxTy + 1e-4f;
@@ -306,7 +355,9 @@ internal static class BilibiliCoverAlignment
         if (ow <= 1e-4f || oh <= 1e-4f) return false;
         float ovArea = ow * oh;
         float cA = ovArea / (wA * hA), cB = ovArea / (bw * bh);
-        if (MathF.Max(cA, cB) < MinMaxCoverage || MathF.Min(cA, cB) < MinMinCoverage) return false;
+        float maxCov = MathF.Max(cA, cB);
+        float minCovRequired = maxCov >= ContainedHighCoverageThreshold ? MinContainedCoverage : MinMinCoverage;
+        if (maxCov < MinMaxCoverage || MathF.Min(cA, cB) < minCovRequired) return false;
         transform = new OverlapTransform(scale, tx, ty, cA, cB,
             new CoverRegionRect(ox0 / wA, oy0 / hA, ow / wA, oh / hA).Clamp01(),
             new CoverRegionRect((ox0 - tx) / bw, (oy0 - ty) / bh, ow / bw, oh / bh).Clamp01());
@@ -352,23 +403,32 @@ internal static class BilibiliCoverAlignment
         Span<float> a = scratch[..n], b = scratch.Slice(n, n);
         Span<float> wStatic = scratch.Slice(n * 2, n), wFinal = scratch.Slice(n * 3, n), res = scratch.Slice(n * 4, n);
         Span<float> coordScratch = scratch.Slice(FineGrid * FineGrid * 11, FineGrid * 6);
+        // For truly zoomed sub-crops where Luma2 (24px) would be < 8px wide/tall, sample Luma1 (48px) so
+        // 0.55x close-up details remain sharp in the 12x12 coarse pass without slowing normal windows!
+        bool srcNeedsLuma1 = tr.SourceContentRegion.Width * src.W2 < 8.5f || tr.SourceContentRegion.Height * src.H2 < 7.5f;
+        bool candNeedsLuma1 = tr.CandidateContentRegion.Width * cand.W2 < 8.5f || tr.CandidateContentRegion.Height * cand.H2 < 7.5f;
         SampleAlignedGridLumaAndMask(
-            src.Luma2, src.W2, src.H2, src.AlphaHalf, src.CW, src.CH, tr.SourceContentRegion,
-            cand.Luma2, cand.W2, cand.H2, cand.AlphaHalf, cand.CW, cand.CH, tr.CandidateContentRegion,
+            srcNeedsLuma1 ? src.Luma1 : src.Luma2, srcNeedsLuma1 ? src.W1 : src.W2, srcNeedsLuma1 ? src.H1 : src.H2,
+            src.AlphaHalf, src.CW, src.CH, tr.SourceContentRegion,
+            candNeedsLuma1 ? cand.Luma1 : cand.Luma2, candNeedsLuma1 ? cand.W1 : cand.W2, candNeedsLuma1 ? cand.H1 : cand.H2,
+            cand.AlphaHalf, cand.CW, cand.CH, tr.CandidateContentRegion,
             g, a, b, wStatic, coordScratch, idxScratch);
         ComputeWeightedStats(a, b, wStatic, out float wSum, out float meanA, out float meanB, out float stdA, out float stdB, out float rawNcc);
-        if (wSum < 1f || stdA < 4.5f || stdB < 4.5f) return -1f;
+        if (wSum < 1f || stdA < 5.5f || stdB < 5.5f) return -1f;
         if (rawNcc < 0.15f) return rawNcc - 1f;
 
+        bool isTinySubCrop = MathF.Min(tr.SourceCoverage, tr.CandidateCoverage) < MinMinCoverage;
         if (rawNcc >= 0.85f)
         {
             float fastGrad = ComputeSimpleGradientCorr(a, b, wStatic, g);
+            if (isTinySubCrop && fastGrad < 0.30f) return -1f;
             return 0.55f * Clamp01((rawNcc - 0.20f) / 0.75f) + 0.45f * Clamp01((fastGrad - 0.05f) / 0.70f);
         }
 
         ApplyHuberOutlierSuppression(a, b, wStatic, meanA, meanB, stdA, stdB, wFinal, res, hist);
         ComputeWeightedStats(a, b, wFinal, out _, out _, out _, out _, out _, out float robustNcc);
         float grad = ComputeSimpleGradientCorr(a, b, wFinal, g);
+        if (isTinySubCrop && grad < 0.30f) return -1f;
         float rho = 0.25f * rawNcc + 0.75f * robustNcc;
         return 0.55f * Clamp01((rho - 0.20f) / 0.75f) + 0.45f * Clamp01((grad - 0.05f) / 0.70f);
     }
@@ -443,7 +503,9 @@ internal static class BilibiliCoverAlignment
             float ua = sRect.X + t * sStepU, ub = cRect.X + t * cStepU;
             wAx[x] = (ua <= 0.03f || ua >= 0.97f) ? 0.65f : 1f;
             wBx[x] = (ub <= 0.03f || ub >= 0.97f) ? 0.65f : 1f;
-            aCx[x] = (ua <= 0.18f || ua >= 0.82f) ? 1 : 0;
+            // Suppress top-left/top-right watermark zones ("4K HDR" / "60FPS" / UP badges) while keeping
+            // full-frame edge energy intact for Huber outlier suppression.
+            aCx[x] = (ua <= 0.20f || ua >= 0.80f) ? 1 : 0;
             bCx[x] = (ub <= 0.18f || ub >= 0.82f) ? 1 : 0;
             float fxa = Math.Clamp(ua * sW - 0.5f, 0f, sMaxX);
             int ix0 = (int)fxa; sx0[x] = ix0; sx1[x] = Math.Min(ix0 + 1, sW - 1); txa[x] = fxa - ix0;
@@ -460,7 +522,10 @@ internal static class BilibiliCoverAlignment
             float va = sRect.Y + t * sStepV, vb = cRect.Y + t * cStepV;
             float wAy = (va <= 0.03f || va >= 0.97f) ? 0.65f : 1f;
             float wBy = (vb <= 0.03f || vb >= 0.97f) ? 0.65f : 1f;
-            bool aCy = va <= 0.16f || va >= 0.84f, bCy = vb <= 0.16f || vb >= 0.84f;
+            bool aTopCorner = va <= 0.16f, aBotCorner = va >= 0.86f;
+            bool bTopCorner = vb <= 0.16f, bBotCorner = vb >= 0.86f;
+            float aCornerW = aTopCorner ? 0.15f : (aBotCorner ? 0.20f : 0f);
+            float bCornerW = bTopCorner ? 0.15f : (bBotCorner ? 0.20f : 0f);
             float fya = Math.Clamp(va * sH - 0.5f, 0f, sMaxY);
             int sya0 = (int)fya, sya1 = Math.Min(sya0 + 1, sH - 1);
             float tya = fya - sya0, itya = 1f - tya;
@@ -471,18 +536,35 @@ internal static class BilibiliCoverAlignment
 
             if (!hasAlpha)
             {
-                for (int x = 0; x < grid; x++)
+                if (aCornerW == 0f && bCornerW == 0f)
                 {
-                    float wa = (aCy && aCx[x] != 0) ? 0.25f : MathF.Min(wAx[x], wAy);
-                    float wb = (bCy && bCx[x] != 0) ? 0.25f : MathF.Min(wBx[x], wBy);
-                    float ta = txa[x], tb = txb[x];
-                    int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
-                    int idx = rowOff + x;
-                    dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
-                        + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
-                    dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
-                        + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
-                    dstW[idx] = wa * wb;
+                    for (int x = 0; x < grid; x++)
+                    {
+                        float ta = txa[x], tb = txb[x];
+                        int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                        int idx = rowOff + x;
+                        dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
+                            + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
+                        dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
+                            + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
+                        dstW[idx] = MathF.Min(wAx[x], wAy) * MathF.Min(wBx[x], wBy);
+                    }
+                }
+                else
+                {
+                    for (int x = 0; x < grid; x++)
+                    {
+                        float wa = (aCornerW > 0f && aCx[x] != 0) ? aCornerW : MathF.Min(wAx[x], wAy);
+                        float wb = (bCornerW > 0f && bCx[x] != 0) ? bCornerW : MathF.Min(wBx[x], wBy);
+                        float ta = txa[x], tb = txb[x];
+                        int xa0 = sx0[x], xa1 = sx1[x], xb0 = cx0[x], xb1 = cx1[x];
+                        int idx = rowOff + x;
+                        dstA[idx] = (sLuma[sRow0 + xa0] + (sLuma[sRow0 + xa1] - sLuma[sRow0 + xa0]) * ta) * itya
+                            + (sLuma[sRow1 + xa0] + (sLuma[sRow1 + xa1] - sLuma[sRow1 + xa0]) * ta) * tya;
+                        dstB[idx] = (cLuma[cRow0 + xb0] + (cLuma[cRow0 + xb1] - cLuma[cRow0 + xb0]) * tb) * ityb
+                            + (cLuma[cRow1 + xb0] + (cLuma[cRow1 + xb1] - cLuma[cRow1 + xb0]) * tb) * tyb;
+                        dstW[idx] = wa * wb;
+                    }
                 }
             }
             else
@@ -491,8 +573,8 @@ internal static class BilibiliCoverAlignment
                 int caRow = cAlpha is not null ? Math.Clamp((int)(vb * cAH), 0, cAH - 1) * cAW : 0;
                 for (int x = 0; x < grid; x++)
                 {
-                    float wa = (aCy && aCx[x] != 0) ? 0.25f : MathF.Min(wAx[x], wAy);
-                    float wb = (bCy && bCx[x] != 0) ? 0.25f : MathF.Min(wBx[x], wBy);
+                    float wa = (aCornerW > 0f && aCx[x] != 0) ? aCornerW : MathF.Min(wAx[x], wAy);
+                    float wb = (bCornerW > 0f && bCx[x] != 0) ? bCornerW : MathF.Min(wBx[x], wBy);
                     if (sAlpha is not null) wa *= sAlpha[saRow + sAx[x]] * (1f / 255f);
                     if (cAlpha is not null) wb *= cAlpha[caRow + cAx[x]] * (1f / 255f);
                     float ta = txa[x], tb = txb[x];

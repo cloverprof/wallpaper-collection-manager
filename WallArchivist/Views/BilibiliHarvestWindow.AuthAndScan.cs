@@ -415,51 +415,127 @@ public sealed partial class BilibiliHarvestWindow
         bool wl = _watchLaterCheck?.IsChecked == true;
         var folders = _folderCheckBoxes.Where(cb => cb.IsChecked == true && cb.Tag is BilibiliFavoriteFolder).Select(cb => (BilibiliFavoriteFolder)cb.Tag).ToArray();
         if (!wl && folders.Length == 0) { _options.ShowToast(UiText.Get("请选择扫描来源"), UiText.Get("至少勾选「稍后再看」或一个收藏夹。")); return; }
-        await RunScanCoreAsync(ct => _coordinator.ScanSelectedSourcesAsync(wl, folders, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct, _ => ScheduleBackgroundCheckpointFlush(false)), preserveExisting: false);
+        var scanOptions = BuildHarvestOptions();
+        await RunScanCoreAsync((progress, ct) => _coordinator.ScanSelectedSourcesAsync(
+            wl, folders, scanOptions, progress, item => OnLiveScanItem(item), ct, _ => ScheduleBackgroundCheckpointFlush(false)),
+            preserveExisting: false);
     }
 
     private async Task ResumeFromCheckpointAsync(BilibiliHarvestCheckpoint cp)
     {
         var q = _coordinator.PendingVideoQueue.Count > 0 ? _coordinator.PendingVideoQueue : cp.PendingVideoQueue;
         if (q.Count == 0) return;
-        await RunScanCoreAsync(ct => _coordinator.ResumeScanAsync(q, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct), preserveExisting: true);
+        var scanOptions = BuildHarvestOptions();
+        await RunScanCoreAsync((progress, ct) => _coordinator.ResumeScanAsync(
+            q, scanOptions, progress, item => OnLiveScanItem(item), ct),
+            preserveExisting: true);
     }
 
-    private async Task RunScanCoreAsync(Func<CancellationToken, Task<BilibiliHarvestAnalysisSummary>> run, bool preserveExisting)
+    private async Task RunScanCoreAsync(Func<IProgress<string>, CancellationToken, Task<BilibiliHarvestAnalysisSummary>> run, bool preserveExisting)
     {
         CancelScan();
         _scanCts = new CancellationTokenSource();
-        int epoch = Interlocked.Increment(ref _scanEpoch);
+        int runId = Interlocked.Increment(ref _scanEpoch);
         _isScanning = true;
         _scanCompletedCleanly = false;
         _sourcePanelExpanded = false;
+        if (!preserveExisting)
+            _coordinator.ClearUndoHistory();
         UpdateSourcePanelVisibility();
         ScanProgressBar.Visibility = Visibility.Visible;
         ScanProgressBar.IsIndeterminate = true;
         CancelScanButton.Visibility = Visibility.Visible;
         SetScanControlsEnabled(false);
 
+        var progress = new Progress<string>(m =>
+        {
+            // Strict RunId + _isScanning guard so late Progress callbacks NEVER overwrite completed/paused text.
+            if (!_isClosed && _isScanning && runId == _scanEpoch)
+                ProgressStatusText.Text = m;
+        });
+
+        bool shouldStartCompQueue = false;
         try
         {
-            var summary = await run(_scanCts.Token);
-            if (_isClosed || epoch != _scanEpoch) return;
+            var summary = await run(progress, _scanCts.Token);
+            if (_isClosed || runId != _scanEpoch) return;
+
+            // Fixed completion order:
+            // 1. Mark scan finished BEFORE refreshing UI controls & launching background compilation queue.
+            _isScanning = false;
             _scanCompletedCleanly = true;
+            ScanProgressBar.Visibility = Visibility.Collapsed;
+            CancelScanButton.Visibility = Visibility.Collapsed;
+            SetScanControlsEnabled(true);
+
+            ProgressStatusText.Text = UiText.Format($"扫描完成 · {summary.TotalScanned} 条，找到 {summary.WallpaperVideosFound} 条壁纸视频");
             if (!_userSwitchedTab) _activeTab = PickBestInitialTab(summary);
+
+            // 2. Persist final checkpoint & update _activeRestoredCheckpoint so stale "未完成 323/326" disappears immediately.
+            _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: true);
+            if (_activeRestoredCheckpoint is not null)
+                UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+            else
+                HideRestoreBanner();
+
             UpdateBucketVisuals();
             RefreshAllViews(preserveSelection: preserveExisting);
-            PersistCheckpointSync(isComplete: true);
-            StartBackgroundCompilationQueue();
+            UpdateSourcePanelVisibility();
+            UpdateExecutionBar();
+            shouldStartCompQueue = true;
         }
-        catch (OperationCanceledException) { if (!_isClosed && epoch == _scanEpoch) { PersistCheckpointSync(isComplete: false); RefreshAllViews(true); } }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { if (!_isClosed) _options.ShowToast(UiText.Get("扫描出错"), ex.Message); }
-        finally
+        catch (OperationCanceledException)
         {
-            if (epoch == _scanEpoch)
+            if (!_isClosed && runId == _scanEpoch)
             {
                 _isScanning = false;
-                if (!_isClosed) { ScanProgressBar.Visibility = Visibility.Collapsed; CancelScanButton.Visibility = Visibility.Collapsed; SetScanControlsEnabled(true); UpdateSourcePanelVisibility(); UpdateExecutionBar(); }
+                int done = _coordinator.CurrentScanCompleted;
+                int total = Math.Max(_coordinator.CurrentScanTotal, done);
+                ProgressStatusText.Text = total > 0 ? UiText.Format($"已暂停 · {done}/{total}") : "";
+                _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: false);
+                if (_activeRestoredCheckpoint is not null)
+                    ShowRestoreBanner(_activeRestoredCheckpoint);
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+                CancelScanButton.Visibility = Visibility.Collapsed;
+                SetScanControlsEnabled(true);
+                RefreshAllViews(true);
+                UpdateSourcePanelVisibility();
+                UpdateExecutionBar();
             }
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_isClosed && runId == _scanEpoch)
+            {
+                _isScanning = false;
+                ProgressStatusText.Text = "";
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+                CancelScanButton.Visibility = Visibility.Collapsed;
+                SetScanControlsEnabled(true);
+                UpdateSourcePanelVisibility();
+                UpdateExecutionBar();
+                _options.ShowToast(UiText.Get("扫描出错"), ex.Message);
+            }
+        }
+        finally
+        {
+            if (runId == _scanEpoch && _isScanning)
+            {
+                _isScanning = false;
+                if (!_isClosed)
+                {
+                    ScanProgressBar.Visibility = Visibility.Collapsed;
+                    CancelScanButton.Visibility = Visibility.Collapsed;
+                    SetScanControlsEnabled(true);
+                    UpdateSourcePanelVisibility();
+                    UpdateExecutionBar();
+                }
+            }
+        }
+
+        // 3. Launch background compilation queue ONLY AFTER _isScanning == false so it is never short-circuited!
+        if (shouldStartCompQueue && !_isClosed && runId == _scanEpoch)
+            StartBackgroundCompilationQueue();
     }
 
     private void OnLiveScanItem(BilibiliHarvestItem item)
@@ -467,6 +543,12 @@ public sealed partial class BilibiliHarvestWindow
         if (_isClosed) return;
         ApplyRowPolicy(item);
         long now = Environment.TickCount64;
+        int sinceFlush = Interlocked.Increment(ref _itemsSinceLastCheckpointFlush);
+        if (sinceFlush >= CheckpointFlushItemInterval
+            || now - Volatile.Read(ref _lastCheckpointFlushTickMs) >= CheckpointFlushTimeIntervalMs)
+        {
+            ScheduleBackgroundCheckpointFlush(isComplete: false);
+        }
         if (now - Volatile.Read(ref _lastLiveRefreshTickMs) < 350) return;
         Volatile.Write(ref _lastLiveRefreshTickMs, now);
         DispatcherQueue.TryEnqueue(() => { if (!_isClosed && _isScanning) RefreshAllViews(preserveSelection: true); });
@@ -492,6 +574,8 @@ public sealed partial class BilibiliHarvestWindow
         if (_isClosed || _isScanning || _isCompilationQueueRunning) return;
         string[] unresolved = _coordinator.GetUnresolvedCompilationKeys();
         if (unresolved.Length == 0) return;
+        // Construct immutable options on UI thread BEFORE entering Task.Run (never touch WinUI controls off-thread!).
+        var queueOptions = BuildHarvestOptions();
         _compilationQueue.EnqueueRange(unresolved);
         _isCompilationQueueRunning = true;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -500,7 +584,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             try
             {
-                await _coordinator.RunBackgroundCompilationQueueAsync(_compilationQueue, BuildHarvestOptions(), (item, state) =>
+                await _coordinator.RunBackgroundCompilationQueueAsync(_compilationQueue, queueOptions, (item, state) =>
                 {
                     if (state == CompilationResolveState.Resolved)
                         DispatcherQueue.TryEnqueue(() => { if (!_isClosed && ReferenceEquals(CurrentItem, item)) BindWorkspaceForItem(item); });
@@ -532,6 +616,7 @@ public sealed partial class BilibiliHarvestWindow
         var data = Clipboard.GetContent();
         if (!data.Contains(StandardDataFormats.Text)) return;
         string raw = await data.GetTextAsync();
+        if (_isClosed || _isScanning || _isExecuting) return;
         await RunAiImportAsync(raw);
     }
 
@@ -543,16 +628,18 @@ public sealed partial class BilibiliHarvestWindow
         picker.FileTypeFilter.Add(".json");
         picker.FileTypeFilter.Add(".txt");
         var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
+        if (file is null || _isClosed || _isScanning || _isExecuting) return;
         string raw = await FileIO.ReadTextAsync(file, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+        if (_isClosed || _isScanning || _isExecuting) return;
         await RunAiImportAsync(raw);
     }
 
     private async Task RunAiImportAsync(string rawJson)
     {
-        await RunScanCoreAsync(async ct =>
+        var importOptions = BuildHarvestOptions();
+        await RunScanCoreAsync(async (progress, ct) =>
         {
-            var (_, summary) = await _coordinator.ImportAiHarvestJsonAsync(rawJson, BuildHarvestOptions(), new Progress<string>(m => { if (!_isClosed) ProgressStatusText.Text = m; }), item => OnLiveScanItem(item), ct);
+            var (_, summary) = await _coordinator.ImportAiHarvestJsonAsync(rawJson, importOptions, progress, item => OnLiveScanItem(item), ct);
             return summary;
         }, preserveExisting: false);
     }

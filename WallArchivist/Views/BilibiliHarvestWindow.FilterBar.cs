@@ -21,6 +21,7 @@ public sealed partial class BilibiliHarvestWindow
     private Button _tbSortBtn = null!;
     private Button _tbFilterBtn = null!;
     private Button _tbFindMoreBtn = null!;
+    private Button _tbRetryFailedBtn = null!;
     private Button _tbLargeBtn = null!;
     private Border _tbLargeLine = null!;
     private Button _tbCompactBtn = null!;
@@ -51,6 +52,7 @@ public sealed partial class BilibiliHarvestWindow
 
         // Standard single-video candidate toolbar (44 DIP)
         _stdToolbar = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -92,6 +94,17 @@ public sealed partial class BilibiliHarvestWindow
         _tbFindMoreBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, Content = UiText.Get("查找更多") };
         _tbFindMoreBtn.Click += (_, _) => _ = RunFindMoreForCurrentItemAsync();
 
+        _tbRetryFailedBtn = new Button
+        {
+            Height = 30,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12.5,
+            Visibility = Visibility.Collapsed,
+            Content = UiText.Get("重试失败图片")
+        };
+        _tbRetryFailedBtn.Click += (_, _) => RetryAllFailedImagesOnPage();
+
         (_tbLargeBtn, _tbLargeLine) = CreateDensityToggle(UiText.Get("大图"), () => SetCompactMode(false));
         (_tbCompactBtn, _tbCompactLine) = CreateDensityToggle(UiText.Get("紧凑"), () => SetCompactMode(true));
         var densityGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -116,12 +129,14 @@ public sealed partial class BilibiliHarvestWindow
         Grid.SetColumn(_tbSortBtn, 1);
         Grid.SetColumn(_tbFilterBtn, 2);
         Grid.SetColumn(_tbFindMoreBtn, 3);
-        Grid.SetColumn(densityGroup, 5);
-        Grid.SetColumn(_tbCompareBtn, 6);
+        Grid.SetColumn(_tbRetryFailedBtn, 4);
+        Grid.SetColumn(densityGroup, 6);
+        Grid.SetColumn(_tbCompareBtn, 7);
         _stdToolbar.Children.Add(_tbResultCount);
         _stdToolbar.Children.Add(_tbSortBtn);
         _stdToolbar.Children.Add(_tbFilterBtn);
         _stdToolbar.Children.Add(_tbFindMoreBtn);
+        _stdToolbar.Children.Add(_tbRetryFailedBtn);
         _stdToolbar.Children.Add(densityGroup);
         _stdToolbar.Children.Add(_tbCompareBtn);
 
@@ -309,10 +324,19 @@ public sealed partial class BilibiliHarvestWindow
         panel.Children.Add(subsRow);
 
         var types = BilibiliCandidatePolicy.AllWallpaperTypes;
-        var typeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var typeGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        typeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        typeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        typeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var boxes = types.Select(t => new CheckBox { Content = t == "application" ? UiText.Get("应用 (App)") : LocalizeWallpaperType(t), MinWidth = 0, IsChecked = draft.IsTypeAllowed(t) }).ToArray();
-        foreach (var b in boxes) typeRow.Children.Add(b);
-        panel.Children.Add(typeRow);
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            Grid.SetRow(boxes[i], i / 2);
+            Grid.SetColumn(boxes[i], i % 2);
+            typeGrid.Children.Add(boxes[i]);
+        }
+        panel.Children.Add(typeGrid);
 
         var res4k = new CheckBox { Content = UiText.Get("仅限 4K 及以上"), IsChecked = draft.MinResolutionHeight.HasValue };
         panel.Children.Add(res4k);
@@ -354,12 +378,13 @@ public sealed partial class BilibiliHarvestWindow
         foreach (var b in boxes) b.Click += (_, _) => Read();
         reset.Click += (_, _) =>
         {
+            // Reset all filter rules INCLUDING hidden size rules, while NEVER modifying user's AutoCleanupOnSelect toggle!
             var def = BilibiliCandidatePolicy.CreateDefault(bucket);
+            draft = def with { Sort = draft.Sort };
             threshold.Value = def.MinVisualPercent;
             minimum.SelectedIndex = 0;
             res4k.IsChecked = false;
             for (int i = 0; i < types.Length; i++) boxes[i].IsChecked = true;
-            cleanup.IsOn = true;
             Read();
         };
         apply.Click += (_, _) =>

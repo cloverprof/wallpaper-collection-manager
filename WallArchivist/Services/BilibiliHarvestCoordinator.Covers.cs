@@ -226,9 +226,11 @@ internal sealed partial class BilibiliHarvestCoordinator
             try
             {
                 using var stepCts = CreateStepTimeoutCts(ct);
-                bytes = await _biliClient.DownloadCoverBytesAsync(item.Video.CoverUrl, stepCts.Token);
-                if (bytes is { Length: > 0 and <= BilibiliCoverFeatures.MaxEncodedImageBytes })
-                    _imageByteCache.Set(cacheKey, bytes);
+                bytes = await BilibiliImagePipeline.Shared.RunOnChannelAsync(
+                    ImageDownloadChannel.Bilibili,
+                    ImageFetchPriority.P3,
+                    token => _biliClient.DownloadCoverBytesAsync(item.Video.CoverUrl, token),
+                    stepCts.Token);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) when (ex is OperationCanceledException or TimeoutException) { onTimeout?.Invoke(); return null; }
@@ -236,17 +238,42 @@ internal sealed partial class BilibiliHarvestCoordinator
         }
         if (bytes is not { Length: > 0 }) return null;
         var profile = await ExtractFeatureProfileFromBytesAsync(bytes, ct, onTimeout);
-        if (profile is not null) _coverFeatureCache.Set(cacheKey, profile);
+        if (profile is not null)
+        {
+            // Verify-before-cache: only persist raw bytes to cache AFTER feature extraction/decode succeeds!
+            if (bytes.Length <= BilibiliCoverFeatures.MaxEncodedImageBytes)
+                _imageByteCache.Set(cacheKey, bytes);
+            _coverFeatureCache.Set(cacheKey, profile);
+        }
         return profile;
     }
 
-    private static Dictionary<ulong, CoverMatchEvidence> ComputeCoverEvidence(
-        CoverFeatureProfile? sourceFeature, IReadOnlyDictionary<ulong, CoverFeatureProfile> candidateFeatures)
+    private Dictionary<ulong, CoverMatchEvidence> ComputeCoverEvidence(
+        CoverFeatureProfile? sourceFeature,
+        IReadOnlyDictionary<ulong, CoverFeatureProfile> candidateFeatures,
+        string? sourceCoverUrl = null)
     {
         if (sourceFeature is null || candidateFeatures.Count == 0) return [];
+        byte[]? srcBytes = null;
+        if (!string.IsNullOrWhiteSpace(sourceCoverUrl) && BilibiliCoverSemanticVerifier.Enabled && BilibiliCoverSemanticVerifier.IsAvailable)
+            _imageByteCache.TryGet($"bili:{sourceCoverUrl}", out srcBytes);
+
         var evidence = new Dictionary<ulong, CoverMatchEvidence>(candidateFeatures.Count);
         foreach (var (id, candFeature) in candidateFeatures)
-            evidence[id] = BilibiliCoverMatcher.Compare(sourceFeature, candFeature);
+        {
+            var pixel = BilibiliCoverMatcher.Compare(sourceFeature, candFeature);
+            if (srcBytes is { Length: > 0 } && BilibiliCoverSemanticVerifier.ShouldVerify(pixel))
+            {
+                if (TryGetCachedPreviewBytes(id, out var candBytes) && candBytes is { Length: > 0 })
+                {
+                    pixel = BilibiliCoverSemanticVerifier.RefineWithSemantic(
+                        pixel, srcBytes, candBytes,
+                        sourceCacheKey: sourceCoverUrl,
+                        candidateCacheKey: $"ws:{id}");
+                }
+            }
+            evidence[id] = pixel;
+        }
         return evidence;
     }
 
@@ -285,20 +312,54 @@ internal sealed partial class BilibiliHarvestCoordinator
             {
                 if (_coverFeatureCache.TryGet(featureKey, out var cached2) && cached2 is not null) { result[cand.Id] = cached2; return; }
                 byte[]? bytes;
+                bool fetchedFromNetwork = false;
                 if ((!_imageByteCache.TryGet($"ws:{cand.Id}", out bytes) || bytes is not { Length: > 0 })
                     && (!_imageByteCache.TryGet($"card:{cand.Id}", out bytes) || bytes is not { Length: > 0 }))
                 {
                     if (string.IsNullOrWhiteSpace(cand.PreviewUrl)) return;
                     using var stepCts = CreatePreviewTimeoutCts(token);
                     string resizedUrl = WorkshopSubscriptions.BuildCardPreviewUrl(cand.PreviewUrl, 512);
-                    bytes = await _workshopGateway.DownloadPreviewBytesAsync(
-                        string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl, stepCts.Token);
-                    if (bytes is { Length: > 0 and <= BilibiliCoverFeatures.MaxEncodedImageBytes })
-                        _imageByteCache.Set($"ws:{cand.Id}", bytes);
+                    string firstUrl = string.IsNullOrEmpty(resizedUrl) ? cand.PreviewUrl : resizedUrl;
+                    bytes = await BilibiliImagePipeline.Shared.RunOnChannelAsync(
+                        ImageDownloadChannel.Steam,
+                        ImageFetchPriority.P3,
+                        async slotCt =>
+                        {
+                            var b = await _workshopGateway.DownloadPreviewBytesAsync(firstUrl, slotCt);
+                            if (b is { Length: > 0 }) return b;
+                            // Automatic 512 -> original PreviewUrl fallback during scan too!
+                            if (!string.Equals(firstUrl, cand.PreviewUrl, StringComparison.OrdinalIgnoreCase))
+                                return await _workshopGateway.DownloadPreviewBytesAsync(cand.PreviewUrl, slotCt);
+                            return null;
+                        },
+                        stepCts.Token);
+                    fetchedFromNetwork = bytes is { Length: > 0 };
                 }
                 if (bytes is not { Length: > 0 }) return;
                 var prof = await ExtractFeatureProfileFromBytesAsync(bytes, token, onTimeout);
-                if (prof is not null) { _coverFeatureCache.Set(featureKey, prof); result[cand.Id] = prof; }
+                if (prof is null && fetchedFromNetwork && !string.IsNullOrWhiteSpace(cand.PreviewUrl))
+                {
+                    // Resized payload failed decode -> try original PreviewUrl cleanly.
+                    using var fallbackCts = CreatePreviewTimeoutCts(token);
+                    byte[]? origBytes = await BilibiliImagePipeline.Shared.RunOnChannelAsync(
+                        ImageDownloadChannel.Steam,
+                        ImageFetchPriority.P3,
+                        slotCt => _workshopGateway.DownloadPreviewBytesAsync(cand.PreviewUrl, slotCt),
+                        fallbackCts.Token);
+                    if (origBytes is { Length: > 0 })
+                    {
+                        prof = await ExtractFeatureProfileFromBytesAsync(origBytes, token, onTimeout);
+                        if (prof is not null) bytes = origBytes;
+                    }
+                }
+                if (prof is not null)
+                {
+                    // Verify-before-cache: only cache bytes after decode/feature extraction succeeded!
+                    if (bytes.Length <= BilibiliCoverFeatures.MaxEncodedImageBytes)
+                        _imageByteCache.Set($"ws:{cand.Id}", bytes);
+                    _coverFeatureCache.Set(featureKey, prof);
+                    result[cand.Id] = prof;
+                }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception ex) when (ex is OperationCanceledException or TimeoutException) { onTimeout?.Invoke(); }

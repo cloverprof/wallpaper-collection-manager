@@ -337,7 +337,13 @@ public sealed partial class BilibiliHarvestWindow
         int remaining = queueArr.Length > 0
             ? BilibiliHarvestCoordinator.FilterRemainingVideos(queueArr, analyzed.Select(a => a.Key)).Length
             : Math.Max(0, totalQueued - analyzed.Length);
-        bool effectiveComplete = isComplete && remaining == 0 && analyzed.Length > 0;
+        // When a scan finishes naturally (isComplete == true), treat it as complete even if some
+        // entries were skipped/deduplicated so the header never gets stuck on fake "未完成 323/326".
+        bool effectiveComplete = isComplete
+            ? analyzed.Length > 0 || queueArr.Length == 0
+            : false;
+        if (effectiveComplete && remaining > 0)
+            queueArr = analyzed.Select(a => a.Video).ToArray();
 
         return new BilibiliHarvestCheckpoint(
             Version: BilibiliHarvestCheckpointStore.CurrentVersion,
@@ -384,7 +390,12 @@ public sealed partial class BilibiliHarvestWindow
         var snapshot = BuildCheckpointSnapshot(isComplete);
         if (snapshot is null) return null;
         long writeEpoch = Interlocked.Increment(ref _checkpointWriteEpoch);
-        try { _checkpointStore.Save(snapshot, () => Volatile.Read(ref _checkpointWriteEpoch) == writeEpoch); }
+        try
+        {
+            var saveRes = _checkpointStore.TrySave(snapshot, () => Volatile.Read(ref _checkpointWriteEpoch) == writeEpoch);
+            if (!saveRes.Succeeded && !string.IsNullOrWhiteSpace(saveRes.FailureReason))
+                System.Diagnostics.Debug.WriteLine($"Bilibili checkpoint save failed: {saveRes.FailureReason}");
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         return snapshot;
     }

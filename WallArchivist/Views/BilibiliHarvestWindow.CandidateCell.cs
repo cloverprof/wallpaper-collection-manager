@@ -177,6 +177,8 @@ public sealed partial class BilibiliHarvestWindow
 
         coverHost.Tapped += (_, e) =>
         {
+            if (IsEventFromRetryButton(e.OriginalSource))
+                return;
             e.Handled = true;
             if (view.BoundItem is { } item && view.DisplayIndex >= 0)
             {
@@ -241,7 +243,9 @@ public sealed partial class BilibiliHarvestWindow
             url: string.IsNullOrEmpty(url) ? ws.PreviewUrl : url,
             cachedBytes: bytes,
             target: decodeTarget,
-            cacheWorkshopId: ws.Id);
+            cacheWorkshopId: ws.Id,
+            priorityOverride: displayIndex < 4 ? ImageFetchPriority.P1 : ImageFetchPriority.P2,
+            originalFallbackUrl: ws.PreviewUrl);
 
         card.TitleText.Text = string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title;
         card.TitleText.FontSize = compact ? 13 : 15;

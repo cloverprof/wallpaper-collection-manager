@@ -99,8 +99,8 @@ internal sealed record BilibiliCandidatePolicy(
     bool PreferCraftedScenes,
     bool AutoSelectFirst)
 {
-    public const int DefaultHighConfidenceMinVisualPercent = 60;
-    public const int DefaultNeedsReviewMinVisualPercent = 70;
+    public const int DefaultHighConfidenceMinVisualPercent = 55;
+    public const int DefaultNeedsReviewMinVisualPercent = 55;
     public const long CompactSceneMaxBytes = 30L * 1024 * 1024;
     public const long CompactVideoMaxBytes = 50L * 1024 * 1024;
     public const long CompactWebMaxBytes = 30L * 1024 * 1024;

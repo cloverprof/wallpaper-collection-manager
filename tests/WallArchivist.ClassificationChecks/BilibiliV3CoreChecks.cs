@@ -30,7 +30,7 @@ internal static class BilibiliV3CoreChecks
             [MakeRanked(ws1, 0.85f), MakeRanked(ws2, 0.82f)]);
         // 2. 低分手选（软覆盖）-> 自动勾选 AfterSuccessfulSubscription
         var itLow = MakeItem("BV1t02", 1002, BilibiliHarvestBucket.NeedsReview,
-            [MakeRanked(wsLow, 0.58f)]);
+            [MakeRanked(wsLow, 0.42f)]);
         // 3. 手选 -> 主动取消移出 -> 更换候选 -> 保持不勾 (ExplicitKeep)
         var itKeep = MakeItem("BV1t03", 1003, BilibiliHarvestBucket.NeedsReview,
             [MakeRanked(ws1, 0.85f), MakeRanked(ws2, 0.84f)]);
@@ -143,7 +143,7 @@ internal static class BilibiliV3CoreChecks
 
             // Transition 11: Checkpoint save/restore preserves ExplicitKeep, ExplicitRemoval, AfterSuccessfulSubscription, ManualSoftOverrides
             var itCp1 = MakeItem("BV1t01", 1001, BilibiliHarvestBucket.NeedsReview, [MakeRanked(ws1, 0.85f)]);
-            var itCp2 = MakeItem("BV1t02", 1002, BilibiliHarvestBucket.NeedsReview, [MakeRanked(wsLow, 0.58f)]);
+            var itCp2 = MakeItem("BV1t02", 1002, BilibiliHarvestBucket.NeedsReview, [MakeRanked(wsLow, 0.42f)]);
             var itCp3 = MakeItem("BV1t03", 1003, BilibiliHarvestBucket.NeedsReview, [MakeRanked(ws1, 0.85f)]);
             var itCp11 = MakeItem("BV1t11", 1011, BilibiliHarvestBucket.HighConfidence, [MakeRanked(wsSupra, 0.90f)]);
             using var coordCp = new BilibiliHarvestCoordinator(bili, gw);

@@ -116,9 +116,6 @@ public sealed partial class MainPage
         string? engineExecutable,
         MainViewModel viewModel) : IWorkshopSearchGateway
     {
-        private static readonly Lazy<HttpClient> SystemPreviewClient = new(() => CreatePreviewClient(useProxy: true));
-        private static readonly Lazy<HttpClient> DirectPreviewClient = new(() => CreatePreviewClient(useProxy: false));
-
         public Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(
             IReadOnlyList<string> queries,
             int maxPerQuery,
@@ -169,56 +166,12 @@ public sealed partial class MainPage
         public string? GetCachedAuthorName(ulong ownerSteamId) =>
             viewModel.CachedWorkshopAuthorName(ownerSteamId);
 
-        public static async Task<byte[]?> DownloadPreviewBytesStaticAsync(string url, CancellationToken ct)
-        {
-            if (string.IsNullOrWhiteSpace(url)) return null;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                return null;
-
-            const int maxBytes = 4 * 1024 * 1024;
-            foreach (var lazyClient in new[] { SystemPreviewClient, DirectPreviewClient })
-            {
-                try
-                {
-                    using var resp = await lazyClient.Value.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                    if (!resp.IsSuccessStatusCode) continue;
-                    if (resp.Content.Headers.ContentLength is { } len && len > maxBytes) continue;
-
-                    await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                    using var ms = new System.IO.MemoryStream();
-                    var buffer = new byte[16 * 1024];
-                    int total = 0;
-                    while (true)
-                    {
-                        int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
-                        if (read <= 0) break;
-                        total += read;
-                        if (total > maxBytes)
-                        {
-                            ms.SetLength(0);
-                            break;
-                        }
-                        ms.Write(buffer, 0, read);
-                    }
-                    if (ms.Length > 0)
-                        return ms.ToArray();
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.IO.IOException)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Workshop preview fetch skipped ({uri.Host}): {ex.GetType().Name}");
-                }
-            }
-            return null;
-        }
-
-        private static HttpClient CreatePreviewClient(bool useProxy) => new(new HttpClientHandler
-        {
-            UseCookies = false,
-            UseProxy = useProxy,
-            Proxy = useProxy ? HttpClient.DefaultProxy : null,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli
-        }) { Timeout = TimeSpan.FromSeconds(10) };
+        public static Task<byte[]?> DownloadPreviewBytesStaticAsync(string url, CancellationToken ct) =>
+            BilibiliImagePipeline.Shared.FetchSteamPreviewAsync(
+                primaryUrl: url,
+                originalPreviewUrl: null,
+                priority: ImageFetchPriority.P1,
+                profile: ImageRequestProfile.Card,
+                ct: ct);
     }
 }

@@ -123,6 +123,7 @@ internal sealed partial class BilibiliHarvestCoordinator
     {
         ArgumentNullException.ThrowIfNull(videos);
         options ??= new BilibiliHarvestOptions();
+        ClearUndoHistory();
         if (options.CandidateFilter is not null)
             _activeFilter = options.CandidateFilter;
         _lastScanWasDryRun = options.IsDryRun;
@@ -559,6 +560,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         CancellationToken ct)
     {
         options ??= new BilibiliHarvestOptions();
+        ClearUndoHistory();
         if (options.CandidateFilter is not null)
             _activeFilter = options.CandidateFilter;
         _lastScanWasDryRun = options.IsDryRun;
@@ -721,6 +723,39 @@ internal sealed partial class BilibiliHarvestCoordinator
             }
         }
 
+        // Empty search result MUST NOT clear existing candidates, user picks, or ExplicitKeep!
+        if (collected.Count == 0)
+            return;
+
+        RankedCandidateResult[] existingCandidates;
+        HashSet<ulong> pinnedIds;
+        bool hasUserDecision;
+        lock (_itemsSync)
+        {
+            existingCandidates = item.Candidates.ToArray();
+            pinnedIds = new HashSet<ulong>(item.SelectedWorkshopIds);
+            if (item.ManualWorkshopId is { } mid and > 0) pinnedIds.Add(mid);
+            hasUserDecision = item.SelectionIntent != CandidateSelectionIntent.Auto
+                || item.CleanupIntent is CleanupIntent.ExplicitKeep or CleanupIntent.ExplicitRemoval
+                || item.CleanupUserTouched;
+        }
+
+        var existingById = existingCandidates.ToDictionary(c => c.Item.Id);
+        var existingRawToMerge = new List<WorkshopRemoteItem>(collected.Count + existingCandidates.Length);
+        var mergeRawSeen = new HashSet<ulong>();
+        foreach (var w in collected)
+        {
+            if (mergeRawSeen.Add(w.Id)) existingRawToMerge.Add(w);
+        }
+        foreach (var old in existingCandidates)
+        {
+            if (mergeRawSeen.Add(old.Item.Id)) existingRawToMerge.Add(old.Item);
+        }
+
+        var allExactIds = new HashSet<ulong>(exactIds);
+        foreach (ulong oldExact in item.DirectIds.ExplicitIds)
+            allExactIds.Add(oldExact);
+
         var analysis = ScreenshotTitleCleaner.Analyze(q);
         var toScore = SelectCandidatesForVisualScoring(
             collected,
@@ -735,26 +770,61 @@ internal sealed partial class BilibiliHarvestCoordinator
             alreadyScoredCount: 0,
             maxTotalVisualBudget: MaxVisualCandidatesPerVideo);
         var candFeatures = await LoadCandidateFeaturesParallelAsync(coverFeature, toScore, ct);
-        var evidence = ComputeCoverEvidence(coverFeature, candFeatures);
-        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, collected, evidence, exactIds);
+        var evidence = ComputeCoverEvidence(coverFeature, candFeatures, item.Video.CoverUrl);
+        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, existingRawToMerge, evidence, allExactIds);
 
-        var directResolved = exactIds.Count > 0
-            ? collected.Where(c => exactIds.Contains(c.Id)).ToArray()
+        var directResolved = allExactIds.Count > 0
+            ? existingRawToMerge.Where(c => allExactIds.Contains(c.Id)).ToArray()
             : Array.Empty<WorkshopRemoteItem>();
 
         int requestedCap = options.MaxCandidatesPerVideo <= 0
             ? MaxRetainedCandidatesPerVideo
             : Math.Clamp(options.MaxCandidatesPerVideo, 3, MaxRetainedCandidatesPerVideo);
-        int cap = Math.Max(requestedCap, directResolved.Length);
-        item.Candidates = ranking.Candidates.Take(cap).ToArray();
+        int cap = Math.Max(requestedCap, Math.Max(directResolved.Length, pinnedIds.Count));
+
+        var mergedList = new List<RankedCandidateResult>(cap);
+        var mergedIds = new HashSet<ulong>();
+
+        foreach (ulong pid in pinnedIds)
+        {
+            if (!mergedIds.Add(pid)) continue;
+            var rankedMatch = ranking.Candidates.FirstOrDefault(c => c.Item.Id == pid);
+            if (rankedMatch is not null)
+            {
+                if (existingById.TryGetValue(pid, out var prev) && prev.VisualScore.HasValue && !rankedMatch.VisualScore.HasValue)
+                    mergedList.Add(prev);
+                else
+                    mergedList.Add(rankedMatch);
+            }
+            else if (existingById.TryGetValue(pid, out var prev))
+            {
+                mergedList.Add(prev);
+            }
+        }
+
+        foreach (var cand in ranking.Candidates)
+        {
+            if (mergedList.Count >= cap) break;
+            if (!mergedIds.Add(cand.Item.Id)) continue;
+            if (existingById.TryGetValue(cand.Item.Id, out var prev) && prev.VisualScore.HasValue && !cand.VisualScore.HasValue)
+                mergedList.Add(prev);
+            else
+                mergedList.Add(cand);
+        }
+
+        var prevOrigins = item.CandidateMatchOrigins;
+        item.Candidates = mergedList.ToArray();
         item.CoverScorerVersion = BilibiliCoverMatcher.MatcherVersion;
         item.CoverCalibrationRevision = BilibiliCoverMatcher.CalibrationRevision;
-        item.CandidateMatchOrigins = BuildMatchOriginMap(
+        var nextOrigins = BuildMatchOriginMap(
             item.Candidates,
-            trustedDirectIds: exactIds,
+            trustedDirectIds: allExactIds,
             aiProvidedIds: null,
             contextualBarePromotedIds: null,
             isCompilation: false);
+        foreach (var kv in prevOrigins)
+            nextOrigins.TryAdd(kv.Key, kv.Value);
+        item.CandidateMatchOrigins = nextOrigins;
 
         if (directResolved.Length > 0)
         {
@@ -771,10 +841,17 @@ internal sealed partial class BilibiliHarvestCoordinator
             BilibiliVideoClassification.GenuineSingleWallpaper,
             directResolved,
             item.FakeShare,
-            ranking.Candidates,
+            item.Candidates,
             IsOwned);
 
-        ApplyDefaultSelections(item, directResolved);
+        if (!hasUserDecision)
+        {
+            ApplyDefaultSelections(item, directResolved);
+        }
+        else if (item.CleanupIntent == CleanupIntent.ExplicitKeep)
+        {
+            item.ShouldCleanup = false;
+        }
     }
 
 }

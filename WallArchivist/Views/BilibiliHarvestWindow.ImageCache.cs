@@ -138,14 +138,17 @@ public sealed partial class BilibiliHarvestWindow
     private readonly Dictionary<string, SingleFlightDecodeEntry> _singleFlightDecodes = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _decodeGate = new(2, 2);
     private readonly SemaphoreSlim _lowMemoryDecodeGate = new(1, 1);
-    private readonly SemaphoreSlim _downloadGate = new(4, 4);
+    private WorkshopThumbnailDiskCache? _steamDiskCache;
     private int _maxConcurrentDecodes = 2;
     private bool _lowMemoryImageMode;
     private int _imagePipelineDisposed;
 
     private void InitializeImagePipeline()
     {
-        ApplyImageCacheBudget(ThemeService.Active.Current.LowMemory);
+        bool lowMem = ThemeService.Active.Current.LowMemory;
+        _steamDiskCache = new WorkshopThumbnailDiskCache(lowMemory: lowMem);
+        ApplyImageCacheBudget(lowMem);
+        BilibiliImagePipeline.Shared.AssetReady += OnImageAssetReady;
     }
 
     private void ApplyImageCacheBudget(bool lowMemory)
@@ -153,12 +156,14 @@ public sealed partial class BilibiliHarvestWindow
         _lowMemoryImageMode = lowMemory;
         _maxConcurrentDecodes = lowMemory ? 1 : 2;
         _decodedCache.SetBudget(lowMemory);
+        _steamDiskCache?.SetLowMemory(lowMemory);
     }
 
     private void DisposeImagePipeline()
     {
         if (Interlocked.Exchange(ref _imagePipelineDisposed, 1) != 0)
             return;
+        BilibiliImagePipeline.Shared.AssetReady -= OnImageAssetReady;
         _decodedCache.Clear();
         lock (_singleFlightDecodes)
         {
@@ -169,16 +174,31 @@ public sealed partial class BilibiliHarvestWindow
             _singleFlightDecodes.Clear();
         }
         DisposeImageTimers();
+        _trackedImageSlots.Clear();
+        try { _steamDiskCache?.Dispose(); } catch (Exception) { }
+        _steamDiskCache = null;
         try { _decodeGate.Dispose(); } catch (ObjectDisposedException) { }
         try { _lowMemoryDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
-        try { _downloadGate.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private static string BuildLogicalImageKey(bool isBiliCover, string identityOrUrl, ulong updatedUnix) =>
-        isBiliCover ? $"bili:{identityOrUrl}" : $"ws:{identityOrUrl}:{updatedUnix}";
+        isBiliCover
+            ? $"bili:{BilibiliApiClient.StripStandardBiliCdnSuffix(BilibiliApiClient.NormalizeHttpsImageUrl(identityOrUrl))}"
+            : $"ws:{identityOrUrl}:{updatedUnix}";
 
-    private static string BuildDecodedCacheKey(string logicalKey, DecodeTarget target) =>
-        $"{logicalKey}@{(int)target.Purpose}:{target.PixelWidth}x{target.PixelHeight}";
+    private static string BuildDecodedCacheKey(string logicalKey, DecodeTarget target, int sourceQualityTier = -1)
+    {
+        int tier = sourceQualityTier >= 0 ? sourceQualityTier : ResolveTargetQualityTier(target);
+        return $"{logicalKey}@q{tier}:{(int)target.Purpose}:{target.PixelWidth}x{target.PixelHeight}";
+    }
+
+    internal static int ResolveTargetQualityTier(DecodeTarget target)
+    {
+        if (target.UsesFullResolutionAsset) return 3;
+        if (target.UsesHdBiliAsset) return 2;
+        if (target.PixelWidth <= 320 && target.PixelHeight <= 180) return 0;
+        return 1;
+    }
 
     private async Task<(byte[] Pixels, int Width, int Height)?> DecodeSingleFlightAsync(
         string cacheKey,

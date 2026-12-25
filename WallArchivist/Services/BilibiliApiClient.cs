@@ -886,9 +886,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         return new BilibiliFavoritePage(items, hasMore, totalCount, rawCount);
     }
 
+    private long _detailCooldownUntilTickMs;
+
     public async Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(bvid)) return null;
+        if (Environment.TickCount64 < Volatile.Read(ref _detailCooldownUntilTickMs))
+            return null;
         EnsureSessionLoaded();
 
         string url = $"https://api.bilibili.com/x/web-interface/view/detail?bvid={Uri.EscapeDataString(bvid.Trim())}";
@@ -899,13 +903,25 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             formContent: null,
             ct);
 
+        int statusCode = (int)resp.StatusCode;
+        if (statusCode is 412 or 429)
+        {
+            Volatile.Write(ref _detailCooldownUntilTickMs, Environment.TickCount64 + 60_000);
+            return null;
+        }
         if (!resp.IsSuccessStatusCode)
             return null;
 
         string json = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        if (ReadInt(root, "code", -1) != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+        int code = ReadInt(root, "code", -1);
+        if (code is -412 or -352)
+        {
+            Volatile.Write(ref _detailCooldownUntilTickMs, Environment.TickCount64 + 60_000);
+            return null;
+        }
+        if (code != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             return null;
 
         // Supports both /view/detail (data.View + data.Tags) and /view (data directly)
@@ -1069,6 +1085,35 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
     internal Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct, bool compact) =>
         DownloadCoverBytesCoreAsync(coverUrl, ct, compact, compact ? 320 : 0, compact ? 180 : 0);
 
+    internal static string StripStandardBiliCdnSuffix(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "";
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
+        if (!uri.Host.EndsWith(".hdslb.com", StringComparison.OrdinalIgnoreCase)
+            && !uri.Host.Equals("hdslb.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return url;
+        }
+
+        int qIdx = url.IndexOf('?');
+        string beforeQuery = qIdx >= 0 ? url[..qIdx] : url;
+        string queryPart = qIdx >= 0 ? url[qIdx..] : "";
+        int atIdx = beforeQuery.LastIndexOf('@');
+        if (atIdx < 0) return url;
+
+        string suffix = beforeQuery[(atIdx + 1)..];
+        // Strip standard Bilibili CDN transform suffixes (e.g. @320w_180h.webp, @640w_360h_1c.jpg, @100q.avif)
+        // while preserving any query signature parameters!
+        if (System.Text.RegularExpressions.Regex.IsMatch(
+            suffix,
+            @"^[\dA-Za-z_.\-]+(?:\.(?:webp|jpe?g|png|avif))$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            return beforeQuery[..atIdx] + queryPart;
+        }
+        return url;
+    }
+
     private async Task<byte[]?> DownloadCoverBytesCoreAsync(string coverUrl, CancellationToken ct, bool compact, int targetWidth, int targetHeight)
     {
         string normalized = NormalizeHttpsImageUrl(coverUrl);
@@ -1077,52 +1122,56 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             || uri.Scheme != Uri.UriSchemeHttps)
             return null;
 
-        // Request compact 320x180 WebP cover for scanning, or crisp display resolution (e.g. 640x360 / 960x540)
-        // for list viewing, with clean JPEG fallback if an edge node rejects WebP.
-        string primaryUrl = compact
-            ? BuildCompactBiliCoverUrl(normalized, uri)
-            : (targetWidth > 0 && targetHeight > 0
-                ? BuildDisplayBiliCoverUrl(normalized, uri, targetWidth, targetHeight)
-                : normalized);
-        string? fallbackUrl = null;
-        string suffixWebp = $"@{targetWidth}w_{targetHeight}h.webp";
-        if (targetWidth > 0 && targetHeight > 0 && primaryUrl.EndsWith(suffixWebp, StringComparison.OrdinalIgnoreCase))
-            fallbackUrl = normalized + $"@{targetWidth}w_{targetHeight}h.jpg";
+        // When requesting original full-res (compact: false && targetWidth == 0), strip standard Bili CDN
+        // resize suffixes (like @320w_180h.webp) so Inspector gets the true high-res original!
+        string strippedOriginal = StripStandardBiliCdnSuffix(normalized);
+        bool isFullOriginal = !compact && (targetWidth <= 0 || targetHeight <= 0);
+        int maxBytes = isFullOriginal ? BilibiliImagePipeline.MaxInspectorBytes : MaxCoverBytes;
+        TimeSpan perRequestTimeout = isFullOriginal
+            ? BilibiliImagePipeline.InspectorTotalTimeout
+            : (compact ? BilibiliImagePipeline.ThumbnailTotalTimeout : BilibiliImagePipeline.CardTotalTimeout);
 
-        foreach (string fetchUrl in fallbackUrl is not null ? new[] { primaryUrl, fallbackUrl } : new[] { primaryUrl })
+        var fetchUrls = new List<string>(3);
+        if (isFullOriginal)
+        {
+            fetchUrls.Add(strippedOriginal);
+            if (!string.Equals(strippedOriginal, normalized, StringComparison.Ordinal))
+                fetchUrls.Add(normalized);
+        }
+        else
+        {
+            string baseForResize = strippedOriginal;
+            Uri baseUri = Uri.TryCreate(baseForResize, UriKind.Absolute, out var bu) ? bu : uri;
+            string primaryUrl = compact
+                ? BuildCompactBiliCoverUrl(baseForResize, baseUri)
+                : BuildDisplayBiliCoverUrl(baseForResize, baseUri, targetWidth, targetHeight);
+            fetchUrls.Add(primaryUrl);
+            string suffixWebp = $"@{targetWidth}w_{targetHeight}h.webp";
+            if (targetWidth > 0 && targetHeight > 0 && primaryUrl.EndsWith(suffixWebp, StringComparison.OrdinalIgnoreCase))
+                fetchUrls.Add(baseForResize + $"@{targetWidth}w_{targetHeight}h.jpg");
+            if (!fetchUrls.Any(u => string.Equals(u, strippedOriginal, StringComparison.Ordinal)))
+                fetchUrls.Add(strippedOriginal);
+        }
+
+        foreach (string fetchUrl in fetchUrls)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, fetchUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
             req.Headers.TryAddWithoutValidation("Referer", RefererUrl);
+            using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            reqCts.CancelAfter(perRequestTimeout);
 
             try
             {
-                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, reqCts.Token).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) continue;
-                if (resp.Content.Headers.ContentLength is { } len && len > MaxCoverBytes)
-                    return null;
+                if (resp.Content.Headers.ContentLength is { } len && len > maxBytes)
+                    continue;
 
-                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-                using var ms = new MemoryStream();
-                byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
-                try
-                {
-                    int total = 0;
-                    while (true)
-                    {
-                        int read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), ct);
-                        if (read <= 0) break;
-                        total += read;
-                        if (total > MaxCoverBytes) return null;
-                        ms.Write(buffer, 0, read);
-                    }
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                }
-                if (ms.Length > 0)
-                    return ms.ToArray();
+                byte[]? body = await BilibiliImagePipeline.ReadBodyWithStallTimeoutAsync(
+                    resp.Content, maxBytes, BilibiliImagePipeline.BodyStallTimeout, reqCts.Token).ConfigureAwait(false);
+                if (BilibiliImagePipeline.IsValidImageHeader(body))
+                    return body;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)

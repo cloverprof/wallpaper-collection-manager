@@ -68,7 +68,9 @@ public sealed partial class BilibiliHarvestWindow
     private async void ExecuteActionsButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isScanning || _isExecuting || _isDialogOpen || _coordinator.Items.Count == 0) return;
-        var exec = _coordinator.GetExecutionSummary();
+        // Capture an immutable execution plan snapshot BEFORE showing confirmation dialog.
+        var planSnapshot = _coordinator.CaptureExecutionPlanSnapshot();
+        var exec = planSnapshot.Summary;
         if (!exec.CanExecute)
         {
             _options.ShowToast(UiText.Get("没有待执行操作"), UiText.Get("请至少勾选一项要订阅的壁纸或要清理的视频。"));
@@ -134,9 +136,8 @@ public sealed partial class BilibiliHarvestWindow
         var answer = await TryShowDialogAsync(confirm);
         if (answer != ContentDialogResult.Primary || _isClosed || _isScanning || _isExecuting) return;
 
-        var snapshot = _coordinator.Items;
-        bool hasFakeClean = snapshot.Any(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly);
-        bool hasOwnedClean = snapshot.Any(i => i.ShouldCleanup && !i.CleanedInSession && i.CanCleanOnBilibili && i.Bucket == BilibiliHarvestBucket.AlreadyOwned);
+        bool hasFakeClean = planSnapshot.HasFakeCloudCleanup;
+        bool hasOwnedClean = planSnapshot.HasAlreadyOwnedCleanup;
 
         _isExecuting = true;
         ScanProgressBar.Visibility = Visibility.Visible;
@@ -159,6 +160,7 @@ public sealed partial class BilibiliHarvestWindow
                     AllowCleanupSuspectedFakeCloudOnly: hasFakeClean,
                     AllowCleanupAlreadyOwned: hasOwnedClean,
                     TriggerSteamDownload: true),
+                planSnapshot,
                 progress,
                 _windowCts.Token,
                 onSubscribed: count => Interlocked.Add(ref subscribedCount, count));
@@ -166,6 +168,7 @@ public sealed partial class BilibiliHarvestWindow
             int subCount = Math.Max(
                 Volatile.Read(ref subscribedCount),
                 execResult.SubscribeResult.Succeeded.Union(execResult.SubscribeResult.DownloadTriggered).Count());
+            int subFailedCount = execResult.SubscribeResult.Unconfirmed.Union(execResult.SubscribeResult.NotAttempted).Count();
 
             UpdateCheckpointAfterExecution();
 
@@ -178,9 +181,19 @@ public sealed partial class BilibiliHarvestWindow
 
             if (_isClosed) return;
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
-            string msg = UiText.Format($"订阅成功 {subCount} 张 · 移出稍后再看 {execResult.CleanedWatchLaterCount} 条 · 移出收藏夹 {execResult.CleanedFavoriteCount} 条");
+            var parts = new List<string>
+            {
+                UiText.Format($"订阅成功 {subCount} 张"),
+                UiText.Format($"移出稍后再看 {execResult.CleanedWatchLaterCount} 条"),
+                UiText.Format($"移出收藏夹 {execResult.CleanedFavoriteCount} 条")
+            };
+            if (subFailedCount > 0)
+                parts.Add(UiText.Format($"订阅失败 {subFailedCount} 张"));
             if (execResult.CleanupFailedCount > 0)
-                msg += " · " + UiText.Get("部分订阅失败");
+                parts.Add(UiText.Format($"移出失败 {execResult.CleanupFailedCount} 条"));
+            if (execResult.SkippedCleanupCount > 0)
+                parts.Add(UiText.Format($"跳过移出 {execResult.SkippedCleanupCount} 条"));
+            string msg = string.Join(" · ", parts);
             _options.ShowToast(UiText.Get("已完成"), msg);
             ProgressStatusText.Text = msg;
 

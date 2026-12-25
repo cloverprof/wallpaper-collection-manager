@@ -1,6 +1,7 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 
@@ -9,8 +10,9 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     /// <summary>
-    /// Decoupled image slot: cancel, unbind, skeleton, and error states are strictly separate.
-    /// Normal loading NEVER displays text placeholders ("暂无封面" is completely eliminated).
+    /// Decoupled image slot with strict state tracking, non-bubbling retry overlay,
+    /// source-quality tier protection (prevents 320x180 scan bytes polluting 1280px Inspector cache),
+    /// and live cross-view AssetReady sync.
     /// </summary>
     private sealed class ImageSlot
     {
@@ -29,6 +31,10 @@ public sealed partial class BilibiliHarvestWindow
         public int Generation { get; set; }
         public string? BoundLogicalKey { get; set; }
         public string? BoundCacheKey { get; set; }
+        public int DisplayedQualityTier { get; set; } = -1;
+        public bool IsFailed { get; set; }
+        public Action? RetryAction { get; set; }
+        public Action<ImageAssetReadyEvent>? UpgradeAction { get; set; }
 
         public void CancelPending()
         {
@@ -45,6 +51,7 @@ public sealed partial class BilibiliHarvestWindow
                 ErrorOverlay.Click -= RetryHandler;
                 RetryHandler = null;
             }
+            RetryAction = null;
         }
 
         public void ClearAll()
@@ -52,6 +59,9 @@ public sealed partial class BilibiliHarvestWindow
             Generation++;
             BoundLogicalKey = null;
             BoundCacheKey = null;
+            DisplayedQualityTier = -1;
+            IsFailed = false;
+            UpgradeAction = null;
             CancelPending();
             try { Image.Source = null; } catch (Exception) { }
             Skeleton.Visibility = Visibility.Visible;
@@ -65,6 +75,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _prefetchTimer;
     private readonly List<Action> _deferredDecodes = [];
+    private readonly HashSet<ImageSlot> _trackedImageSlots = [];
 
     private ImageSlot CreateImageSlot(double cornerRadius = 8, bool showErrorOverlay = true)
     {
@@ -94,9 +105,17 @@ public sealed partial class BilibiliHarvestWindow
                 Foreground = _textSecondaryBrush,
                 BorderThickness = new Thickness(1),
                 BorderBrush = _borderHairlineBrush,
+                Tag = "ImageSlotRetryButton",
                 Content = UiText.Get("图片加载失败") + " · " + UiText.Get("重试")
             }
             : null;
+
+        if (errorBtn is not null)
+        {
+            // Strictly intercept Tapped and PointerPressed so clicking Retry NEVER bubbles up to open Inspector!
+            errorBtn.Tapped += (_, e) => e.Handled = true;
+            errorBtn.PointerPressed += (_, e) => e.Handled = true;
+        }
 
         var inner = new Grid();
         inner.Children.Add(skeleton);
@@ -110,7 +129,7 @@ public sealed partial class BilibiliHarvestWindow
             Background = _transparentBrush,
             Child = inner
         };
-        return new ImageSlot
+        var slot = new ImageSlot
         {
             Image = img,
             Frame = frame,
@@ -118,6 +137,20 @@ public sealed partial class BilibiliHarvestWindow
             ErrorOverlay = errorBtn,
             ShowErrorOverlay = showErrorOverlay
         };
+        _trackedImageSlots.Add(slot);
+        return slot;
+    }
+
+    private static bool IsEventFromRetryButton(object? originalSource)
+    {
+        DependencyObject? cur = originalSource as DependencyObject;
+        while (cur is not null)
+        {
+            if (cur is Button b && b.Tag is string tag && tag == "ImageSlotRetryButton")
+                return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     private void DisposeImageTimers()
@@ -140,54 +173,102 @@ public sealed partial class BilibiliHarvestWindow
         DecodeTarget target,
         ulong? cacheWorkshopId = null,
         CancellationToken externalCt = default,
-        bool cacheOnly = false)
+        bool cacheOnly = false,
+        ImageFetchPriority? priorityOverride = null,
+        string? originalFallbackUrl = null,
+        bool forceNetworkRefresh = false)
     {
         string logicalKey = BuildLogicalImageKey(isBiliCover, identity, updatedUnix);
-        string cacheKey = BuildDecodedCacheKey(logicalKey, target);
+        int targetTier = ResolveTargetQualityTier(target);
+        string cacheKey = BuildDecodedCacheKey(logicalKey, target, targetTier);
+        var priority = priorityOverride ?? InferSlotPriority(isBiliCover, target);
 
         // 1. Identical key already bound & displaying (or actively loading) -> leave untouched!
-        if (slot.BoundCacheKey == cacheKey && (slot.Image.Source is not null || slot.Cts is not null))
+        if (!forceNetworkRefresh
+            && slot.BoundCacheKey == cacheKey
+            && !slot.IsFailed
+            && (slot.Image.Source is not null || slot.Cts is not null))
+        {
             return;
+        }
 
-        // Retry button re-triggers binding cleanly only on confirmed failure without capturing cachedBytes.
+        slot.IsFailed = false;
+        Action retryFn = () =>
+        {
+            slot.BoundCacheKey = null;
+            slot.IsFailed = false;
+            // NEVER capture stale externalCt on manual retry: bind cleanly to active window/inspector lifetime.
+            var freshCt = ReferenceEquals(slot, _inspSrcSlot) || ReferenceEquals(slot, _inspRefSlot) || ReferenceEquals(slot, _inspCurSlot)
+                ? (_inspectorCts?.Token ?? _windowCts.Token)
+                : CancellationToken.None;
+            BindImageSlot(
+                slot, isBiliCover, identity, updatedUnix, url,
+                cachedBytes: null, target, cacheWorkshopId,
+                externalCt: freshCt, cacheOnly: false,
+                priorityOverride: target.UsesFullResolutionAsset ? ImageFetchPriority.P0 : ImageFetchPriority.P1,
+                originalFallbackUrl: originalFallbackUrl,
+                forceNetworkRefresh: true);
+        };
+        slot.RetryAction = retryFn;
+
         if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
         {
             slot.ErrorOverlay.Visibility = Visibility.Collapsed;
             slot.DetachRetryHandler();
-            RoutedEventHandler handler = (_, _) =>
-            {
-                slot.BoundCacheKey = null;
-                byte[]? retryBytes = LookupCachedSlotBytes(isBiliCover, url, target, cacheWorkshopId);
-                BindImageSlot(slot, isBiliCover, identity, updatedUnix, url, retryBytes, target, cacheWorkshopId, externalCt, cacheOnly: false);
-            };
+            RoutedEventHandler handler = (_, _) => retryFn();
             slot.RetryHandler = handler;
+            slot.RetryAction = retryFn;
             slot.ErrorOverlay.Click += handler;
         }
         else if (slot.ErrorOverlay is not null)
         {
             slot.DetachRetryHandler();
+            slot.RetryAction = retryFn;
             slot.ErrorOverlay.Visibility = Visibility.Collapsed;
         }
 
-        // 2. Exact decoded cache hit -> commit synchronously on UI thread (ZERO skeleton flash!).
-        if (_decodedCache.TryGetExact(cacheKey, out var exactBmp) && exactBmp is not null)
+        // Subscribe slot to live cross-view AssetReady upgrades (e.g. Inspector finishes -> outer failed card updates immediately!).
+        slot.UpgradeAction = evt =>
+        {
+            if (_isClosed || slot.BoundLogicalKey != logicalKey) return;
+            if (!slot.IsFailed && slot.Image.Source is not null && slot.DisplayedQualityTier >= evt.QualityTier)
+                return;
+            // Rebind using the freshly verified bytes without closing Inspector!
+            slot.IsFailed = false;
+            slot.BoundCacheKey = null;
+            var freshCt = ReferenceEquals(slot, _inspSrcSlot) || ReferenceEquals(slot, _inspRefSlot) || ReferenceEquals(slot, _inspCurSlot)
+                ? (_inspectorCts?.Token ?? _windowCts.Token)
+                : CancellationToken.None;
+            BindImageSlot(
+                slot, isBiliCover, identity, updatedUnix, url,
+                cachedBytes: evt.VerifiedBytes, target, cacheWorkshopId,
+                externalCt: freshCt, cacheOnly: evt.QualityTier >= targetTier,
+                priorityOverride: priority,
+                originalFallbackUrl: originalFallbackUrl,
+                forceNetworkRefresh: false);
+        };
+
+        // 2. Exact decoded cache hit at target quality tier -> commit synchronously (ZERO skeleton flash!).
+        if (!forceNetworkRefresh && _decodedCache.TryGetExact(cacheKey, out var exactBmp) && exactBmp is not null)
         {
             slot.CancelPending();
             slot.Generation++;
             slot.BoundLogicalKey = logicalKey;
             slot.BoundCacheKey = cacheKey;
+            slot.DisplayedQualityTier = targetTier;
+            slot.IsFailed = false;
             slot.Image.Stretch = Stretch.Uniform;
             slot.Image.Source = exactBmp;
             slot.Skeleton.Visibility = Visibility.Collapsed;
-            slot.DetachRetryHandler();
+            if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
+            UpdateFailedImageRetryButton();
             return;
         }
 
-        // 3. Same logical artwork upgrading resolution -> keep current lower-res image visible until HD commits.
+        // 3. Same logical artwork upgrading resolution -> keep current lower-res preview visible until HD commits!
         bool isSameArtworkUpgrade = slot.BoundLogicalKey == logicalKey && slot.Image.Source is not null;
         if (!isSameArtworkUpgrade)
         {
-            // Check if a lower-res copy of the exact same artwork is already decoded in LRU.
             if (_decodedCache.TryGetAnyForLogical(logicalKey, out var fallbackBmp, out int _) && fallbackBmp is not null)
             {
                 slot.Image.Stretch = Stretch.Uniform;
@@ -196,8 +277,8 @@ public sealed partial class BilibiliHarvestWindow
             }
             else
             {
-                // Different work without any decoded cache: clear previous artwork so wrong cover never flashes under new title.
                 slot.Image.Source = null;
+                slot.DisplayedQualityTier = -1;
                 slot.Skeleton.Visibility = Visibility.Visible;
             }
         }
@@ -215,7 +296,9 @@ public sealed partial class BilibiliHarvestWindow
             : CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         slot.Cts = cts;
 
-        _ = LoadSlotAsync(slot, gen, logicalKey, cacheKey, isBiliCover, url, cachedBytes, target, cacheWorkshopId, cts, cacheOnly);
+        _ = LoadSlotAsync(
+            slot, gen, logicalKey, cacheKey, targetTier, isBiliCover, identity, updatedUnix,
+            url, originalFallbackUrl, cachedBytes, target, cacheWorkshopId, priority, cts, cacheOnly, forceNetworkRefresh);
     }
 
     private async Task LoadSlotAsync(
@@ -223,13 +306,19 @@ public sealed partial class BilibiliHarvestWindow
         int expectedGen,
         string logicalKey,
         string cacheKey,
+        int targetTier,
         bool isBiliCover,
+        string identity,
+        ulong updatedUnix,
         string? url,
+        string? originalFallbackUrl,
         byte[]? cachedBytes,
         DecodeTarget target,
         ulong? cacheWorkshopId,
+        ImageFetchPriority priority,
         CancellationTokenSource localCts,
-        bool cacheOnly)
+        bool cacheOnly,
+        bool forceNetworkRefresh)
     {
         var ct = localCts.Token;
         bool Current() => !_isClosed && !ct.IsCancellationRequested
@@ -238,94 +327,206 @@ public sealed partial class BilibiliHarvestWindow
 
         try
         {
-            byte[]? bytes = cachedBytes is { Length: > 0 } ? cachedBytes : null;
-            bool needHigherAsset = target.UsesFullResolutionAsset
-                || (isBiliCover && target.UsesHdBiliAsset
-                    && !(_coordinator.TryGetDisplayCoverBytes(url, target.PixelWidth, out var disp)
-                         && disp is { Length: > 0 } && ReferenceEquals(disp, bytes)));
+            // Step A: Resolve exact-tier bytes vs temporary low-res preview bytes (anti-pollution!).
+            byte[]? exactBytes = null;
+            byte[]? tempPreviewBytes = null;
 
-            if (bytes is not null)
+            if (!forceNetworkRefresh)
             {
-                var decoded = await DecodeSingleFlightAsync(cacheKey, bytes, target, ct);
-                if (decoded is { } px && Current())
+                if (cachedBytes is { Length: > 0 } && BilibiliImagePipeline.IsValidImageHeader(cachedBytes))
                 {
-                    var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height);
-                    slot.Image.Stretch = Stretch.Uniform;
-                    slot.Image.Source = bmp;
-                    slot.Skeleton.Visibility = Visibility.Collapsed;
-                    slot.DetachRetryHandler();
-                    if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
-                }
-                if (!needHigherAsset || cacheOnly)
-                    return;
-            }
-
-            if (!Current() || cacheOnly) return;
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                if (bytes is null && Current() && slot.Image.Source is null)
-                {
-                    slot.Skeleton.Visibility = Visibility.Visible;
-                    if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Visible;
-                }
-                return;
-            }
-
-            bool acquiredDownload = false;
-            try
-            {
-                await _downloadGate.WaitAsync(ct);
-                acquiredDownload = true;
-                if (!Current()) return;
-                byte[]? fetched = isBiliCover
-                    ? (target.UsesFullResolutionAsset
-                        ? await _apiClient.DownloadCoverBytesAsync(url, ct, compact: false)
-                        : await _apiClient.DownloadCoverBytesAsync(url, ct, target.PixelWidth, target.PixelHeight))
-                    : await _options.DownloadPreviewBytesAsync(url, ct);
-
-                if (fetched is not { Length: > 0 })
-                {
-                    if (Current() && slot.Image.Source is null && slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
-                        slot.ErrorOverlay.Visibility = Visibility.Visible;
-                    return;
-                }
-
-                if (!target.UsesFullResolutionAsset)
-                {
-                    if (isBiliCover) _coordinator.CacheDisplayCoverBytes(url, target.PixelWidth, fetched);
-                    else if (cacheWorkshopId is { } wsId and > 0)
+                    if (isBiliCover)
                     {
-                        if (target.PixelWidth >= 512) _coordinator.CacheCardPreview(wsId, fetched);
-                        else _coordinator.CachePreviewBytes(wsId, fetched);
+                        bool isExactBili = _coordinator.TryGetExactDisplayCoverBytes(url, target.UsesFullResolutionAsset ? 4096 : target.PixelWidth, out var exactBili)
+                            && ReferenceEquals(exactBili, cachedBytes);
+                        if (isExactBili || targetTier == 0)
+                            exactBytes = cachedBytes;
+                        else
+                            tempPreviewBytes = cachedBytes;
+                    }
+                    else
+                    {
+                        if (!target.UsesFullResolutionAsset)
+                            exactBytes = cachedBytes;
+                        else
+                            tempPreviewBytes = cachedBytes;
                     }
                 }
 
-                if (!Current()) return;
-                var decoded = await DecodeSingleFlightAsync(cacheKey, fetched, target, ct);
-                if (decoded is { } px && Current())
+                // Check exact-tier Steam disk LRU cache before hitting network!
+                if (!isBiliCover && exactBytes is null && !target.UsesFullResolutionAsset
+                    && cacheWorkshopId is { } diskWsId and > 0
+                    && _steamDiskCache is { } diskCache)
                 {
-                    var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height);
+                    int diskTier = target.PixelWidth <= 256 ? 256 : 512;
+                    if (diskCache.TryGet(diskWsId, updatedUnix, diskTier, out var diskBytes) && diskBytes is { Length: > 0 })
+                        exactBytes = diskBytes;
+                }
+
+                // For Bili HD/Inspector, if no exact HD bytes cached yet, grab low-res scan bytes ONLY as temporary preview!
+                if (isBiliCover && exactBytes is null && tempPreviewBytes is null
+                    && _coordinator.TryGetPreviewFallbackCoverBytes(url, out var previewFallback))
+                {
+                    tempPreviewBytes = previewFallback;
+                }
+            }
+
+            // Step B: If we have a low-res preview, display it under its OWN low-res cache key (NEVER polluting targetTier cacheKey!).
+            if (exactBytes is null && tempPreviewBytes is { Length: > 0 } && slot.Image.Source is null)
+            {
+                string previewCacheKey = BuildDecodedCacheKey(logicalKey, target, sourceQualityTier: 0);
+                var previewDecoded = await DecodeSingleFlightAsync(previewCacheKey, tempPreviewBytes, target, ct);
+                if (previewDecoded is { } ppx && Current() && slot.DisplayedQualityTier < 0)
+                {
+                    var previewBmp = CreateBitmapOnUiThread(previewCacheKey, logicalKey, ppx.Pixels, ppx.Width, ppx.Height);
                     slot.Image.Stretch = Stretch.Uniform;
-                    slot.Image.Source = bmp;
+                    slot.Image.Source = previewBmp;
+                    slot.DisplayedQualityTier = 0;
                     slot.Skeleton.Visibility = Visibility.Collapsed;
-                    slot.DetachRetryHandler();
                     if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
                 }
             }
-            catch (ObjectDisposedException) when (Volatile.Read(ref _imagePipelineDisposed) != 0 || _isClosed) { }
-            finally
+
+            // Step C: If we already have exact-tier bytes in memory/disk cache, decode and commit!
+            if (exactBytes is { Length: > 0 })
             {
-                if (acquiredDownload)
+                var decoded = await DecodeSingleFlightAsync(cacheKey, exactBytes, target, ct);
+                if (decoded is { } px && Current())
                 {
-                    try { _downloadGate.Release(); } catch (ObjectDisposedException) { }
+                    var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height);
+                    CommitSlotBitmap(slot, bmp, targetTier);
+                    return;
+                }
+                // Cached bytes failed decode -> treat as corrupt, invalidate disk cache and re-fetch from network!
+                if (!isBiliCover && cacheWorkshopId is { } corruptId and > 0)
+                    _steamDiskCache?.Invalidate(corruptId, updatedUnix, target.PixelWidth <= 256 ? 256 : 512);
+            }
+
+            if (!Current() || cacheOnly) return;
+
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                if (slot.Image.Source is null && Current())
+                    MarkSlotFailed(slot);
+                return;
+            }
+
+            // Step D: Fetch over dual-channel priority pipeline (network slot released immediately after HTTP body read!).
+            var profile = target.UsesFullResolutionAsset
+                ? ImageRequestProfile.InspectorFull
+                : (target.PixelWidth <= 256 ? ImageRequestProfile.Thumbnail : ImageRequestProfile.Card);
+
+            byte[]? fetched;
+            if (isBiliCover)
+            {
+                string biliFlightKey = $"bili:{targetTier}:{BilibiliApiClient.StripStandardBiliCdnSuffix(BilibiliApiClient.NormalizeHttpsImageUrl(url))}";
+                fetched = await BilibiliImagePipeline.Shared.FetchBiliCoverAsync(
+                    biliFlightKey,
+                    priority,
+                    token => target.UsesFullResolutionAsset
+                        ? _apiClient.DownloadCoverBytesAsync(url, token, compact: false)
+                        : _apiClient.DownloadCoverBytesAsync(url, token, target.PixelWidth, target.PixelHeight),
+                    ct,
+                    bypassInFlight: forceNetworkRefresh);
+            }
+            else
+            {
+                string fallback = !string.IsNullOrWhiteSpace(originalFallbackUrl)
+                    ? originalFallbackUrl
+                    : WorkshopSubscriptions.StripResizeQueryParams(url);
+                fetched = await BilibiliImagePipeline.Shared.FetchSteamPreviewAsync(
+                    primaryUrl: url,
+                    originalPreviewUrl: fallback,
+                    priority: priority,
+                    profile: profile,
+                    ct: ct,
+                    bypassInFlight: forceNetworkRefresh);
+            }
+
+            if (!Current()) return;
+
+            if (fetched is not { Length: > 0 })
+            {
+                if (slot.Image.Source is null)
+                    MarkSlotFailed(slot);
+                return;
+            }
+
+            // Step E: Decode & verify BEFORE caching (corrupt images or HTML error pages NEVER enter memory or disk cache!).
+            var decodedFresh = await DecodeSingleFlightAsync(cacheKey, fetched, target, ct);
+            if (decodedFresh is null && !isBiliCover)
+            {
+                // Resized Steam asset decoded corrupt -> fall back to original PreviewUrl once!
+                string fallback = !string.IsNullOrWhiteSpace(originalFallbackUrl)
+                    ? originalFallbackUrl
+                    : WorkshopSubscriptions.StripResizeQueryParams(url);
+                if (!string.IsNullOrWhiteSpace(fallback) && !string.Equals(fallback, url, StringComparison.OrdinalIgnoreCase))
+                {
+                    byte[]? origBytes = await BilibiliImagePipeline.Shared.FetchSteamPreviewAsync(
+                        primaryUrl: fallback,
+                        originalPreviewUrl: null,
+                        priority: priority,
+                        profile: profile,
+                        ct: ct,
+                        bypassInFlight: true);
+                    if (origBytes is { Length: > 0 } && Current())
+                    {
+                        decodedFresh = await DecodeSingleFlightAsync(cacheKey, origBytes, target, ct);
+                        if (decodedFresh is not null)
+                            fetched = origBytes;
+                    }
                 }
             }
+
+            if (!Current()) return;
+
+            if (decodedFresh is not { } validPx)
+            {
+                if (slot.Image.Source is null)
+                    MarkSlotFailed(slot);
+                return;
+            }
+
+            // Step F: Decode succeeded! Now persist verified bytes to memory + Steam disk LRU cache.
+            if (isBiliCover)
+            {
+                if (target.UsesFullResolutionAsset)
+                    _coordinator.CacheFullResBiliCoverBytes(url, fetched);
+                else
+                    _coordinator.CacheDisplayCoverBytes(url, target.PixelWidth, fetched);
+            }
+            else if (cacheWorkshopId is { } wsId and > 0)
+            {
+                if (fetched.Length <= WorkshopThumbnailDiskCache.MaxEntryBytes)
+                {
+                    if (target.PixelWidth >= 512 || target.UsesFullResolutionAsset)
+                        _coordinator.CacheCardPreview(wsId, fetched);
+                    else
+                        _coordinator.CachePreviewBytes(wsId, fetched);
+
+                    if (!target.UsesFullResolutionAsset)
+                        _steamDiskCache?.TryPut(wsId, updatedUnix, target.PixelWidth <= 256 ? 256 : 512, fetched);
+                }
+            }
+
+            var finalBmp = CreateBitmapOnUiThread(cacheKey, logicalKey, validPx.Pixels, validPx.Width, validPx.Height);
+            CommitSlotBitmap(slot, finalBmp, targetTier);
+
+            // Step G: Broadcast cross-view AssetReady so any failed/lower-res outer card or drawer updates immediately!
+            BilibiliImagePipeline.Shared.PublishAssetReady(new ImageAssetReadyEvent(
+                IsBiliCover: isBiliCover,
+                AssetIdentity: logicalKey,
+                UpdatedUnix: updatedUnix,
+                QualityTier: targetTier,
+                VerifiedBytes: fetched,
+                PixelWidth: validPx.Width,
+                PixelHeight: validPx.Height));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || _isClosed) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (Current() && slot.Image.Source is null && slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
-                slot.ErrorOverlay.Visibility = Visibility.Visible;
+            if (Current() && slot.Image.Source is null)
+                MarkSlotFailed(slot);
             System.Diagnostics.Debug.WriteLine($"V3 image slot skipped: {ex.GetType().Name}");
         }
         finally
@@ -338,10 +539,102 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
+    private void CommitSlotBitmap(ImageSlot slot, Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap bmp, int qualityTier)
+    {
+        // Never downgrade a higher-quality image with a late lower-quality frame.
+        if (slot.Image.Source is not null && slot.DisplayedQualityTier > qualityTier)
+            return;
+        slot.Image.Stretch = Stretch.Uniform;
+        slot.Image.Source = bmp;
+        slot.DisplayedQualityTier = qualityTier;
+        slot.IsFailed = false;
+        slot.Skeleton.Visibility = Visibility.Collapsed;
+        if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
+        UpdateFailedImageRetryButton();
+    }
+
+    private void MarkSlotFailed(ImageSlot slot)
+    {
+        slot.IsFailed = true;
+        slot.Skeleton.Visibility = Visibility.Visible;
+        if (slot.ShowErrorOverlay && slot.ErrorOverlay is not null)
+            slot.ErrorOverlay.Visibility = Visibility.Visible;
+        UpdateFailedImageRetryButton();
+    }
+
+    private void OnImageAssetReady(ImageAssetReadyEvent evt)
+    {
+        if (_isClosed || Volatile.Read(ref _imagePipelineDisposed) != 0) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            foreach (var slot in _trackedImageSlots.ToArray())
+            {
+                if (string.Equals(slot.BoundLogicalKey, evt.AssetIdentity, StringComparison.Ordinal)
+                    && (slot.IsFailed || slot.Image.Source is null || slot.DisplayedQualityTier < evt.QualityTier))
+                {
+                    slot.UpgradeAction?.Invoke(evt);
+                }
+            }
+            UpdateFailedImageRetryButton();
+        });
+    }
+
+    private int CountFailedSlotsOnPage()
+    {
+        int failed = 0;
+        if (_wsSourceCover is { IsFailed: true }) failed++;
+        foreach (var card in _activeCards)
+            if (card.Cover.IsFailed) failed++;
+        foreach (var compSlot in _activeCompilationSlots)
+            if (compSlot.IsFailed) failed++;
+        foreach (var wheel in _wheelSlots)
+            if (wheel is not null && wheel.Cover.IsFailed) failed++;
+        foreach (var drawer in _drawerThumbs)
+            if (drawer.IsFailed) failed++;
+        return failed;
+    }
+
+    private void RetryAllFailedImagesOnPage()
+    {
+        if (_isClosed) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        var toRetry = new List<ImageSlot>();
+        if (_wsSourceCover is { IsFailed: true }) toRetry.Add(_wsSourceCover);
+        foreach (var card in _activeCards)
+            if (card.Cover.IsFailed) toRetry.Add(card.Cover);
+        foreach (var compSlot in _activeCompilationSlots)
+            if (compSlot.IsFailed) toRetry.Add(compSlot);
+        foreach (var wheel in _wheelSlots)
+            if (wheel is not null && wheel.Cover.IsFailed) toRetry.Add(wheel.Cover);
+        foreach (var drawer in _drawerThumbs)
+            if (drawer.IsFailed) toRetry.Add(drawer);
+
+        foreach (var slot in toRetry)
+            slot.RetryAction?.Invoke();
+        UpdateFailedImageRetryButton();
+    }
+
+    private void UpdateFailedImageRetryButton()
+    {
+        if (_tbRetryFailedBtn is null || _isClosed) return;
+        int failed = CountFailedSlotsOnPage();
+        _tbRetryFailedBtn.Visibility = failed > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (failed > 0)
+            _tbRetryFailedBtn.Content = UiText.Format($"重试失败图片 ({failed})");
+    }
+
+    private static ImageFetchPriority InferSlotPriority(bool isBiliCover, DecodeTarget target)
+    {
+        if (target.UsesFullResolutionAsset) return ImageFetchPriority.P0;
+        if (isBiliCover && target.PixelWidth >= 640) return ImageFetchPriority.P0;
+        return ImageFetchPriority.P1;
+    }
+
     private byte[]? LookupCachedSlotBytes(bool isBiliCover, string? url, DecodeTarget target, ulong? cacheWorkshopId)
     {
         if (isBiliCover)
-            return _coordinator.TryGetDisplayCoverBytes(url, target.PixelWidth, out var b) ? b : null;
+            return _coordinator.TryGetExactDisplayCoverBytes(url, target.UsesFullResolutionAsset ? 4096 : target.PixelWidth, out var b) ? b : null;
         if (cacheWorkshopId is { } id and > 0)
         {
             if (_coordinator.TryGetCardPreview(id, out var cardBytes) && cardBytes is { Length: > 0 })
@@ -373,14 +666,12 @@ public sealed partial class BilibiliHarvestWindow
             return;
         int cur = _selectedWheelIndex;
         int[] neighbors = [cur - 1, cur + 1];
-        double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        var biliTarget = BilibiliComparisonLayout.ResolveBiliListDecodeTarget(200, scale);
         var thumbTarget = new DecodeTarget(240, 135, PreviewPurpose.BiliList);
         foreach (int idx in neighbors)
         {
             if (idx < 0 || idx >= _currentBucketItems.Length) continue;
             var item = _currentBucketItems[idx];
-            if (_coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, biliTarget.PixelWidth, out var biliBytes)
+            if (_coordinator.TryGetPreviewFallbackCoverBytes(item.Video.CoverUrl, out var biliBytes)
                 && biliBytes is { Length: > 0 })
             {
                 _ = WarmDecodedCacheAsync(true, item.Video.CoverUrl, 0, biliBytes, thumbTarget);
@@ -391,7 +682,7 @@ public sealed partial class BilibiliHarvestWindow
     private async Task WarmDecodedCacheAsync(bool isBili, string identity, ulong updatedUnix, byte[] bytes, DecodeTarget target)
     {
         string logicalKey = BuildLogicalImageKey(isBili, identity, updatedUnix);
-        string cacheKey = BuildDecodedCacheKey(logicalKey, target);
+        string cacheKey = BuildDecodedCacheKey(logicalKey, target, sourceQualityTier: 0);
         if (_decodedCache.TryGetExact(cacheKey, out _)) return;
         try
         {

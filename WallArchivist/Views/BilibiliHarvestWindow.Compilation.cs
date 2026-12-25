@@ -10,9 +10,21 @@ namespace WallArchivist.Views;
 
 public sealed partial class BilibiliHarvestWindow
 {
+    private readonly List<ImageSlot> _activeCompilationSlots = [];
+
+    private void ReleaseCompilationSlots()
+    {
+        foreach (var slot in _activeCompilationSlots)
+            slot.ClearAll();
+        _activeCompilationSlots.Clear();
+    }
+
     private void RenderCompilationWorkspace(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap)
     {
         ReleaseActiveCards();
+        ReleaseCompilationSlots();
+        _currentWorkspacePlan = null;
+        _currentWorkspacePlanItemKey = null;
         CandidateGridHost.Children.Clear();
         CandidateGridHost.RowDefinitions.Clear();
         CandidateGridHost.ColumnDefinitions.Clear();
@@ -81,6 +93,7 @@ public sealed partial class BilibiliHarvestWindow
         bool isPulsing = _pulseWorkshopId != 0 && entry.SelectedWorkshopId == _pulseWorkshopId;
 
         var cover = CreateImageSlot(cornerRadius: 8);
+        _activeCompilationSlots.Add(cover);
         cover.Frame.Height = previewHeight;
         cover.Image.Stretch = Stretch.Uniform;
         if (active is not null)
@@ -89,7 +102,7 @@ public sealed partial class BilibiliHarvestWindow
             string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 512);
             _coordinator.TryGetCardPreview(ws.Id, out var bytes);
             if (bytes is null) _coordinator.TryGetCachedPreviewBytes(ws.Id, out bytes);
-            BindImageSlot(cover, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, decodeTarget, cacheWorkshopId: ws.Id);
+            BindImageSlot(cover, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, decodeTarget, cacheWorkshopId: ws.Id, priorityOverride: ImageFetchPriority.P1, originalFallbackUrl: ws.PreviewUrl);
         }
         else
         {
@@ -172,6 +185,8 @@ public sealed partial class BilibiliHarvestWindow
 
         cover.Frame.Tapped += (_, e) =>
         {
+            if (IsEventFromRetryButton(e.OriginalSource))
+                return;
             if (active is null) return;
             e.Handled = true;
             OpenInspectorForCompilationEntry(item, entry, active);
@@ -218,8 +233,16 @@ public sealed partial class BilibiliHarvestWindow
 
         var liveEntry = entry;
         bool dirty = false;
+        bool flyoutClosed = false;
         var listHost = new StackPanel { Spacing = 4 };
-        host.Children.Add(listHost);
+        var listScroll = new ScrollViewer
+        {
+            Content = listHost,
+            MaxHeight = 360,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        host.Children.Add(listScroll);
 
         void PopulateVersions(CompilationEntry currentEntry)
         {
@@ -359,10 +382,17 @@ public sealed partial class BilibiliHarvestWindow
                 var res = await _coordinator.LookupAlternativesAsync(item.Key, liveEntry.EntryId, _windowCts.Token);
                 if (_isClosed) return;
                 liveEntry = _coordinator.EnsureCompilationEntries(item).FirstOrDefault(e => e.EntryId == liveEntry.EntryId) ?? liveEntry;
-                PopulateVersions(liveEntry);
-                compareBtn.IsEnabled = liveEntry.Candidates.Count > 0;
-                lookupBtn.Content = res.State == AlternativeLookupState.Empty ? UiText.Get("没找到其他版本") : UiText.Get("查找更多");
-                dirty = true;
+                if (!flyoutClosed)
+                {
+                    PopulateVersions(liveEntry);
+                    compareBtn.IsEnabled = liveEntry.Candidates.Count > 0;
+                    lookupBtn.Content = res.State == AlternativeLookupState.Empty ? UiText.Get("没找到其他版本") : UiText.Get("查找更多");
+                    dirty = true;
+                }
+                else if (ReferenceEquals(CurrentItem, item))
+                {
+                    BindWorkspaceForItem(item);
+                }
                 RefreshVisibleWheelStates();
                 UpdateExecutionBar();
                 PersistCheckpointNowIfIdle();
@@ -374,12 +404,13 @@ public sealed partial class BilibiliHarvestWindow
             }
             finally
             {
-                if (!_isClosed) lookupBtn.IsEnabled = true;
+                if (!_isClosed && !flyoutClosed) lookupBtn.IsEnabled = !_isScanning && !_isExecuting;
             }
         };
 
         flyout.Closed += (_, _) =>
         {
+            flyoutClosed = true;
             if (dirty && !_isClosed && ReferenceEquals(CurrentItem, item))
                 BindWorkspaceForItem(item);
         };

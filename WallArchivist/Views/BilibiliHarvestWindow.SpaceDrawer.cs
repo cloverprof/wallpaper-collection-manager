@@ -12,7 +12,7 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     private bool _isSpaceDrawerOpen;
-    private int _drawerLastRemoveCount;
+    private long _drawerLastUndoOperationId;
     private TextBlock _drawerTitle = null!;
     private TextBlock _drawerSubtotal = null!;
     private StackPanel _drawerListHost = null!;
@@ -68,16 +68,11 @@ public sealed partial class BilibiliHarvestWindow
         var undoBtn = new Button { Content = UiText.Get("撤销"), Height = 28, CornerRadius = new CornerRadius(6) };
         undoBtn.Click += (_, _) =>
         {
-            int count = Math.Max(1, _drawerLastRemoveCount);
-            _drawerLastRemoveCount = 0;
-            int undone = 0;
-            for (int i = 0; i < count; i++)
-            {
-                if (_coordinator.UndoLastOperation().Succeeded)
-                    undone++;
-            }
+            long opId = _drawerLastUndoOperationId;
+            _drawerLastUndoOperationId = 0;
+            var res = opId > 0 ? _coordinator.UndoOperationById(opId) : _coordinator.UndoLastOperation();
             _drawerUndoBar.Visibility = Visibility.Collapsed;
-            if (undone > 0)
+            if (res.Succeeded)
             {
                 UiSoundService.Shared.Play(UiSoundCue.SoftBack);
                 RefreshAllViews(preserveSelection: true);
@@ -112,7 +107,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         CloseInspector();
         _isSpaceDrawerOpen = true;
-        _drawerLastRemoveCount = 0;
+        _drawerLastUndoOperationId = 0;
         _drawerUndoBar.Visibility = Visibility.Collapsed;
         SpaceDrawerHost.Visibility = Visibility.Visible;
         UpdateSpaceDrawerBounds();
@@ -124,7 +119,7 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (!_isSpaceDrawerOpen) return;
         _isSpaceDrawerOpen = false;
-        _drawerLastRemoveCount = 0;
+        _drawerLastUndoOperationId = 0;
         SpaceDrawerHost.Visibility = Visibility.Collapsed;
         ClearDrawerThumbs();
         UpdateExecutionBar();
@@ -172,13 +167,13 @@ public sealed partial class BilibiliHarvestWindow
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var slot = CreateImageSlot(cornerRadius: 5);
+            var slot = CreateImageSlot(cornerRadius: 5, showErrorOverlay: false);
             slot.Frame.Width = 64;
             slot.Frame.Height = 40;
             slot.Image.Stretch = Stretch.UniformToFill;
             _coordinator.TryGetCachedPreviewBytes(entry.WorkshopId, out var bytes);
             string url = WorkshopSubscriptions.BuildCardPreviewUrl(entry.PreviewUrl, 256);
-            BindImageSlot(slot, false, entry.WorkshopId.ToString(), 0, string.IsNullOrEmpty(url) ? entry.PreviewUrl : url, bytes, thumbTarget);
+            BindImageSlot(slot, false, entry.WorkshopId.ToString(), (ulong)Math.Max(0, entry.UpdatedUnix), string.IsNullOrEmpty(url) ? entry.PreviewUrl : url, bytes, thumbTarget, cacheWorkshopId: entry.WorkshopId, priorityOverride: ImageFetchPriority.P2, originalFallbackUrl: entry.PreviewUrl);
             _drawerThumbs.Add(slot);
 
             var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
@@ -262,17 +257,10 @@ public sealed partial class BilibiliHarvestWindow
 
     private void RemoveFromDrawer(PendingSubscriptionEntry entry)
     {
-        // Deselect from every linked source while strictly preserving CleanupIntent!
-        int removed = 0;
-        foreach (var src in entry.Sources)
-        {
-            var res = src.EntryId is { Length: > 0 }
-                ? _coordinator.SelectCompilationVersion(src.ItemKey, src.EntryId, null)
-                : _coordinator.DeselectCandidate(src.ItemKey, entry.WorkshopId);
-            if (res.Succeeded) removed++;
-        }
-        if (removed == 0) return;
-        _drawerLastRemoveCount = removed;
+        // Single compound undo record removes from every linked source while strictly preserving CleanupIntent!
+        var res = _coordinator.RemovePendingSubscriptionAcrossSources(entry.WorkshopId, entry.Sources);
+        if (!res.Succeeded) return;
+        _drawerLastUndoOperationId = res.UndoOperationId;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _drawerUndoBar.Visibility = Visibility.Visible;
         RefreshVisibleWheelStates();

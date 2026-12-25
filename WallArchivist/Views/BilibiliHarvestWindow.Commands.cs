@@ -104,7 +104,8 @@ public sealed partial class BilibiliHarvestWindow
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
                 var retryBtn = new Button { Content = UiText.Get("重试失败项"), Height = 26, CornerRadius = new CornerRadius(6), FontSize = 12 };
-                retryBtn.Click += (_, _) => _ = RunBatchLookupAsync(new WorkbenchScope(_activeTab, ItemKeys: _lastFailedLookupKeys));
+                var originTab = scope.Tab;
+                retryBtn.Click += (_, _) => _ = RunBatchLookupAsync(new WorkbenchScope(originTab, ItemKeys: _lastFailedLookupKeys));
                 var dismiss = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }, Width = 26, Height = 26, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
                 dismiss.Click += (_, _) => BatchProgressBanner.Visibility = Visibility.Collapsed;
                 Grid.SetColumn(retryBtn, 1); Grid.SetColumn(dismiss, 2);

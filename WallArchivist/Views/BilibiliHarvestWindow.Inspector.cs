@@ -53,7 +53,15 @@ public sealed partial class BilibiliHarvestWindow
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _inspHeaderText = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        _inspHeaderText = new TextBlock
+        {
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
         _inspFitBtn = new Button { Content = UiText.Get("恢复原图比例"), Height = 30, CornerRadius = new CornerRadius(6) };
         _inspFitBtn.Click += (_, _) => SetInspectorZoom(1.0);
         _inspCloseBtn = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, Width = 30, Height = 30, Padding = new Thickness(0), CornerRadius = new CornerRadius(6) };
@@ -144,7 +152,10 @@ public sealed partial class BilibiliHarvestWindow
     private void OpenInspectorForCurrent(BilibiliHarvestItem item, int explicitIndex = -1)
     {
         if (_isClosed || item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper) return;
-        var plan = _currentWorkspacePlan ?? BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
+        // Verify _currentWorkspacePlan belongs to this exact item so Inspector never displays stale candidates!
+        var plan = _currentWorkspacePlan is { } cached && string.Equals(_currentWorkspacePlanItemKey, item.Key, StringComparison.Ordinal)
+            ? cached
+            : BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
         _inspectorItem = item;
         _inspectorCompilationEntry = null;
         _inspectorCandidates = plan.Items.Select(p => p.Candidate).ToArray();
@@ -252,6 +263,7 @@ public sealed partial class BilibiliHarvestWindow
             && _inspectorSelectedRefIdx != _inspectorActiveIdx
             && _currentMetrics.WorkspaceWidth >= 1000;
         _inspPanes.ColumnDefinitions[1].Width = threePane ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        _inspPanes.ColumnSpacing = threePane ? 14 : 7;
         _inspRefPane.Visibility = threePane ? Visibility.Visible : Visibility.Collapsed;
         UpdateInspectorLayout();
 
@@ -260,8 +272,8 @@ public sealed partial class BilibiliHarvestWindow
             : $"{UiText.Get("对比封面")} · {item.Video.Title}";
 
         var target = BilibiliComparisonLayout.ResolveInspectorDecodeTarget(isThreePane: threePane);
-        _coordinator.TryGetDisplayCoverBytes(item.Video.CoverUrl, target.PixelWidth, out var srcBytes);
-        BindImageSlot(_inspSrcSlot, true, item.Video.CoverUrl ?? item.Key, 0, item.Video.CoverUrl, srcBytes, target, externalCt: cts.Token);
+        _coordinator.TryGetExactDisplayCoverBytes(item.Video.CoverUrl, 4096, out var srcBytes);
+        BindImageSlot(_inspSrcSlot, true, item.Video.CoverUrl ?? item.Key, 0, item.Video.CoverUrl, srcBytes, target, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0);
         _inspSrcCaption.Text = $"{item.Video.OwnerName} · {item.Video.SourceName}";
 
         if (threePane && _inspectorSelectedRefIdx >= 0 && _inspectorSelectedRefIdx < _inspectorCandidates.Length)
@@ -269,7 +281,7 @@ public sealed partial class BilibiliHarvestWindow
             var refCand = _inspectorCandidates[_inspectorSelectedRefIdx];
             var rws = refCand.Item;
             _coordinator.TryGetCachedPreviewBytes(rws.Id, out var refBytes);
-            BindImageSlot(_inspRefSlot, false, rws.Id.ToString(), rws.UpdatedUnix, rws.PreviewUrl, refBytes, target, externalCt: cts.Token);
+            BindImageSlot(_inspRefSlot, false, rws.Id.ToString(), rws.UpdatedUnix, rws.PreviewUrl, refBytes, target, cacheWorkshopId: rws.Id, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0, originalFallbackUrl: rws.PreviewUrl);
             _inspRefCaption.Text = $"{rws.Title} · {FormatFileSize(rws.FileSizeBytes)}";
         }
         else
@@ -282,7 +294,7 @@ public sealed partial class BilibiliHarvestWindow
             var cur = _inspectorCandidates[_inspectorActiveIdx];
             var ws = cur.Item;
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var curBytes);
-            BindImageSlot(_inspCurSlot, false, ws.Id.ToString(), ws.UpdatedUnix, ws.PreviewUrl, curBytes, target, externalCt: cts.Token);
+            BindImageSlot(_inspCurSlot, false, ws.Id.ToString(), ws.UpdatedUnix, ws.PreviewUrl, curBytes, target, cacheWorkshopId: ws.Id, externalCt: cts.Token, priorityOverride: ImageFetchPriority.P0, originalFallbackUrl: ws.PreviewUrl);
             string type = LocalizeWallpaperType(BilibiliCandidateRanker.NormalizeWallpaperType(ws.WallpaperType, ws.Tags));
             string res = NormalizeResolution(ws.Resolution);
             string sz = ws.FileSizeBytes > 0 ? FormatFileSize(ws.FileSizeBytes) : "—";
@@ -292,8 +304,29 @@ public sealed partial class BilibiliHarvestWindow
             bool alreadySelected = _inspectorCompilationEntry is { } cEnt
                 ? cEnt.SelectedWorkshopId == ws.Id
                 : IsCandidateSelected(item, ws.Id);
-            _inspPickBtn.Content = alreadySelected ? UiText.Get("✓ 已选") : UiText.Get("选择");
-            _inspPickBtn.IsEnabled = !cur.HasTitleConflict && !_isScanning && !_isExecuting;
+            if (_inspectorCompilationEntry is not null)
+            {
+                bool compBlocked = cur.HasTitleConflict || item.AlreadyOwnedWorkshopIds.Contains(ws.Id)
+                    || ws.IsInstalledOnSteam || ws.IsSubscribedOnSteam;
+                _inspPickBtn.Content = alreadySelected
+                    ? UiText.Get("✓ 已选")
+                    : compBlocked ? UiText.Get("不可订阅") : UiText.Get("选择");
+                _inspPickBtn.IsEnabled = !compBlocked && !_isScanning && !_isExecuting;
+            }
+            else
+            {
+                var eval = _coordinator.EvaluateItem(item);
+                var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == ws.Id);
+                var decision = BilibiliCandidateDecision.Evaluate(item, cur, excluded);
+                _inspPickBtn.Content = alreadySelected
+                    ? UiText.Get("✓ 已选")
+                    : decision.IsHardBlocked
+                        ? (string.IsNullOrWhiteSpace(decision.PrimaryReasonText) ? UiText.Get("不可订阅") : decision.PrimaryReasonText)
+                        : decision.CanOverrideSoft
+                            ? UiText.Get("仍然选择")
+                            : UiText.Get("选择");
+                _inspPickBtn.IsEnabled = !decision.IsHardBlocked && !_isScanning && !_isExecuting;
+            }
         }
         else
         {
@@ -317,13 +350,13 @@ public sealed partial class BilibiliHarvestWindow
         {
             int idx = i;
             var ws = _inspectorCandidates[i].Item;
-            var slot = CreateImageSlot(cornerRadius: 6);
+            var slot = CreateImageSlot(cornerRadius: 6, showErrorOverlay: false);
             slot.Frame.Width = 76;
             slot.Frame.Height = 48;
             slot.Image.Stretch = Stretch.UniformToFill;
             _coordinator.TryGetCachedPreviewBytes(ws.Id, out var bytes);
             string url = WorkshopSubscriptions.BuildCardPreviewUrl(ws.PreviewUrl, 256);
-            BindImageSlot(slot, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, thumbTarget, externalCt: cts.Token);
+            BindImageSlot(slot, false, ws.Id.ToString(), ws.UpdatedUnix, string.IsNullOrEmpty(url) ? ws.PreviewUrl : url, bytes, thumbTarget, cacheWorkshopId: ws.Id, externalCt: cts.Token);
             _inspThumbSlots.Add(slot);
 
             var border = new Border
@@ -418,10 +451,22 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (_inspectorItem is not { } item || _inspectorActiveIdx < 0 || _inspectorActiveIdx >= _inspectorCandidates.Length)
             return;
-        var ws = _inspectorCandidates[_inspectorActiveIdx].Item;
-        var res = _inspectorCompilationEntry is { } entry
-            ? _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, ws.Id)
-            : _coordinator.SelectCandidate(item.Key, ws.Id, WorkbenchSelectionMode.Normal);
+        var cur = _inspectorCandidates[_inspectorActiveIdx];
+        var ws = cur.Item;
+        WorkbenchMutationResult res;
+        if (_inspectorCompilationEntry is { } entry)
+        {
+            res = _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, ws.Id);
+        }
+        else
+        {
+            var eval = _coordinator.EvaluateItem(item);
+            var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == ws.Id);
+            var decision = BilibiliCandidateDecision.Evaluate(item, cur, excluded);
+            if (decision.IsHardBlocked) return;
+            var mode = decision.CanOverrideSoft ? WorkbenchSelectionMode.SoftOverride : WorkbenchSelectionMode.Normal;
+            res = _coordinator.SelectCandidate(item.Key, ws.Id, mode);
+        }
         if (!res.Succeeded) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         CloseInspector();

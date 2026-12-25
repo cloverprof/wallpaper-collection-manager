@@ -349,16 +349,16 @@ public sealed partial class BilibiliHarvestWindow
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (_isClosed || _isDialogOpen) return;
-        var (isTextInput, _) = InspectKeyOrigin(e.OriginalSource, Root);
+        var (isTextInput, isInteractiveChild) = InspectKeyOrigin(e.OriginalSource, Root);
         bool ctrlDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(CoreVirtualKeyStates.Down);
 
-        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput)
+        if (ctrlDown && e.Key == VirtualKey.Z && !isTextInput && !_isSpaceDrawerOpen)
         {
             if (ExecuteUndo()) e.Handled = true;
             return;
         }
-        if (ctrlDown && e.Key == VirtualKey.F)
+        if (ctrlDown && e.Key == VirtualKey.F && _activeTab != BilibiliTabKey.History)
         {
             RailSearchBox.Focus(FocusState.Programmatic);
             RailSearchBox.SelectAll();
@@ -392,6 +392,7 @@ public sealed partial class BilibiliHarvestWindow
 
         if (e.Key == VirtualKey.Space)
         {
+            if (isInteractiveChild) return;
             if (_activeTab != BilibiliTabKey.History && CurrentItem is { } cur)
             {
                 e.Handled = true;

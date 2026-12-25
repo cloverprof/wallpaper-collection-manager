@@ -43,7 +43,7 @@ internal sealed partial class BilibiliHarvestCoordinator
     public bool TrySelectCandidate(BilibiliHarvestItem item, ulong? workshopId, bool? autoCleanupOnSelect)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+        if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
             return false;
 
         NormalizeLegacyCleanupIntent(item);
@@ -71,7 +71,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         item.ActiveWorkshopId = workshopId.Value;
         item.IsManualPickFilteredOut = false;
         item.ManualSoftOverrides.Remove(workshopId.Value);
-        TransitionCleanupOnManualSelect(item, autoCleanupOnSelect);
+        TransitionCleanupOnManualSelect(item, autoCleanupOnSelect ?? _activePreferences.AutoCleanupOnSelect);
         return true;
     }
 
@@ -132,8 +132,8 @@ internal sealed partial class BilibiliHarvestCoordinator
         else
             item.ManualSoftOverrides.Remove(workshopId);
 
-        // V3 fix: soft override defaults to AfterSuccessfulSubscription unless ExplicitKeep is active.
-        TransitionCleanupOnManualSelect(item, explicitAutoCleanup: true);
+        // Honor user's AutoCleanupOnSelect preference consistently across all manual pick paths.
+        TransitionCleanupOnManualSelect(item, explicitAutoCleanup: _activePreferences.AutoCleanupOnSelect);
         PushSingleUndo(undoSnapshot);
         return true;
     }
@@ -143,6 +143,8 @@ internal sealed partial class BilibiliHarvestCoordinator
 
     /// <summary>
     /// V3 unified contract (Astra Section 10.1): selects a candidate (normal, soft-override, or recommended).
+    /// Always runs through BilibiliCandidateDecision + service-level validation so Inspector, cards,
+    /// and keyboard shortcuts share one exact policy and never drop soft-override reasons.
     /// </summary>
     public WorkbenchMutationResult SelectCandidate(
         string itemKey,
@@ -154,12 +156,12 @@ internal sealed partial class BilibiliHarvestCoordinator
             return new WorkbenchMutationResult(false, itemKey, WorkbenchActionReason.InvalidItem);
         if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.IgnoredVideo);
-        if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly && selectionMode == WorkbenchSelectionMode.SoftOverride)
+        if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly)
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.CloudOnlyVideo);
 
+        var eval = EvaluateItem(item);
         if (selectionMode == WorkbenchSelectionMode.Recommended)
         {
-            var eval = EvaluateItem(item);
             if (eval.RecommendedId is not { } recId)
                 return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.InvalidCandidate);
             workshopId = recId;
@@ -171,34 +173,31 @@ internal sealed partial class BilibiliHarvestCoordinator
         var cand = item.Candidates.FirstOrDefault(c => c.Item.Id == workshopId);
         if (cand is null)
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.InvalidCandidate);
-        if (item.AlreadyOwnedWorkshopIds.Contains(workshopId) || IsOwned(cand.Item))
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.AlreadyOwned);
-        if (cand.HasTitleConflict)
-            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.TitleConflict);
 
-        if (selectionMode == WorkbenchSelectionMode.SoftOverride)
+        var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == workshopId);
+        var decision = BilibiliCandidateDecision.Evaluate(item, cand, excluded);
+        if (item.AlreadyOwnedWorkshopIds.Contains(workshopId) || IsOwned(cand.Item)
+            || decision.HardReasons.Contains(CandidateExclusionReasonKind.AlreadyOwned)
+            || decision.HardReasons.Contains(CandidateExclusionReasonKind.AlreadySubscribed))
         {
-            var eval = EvaluateItem(item);
-            var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == workshopId);
-            var softReasons = excluded?.AllReasons ?? [];
+            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.AlreadyOwned);
+        }
+        if (cand.HasTitleConflict || decision.HardReasons.Contains(CandidateExclusionReasonKind.TitleConflict))
+            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.TitleConflict);
+        if (decision.IsHardBlocked)
+            return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.HardBlocked);
+
+        if (selectionMode == WorkbenchSelectionMode.SoftOverride || decision.CanOverrideSoft)
+        {
+            var softReasons = excluded?.AllReasons ?? decision.SoftReasons;
             if (!TrySelectCandidateWithSoftOverride(item, workshopId, softReasons, out var snap))
                 return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.HardBlocked);
             return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, snap);
         }
 
         var undo = CaptureSingleItemSnapshot(item);
-        if (!TrySelectCandidate(item, workshopId, autoCleanupOnSelect: null))
-        {
-            // Automatically fall back to soft override only when caller asks for normal manual pick on soft-excluded candidate.
-            var eval = EvaluateItem(item);
-            var excluded = eval.Excluded.FirstOrDefault(e => e.Candidate.Item.Id == workshopId);
-            if (excluded is not null && !excluded.AllReasons.Any(BilibiliCandidateDecision.IsHardExclusion)
-                && TrySelectCandidateWithSoftOverride(item, workshopId, excluded.AllReasons, out var softSnap))
-            {
-                return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, softSnap);
-            }
+        if (!TrySelectCandidate(item, workshopId, autoCleanupOnSelect: _activePreferences.AutoCleanupOnSelect))
             return new WorkbenchMutationResult(false, item.Key, WorkbenchActionReason.HardBlocked);
-        }
 
         PushSingleUndo(undo);
         return new WorkbenchMutationResult(true, item.Key, WorkbenchActionReason.None, undo);
@@ -308,10 +307,123 @@ internal sealed partial class BilibiliHarvestCoordinator
         item.IsManualPickFilteredOut = false;
 
         if (item.ShouldSubscribe)
-            TransitionCleanupOnManualSelect(item, autoCleanupOnSelect);
+            TransitionCleanupOnManualSelect(item, autoCleanupOnSelect ?? _activePreferences.AutoCleanupOnSelect);
         else
             TransitionCleanupOnUserDeselect(item);
         return true;
+    }
+
+    /// <summary>
+    /// Removes a pending Workshop subscription across all linked video/compilation sources in a single
+    /// atomic compound undo record so 1 undo restores all affected sources and never pops unrelated ops.
+    /// Preserves CleanupIntent (AfterSuccessfulSubscription -> ExplicitRemoval) on each affected item.
+    /// </summary>
+    public WorkbenchCompoundMutationResult RemovePendingSubscriptionAcrossSources(
+        ulong workshopId,
+        IReadOnlyList<PendingSubscriptionSource> sources)
+    {
+        if (workshopId == 0 || sources is not { Count: > 0 })
+            return new WorkbenchCompoundMutationResult(false, 0, 0);
+
+        var distinctKeys = new List<string>(sources.Count);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var src in sources)
+        {
+            if (!string.IsNullOrWhiteSpace(src.ItemKey) && seenKeys.Add(src.ItemKey))
+                distinctKeys.Add(src.ItemKey);
+        }
+
+        var itemsToMutate = new List<BilibiliHarvestItem>(distinctKeys.Count);
+        foreach (string key in distinctKeys)
+        {
+            var found = FindItemByKey(key);
+            if (found is not null && found.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper)
+                itemsToMutate.Add(found);
+        }
+        if (itemsToMutate.Count == 0)
+            return new WorkbenchCompoundMutationResult(false, 0, 0);
+
+        var snapshots = new List<BucketSelectionItemSnapshot>(itemsToMutate.Count);
+        int affectedCount = 0;
+
+        lock (_itemsSync)
+        {
+            foreach (var item in itemsToMutate)
+            {
+                var snap = CaptureSingleItemSnapshot(item);
+                bool changed = false;
+                NormalizeLegacyCleanupIntent(item);
+
+                var entryIds = sources
+                    .Where(s => string.Equals(s.ItemKey, item.Key, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(s.EntryId))
+                    .Select(s => s.EntryId!)
+                    .ToHashSet(StringComparer.Ordinal);
+
+                if (item.CompilationEntries is { Count: > 0 } entries)
+                {
+                    var updated = entries.ToArray();
+                    bool entryChanged = false;
+                    for (int i = 0; i < updated.Length; i++)
+                    {
+                        if (updated[i].SelectedWorkshopId == workshopId
+                            && (entryIds.Count == 0 || entryIds.Contains(updated[i].EntryId)))
+                        {
+                            updated[i] = updated[i] with { SelectedWorkshopId = null };
+                            entryChanged = true;
+                        }
+                    }
+                    if (entryChanged)
+                    {
+                        item.CompilationEntries = updated;
+                        SyncCompilationSelectionToItem(item, updated, isSelectionAction: false, autoCleanupOnSelect: false);
+                        changed = true;
+                    }
+                }
+
+                if (!changed && item.SelectedWorkshopIds.Remove(workshopId))
+                {
+                    item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
+                    item.SelectionIntent = item.ShouldSubscribe
+                        ? CandidateSelectionIntent.ManualPick
+                        : CandidateSelectionIntent.ManualNone;
+                    item.ManualWorkshopId = item.ShouldSubscribe ? item.SelectedWorkshopIds[0] : null;
+                    item.IsManualPickFilteredOut = false;
+                    TransitionCleanupOnUserDeselect(item);
+                    changed = true;
+                }
+
+                if (changed)
+                {
+                    snapshots.Add(snap);
+                    affectedCount++;
+                }
+            }
+        }
+
+        if (affectedCount == 0)
+            return new WorkbenchCompoundMutationResult(false, 0, 0);
+
+        var batchSnap = new BucketSelectionUndoSnapshot(itemsToMutate[0].Bucket, snapshots.ToArray());
+        long undoId = PushCompoundUndo(batchSnap);
+        return new WorkbenchCompoundMutationResult(true, affectedCount, undoId);
+    }
+
+    public WorkbenchUndoResult UndoOperationById(long operationId)
+    {
+        if (operationId <= 0)
+            return new WorkbenchUndoResult(false, WorkbenchUndoKind.None, 0);
+
+        UndoEntry entry;
+        lock (_undoSync)
+        {
+            int idx = _undoStack.FindLastIndex(e => e.OperationId == operationId);
+            if (idx < 0)
+                return new WorkbenchUndoResult(false, WorkbenchUndoKind.None, 0);
+            entry = _undoStack[idx];
+            _undoStack.RemoveAt(idx);
+        }
+
+        return ApplyUndoEntry(entry);
     }
 
     public WorkbenchUndoResult UndoLastOperation()
@@ -326,15 +438,20 @@ internal sealed partial class BilibiliHarvestCoordinator
             _undoStack.RemoveAt(last);
         }
 
+        return ApplyUndoEntry(entry);
+    }
+
+    private WorkbenchUndoResult ApplyUndoEntry(UndoEntry entry)
+    {
         if (entry.Kind == WorkbenchUndoKind.SingleItem && entry.SingleSnapshot is { } single)
         {
             bool ok = RestoreSingleItemSnapshot(single);
             return new WorkbenchUndoResult(ok, WorkbenchUndoKind.SingleItem, ok ? 1 : 0);
         }
-        if (entry.Kind == WorkbenchUndoKind.BucketBatch && entry.BatchSnapshot is { } batch)
+        if (entry.Kind is WorkbenchUndoKind.BucketBatch or WorkbenchUndoKind.CompoundBatch && entry.BatchSnapshot is { } batch)
         {
             int count = RestoreBucketSelectionSnapshot(batch);
-            return new WorkbenchUndoResult(count > 0, WorkbenchUndoKind.BucketBatch, count);
+            return new WorkbenchUndoResult(count > 0, entry.Kind, count);
         }
         return new WorkbenchUndoResult(false, WorkbenchUndoKind.None, 0);
     }
@@ -407,8 +524,11 @@ internal sealed partial class BilibiliHarvestCoordinator
     }
 
     private bool CanSelectCandidate(BilibiliHarvestItem item, ulong id) =>
-        id != 0 && !item.AlreadyOwnedWorkshopIds.Contains(id)
+        id != 0
+        && item.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
+        && !item.AlreadyOwnedWorkshopIds.Contains(id)
         && item.Candidates.FirstOrDefault(c => c.Item.Id == id) is { } candidate
+        && !candidate.HasTitleConflict
         && _activeFilter.Allows(candidate.Item) && !IsOwned(candidate.Item);
 
     private bool IsSelectedIdEligibleForExecution(BilibiliHarvestItem item, ulong id)
@@ -621,6 +741,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         {
             case CandidateSelectionIntent.ManualNone:
                 item.SelectedWorkshopIds.Clear();
+                SyncCompilationEntriesToSelectedIds(item);
                 item.ShouldSubscribe = false;
                 item.IsManualPickFilteredOut = false;
                 if (!item.ActiveWorkshopId.HasValue || !item.Candidates.Any(c => c.Item.Id == item.ActiveWorkshopId.Value))
@@ -636,6 +757,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 item.SelectedWorkshopIds.Clear();
                 foreach (ulong id in kept)
                     item.SelectedWorkshopIds.Add(id);
+                SyncCompilationEntriesToSelectedIds(item);
 
                 if (item.SelectedWorkshopIds.Count > 0)
                 {
@@ -669,6 +791,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                         if (origin is CandidateMatchOrigin.TrustedDirectId or CandidateMatchOrigin.AiProvidedId)
                             item.SelectedWorkshopIds.Add(cand.Item.Id);
                     }
+                    SyncCompilationEntriesToSelectedIds(item);
                     item.ShouldSubscribe = item.SelectedWorkshopIds.Count > 0;
                     if (item.ShouldSubscribe)
                     {
@@ -684,11 +807,49 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
                 else
                 {
+                    SyncCompilationEntriesToSelectedIds(item);
                     item.ShouldSubscribe = false;
                     item.ActiveWorkshopId = eval.Eligible.FirstOrDefault()?.Item.Id ?? item.Candidates.FirstOrDefault()?.Item.Id;
                     TransitionCleanupOnAutomaticUnselect(item);
                 }
                 break;
         }
+    }
+
+    internal static void SyncCompilationEntriesToSelectedIds(BilibiliHarvestItem item)
+    {
+        if (item.CompilationEntries is not { Count: > 0 } entries)
+            return;
+
+        var selectedSet = new HashSet<ulong>(item.SelectedWorkshopIds);
+        var updated = entries.ToArray();
+        bool anyChanged = false;
+        for (int i = 0; i < updated.Length; i++)
+        {
+            var e = updated[i];
+            ulong? nextSel = null;
+            if (e.SelectedWorkshopId is { } cur && selectedSet.Contains(cur))
+            {
+                nextSel = cur;
+            }
+            else if (selectedSet.Count > 0)
+            {
+                foreach (var c in e.Candidates)
+                {
+                    if (selectedSet.Contains(c.Item.Id))
+                    {
+                        nextSel = c.Item.Id;
+                        break;
+                    }
+                }
+            }
+            if (nextSel != e.SelectedWorkshopId)
+            {
+                updated[i] = e with { SelectedWorkshopId = nextSel };
+                anyChanged = true;
+            }
+        }
+        if (anyChanged)
+            item.CompilationEntries = updated;
     }
 }

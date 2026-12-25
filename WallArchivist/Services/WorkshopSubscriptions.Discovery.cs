@@ -328,6 +328,40 @@ internal static partial class WorkshopSubscriptions
         return trimmed;
     }
 
+    /// <summary>
+    /// Strips Steam CDN dynamic resize query parameters (imw/imh/ima/impolicy) while preserving
+    /// any unrelated signature/auth parameters, so failed 512/256 requests can cleanly fall back to original PreviewUrl.
+    /// </summary>
+    public static string StripResizeQueryParams(string? previewUrl)
+    {
+        if (string.IsNullOrWhiteSpace(previewUrl)) return "";
+        string trimmed = previewUrl.Trim();
+        int qIdx = trimmed.IndexOf('?');
+        if (qIdx < 0) return trimmed;
+
+        string baseUrl = trimmed[..qIdx];
+        string query = trimmed[(qIdx + 1)..];
+        if (query.Length == 0) return baseUrl;
+
+        string[] parts = query.Split('&', StringSplitOptions.RemoveEmptyEntries);
+        var kept = new List<string>(parts.Length);
+        foreach (string part in parts)
+        {
+            int eq = part.IndexOf('=');
+            string key = eq >= 0 ? part[..eq] : part;
+            if (key.Equals("imw", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("imh", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("ima", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("impolicy", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            kept.Add(part);
+        }
+
+        return kept.Count == 0 ? baseUrl : $"{baseUrl}?{string.Join("&", kept)}";
+    }
+
     internal static bool IsAppCollection(uint consumerApp, int fileType, uint numChildren) =>
         consumerApp == AppId && fileType == 2 && numChildren > 0;
 

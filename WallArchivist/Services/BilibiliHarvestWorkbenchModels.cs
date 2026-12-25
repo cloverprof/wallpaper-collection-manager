@@ -28,7 +28,8 @@ internal enum WorkbenchUndoKind
 {
     None,
     SingleItem,
-    BucketBatch
+    BucketBatch,
+    CompoundBatch
 }
 
 internal sealed record WorkbenchScope(
@@ -41,6 +42,11 @@ internal sealed record WorkbenchMutationResult(
     string ItemKey,
     WorkbenchActionReason Reason,
     BucketSelectionItemSnapshot? UndoSnapshot = null);
+
+internal sealed record WorkbenchCompoundMutationResult(
+    bool Succeeded,
+    int AffectedItemCount,
+    long UndoOperationId);
 
 internal sealed record WorkbenchUndoResult(
     bool Succeeded,
@@ -123,3 +129,17 @@ internal sealed record WorkbenchExecutionSummary(
     int KeptVideoCount,
     BilibiliSpaceSummary SpaceSummary,
     bool CanExecute);
+
+internal sealed record BilibiliExecutionPlanItemSnapshot(
+    string ItemKey,
+    BilibiliHarvestBucket Bucket,
+    ulong[] WorkshopIdsToSubscribe,
+    bool ShouldCleanup,
+    CleanupIntent CleanupIntent);
+
+internal sealed record BilibiliExecutionPlanSnapshot(
+    DateTimeOffset CapturedUtc,
+    WorkbenchExecutionSummary Summary,
+    BilibiliExecutionPlanItemSnapshot[] Items,
+    bool HasFakeCloudCleanup,
+    bool HasAlreadyOwnedCleanup);

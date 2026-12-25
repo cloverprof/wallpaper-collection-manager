@@ -35,6 +35,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
         BilibiliFakeShareAssessment InitialFake);
 
     private readonly record struct UndoEntry(
+        long OperationId,
         WorkbenchUndoKind Kind,
         BucketSelectionItemSnapshot? SingleSnapshot,
         BucketSelectionUndoSnapshot? BatchSnapshot);
@@ -66,6 +67,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private readonly SemaphoreSlim _previewGate = new(PreviewDownloadConcurrency);
     private readonly SemaphoreSlim _ocrGate = new(CoverOcrConcurrency, CoverOcrConcurrency);
     private readonly ConcurrentDictionary<ulong, byte> _subscribedThisSession = new();
+    private long _nextUndoOperationId;
 
     private volatile WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
     private volatile BilibiliCandidatePreferences _activePreferences = BilibiliCandidatePreferences.Default;
@@ -171,14 +173,53 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
 
     public bool TryGetDisplayCoverBytes(string? coverUrl, int targetWidth, out byte[]? bytes)
     {
+        if (TryGetExactDisplayCoverBytes(coverUrl, targetWidth, out bytes))
+            return true;
         if (string.IsNullOrWhiteSpace(coverUrl))
         {
             bytes = null;
             return false;
         }
-        if (targetWidth > 320 && _imageByteCache.TryGet($"bili-d{targetWidth}:{coverUrl}", out bytes))
+        // Only return scan 320x180 bytes as fallback when targetWidth <= 320;
+        // callers wanting a temporary preview for HD/Inspector MUST call TryGetPreviewFallbackCoverBytes explicitly!
+        if (targetWidth <= 320)
+            return _imageByteCache.TryGet($"bili:{coverUrl}", out bytes);
+        bytes = null;
+        return false;
+    }
+
+    public bool TryGetExactDisplayCoverBytes(string? coverUrl, int targetWidth, out byte[]? bytes)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl))
+        {
+            bytes = null;
+            return false;
+        }
+        // Full-res original satisfies every display width cleanly!
+        if (_imageByteCache.TryGet($"bili-orig:{coverUrl}", out bytes) && bytes is { Length: > 0 })
             return true;
-        return _imageByteCache.TryGet($"bili:{coverUrl}", out bytes);
+        if (targetWidth > 320 && _imageByteCache.TryGet($"bili-d{targetWidth}:{coverUrl}", out bytes) && bytes is { Length: > 0 })
+            return true;
+        if (targetWidth <= 320 && _imageByteCache.TryGet($"bili:{coverUrl}", out bytes) && bytes is { Length: > 0 })
+            return true;
+        bytes = null;
+        return false;
+    }
+
+    public bool TryGetPreviewFallbackCoverBytes(string? coverUrl, out byte[]? bytes)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl))
+        {
+            bytes = null;
+            return false;
+        }
+        if (_imageByteCache.TryGet($"bili-orig:{coverUrl}", out bytes) && bytes is { Length: > 0 })
+            return true;
+        if (_imageByteCache.TryGet($"bili-d960:{coverUrl}", out bytes) && bytes is { Length: > 0 })
+            return true;
+        if (_imageByteCache.TryGet($"bili-d640:{coverUrl}", out bytes) && bytes is { Length: > 0 })
+            return true;
+        return _imageByteCache.TryGet($"bili:{coverUrl}", out bytes) && bytes is { Length: > 0 };
     }
 
     public void CacheDisplayCoverBytes(string? coverUrl, int targetWidth, byte[]? bytes)
@@ -187,6 +228,13 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
             return;
         string prefix = targetWidth > 320 ? $"bili-d{targetWidth}:" : "bili:";
         _imageByteCache.Set(prefix + coverUrl, bytes);
+    }
+
+    public void CacheFullResBiliCoverBytes(string? coverUrl, byte[]? bytes)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl) || bytes is not { Length: > 0 })
+            return;
+        _imageByteCache.Set($"bili-orig:{coverUrl}", bytes);
     }
 
     public void CacheCoverBytes(string? coverUrl, byte[]? bytes)
@@ -374,24 +422,45 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
             IsDryRun: isDryRun);
     }
 
-    private void PushSingleUndo(BucketSelectionItemSnapshot snapshot)
+    private long PushSingleUndo(BucketSelectionItemSnapshot snapshot)
     {
+        long id = Interlocked.Increment(ref _nextUndoOperationId);
         lock (_undoSync)
         {
-            _undoStack.Add(new UndoEntry(WorkbenchUndoKind.SingleItem, snapshot, null));
+            _undoStack.Add(new UndoEntry(id, WorkbenchUndoKind.SingleItem, snapshot, null));
             if (_undoStack.Count > MaxUndoHistoryEntries)
                 _undoStack.RemoveAt(0);
         }
+        return id;
     }
 
-    private void PushBatchUndo(BucketSelectionUndoSnapshot snapshot)
+    private long PushBatchUndo(BucketSelectionUndoSnapshot snapshot)
     {
+        long id = Interlocked.Increment(ref _nextUndoOperationId);
         lock (_undoSync)
         {
-            _undoStack.Add(new UndoEntry(WorkbenchUndoKind.BucketBatch, null, snapshot));
+            _undoStack.Add(new UndoEntry(id, WorkbenchUndoKind.BucketBatch, null, snapshot));
             if (_undoStack.Count > MaxUndoHistoryEntries)
                 _undoStack.RemoveAt(0);
         }
+        return id;
+    }
+
+    private long PushCompoundUndo(BucketSelectionUndoSnapshot snapshot)
+    {
+        long id = Interlocked.Increment(ref _nextUndoOperationId);
+        lock (_undoSync)
+        {
+            _undoStack.Add(new UndoEntry(id, WorkbenchUndoKind.CompoundBatch, null, snapshot));
+            if (_undoStack.Count > MaxUndoHistoryEntries)
+                _undoStack.RemoveAt(0);
+        }
+        return id;
+    }
+
+    internal void ClearUndoHistory()
+    {
+        lock (_undoSync) _undoStack.Clear();
     }
 
     private bool IsOwned(WorkshopRemoteItem item) =>

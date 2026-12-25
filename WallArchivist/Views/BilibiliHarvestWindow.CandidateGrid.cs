@@ -14,6 +14,9 @@ public sealed partial class BilibiliHarvestWindow
     private readonly List<CandidateCardView> _cardPool = [];
     private readonly List<CandidateCardView> _activeCards = [];
     private BilibiliComparisonPlan? _currentWorkspacePlan;
+    private string? _currentWorkspacePlanItemKey;
+    private bool _foldedCandidatesExpanded;
+    private string? _foldedExpandedForItemKey;
     private bool? _userPrefersCompact;
     private bool _currentGridIsCompact;
     private int _currentGridColumns = 4;
@@ -61,6 +64,7 @@ public sealed partial class BilibiliHarvestWindow
     private void RenderCandidateGrid(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap)
     {
         ReleaseActiveCards();
+        ReleaseCompilationSlots();
         CandidateGridHost.Children.Clear();
         CandidateGridHost.RowDefinitions.Clear();
         CandidateGridHost.ColumnDefinitions.Clear();
@@ -69,6 +73,12 @@ public sealed partial class BilibiliHarvestWindow
 
         var eval = snap.Evaluation;
         var plan = _currentWorkspacePlan = BilibiliComparisonPlan.Build(item, eval);
+        _currentWorkspacePlanItemKey = item.Key;
+        if (!string.Equals(_foldedExpandedForItemKey, item.Key, StringComparison.Ordinal))
+        {
+            _foldedCandidatesExpanded = false;
+            _foldedExpandedForItemKey = item.Key;
+        }
         int count = plan.Items.Length;
 
         var outer = new StackPanel { Spacing = 10 };
@@ -91,11 +101,18 @@ public sealed partial class BilibiliHarvestWindow
                 });
             }
             CandidateGridHost.Children.Add(outer);
+            UpdateFailedImageRetryButton();
             return;
         }
 
+        // Primary candidates render immediately; folded candidates stay collapsed with ZERO eager image requests!
+        var visibleList = _foldedCandidatesExpanded
+            ? plan.Items
+            : plan.PrimaryItems;
+        int visibleCount = visibleList.Length;
+
         double availWidth = ResolveCandidateViewportWidth();
-        var gridPlan = BilibiliComparisonLayout.ComputeV3GridPlan(availWidth, count, _userPrefersCompact);
+        var gridPlan = BilibiliComparisonLayout.ComputeV3GridPlan(availWidth, Math.Max(1, visibleCount), _userPrefersCompact);
         _lastGridPlan = gridPlan;
         _currentGridIsCompact = gridPlan.IsCompact;
         _currentGridColumns = Math.Max(1, gridPlan.Columns);
@@ -117,11 +134,11 @@ public sealed partial class BilibiliHarvestWindow
         var wsTarget = BilibiliComparisonLayout.ResolveWorkshopListDecodeTarget(
             Math.Max(172, gridPlan.CardWidth), scale);
 
-        for (int i = 0; i < count; i++)
+        for (int i = 0; i < visibleCount; i++)
         {
-            var pres = plan.Items[i];
+            var pres = visibleList[i];
             var card = RentCardView();
-            BindCandidateCard(card, item, pres, plan.Highlights, minVisual, gridPlan.IsCompact, gridPlan.CardWidth, wsTarget, i);
+            BindCandidateCard(card, item, pres, plan.Highlights, minVisual, gridPlan.IsCompact, gridPlan.CardWidth, wsTarget, pres.DisplayRank);
             Grid.SetRow(card.Frame, i / gridPlan.Columns);
             Grid.SetColumn(card.Frame, i % gridPlan.Columns);
             grid.Children.Add(card.Frame);
@@ -132,9 +149,34 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         outer.Children.Add(grid);
+
+        if (plan.FoldedItems.Length > 0)
+        {
+            int foldedCount = plan.FoldedItems.Length;
+            var toggleBtn = new Button
+            {
+                Content = _foldedCandidatesExpanded
+                    ? UiText.Get("收起其他搜索结果")
+                    : UiText.Format($"查看其他搜索结果 ({foldedCount})"),
+                Height = 32,
+                Padding = new Thickness(12, 0, 12, 0),
+                CornerRadius = new CornerRadius(6),
+                FontSize = 12.5,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            toggleBtn.Click += (_, _) =>
+            {
+                _foldedCandidatesExpanded = !_foldedCandidatesExpanded;
+                _foldedExpandedForItemKey = item.Key;
+                RenderCandidateGrid(item, snap);
+            };
+            outer.Children.Add(toggleBtn);
+        }
+
         CandidateGridHost.Children.Add(outer);
         grid.PointerWheelChanged += OnCandidateGridWheel;
         grid.KeyDown += OnCandidateGridKeyDown;
+        UpdateFailedImageRetryButton();
     }
 
     private void OnCandidateGridWheel(object sender, PointerRoutedEventArgs e)
@@ -237,7 +279,9 @@ public sealed partial class BilibiliHarvestWindow
 
     private int ResolveInspectorCandidateIndex(BilibiliHarvestItem item)
     {
-        var plan = _currentWorkspacePlan ?? BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
+        var plan = _currentWorkspacePlan is { } cached && string.Equals(_currentWorkspacePlanItemKey, item.Key, StringComparison.Ordinal)
+            ? cached
+            : BilibiliComparisonPlan.Build(item, _coordinator.EvaluateItem(item));
         if (plan.TotalCount == 0) return -1;
         if (_focusedCandidateIndex >= 0 && _focusedCandidateIndex < plan.TotalCount)
             return _focusedCandidateIndex;

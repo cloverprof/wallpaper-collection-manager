@@ -148,12 +148,14 @@ internal sealed record BucketBatchActionResult(
 
 /// <summary>
 /// Thread-safe byte-budgeted LRU cache shared between Bilibili covers and Steam Workshop preview bytes.
-/// Guarantees bounded RAM (default 16 MB / 80 entries) while keeping visible rows fast on scroll.
+/// Guarantees bounded RAM (default 32 MB / 160 entries; 12 MB low-memory) while keeping visible rows fast on scroll.
 /// </summary>
 internal sealed class BilibiliImageByteLruCache
 {
-    public const int DefaultMaxBytes = 16 * 1024 * 1024;
-    public const int DefaultMaxEntries = 80;
+    public const int DefaultMaxBytes = 32 * 1024 * 1024;
+    public const int DefaultMaxEntries = 160;
+    public const int LowMemoryMaxBytes = 12 * 1024 * 1024;
+    public const int LowMemoryMaxEntries = 64;
 
     private sealed class Entry
     {

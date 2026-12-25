@@ -7,25 +7,26 @@ namespace WallArchivist.Services;
 internal static class BilibiliCoverMatcher
 {
     internal const int MatcherVersion = 2;
-    // Incremented whenever scoring calibration changes without breaking the V2 feature schema.
-    internal const int CalibrationRevision = 1;
+    // Incremented for V2.1: multi-scale sub-crop alignment (0.55x/0.75x/1.0x), elevated gradient/spatial
+    // structure weights, watermark corner down-weighting, and optional boundary 35%–72% TinyCLIP semantic refinement.
+    internal const int CalibrationRevision = 2;
 
-    // Strictly sums to 1.00 (report section 4.6).
-    internal const float WeightLuma = 0.50f;
-    internal const float WeightGradient = 0.33f;
-    internal const float WeightSpatial = 0.10f;
-    internal const float WeightChroma = 0.07f;
+    // Strictly sums to 1.00: elevated Gradient + Spatial structure weights suppress pure color/luma false positives.
+    internal const float WeightLuma = 0.38f;
+    internal const float WeightGradient = 0.42f;
+    internal const float WeightSpatial = 0.15f;
+    internal const float WeightChroma = 0.05f;
 
     internal const float MinRawLumaForHighConfidence = 0.35f;
-    // Unified with BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent (60%).
+    // Unified with BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent (55%).
     internal const float MinScoreForHighConfidence = BilibiliCandidatePolicy.DefaultHighConfidenceMinVisualPercent / 100f;
-    internal const float LowGradientCapThreshold = 0.15f;
+    internal const float LowGradientCapThreshold = 0.16f;
     internal const float LowSpatialSupportThreshold = 0.35f;
     internal const float SpatialPenaltyMax = 0.12f;
     internal const float SpatialPenaltyLow = 0.18f;
     internal const float SpatialPenaltyHigh = 0.42f;
-    internal const float GradientPenaltyMax = 0.10f;
-    internal const float GradientPenaltyLow = 0.08f;
+    internal const float GradientPenaltyMax = 0.16f;
+    internal const float GradientPenaltyLow = 0.06f;
     internal const float GradientPenaltyHigh = 0.22f;
     internal const float InsufficientTextureScoreCap = 0.30f;
     internal const int MinHighConfidenceValidBlocks = 6;
@@ -44,11 +45,14 @@ internal static class BilibiliCoverMatcher
     internal static CoverFeatureProfile? ExtractFromImageBytes(byte[] encodedBytes) =>
         BilibiliCoverFeatures.ExtractFromImageBytes(encodedBytes);
 
-    internal static CoverMatchEvidence CompareImageBytes(byte[] sourceBytes, byte[] candidateBytes)
+    internal static CoverMatchEvidence CompareImageBytes(byte[] sourceBytes, byte[] candidateBytes, bool allowSemanticRefinement = false)
     {
         var src = ExtractFromImageBytes(sourceBytes);
         var cand = ExtractFromImageBytes(candidateBytes);
-        return Compare(src, cand);
+        var pixel = Compare(src, cand);
+        return allowSemanticRefinement
+            ? BilibiliCoverSemanticVerifier.RefineWithSemantic(pixel, sourceBytes, candidateBytes)
+            : pixel;
     }
 
     internal static CoverMatchEvidence CompareCached(
@@ -177,6 +181,10 @@ internal static class BilibiliCoverMatcher
             ? GradientPenaltyMax * (1f - SmoothStep(GradientPenaltyLow, GradientPenaltyHigh, best.GradientCorr))
             : 0f;
         float visualScore = Math.Clamp(baseScore * coverageFactor - spatialPenalty - gradientPenalty, 0f, 1f);
+        // Anti-false-positive structural guard: when edge/gradient agreement is near-random AND spatial
+        // block support is weak (e.g. anime portrait vs pure starry sky), suppress pure color/luma inflation.
+        if (sufficientTextureForGradGuard && best.GradientCorr < 0.14f && p < 0.22f)
+            visualScore = MathF.Min(visualScore, 0.34f);
 
         CoverMatchKind kind;
         bool highConfEligible = true;

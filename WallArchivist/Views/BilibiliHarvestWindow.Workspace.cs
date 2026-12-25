@@ -42,6 +42,8 @@ public sealed partial class BilibiliHarvestWindow
         _wsSourceCover.Image.Stretch = Stretch.Uniform;
         _wsSourceCoverFrame.Tapped += (_, e) =>
         {
+            if (IsEventFromRetryButton(e.OriginalSource))
+                return;
             e.Handled = true;
             if (CurrentItem is { } cur) OpenInspectorForCurrent(cur);
         };
@@ -236,8 +238,8 @@ public sealed partial class BilibiliHarvestWindow
             _wsSourceCoverFrame.Visibility = Visibility.Visible;
             double scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
             var target = BilibiliComparisonLayout.ResolveBiliListDecodeTarget(_wsSourceCoverFrame.Width > 0 ? _wsSourceCoverFrame.Width : 200, scale);
-            _coordinator.TryGetDisplayCoverBytes(snap.Video.CoverUrl, target.PixelWidth, out var bytes);
-            BindImageSlot(_wsSourceCover, true, snap.Video.CoverUrl ?? snap.ItemKey, 0, snap.Video.CoverUrl, bytes, target);
+            _coordinator.TryGetExactDisplayCoverBytes(snap.Video.CoverUrl, target.PixelWidth, out var bytes);
+            BindImageSlot(_wsSourceCover, true, snap.Video.CoverUrl ?? snap.ItemKey, 0, snap.Video.CoverUrl, bytes, target, priorityOverride: ImageFetchPriority.P0);
         }
 
         // Cloud links row (domain only — never dump giant raw URLs across the workspace!)
@@ -358,6 +360,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private void RenderEmptyWorkspace()
     {
+        ReleaseActiveCards();
+        ReleaseCompilationSlots();
+        _currentWorkspacePlan = null;
+        _currentWorkspacePlanItemKey = null;
+        _wsSourceCover?.ClearAll();
         SourceInfoGrid.Visibility = Visibility.Collapsed;
         WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
         WorkspaceSearchHost.Visibility = Visibility.Collapsed;
@@ -379,6 +386,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private void RenderHistoryWorkspace()
     {
+        ReleaseActiveCards();
+        ReleaseCompilationSlots();
+        _currentWorkspacePlan = null;
+        _currentWorkspacePlanItemKey = null;
+        _wsSourceCover?.ClearAll();
         SourceInfoGrid.Visibility = Visibility.Collapsed;
         WorkspaceToolbarHost.Visibility = Visibility.Collapsed;
         WorkspaceSearchHost.Visibility = Visibility.Collapsed;

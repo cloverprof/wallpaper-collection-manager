@@ -7,6 +7,12 @@ if (CommunityCli.TryHandle(args, out int communityExitCode))
     return;
 }
 
+if (args is ["--benchmark-cover-v21"])
+{
+    WallArchivist.ClassificationChecks.BilibiliCoverV21Benchmark.Run();
+    return;
+}
+
 if (args is ["--eval-similar", var evalJsonPath])
 {
     SimilarWallpaperChecks.EvalOfflineDataset(evalJsonPath);
@@ -633,6 +639,7 @@ WallArchivist.ClassificationChecks.TagOrganizerChecks.Run(Check);
 WallArchivist.ClassificationChecks.PreReleaseVaultShareChecks.Run(Check);
 WallArchivist.ClassificationChecks.ScopedPinChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliV3CoreChecks.Run(Check);
+WallArchivist.ClassificationChecks.BilibiliWave1OverhaulChecks.Run(Check);
 CheckEnglishTranslations();
 CheckGuideExamples();
 Console.WriteLine("Classification checks passed.");

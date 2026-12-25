@@ -3,12 +3,80 @@ namespace WallArchivist.Services;
 internal sealed partial class BilibiliHarvestCoordinator
 {
     /// <summary>
+    /// Captures an immutable execution snapshot at confirmation time so concurrent background
+    /// compilation resolution or state changes can never silently mutate what the user approved.
+    /// </summary>
+    public BilibiliExecutionPlanSnapshot CaptureExecutionPlanSnapshot()
+    {
+        BilibiliHarvestItem[] snapshot;
+        lock (_itemsSync) snapshot = _items.ToArray();
+
+        var summary = GetExecutionSummary();
+        var planItems = new List<BilibiliExecutionPlanItemSnapshot>(snapshot.Length);
+        bool hasFakeClean = false;
+        bool hasOwnedClean = false;
+
+        foreach (var item in snapshot)
+        {
+            if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
+                continue;
+
+            ulong[] subIds = [];
+            if (item.Bucket != BilibiliHarvestBucket.SuspectedFakeCloudOnly
+                && item.ShouldSubscribe
+                && item.SelectedWorkshopIds.Count > 0)
+            {
+                subIds = item.SelectedWorkshopIds
+                    .Where(id => IsSelectedIdEligibleForExecution(item, id))
+                    .Distinct()
+                    .ToArray();
+            }
+
+            bool willClean = item.ShouldCleanup
+                && !item.CleanedInSession
+                && item.CanCleanOnBilibili
+                && item.CleanupIntent != CleanupIntent.ExplicitKeep;
+
+            if (willClean)
+            {
+                if (item.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly) hasFakeClean = true;
+                else if (item.Bucket == BilibiliHarvestBucket.AlreadyOwned) hasOwnedClean = true;
+            }
+
+            if (subIds.Length > 0 || willClean)
+            {
+                planItems.Add(new BilibiliExecutionPlanItemSnapshot(
+                    ItemKey: item.Key,
+                    Bucket: item.Bucket,
+                    WorkshopIdsToSubscribe: subIds,
+                    ShouldCleanup: willClean,
+                    CleanupIntent: item.CleanupIntent));
+            }
+        }
+
+        return new BilibiliExecutionPlanSnapshot(
+            CapturedUtc: DateTimeOffset.UtcNow,
+            Summary: summary,
+            Items: planItems.ToArray(),
+            HasFakeCloudCleanup: hasFakeClean,
+            HasAlreadyOwnedCleanup: hasOwnedClean);
+    }
+
+    /// <summary>
     /// Executes user-confirmed Steam subscriptions and optional Bilibili Watch Later / Favorite cleanup.
     /// STRICTLY enforces Dry-Run zero-mutation, ExplicitKeep protection, failed/partial compilation
     /// protection, and NEVER touches IgnoredNonWallpaper videos.
     /// </summary>
+    public Task<BilibiliHarvestExecutionResult> ExecuteConfirmedActionsAsync(
+        BilibiliExecutionOptions execOptions,
+        IProgress<string>? progress,
+        CancellationToken ct,
+        Action<int>? onSubscribed = null) =>
+        ExecuteConfirmedActionsAsync(execOptions, planSnapshot: null, progress, ct, onSubscribed);
+
     public async Task<BilibiliHarvestExecutionResult> ExecuteConfirmedActionsAsync(
         BilibiliExecutionOptions execOptions,
+        BilibiliExecutionPlanSnapshot? planSnapshot,
         IProgress<string>? progress,
         CancellationToken ct,
         Action<int>? onSubscribed = null)
@@ -25,15 +93,22 @@ internal sealed partial class BilibiliHarvestCoordinator
         BilibiliHarvestItem[] snapshot;
         lock (_itemsSync) snapshot = _items.ToArray();
 
+        Dictionary<string, BilibiliExecutionPlanItemSnapshot>? planByKey = planSnapshot is not null
+            ? planSnapshot.Items.ToDictionary(p => p.ItemKey, StringComparer.Ordinal)
+            : null;
+
         if (execOptions.IsDryRun)
         {
+            int drySkip = planByKey is not null
+                ? planSnapshot!.Items.Count(p => p.ShouldCleanup)
+                : snapshot.Count(i => i.ShouldCleanup);
             return new BilibiliHarvestExecutionResult(
                 WasDryRun: true,
                 SubscribeResult: emptySub,
                 CleanedWatchLaterCount: 0,
                 CleanedFavoriteCount: 0,
                 CleanupFailedCount: 0,
-                SkippedCleanupCount: snapshot.Count(i => i.ShouldCleanup),
+                SkippedCleanupCount: drySkip,
                 RecordedHistory: [],
                 Errors: []);
         }
@@ -46,10 +121,22 @@ internal sealed partial class BilibiliHarvestCoordinator
         {
             if (item.Bucket is BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedFakeCloudOnly)
                 continue;
-            if (!item.ShouldSubscribe || item.SelectedWorkshopIds.Count == 0)
-                continue;
 
-            foreach (ulong id in item.SelectedWorkshopIds)
+            IReadOnlyList<ulong> candidateIds;
+            if (planByKey is not null)
+            {
+                if (!planByKey.TryGetValue(item.Key, out var planned) || planned.WorkshopIdsToSubscribe.Length == 0)
+                    continue;
+                candidateIds = planned.WorkshopIdsToSubscribe;
+            }
+            else
+            {
+                if (!item.ShouldSubscribe || item.SelectedWorkshopIds.Count == 0)
+                    continue;
+                candidateIds = item.SelectedWorkshopIds;
+            }
+
+            foreach (ulong id in candidateIds)
             {
                 if (!IsSelectedIdEligibleForExecution(item, id)) continue;
                 if (idSeen.Add(id))
@@ -80,8 +167,12 @@ internal sealed partial class BilibiliHarvestCoordinator
         // Strict all-or-nothing per video: partial compilation failure keeps SubscribedInSession = false!
         foreach (var item in snapshot)
         {
-            if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0
-                && item.SelectedWorkshopIds.All(id =>
+            IReadOnlyList<ulong> requiredIds = planByKey is not null
+                ? (planByKey.TryGetValue(item.Key, out var planned) ? planned.WorkshopIdsToSubscribe : Array.Empty<ulong>())
+                : (item.ShouldSubscribe ? item.SelectedWorkshopIds : Array.Empty<ulong>());
+
+            if (requiredIds.Count > 0
+                && requiredIds.All(id =>
                     FindCandidateIncludingCompilation(item, id) is not null
                     && (_subscribedThisSession.ContainsKey(id) || _workshopGateway.IsLocallyInstalled(id))))
             {
@@ -100,9 +191,17 @@ internal sealed partial class BilibiliHarvestCoordinator
             foreach (var item in snapshot)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!item.ShouldCleanup || item.CleanedInSession) continue;
+                BilibiliExecutionPlanItemSnapshot? plannedItem = null;
+                if (planByKey is not null && !planByKey.TryGetValue(item.Key, out plannedItem))
+                    continue;
 
-                if (item.CleanupIntent == CleanupIntent.ExplicitKeep)
+                bool plannedClean = plannedItem is not null ? plannedItem.ShouldCleanup : item.ShouldCleanup;
+                var effectiveIntent = plannedItem is not null ? plannedItem.CleanupIntent : item.CleanupIntent;
+                int effectiveSubCount = plannedItem is not null ? plannedItem.WorkshopIdsToSubscribe.Length : (item.ShouldSubscribe ? item.SelectedWorkshopIds.Count : 0);
+
+                if (!plannedClean || item.CleanedInSession) continue;
+
+                if (effectiveIntent == CleanupIntent.ExplicitKeep || item.CleanupIntent == CleanupIntent.ExplicitKeep)
                 {
                     skippedCleanup++;
                     continue;
@@ -137,15 +236,15 @@ internal sealed partial class BilibiliHarvestCoordinator
                 }
 
                 // P0 Cleanup Safety Guard: never remove if subscription intent is pending or failed/partial!
-                if (item.CleanupIntent == CleanupIntent.AfterSuccessfulSubscription
-                    && !(item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0 && item.SubscribedInSession))
+                if (effectiveIntent == CleanupIntent.AfterSuccessfulSubscription
+                    && !(effectiveSubCount > 0 && item.SubscribedInSession))
                 {
                     skippedCleanup++;
                     string skipTitle = TruncateLabel(item.Video.Title, 24);
                     errors.Add(UiText.Format($"跳过清理「{skipTitle}」：Steam 订阅尚未确认成功。"));
                     continue;
                 }
-                if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0 && !item.SubscribedInSession)
+                if (effectiveSubCount > 0 && !item.SubscribedInSession)
                 {
                     skippedCleanup++;
                     string skipTitle = TruncateLabel(item.Video.Title, 24);

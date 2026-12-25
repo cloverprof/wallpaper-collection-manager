@@ -191,7 +191,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 : new Dictionary<ulong, CoverFeatureProfile>();
 
             var exactIds = new HashSet<ulong>(item.DirectIds.ExplicitIds);
-            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures);
+            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
             var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, collected, evidence, exactIds);
 
             var merged = new List<RankedCandidateResult>(MaxRetainedCandidatesPerVideo);
@@ -320,7 +320,7 @@ internal sealed partial class BilibiliHarvestCoordinator
                 return;
             }
 
-            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures);
+            var evidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
             if (evidence.Count == 0)
             {
                 int fails = Interlocked.Increment(ref failedItems);
