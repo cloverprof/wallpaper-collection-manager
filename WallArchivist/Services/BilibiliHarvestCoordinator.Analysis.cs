@@ -38,7 +38,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         var mergedLinks = detected.CloudLinks.Concat(aiHint.CloudLinks).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var mergedKws = detected.MatchedKeywords.ToList();
         if (aiHint.IsFakeShare && mergedKws.Count == 0 && mergedLinks.Length == 0)
-            mergedKws.Add(UiText.Get("AI 标记为非工坊来源"));
+            mergedKws.Add(UiText.Get("AI 标记为第三方来源"));
         return new BilibiliFakeShareAssessment(
             HasCloudBait: true,
             CloudLinks: mergedLinks,

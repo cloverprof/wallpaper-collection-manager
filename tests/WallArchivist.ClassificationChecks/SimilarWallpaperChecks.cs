@@ -262,7 +262,7 @@ internal static class SimilarWallpaperChecks
             && !settingsCs.Contains("Color.FromArgb(184,", StringComparison.Ordinal)
             && facetCat.Contains("\"全年龄 (G)\"", StringComparison.Ordinal)
             && facetCat.Contains("\"轻度 (PG-13)\"", StringComparison.Ordinal)
-            && appearanceCs.Contains("轮播允许敏感分级（大尺度 / R-18）", StringComparison.Ordinal),
+            && appearanceCs.Contains("封面轮换允许敏感分级（大尺度 / R-18）", StringComparison.Ordinal),
             "Secondary windows align with 4-tier ArchiveRating, contrast tokens, and current wording");
 
         check(cfgWin.Contains("FlushOpacitySave();", StringComparison.Ordinal)

@@ -667,7 +667,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         {
             body.Children.Add(new TextBlock
             {
-                Text = UiText.Format($"另含 {plan.SkippedLocalCount:N0} 张本地非工坊壁纸，不会被退订。"),
+                Text = UiText.Format($"另含 {plan.SkippedLocalCount:N0} 张本地或第三方来源壁纸，不会被退订。"),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Opacity = 0.85
@@ -697,7 +697,7 @@ public sealed partial class SimilarWallpapersWindow : Window
             RequestedTheme = Root.RequestedTheme,
             Title = UiText.Get("确认保留此张并退订其余"),
             Content = body,
-            PrimaryButtonText = UiText.Get("退订其余"),
+            PrimaryButtonText = UiText.Format($"从 Steam 退订其余 {plan.ToUnsubscribe.Length:N0} 张"),
             CloseButtonText = UiText.Get("取消"),
             DefaultButton = ContentDialogButton.Close
         };

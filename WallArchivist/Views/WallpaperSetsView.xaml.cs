@@ -155,6 +155,7 @@ public sealed partial class WallpaperSetsView : UserControl
                 interactionDismissScope: SetsRootGrid,
                 compact: compact);
             SetsTourChromeHost.Child = _tourChrome.Root;
+            ToolTipService.SetToolTip(AddSelectedToPlaylistButton, UiText.Get("壁纸集仅在 WA 内分组；此操作会同步写入 Wallpaper Engine 播放列表。"));
         }
 
         if (!_tourThemeSubscribed)

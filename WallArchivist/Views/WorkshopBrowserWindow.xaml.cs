@@ -358,8 +358,10 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(ApiKeyPasswordBox, UiText.Get("个人 Steam Web API Key（可选）"));
         AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
-        HideInstalledToggle.Content = UiText.Get("隐藏已入库");
+        HideInstalledToggle.Content = UiText.Get("隐藏已在库中");
+        ToolTipService.SetToolTip(HideInstalledToggle, UiText.Get("隐藏本地已订阅或已在库中的工坊作品。"));
         PrivacyBlurToggle.Content = UiText.Get("遮罩非全年龄");
+        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("开启后非全年龄封面默认模糊锁住；允许 R-18 时若仍见遮罩，请关闭此开关。"));
         PrivacyBlurToggle.IsChecked = _maskSensitive;
 
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
@@ -368,6 +370,11 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         NameAction(PrevPageButton, UiText.Get("上一页"));
         NameAction(NextPageButton, UiText.Get("下一页"));
+        ToolTipService.SetToolTip(PrevPageButton, UiText.Get("上一页"));
+        ToolTipService.SetToolTip(NextPageButton, UiText.Get("下一页"));
+        ToolTipService.SetToolTip(ContextBack, UiText.Get("返回画廊"));
+        ToolTipService.SetToolTip(ToggleQueueButton, UiText.Get("展开或收起当前待订阅下载队列。"));
+        ToolTipService.SetToolTip(SubscribeSelectedButton, UiText.Get("订阅并让 Steam 开始下载已勾选的工坊作品。"));
         PagePrefixText.Text = UiText.Get("第");
         PageTotalText.Text = "/ —";
 

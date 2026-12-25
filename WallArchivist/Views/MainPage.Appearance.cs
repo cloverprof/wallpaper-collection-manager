@@ -498,11 +498,11 @@ public sealed partial class MainPage
             _syncing = false;
             _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("过渡时长"), TextWrapping = TextWrapping.Wrap }, _transitionMs));
 
-            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("轮播允许敏感分级（大尺度 / R-18）"), value => Current with { RotateMature = value }));
-            _rotationSubControls.Children.Add(SwitchRow(_unknown, UiText.Get("轮播允许分级未知"), value => Current with { RotateUnknown = value }));
+            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("封面轮换允许敏感分级（大尺度 / R-18）"), value => Current with { RotateMature = value }));
+            _rotationSubControls.Children.Add(SwitchRow(_unknown, UiText.Get("封面轮换允许分级未知"), value => Current with { RotateUnknown = value }));
             _rotationSubControls.Children.Add(new TextBlock
             {
-                Text = UiText.Get("只轮播当前筛选内的壁纸。固定封面不参与轮播。"),
+                Text = UiText.Get("仅轮换画廊文件夹封面缩略图，不影响桌面壁纸。固定封面不参与轮换。"),
                 TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
             _performance.Children.Add(_rotationSubControls);

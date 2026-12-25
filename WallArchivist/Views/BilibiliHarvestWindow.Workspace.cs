@@ -145,6 +145,7 @@ public sealed partial class BilibiliHarvestWindow
             BorderBrush = _dotPendingBrush,
             BorderThickness = new Thickness(1)
         };
+        ToolTipService.SetToolTip(_wsDupAlertActionBtn, UiText.Get("取消本视频的订阅并标为只移出，避免重复下载。"));
         _wsDupAlertActionBtn.Click += (_, _) => OnDuplicateAlertSetCleanupOnlyClicked();
         _wsDupAlertJumpBtn = new Button
         {
@@ -159,6 +160,7 @@ public sealed partial class BilibiliHarvestWindow
             BorderBrush = _borderHairlineBrush,
             BorderThickness = new Thickness(1)
         };
+        ToolTipService.SetToolTip(_wsDupAlertJumpBtn, UiText.Get("切换到另一条同款壁纸视频查看其当前选择。"));
         _wsDupAlertJumpBtn.Click += (_, _) => OnDuplicateAlertJumpToPeerClicked();
         var dupGrid = new Grid { ColumnSpacing = 8 };
         dupGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -211,6 +213,7 @@ public sealed partial class BilibiliHarvestWindow
             Background = _transparentBrush,
             BorderThickness = new Thickness(0)
         };
+        ToolTipService.SetToolTip(_wsSkipButton, UiText.Get("取消订阅并保留在当前视频列表，不会移出或自动跳下一条。"));
         _wsSkipButton.Click += (_, _) => OnWorkspaceSkipClicked();
 
         var moreMenu = UiFlyouts.CreateMenu();
@@ -265,6 +268,7 @@ public sealed partial class BilibiliHarvestWindow
             CornerRadius = new CornerRadius(6),
             Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
+        ToolTipService.SetToolTip(_wsSearchBtn, UiText.Get("使用上方关键词或工坊 ID 搜索并合并候选。"));
         _wsSearchBtn.Click += (_, _) => _ = RunWorkspaceManualSearchAsync();
         _wsSearchBox.KeyDown += (_, e) =>
         {

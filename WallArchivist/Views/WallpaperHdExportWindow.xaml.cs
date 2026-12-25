@@ -307,6 +307,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
         HeaderWallpaperTitle.Text = _wallpaper.Title;
         ExportTabLabel.Text = UiText.Get("导出图像");
         UnpackTabLabel.Text = UiText.Get("素材解包");
+        ToolTipService.SetToolTip(ExportTabLabel, UiText.Get("将当前壁纸画面导出为静态 PNG / JPEG / WebP 图片。"));
+        ToolTipService.SetToolTip(UnpackTabLabel, UiText.Get("解包原始工程中的贴图、音频和视频素材文件。"));
 
         ResolutionHeadingText.Text = UiText.Get("输出分辨率");
         ResOriginalButton.Content = UiText.Get("原画");

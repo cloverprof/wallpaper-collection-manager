@@ -381,6 +381,11 @@ public sealed partial class BilibiliHarvestWindow : Window
         BatchDeselectGroupButton.Content = UiText.Get("全不选");
         BatchLookupGroupButton.Content = UiText.Get("批量查找");
         ToolTipService.SetToolTip(FooterExportButton, UiText.Get("导出报告"));
+        ToolTipService.SetToolTip(FooterUndoButton, UiText.Get("撤销上一步操作 (Ctrl+Z)"));
+        ToolTipService.SetToolTip(ToggleSourcePanelButton, UiText.Get("展开或收起来源与扫描设置"));
+        ToolTipService.SetToolTip(CloseSourceDrawerButton, UiText.Get("关闭来源设置"));
+        ToolTipService.SetToolTip(BuiltInModeButton, UiText.Get("扫码登录 B 站并直接扫描稍后再看或收藏夹。"));
+        ToolTipService.SetToolTip(AiBridgeModeButton, UiText.Get("免登录导出待分析清单，配合外部 AI 返回结果导入。"));
         AutomationProperties.SetName(FooterExportButton, UiText.Get("导出报告"));
         AutomationProperties.SetName(BuiltInModeButton, BuiltInModeLabel.Text);
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);

@@ -20,7 +20,7 @@ public sealed partial class MainPage
         {
             int added = await ViewModel.CheckNewSubscriptionsAsync();
             if (added > 0) _subscriptionTimesReadAt = default;
-            message = added == 0 ? UiText.Get("没有新订阅的壁纸。") : UiText.Format($"已将 {added:N0} 张新壁纸加入待确认分类。");
+            message = added == 0 ? UiText.Get("没有新订阅的壁纸。") : UiText.Format($"已将 {added:N0} 张新壁纸加入待确认标签。");
         }
         catch (Exception error) when (IsClassificationError(error) || error is InvalidOperationException)
         {
@@ -92,6 +92,16 @@ public sealed partial class MainPage
         PendingReviewSummary.Visibility = count > 0 || ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
         ConfirmAllVisiblePendingButton.Visibility = visibleCount > 0 && !ViewModel.IsLoading && ViewModel.CanReviewClassification
             ? Visibility.Visible : Visibility.Collapsed;
+        if (ConfirmAllVisiblePendingButton.Visibility == Visibility.Visible)
+        {
+            var visibleItems = ViewModel.VisiblePendingReviews();
+            int ratingSkipped = visibleItems.Count(w => ViewModel.RatingSuggestionOf(w) is not null);
+            int labelConfirmable = Math.Max(0, visibleItems.Count - ratingSkipped);
+            ConfirmAllVisiblePendingButton.Content = ratingSkipped > 0
+                ? UiText.Format($"批量通过标签 ({labelConfirmable})，跳过分级 ({ratingSkipped})")
+                : UiText.Format($"批量通过标签 ({labelConfirmable})");
+            ToolTipService.SetToolTip(ConfirmAllVisiblePendingButton, UiText.Get("一键确认无分级变动的待确认标签；含分级建议的项需逐张确认。"));
+        }
         PendingReviewInstructions.Visibility = visibleCount > 0 && !ViewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
         string? message = ViewModel.ClassificationReviewNotice ?? _pendingReviewFeedback;
         PendingReviewFeedback.Text = message ?? "";

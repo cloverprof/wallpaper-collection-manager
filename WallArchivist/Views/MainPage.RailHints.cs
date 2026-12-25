@@ -57,6 +57,8 @@ public sealed partial class MainPage
         RegisterStaticRailHint("checkWorkshop", CheckWorkshopButton,
             () => (UiText.Get("检查新订阅"), UiText.Get("检查 Steam 已下载的新壁纸。")));
         RegisterStaticRailHint("pendingReview", PendingReviewButton, ResolvePendingReviewHint);
+        RegisterStaticRailHint("tagOrganizer", TagOrganizerToggle,
+            () => (UiText.Get("标签整理"), UiText.Get("进入多选赋标或画笔快速整理模式。")));
         RegisterStaticRailHint("batchRename", GalleryNamingButton,
             () => (UiText.Get("批量改名"), UiText.Get("预览显示名和前缀，再决定是否应用。")),
             GalleryNamingTrailingIcon);

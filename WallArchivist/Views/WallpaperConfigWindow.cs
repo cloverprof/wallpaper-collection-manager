@@ -360,12 +360,17 @@ internal sealed class WallpaperConfigWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (!IsWindowVisible(_hwnd))
+        if (_isCleanedUp) return;
+        DispatcherQueue.TryEnqueue(() =>
         {
-            _lastThemeSignature = null;
-            return;
-        }
-        ApplyThemeSurface();
+            if (_isCleanedUp) return;
+            if (!IsWindowVisible(_hwnd))
+            {
+                _lastThemeSignature = null;
+                return;
+            }
+            ApplyThemeSurface();
+        });
     }
 
     private void OnLiveGlassChanged()

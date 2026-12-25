@@ -74,6 +74,7 @@ public sealed partial class BilibiliHarvestWindow
         Typography.SetNumeralAlignment(_tbResultCount, FontNumeralAlignment.Tabular);
 
         _tbSortBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(_tbSortBtn, UiText.Get("调整当前视频候选壁纸的排序方式。"));
         var sortMenu = UiFlyouts.CreateMenu();
         sortMenu.Opening += (_, _) =>
         {
@@ -91,9 +92,11 @@ public sealed partial class BilibiliHarvestWindow
         _tbSortBtn.Flyout = sortMenu;
 
         _tbFilterBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("筛选") };
+        ToolTipService.SetToolTip(_tbFilterBtn, UiText.Get("按相似度、分辨率、体积、订阅数和类型筛选候选。"));
         _tbFilterBtn.Click += (_, _) => OpenFilter();
 
         _tbFindMoreBtn = new Button { Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("查找更多") };
+        ToolTipService.SetToolTip(_tbFindMoreBtn, UiText.Get("仅针对当前视频重新搜索并合并更多工坊候选。"));
         _tbFindMoreBtn.Click += (_, _) => _ = RunFindMoreForCurrentItemAsync();
 
         _tbRescoreItemBtn = new Button
@@ -106,6 +109,7 @@ public sealed partial class BilibiliHarvestWindow
             Visibility = Visibility.Collapsed,
             Content = UiText.Get("重比封面")
         };
+        ToolTipService.SetToolTip(_tbRescoreItemBtn, UiText.Get("仅重新下载并比对当前视频的候选封面。"));
         _tbRescoreItemBtn.Click += (_, _) => _ = RunRescoreSingleItemAsync();
 
         _tbRetryFailedBtn = new Button
@@ -118,6 +122,7 @@ public sealed partial class BilibiliHarvestWindow
             Visibility = Visibility.Collapsed,
             Content = UiText.Get("重试失败图片")
         };
+        ToolTipService.SetToolTip(_tbRetryFailedBtn, UiText.Get("重新加载本页加载失败的封面预览。"));
         _tbRetryFailedBtn.Click += (_, _) => RetryAllFailedImagesOnPage();
 
         (_tbLargeBtn, _tbLargeLine) = CreateDensityToggle(UiText.Get("大图"), () => SetCompactMode(false));
@@ -166,10 +171,13 @@ public sealed partial class BilibiliHarvestWindow
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compSummaryText = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
         _compSelectAllBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(_compSelectAllBtn, UiText.Get("为当前合集中尚未选定的条目自动选择推荐版本。"));
         _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = SelectAllCompilationEntriesAsync(c); };
         _compDeselectAllBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("全不选") };
+        ToolTipService.SetToolTip(_compDeselectAllBtn, UiText.Get("清空当前合集内所有已选版本。"));
         _compDeselectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) DeselectAllCompilationEntries(c); };
         _compLookupAltsBtn = new Button { Height = 30, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6), FontSize = 12.5, VerticalContentAlignment = VerticalAlignment.Center, Content = UiText.Get("找其他版本") };
+        ToolTipService.SetToolTip(_compLookupAltsBtn, UiText.Get("为当前合集各条目批量查找更多工坊备选版本。"));
         _compLookupAltsBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = LookupAllCompilationAlternativesAsync(c); };
         Grid.SetColumn(_compSelectAllBtn, 1);
         Grid.SetColumn(_compDeselectAllBtn, 2);

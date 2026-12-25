@@ -1,7 +1,11 @@
 using System.IO;
 using System.Text.Json;
+using Microsoft.UI;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
@@ -68,10 +72,10 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
 
     private static readonly ContextSlotChoice[] ContextSlots =
     [
-        new(WallpaperDisplayContext.RootSingle, UiText.Get("根层单张壁纸（作品层）")),
-        new(WallpaperDisplayContext.WorkSingle, UiText.Get("作品文件夹内单张（角色层）")),
+        new(WallpaperDisplayContext.RootSingle, UiText.Get("根层单张壁纸")),
+        new(WallpaperDisplayContext.WorkSingle, UiText.Get("作品文件夹内单张")),
         new(WallpaperDisplayContext.InsideCharacterFolder, UiText.Get("角色文件夹内")),
-        new(WallpaperDisplayContext.FlatView, UiText.Get("全部壁纸 / 平铺视图"))
+        new(WallpaperDisplayContext.FlatView, UiText.Get("平铺视图"))
     ];
 
     private readonly MainViewModel _viewModel;
@@ -80,11 +84,24 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private readonly SelectorBar _sectionBar = new();
     private readonly SelectorBarItem _batchTabItem = new() { Text = UiText.Get("批量改名") };
     private readonly SelectorBarItem _prefixTabItem = new() { Text = UiText.Get("前缀管理") };
+    private readonly Button _helpButton = new()
+    {
+        Content = new FontIcon { Glyph = "\uE897", FontSize = 14 },
+        Width = 28,
+        Height = 28,
+        Padding = new Thickness(0),
+        CornerRadius = new CornerRadius(6),
+        Background = new SolidColorBrush(Colors.Transparent),
+        BorderThickness = new Thickness(0),
+        VerticalAlignment = VerticalAlignment.Center,
+        VerticalContentAlignment = VerticalAlignment.Center
+    };
+    private readonly TextBlock _tabScopeHint = Label("", 12);
 
     // Auto prefix settings controls (left: max 5 persistent items; extras inside Expander)
     private readonly Grid _prefixPanel = new() { ColumnSpacing = 16, RowSpacing = 12 };
     private readonly ComboBox _prefixMode = Picker(UiText.Get("自动前缀策略"));
-    private readonly ComboBox _contextSlot = Picker(UiText.Get("配置层级"));
+    private readonly ComboBox _contextSlot = Picker(UiText.Get("编辑哪一层级的规则（4 层同时生效）"));
     private readonly StackPanel _prefixKindBox = new() { Spacing = 6 };
     private readonly TextBlock _prefixKindHeader = Label(UiText.Get("当前层级前缀标签组合"));
     private readonly StackPanel _prefixKindRows = new() { Spacing = 4 };
@@ -142,12 +159,34 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         CloseButtonText = UiText.Get("取消");
         DefaultButton = ContentDialogButton.Primary;
         ToolTipService.SetToolTip(_addKind, UiText.Get("选择要加入显示名的标签类别，并调整类别顺序。"));
+        ToolTipService.SetToolTip(_prefixMode, UiText.Get("选择自动前缀方式：按层级、全局统一或关闭。"));
+        ToolTipService.SetToolTip(_contextSlot, UiText.Get("切换只改变正在编辑的层级，4 层规则同时保存并生效。"));
+        ToolTipService.SetToolTip(_prefixAddKind, UiText.Get("为当前层级添加要显示的前缀标签。"));
+        ToolTipService.SetToolTip(_prefixStyle, UiText.Get("选择前缀与原标题之间的符号或括号样式。"));
+        ToolTipService.SetToolTip(_prefixCustomSeparator, UiText.Get("输入前缀和原标题之间的自定义连接符。"));
+        ToolTipService.SetToolTip(_prefixSkipTitle, UiText.Get("原标题已包含同名标签时跳过，避免重复。"));
+        ToolTipService.SetToolTip(_prefixSkipAliases, UiText.Get("原标题含外文名或别名时也自动跳过前缀。"));
+        ToolTipService.SetToolTip(_prefixSkipFolder, UiText.Get("当前文件夹名已包含的标签不再重复加前缀。"));
+        ToolTipService.SetToolTip(_prefixSkipUniform, UiText.Get("当前列表全为同一标签时省去重复前缀。"));
+        ToolTipService.SetToolTip(_prefixSkipTopic, UiText.Get("跳过泛题材占位作品名，保持标题清爽。"));
+        ToolTipService.SetToolTip(_prefixResetDefault, UiText.Get("将 4 层前缀规则恢复为推荐默认值。"));
+        ToolTipService.SetToolTip(_scope, UiText.Get("选择本次批量改名要处理的壁纸范围。"));
+        ToolTipService.SetToolTip(_mode, UiText.Get("加前缀、替换名称，或恢复 project.json 原名。"));
+        ToolTipService.SetToolTip(_separator, UiText.Get("选择标签与原标题之间的连接符号。"));
+        ToolTipService.SetToolTip(_customSeparator, UiText.Get("输入标签之间的自定义连接符。"));
+        ToolTipService.SetToolTip(_requireAll, UiText.Get("勾选后仅修改同时具备全部所选标签的壁纸。"));
+        ToolTipService.SetToolTip(_batchSkipTitle, UiText.Get("原标题已含同名标签时跳过该标签。"));
+        ToolTipService.SetToolTip(_overwrite, UiText.Get("勾选后会覆盖你之前手动改过的自定义名称。"));
+        ToolTipService.SetToolTip(_helpButton, UiText.Get("查看本页说明与示例"));
+        AutomationProperties.SetName(_helpButton, UiText.Get("查看本页说明与示例"));
+        _helpButton.Click += (_, _) => ShowTabHelpFlyout();
 
         double maxDialogWidth = Math.Clamp(root.Size.Width - 48, 360, 860);
         Resources["ContentDialogMaxWidth"] = maxDialogWidth;
         bool stacked = maxDialogWidth < 680;
 
         RefreshThemeTokens();
+        _tabScopeHint.Foreground = _secondaryBrush;
         _prefixSlotOverview.Foreground = _secondaryBrush;
         _prefixPreviewHint.Foreground = _secondaryBrush;
         _scopeHint.Foreground = _secondaryBrush;
@@ -177,27 +216,37 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Assertive);
         _error.Visibility = Visibility.Collapsed;
 
-        var bodyGrid = new Grid { RowSpacing = 12 };
+        var bodyGrid = new Grid { RowSpacing = 10 };
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         bodyGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        bodyGrid.Children.Add(_sectionBar);
+        var headerRow = new Grid { ColumnSpacing = 8 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_helpButton, 1);
+        headerRow.Children.Add(_sectionBar);
+        headerRow.Children.Add(_helpButton);
+        bodyGrid.Children.Add(headerRow);
+
+        Grid.SetRow(_tabScopeHint, 1);
+        bodyGrid.Children.Add(_tabScopeHint);
 
         var scrollHost = new StackPanel { Spacing = 0 };
         scrollHost.Children.Add(_batchPanel);
         scrollHost.Children.Add(_prefixPanel);
         var scroller = new ScrollViewer
         {
-            MaxHeight = Math.Clamp(root.Size.Height - 190, 180, 560),
+            MaxHeight = Math.Clamp(root.Size.Height - 210, 180, 540),
             Padding = new Thickness(0, 0, 8, 0),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollHost
         };
-        Grid.SetRow(scroller, 1);
+        Grid.SetRow(scroller, 2);
         bodyGrid.Children.Add(scroller);
 
-        Grid.SetRow(_error, 2);
+        Grid.SetRow(_error, 3);
         bodyGrid.Children.Add(_error);
         Content = bodyGrid;
 
@@ -299,7 +348,6 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         _prefixKindBox.Children.Add(_prefixAddKind);
 
         var moreContent = new StackPanel { Spacing = 10 };
-        moreContent.Children.Add(_prefixSlotOverview);
         moreContent.Children.Add(_prefixCustomSeparator);
         moreContent.Children.Add(_prefixSkipTitle);
         moreContent.Children.Add(_prefixSkipAliases);
@@ -309,10 +357,12 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         moreContent.Children.Add(_prefixResetDefault);
         _prefixMoreExpander.Content = moreContent;
 
-        // Exactly 5 persistent controls in the left column.
-        var left = new StackPanel { Spacing = 12 };
+        // Keep the 4-slot overview always visible directly below the slot switcher so users
+        // immediately see all 4 layers are saved and active simultaneously.
+        var left = new StackPanel { Spacing = 10 };
         left.Children.Add(_prefixMode);
         left.Children.Add(_contextSlot);
+        left.Children.Add(_prefixSlotOverview);
         left.Children.Add(_prefixKindBox);
         left.Children.Add(_prefixStyle);
         left.Children.Add(_prefixMoreExpander);
@@ -518,9 +568,9 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             string sep = UiText.IsEnglish ? " | " : " ｜ ";
             string colon = UiText.IsEnglish ? ": " : "：";
             _prefixSlotOverview.Text = string.Join(sep,
-                $"{UiText.Get("根层单张")}{colon}{Describe(settings.RootSingleKinds)}",
-                $"{UiText.Get("作品内单张")}{colon}{Describe(settings.WorkSingleKinds)}",
-                $"{UiText.Get("角色夹内")}{colon}{Describe(settings.InsideCharacterFolderKinds)}",
+                $"{UiText.Get("根层单张壁纸")}{colon}{Describe(settings.RootSingleKinds)}",
+                $"{UiText.Get("作品文件夹内单张")}{colon}{Describe(settings.WorkSingleKinds)}",
+                $"{UiText.Get("角色文件夹内")}{colon}{Describe(settings.InsideCharacterFolderKinds)}",
                 $"{UiText.Get("平铺视图")}{colon}{Describe(settings.FlatViewKinds)}");
         }
 
@@ -646,9 +696,33 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     {
         _prefixPanel.Visibility = IsPrefixTab ? Visibility.Visible : Visibility.Collapsed;
         _batchPanel.Visibility = IsPrefixTab ? Visibility.Collapsed : Visibility.Visible;
+        _tabScopeHint.Text = IsPrefixTab
+            ? UiText.Get("仅改变画廊显示名称，不改 project.json 原文件。")
+            : UiText.Get("直接修改本地壁纸 project.json 中的标题，可用「恢复原名」还原。");
         _error.Visibility = Visibility.Collapsed;
         if (IsPrefixTab) RefreshPrefixPreview();
         else RefreshBatchPreview();
+    }
+
+    private void ShowTabHelpFlyout()
+    {
+        var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+        var panel = new StackPanel { Width = 340, Spacing = 8, Padding = new Thickness(4) };
+        if (IsPrefixTab)
+        {
+            panel.Children.Add(new TextBlock { Text = UiText.Get("前缀管理说明"), FontSize = 14, FontWeight = FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("切换层级下拉框只是在编辑对应的那一层，4 层规则会同时保存并各自生效。"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("• 根层单张壁纸：绯色回响 · 夜莺 · 圣约奏章\n• 作品文件夹内单张：夜莺 · 圣约奏章\n• 角色文件夹内：圣约奏章\n• 平铺视图：夜莺 · 圣约奏章"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("前缀只影响画廊显示名，不修改本地 project.json 文件。"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
+        }
+        else
+        {
+            panel.Children.Add(new TextBlock { Text = UiText.Get("批量改名说明"), FontSize = 14, FontWeight = FontWeights.SemiBold });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("直接把组合后的标题写入本地壁纸的 project.json 文件，Wallpaper Engine 内也会同步看到新标题。"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("随时可将「命名方式」切为「恢复原名」还原改动；若只想在画廊里动态显示标签，建议使用「前缀管理」。"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
+        }
+        flyout.Content = panel;
+        flyout.ShowAt(_helpButton);
     }
 
     private void RefreshTagRows()

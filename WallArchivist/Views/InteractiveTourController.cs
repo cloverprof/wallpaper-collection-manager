@@ -1669,7 +1669,7 @@ internal sealed class TourEntryChrome : IDisposable
         _hintPill = new Border
         {
             Height = 26,
-            CornerRadius = new CornerRadius(13),
+            CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
             Child = pillStack
@@ -1789,12 +1789,16 @@ internal sealed class TourEntryChrome : IDisposable
         _helpIcon.Foreground = new SolidColorBrush(foregroundColor);
         _unseenDot.Fill = accentBrush;
 
-        bool highContrast = ThemeService.Active.IsHighContrast;
-        _hintPill.Background = highContrast
-            ? new SolidColorBrush(Color.FromArgb(0, 0, 0, 0))
-            : new SolidColorBrush(Color.FromArgb(0x1A, accentColor.R, accentColor.G, accentColor.B)); // 10% accent fill
-        _hintPill.BorderBrush = highContrast ? accentBrush : null;
-        _hintPill.BorderThickness = new Thickness(highContrast ? 1 : 0);
+        var activeTheme = ThemeService.Active;
+        bool highContrast = activeTheme.IsHighContrast;
+        bool darkLiveGlass = !highContrast
+            && activeTheme.Mode != ElementTheme.Light
+            && activeTheme.Current.Finish != WindowFinish.Solid
+            && activeTheme.Current.Surface < 25;
+        byte hintFillAlpha = highContrast || darkLiveGlass ? (byte)0 : (byte)0x1A;
+        _hintPill.Background = new SolidColorBrush(Color.FromArgb(hintFillAlpha, accentColor.R, accentColor.G, accentColor.B));
+        _hintPill.BorderBrush = highContrast || darkLiveGlass ? accentBrush : null;
+        _hintPill.BorderThickness = new Thickness(highContrast || darkLiveGlass ? 1 : 0);
         _hintLabel.Foreground = accentBrush;
         _hintDismissButton.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, foregroundColor.R, foregroundColor.G, foregroundColor.B));
     }

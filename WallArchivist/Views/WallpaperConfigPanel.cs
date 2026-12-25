@@ -204,6 +204,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         };
         headerActions.Children.Add(_peekButton);
         _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 94, 100, 1, 100, x => $"{x:0}%");
+        ToolTipService.SetToolTip(_surfaceBar, UiText.Get("为保证滑块可读，浮窗底板不透明度范围为 94% 到 100%。"));
         _surfaceBar.Edited += (value, _) =>
         {
             SyncHostSurfaceBackground();
@@ -445,11 +446,12 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         ToolTipService.SetToolTip(share, UiText.Get("复制或粘贴 JSON / Base64 预设（兼容 Wallpaper Engine）"));
         share.Click += async (_, _) => await SafeRunAsync(OpenShareJsonDialogAsync);
         moreMenu.Items.Add(share);
-        var reset = new MenuFlyoutItem { Text = UiText.Get("重置壁纸属性"), Icon = new FontIcon { Glyph = "\uE7A7" } };
-        ToolTipService.SetToolTip(reset, UiText.Get("将当前壁纸全部属性恢复默认值"));
+        var reset = new MenuFlyoutItem { Text = UiText.Get("重置属性与氛围特效"), Icon = new FontIcon { Glyph = "\uE7A7" } };
+        ToolTipService.SetToolTip(reset, UiText.Get("将当前壁纸属性和桌面氛围特效一起恢复默认值。"));
         reset.Click += async (_, _) => await SafeRunAsync(ResetAllPropertiesAsync);
         moreMenu.Items.Add(reset);
-        var syncToWeItem = new MenuFlyoutItem { Text = UiText.Get("同步写回 WE config.json（安全重启）"), Icon = new FontIcon { Glyph = "\uE895" } };
+        var syncToWeItem = new MenuFlyoutItem { Text = UiText.Get("写回 WE 并安全重启"), Icon = new FontIcon { Glyph = "\uE895" } };
+        ToolTipService.SetToolTip(syncToWeItem, UiText.Get("写入 Wallpaper Engine 的 config.json 并安全重启 WE 生效。"));
         syncToWeItem.Click += async (_, _) => await SafeRunAsync(SyncCurrentToEngineAsync);
         moreMenu.Items.Add(syncToWeItem);
 
