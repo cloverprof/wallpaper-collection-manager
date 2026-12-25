@@ -52,14 +52,14 @@ internal sealed class BilibiliImagePipeline : IDisposable
     public const int PrioritySlotCountPerChannel = 1;
     public const int BackgroundScanMaxSlotsPerChannel = 2;
 
-    public const int MaxThumbnailBytes = 4 * 1024 * 1024;
+    public const int MaxThumbnailBytes = 10 * 1024 * 1024;
     public const int MaxInspectorBytes = 12 * 1024 * 1024;
 
-    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(3);
-    public static readonly TimeSpan ThumbnailTotalTimeout = TimeSpan.FromSeconds(6);
-    public static readonly TimeSpan CardTotalTimeout = TimeSpan.FromSeconds(8);
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan ThumbnailTotalTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan CardTotalTimeout = TimeSpan.FromSeconds(14);
     public static readonly TimeSpan InspectorTotalTimeout = TimeSpan.FromSeconds(15);
-    public static readonly TimeSpan BodyStallTimeout = TimeSpan.FromSeconds(3);
+    public static readonly TimeSpan BodyStallTimeout = TimeSpan.FromSeconds(6);
 
     private static readonly TimeSpan[] RetryBackoffs = [TimeSpan.FromMilliseconds(350), TimeSpan.FromMilliseconds(1200)];
     private static readonly Lazy<HttpClient> SystemSteamClient = new(() => CreateSocketsHttpClient(useProxy: true));
@@ -69,6 +69,8 @@ internal sealed class BilibiliImagePipeline : IDisposable
 
     private readonly PriorityChannelGate _biliGate = new(PrioritySlotCountPerChannel, NormalSlotCountPerChannel, BackgroundScanMaxSlotsPerChannel);
     private readonly PriorityChannelGate _steamGate = new(PrioritySlotCountPerChannel, NormalSlotCountPerChannel, BackgroundScanMaxSlotsPerChannel);
+    private readonly AsyncLocal<int> _biliSlotDepth = new();
+    private readonly AsyncLocal<int> _steamSlotDepth = new();
     private readonly ConcurrentDictionary<string, InFlightFetch> _inFlight = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _hostCooldownUntilMs = new(StringComparer.OrdinalIgnoreCase);
 
@@ -152,9 +154,23 @@ internal sealed class BilibiliImagePipeline : IDisposable
         CancellationToken ct)
     {
         if (Volatile.Read(ref _disposed) != 0) return default;
+        var depth = channel == ImageDownloadChannel.Bilibili ? _biliSlotDepth : _steamSlotDepth;
+        // Re-entrancy guard: if the caller's async flow already holds a slot on this channel
+        // (e.g. coordinator P3 loop invoking FetchSteamPreviewAsync), run inline to prevent self-starvation.
+        if (depth.Value > 0)
+            return await networkWork(ct).ConfigureAwait(false);
+
         var gate = channel == ImageDownloadChannel.Bilibili ? _biliGate : _steamGate;
         using var lease = await gate.AcquireAsync(priority, ct).ConfigureAwait(false);
-        return await networkWork(ct).ConfigureAwait(false);
+        depth.Value++;
+        try
+        {
+            return await networkWork(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            depth.Value--;
+        }
     }
 
     /// <summary>

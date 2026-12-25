@@ -164,7 +164,25 @@ public sealed partial class BilibiliHarvestWindow
         CompactRescanButton.IsEnabled = enabled;
         if (_watchLaterCheck is not null) _watchLaterCheck.IsEnabled = enabled;
         foreach (var cb in _folderCheckBoxes) cb.IsEnabled = enabled;
+        ApplyScanningTooltips(!enabled && _isScanning);
         UpdateBatchButtonLabels();
+    }
+
+    private void ApplyScanningTooltips(bool scanningLocked)
+    {
+        string? lockTip = scanningLocked ? UiText.Get("正在扫描，完成后可用（或点右上角取消）") : null;
+        ToolTipService.SetToolTip(ExecuteActionsButton, lockTip);
+        ToolTipService.SetToolTip(BatchSelectGroupButton, lockTip);
+        ToolTipService.SetToolTip(BatchDeselectGroupButton, lockTip);
+        ToolTipService.SetToolTip(BatchLookupGroupButton, lockTip);
+        if (_wsCleanupCheck is not null)
+            ToolTipService.SetToolTip(_wsCleanupCheck, lockTip);
+        if (_wsSkipButton is not null)
+            ToolTipService.SetToolTip(_wsSkipButton, lockTip ?? UiText.Get("取消订阅并保留在当前视频列表，不会移出或自动跳下一条。"));
+        if (_tbFindMoreBtn is not null)
+            ToolTipService.SetToolTip(_tbFindMoreBtn, lockTip ?? UiText.Get("仅针对当前视频重新搜索并合并更多工坊候选。"));
+        if (_tbRescoreItemBtn is not null)
+            ToolTipService.SetToolTip(_tbRescoreItemBtn, lockTip ?? UiText.Get("仅重新下载并比对当前视频的候选封面。"));
     }
 
     private void UpdateModeVisuals()

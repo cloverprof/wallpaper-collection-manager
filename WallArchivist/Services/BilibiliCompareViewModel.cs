@@ -476,7 +476,7 @@ internal static class BilibiliCompareViewModel
     public static string FormatVisualScoreNearThreshold(float? visualScore, int minVisualPercent)
     {
         if (!visualScore.HasValue)
-            return UiText.Get("封面未验证");
+            return UiText.Get("未比对封面 · 可点上方“重比封面”或按 Space 核对");
         return BilibiliCandidateRanker.FormatVisualPercentForGate(visualScore.Value, minVisualPercent);
     }
 

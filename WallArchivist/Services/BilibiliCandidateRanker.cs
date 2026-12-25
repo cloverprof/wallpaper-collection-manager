@@ -165,7 +165,7 @@ internal static class BilibiliCandidateRanker
                 if (!ranked.VisualScore.HasValue)
                 {
                     reasons.Add(CandidateExclusionReasonKind.UnverifiedCover);
-                    primarySummary ??= UiText.Get("封面未验证");
+                    primarySummary ??= UiText.Get("未比对封面 · 可点上方“重比封面”或按 Space 核对");
                 }
                 else if (normPolicy.MinVisualPercent > 0
                     && ranked.VisualScore.Value + FloatGateEpsilon < minVisualThreshold)

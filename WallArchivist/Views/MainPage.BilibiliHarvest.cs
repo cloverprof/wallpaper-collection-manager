@@ -146,7 +146,12 @@ public sealed partial class MainPage
                 engineExecutable, ids, expandCollections, progress, ct);
 
         public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
-            DownloadPreviewBytesStaticAsync(previewUrl, ct);
+            BilibiliImagePipeline.Shared.FetchSteamPreviewAsync(
+                primaryUrl: previewUrl,
+                originalPreviewUrl: null,
+                priority: ImageFetchPriority.P3,
+                profile: ImageRequestProfile.Card,
+                ct: ct);
 
         public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) =>
             ScreenshotOcrService.DecodeImageBytesAsync(encodedBytes, ct);

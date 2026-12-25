@@ -197,7 +197,7 @@ internal static class BilibiliCandidateDecision
                 "",
                 0.0,
                 ShowProgressBar: false,
-                Tooltip: UiText.Get("尚未计算封面相似度"));
+                Tooltip: UiText.Get("未比对封面 · 可点上方“重比封面”或按 Space 核对"));
         }
 
         float score = Math.Clamp(ranked.VisualScore.Value, 0f, 1f);

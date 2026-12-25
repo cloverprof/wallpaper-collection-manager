@@ -80,7 +80,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private int _disposed;
 
     internal TimeSpan NetworkStepTimeout { get; set; } = TimeSpan.FromSeconds(12);
-    internal TimeSpan PreviewDownloadTimeout { get; set; } = TimeSpan.FromSeconds(4.5);
+    internal TimeSpan PreviewDownloadTimeout { get; set; } = TimeSpan.FromSeconds(15);
     internal TimeSpan ReplyStepTimeout { get; set; } = TimeSpan.FromSeconds(5);
     internal bool EnableNativeVoteHydration { get; set; } = true;
     internal int MaxVideoConcurrency { get; set; } = DefaultVideoConcurrency;
@@ -483,9 +483,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private CancellationTokenSource CreatePreviewTimeoutCts(CancellationToken callerCt)
     {
         var linked = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
-        TimeSpan timeout = PreviewDownloadTimeout;
-        if (NetworkStepTimeout > TimeSpan.Zero && (timeout <= TimeSpan.Zero || NetworkStepTimeout < timeout))
-            timeout = NetworkStepTimeout;
+        TimeSpan timeout = PreviewDownloadTimeout > TimeSpan.Zero ? PreviewDownloadTimeout : NetworkStepTimeout;
         if (timeout > TimeSpan.Zero)
             linked.CancelAfter(timeout);
         return linked;

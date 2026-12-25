@@ -1016,6 +1016,45 @@ internal static class BilibiliWave1OverhaulChecks
                 && done.IsComplete && !done.IsStalled && done.InstalledCount == 3 && done.RemainingIds.Length == 0,
                 "Bug 14 regression: BilibiliDownloadProgressTracker classifies active, stalled (>=25s), and complete states accurately");
         }
+
+        // Bug 16 (#64): Nested RunOnChannelAsync on a saturated Steam channel must execute re-entrantly without self-starvation.
+        using (var rePipe = new BilibiliImagePipeline(
+            steamClientFactoryOverride: null,
+            connectTimeout: TimeSpan.FromSeconds(1),
+            bodyStallTimeout: TimeSpan.FromMilliseconds(250)))
+        {
+            var holdGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var entered = new CountdownEvent(4);
+            var nestedSw = Stopwatch.StartNew();
+            var blockers = Enumerable.Range(0, 4).Select(i => rePipe.RunOnChannelAsync<int>(
+                ImageDownloadChannel.Steam,
+                i == 0 ? ImageFetchPriority.P0 : ImageFetchPriority.P1,
+                async tok =>
+                {
+                    entered.Signal();
+                    if (i == 0)
+                    {
+                        await Task.Run(() => entered.Wait(2000));
+                        // All 4 Steam slots are now saturated; nested acquire MUST re-enter immediately.
+                        int? inner = await rePipe.RunOnChannelAsync<int>(
+                            ImageDownloadChannel.Steam,
+                            ImageFetchPriority.P1,
+                            _ => Task.FromResult(77),
+                            tok);
+                        holdGate.SetResult();
+                        return inner ?? -1;
+                    }
+                    await holdGate.Task;
+                    return i;
+                },
+                CancellationToken.None)).ToArray();
+
+            bool doneInTime = await Task.WhenAny(Task.WhenAll(blockers), Task.Delay(3000)) is Task<int[]> completedTask && completedTask.IsCompletedSuccessfully;
+            nestedSw.Stop();
+            int firstVal = doneInTime ? blockers[0].Result : -1;
+            check(doneInTime && firstVal == 77,
+                $"Bug 16 regression: Nested Steam RunOnChannelAsync avoids self-starvation while all 4 slots are saturated ({nestedSw.ElapsedMilliseconds}ms)");
+        }
     }
 
     private static byte[] BuildTinyValidPng() =>
