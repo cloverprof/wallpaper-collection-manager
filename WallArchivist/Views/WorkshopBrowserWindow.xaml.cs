@@ -75,8 +75,8 @@ internal sealed class WorkshopBrowserWindowOptions
 public sealed partial class WorkshopBrowserWindow : Window
 {
     private const double NarrowBreakpointDip = 1080.0;
-    private const double FilterRailWidthDip = 240.0;
-    private const double DetailDrawerWidthDip = 340.0;
+    private const double FilterRailWidthDip = 220.0;
+    private const double DetailDrawerWidthDip = 328.0;
     private const int SearchDebounceMs = 280;
 
     private sealed record SortOption(WorkshopBrowseSort Sort, string Label)
@@ -205,6 +205,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         Root.PreviewKeyDown += Root_KeyDown;
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
         ModeSwitchContainer.SizeChanged += TitleBarTourHost_SizeChanged;
+        QueuePopoverButton.SizeChanged += TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
@@ -218,6 +219,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
+        UpdateDensityToggleVisual();
         UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
         UpdateDiskSpaceSummary();
         UpdateSelectionSummary();
@@ -367,17 +369,18 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(PrevPageButton, UiText.Get("上一页"));
         ToolTipService.SetToolTip(NextPageButton, UiText.Get("下一页"));
         ToolTipService.SetToolTip(ContextBack, UiText.Get("返回画廊"));
-        ToolTipService.SetToolTip(ToggleQueueButton, UiText.Get("展开或收起当前待订阅下载队列。"));
+        NameAction(QueuePopoverButton, UiText.Get("下载队列"));
+        NameAction(QuickSelectPageButton, UiText.Get("全选本页可订阅"));
         ToolTipService.SetToolTip(SubscribeSelectedButton, UiText.Get("订阅并让 Steam 开始下载已勾选的工坊作品。"));
         PagePrefixText.Text = UiText.Get("第");
         PageTotalText.Text = "/ —";
 
-        SelectAllEligibleButton.Content = UiText.Get("全选");
+        SelectAllEligibleButton.Content = UiText.Get("全选本页");
         ToolTipService.SetToolTip(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
         AutomationProperties.SetName(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
-        ClearSelectionButton.Content = UiText.Get("清空选择");
+        ClearSelectionButton.Content = UiText.Get("取消");
         AutoRefreshCheck.Content = UiText.Get("下载完自动刷新");
-        SubscribeSelectedLabel.Text = UiText.Get("订阅并下载");
+        SubscribeSelectedLabel.Text = UiText.Get("批量订阅");
         QueueDrawerHeading.Text = UiText.Get("下载队列");
         QueueRetryAllButton.Content = UiText.Get("重试失败项");
         QueueClearDoneButton.Content = UiText.Get("清除已完成");
@@ -395,7 +398,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         ScreenshotHeading.Text = UiText.Get("从截图找壁纸");
         ScreenshotDesc.Text = UiText.Get("粘贴壁纸分享截图或选择本地图片，自动拆卡识别标题并比对工坊封面后批量订阅。");
-        OpenScreenshotLegacyButton.Content = UiText.Get("打开截图识图窗口");
+        OpenScreenshotLegacyLabel.Text = UiText.Get("打开截图识图窗口");
 
         ToolTipService.SetToolTip(NavBackButton, UiText.Get("后退（Alt+←）"));
         ToolTipService.SetToolTip(NavForwardButton, UiText.Get("前进（Alt+→）"));
@@ -480,8 +483,9 @@ public sealed partial class WorkshopBrowserWindow : Window
         EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush = chromeRim;
         FilterRailCard.BorderBrush = chromeRim;
         DetailDrawerCard.BorderBrush = chromeRim;
-        BottomDockCard.BorderBrush = chromeRim;
+        FloatingSelectionBar.BorderBrush = chromeRim;
         OverlayDrawerHost.BorderBrush = chromeRim;
+        ScreenshotPlaceholderPanel.BorderBrush = chromeRim;
         TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
 
         if (!_themeBindingsInitialized)
@@ -490,50 +494,61 @@ public sealed partial class WorkshopBrowserWindow : Window
             WindowTitleText.Foreground = _textPrimaryBrush;
             TitleIcon.Foreground = _accentBrush;
             ModeSwitchContainer.Background = _panelBrush;
+            QueuePopoverButton.Foreground = _textPrimaryBrush;
+            QueuePopoverIcon.Foreground = _textPrimaryBrush;
+            QueueCountBadge.Background = _accentBrush;
+            QueueCountText.Foreground = _badgeFgBrush;
+            QueueActiveDot.Fill = _safeGreenBrush;
+            QueueFlyoutFooter.BorderBrush = _borderHairlineBrush;
+            QueueHeaderStatusText.Foreground = _textSecondaryBrush;
+            QueueEmptyIcon.Foreground = _textSecondaryBrush;
+            QueueRetryAllButton.Foreground = _accentBrush;
+            QueueClearDoneButton.Foreground = _textSecondaryBrush;
+
             OverlayScrim.Background = _veilBrush;
             EmptyStatePanel.Background = _raisedBrush;
             SearchProgress.Foreground = ContextIcon.Foreground = _accentBrush;
             ContextHeader.BorderBrush = DiskBudgetBar.Background = _borderHairlineBrush;
+            ExploreStatusBar.BorderBrush = _borderHairlineBrush;
+            FloatingBarSeparator.Background = _borderHairlineBrush;
             ContextSeal.Background = _tabActiveBgBrush;
             ContextCaption.Foreground = QueueEmpty.Foreground = _textSecondaryBrush;
             ContextTitle.Foreground = ContextBack.Foreground = _textPrimaryBrush;
-            QueueDrawerPanel.Background = _panelSubtleBrush;
-            SearchInput.Background = _pillBgBrush;
-            SearchInput.BorderBrush = _pillBorderBrush;
+            SearchBoxContainer.Background = _pillBgBrush;
+            SearchBoxContainer.BorderBrush = _pillBorderBrush;
+            SortCombo.Background = _pillBgBrush;
+            SortCombo.BorderBrush = _pillBorderBrush;
+            PageJumpInput.Background = _panelSubtleBrush;
+            PageJumpInput.BorderBrush = _borderHairlineBrush;
+            PageJumpInput.Foreground = _textPrimaryBrush;
             SearchInput.Foreground = _textPrimaryBrush;
             SearchInput.PlaceholderForeground = _textSecondaryBrush;
             Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
             FilterRailCard.Background = _panelBrush;
             DetailDrawerCard.Background = _raisedBrush;
             OverlayDrawerHost.Background = _raisedBrush;
-            BottomDockCard.Background = _raisedBrush;
-            QueueDrawerPanel.BorderBrush = _borderHairlineBrush;
+            FloatingSelectionBar.Background = _raisedBrush;
             LinksModePanel.Background = _panelBrush;
             LinksModePanel.BorderBrush = _borderHairlineBrush;
             LinksModeInfoCard.Background = _panelSubtleBrush;
             LinksModeInfoCard.BorderBrush = _borderHairlineBrush;
             ScreenshotModePanel.Background = _panelBrush;
             ScreenshotModePanel.BorderBrush = _borderHairlineBrush;
+            ScreenshotPlaceholderPanel.Background = _panelSubtleBrush;
 
-            ToggleFiltersButton.Background = _panelSubtleBrush;
-            ToggleFiltersButton.BorderBrush = _borderHairlineBrush;
-            ShortcutsHelpButton.Background = _panelSubtleBrush;
-            ShortcutsHelpButton.BorderBrush = _borderHairlineBrush;
+            ToggleFiltersButton.Foreground = _textPrimaryBrush;
+            NavBackButton.Foreground = _textPrimaryBrush;
+            NavForwardButton.Foreground = _textPrimaryBrush;
+            DensityToggleButton.Foreground = _textPrimaryBrush;
+            ShortcutsHelpButton.Foreground = _textPrimaryBrush;
             SettingsButton.Foreground = _textPrimaryBrush;
-            HideInstalledToggle.Background = _panelSubtleBrush;
-            HideInstalledToggle.BorderBrush = _borderHairlineBrush;
-            PrivacyBlurToggle.Background = _panelSubtleBrush;
-            PrivacyBlurToggle.BorderBrush = _borderHairlineBrush;
-            PrevPageButton.Background = _panelSubtleBrush;
-            PrevPageButton.BorderBrush = _borderHairlineBrush;
-            NextPageButton.Background = _panelSubtleBrush;
-            NextPageButton.BorderBrush = _borderHairlineBrush;
-            SelectAllEligibleButton.Background = _panelSubtleBrush;
-            SelectAllEligibleButton.BorderBrush = _borderHairlineBrush;
-            ClearSelectionButton.Background = _panelSubtleBrush;
-            ClearSelectionButton.BorderBrush = _borderHairlineBrush;
-            ToggleQueueButton.Background = _panelSubtleBrush;
-            ToggleQueueButton.BorderBrush = _borderHairlineBrush;
+            HideInstalledToggle.Foreground = _textSecondaryBrush;
+            PrivacyBlurToggle.Foreground = _textSecondaryBrush;
+            QuickSelectPageButton.Foreground = _textSecondaryBrush;
+            PrevPageButton.Foreground = _textPrimaryBrush;
+            NextPageButton.Foreground = _textPrimaryBrush;
+            SelectAllEligibleButton.Foreground = _textPrimaryBrush;
+            ClearSelectionButton.Foreground = _textSecondaryBrush;
             BackendBadgeBorder.Background = _panelSubtleBrush;
             BackendBadgeBorder.BorderBrush = _borderHairlineBrush;
             BackendBadgeText.Foreground = _textSecondaryBrush;
@@ -568,10 +583,13 @@ public sealed partial class WorkshopBrowserWindow : Window
             ref _textShadowHelper, Root, "WorkshopTextShadowHost", readability,
             [WindowTitleText, ResultSummaryText, PagePrefixText, PageTotalText, SelectionSummaryText, DiskSpaceText, ContextTitle, ContextCaption]);
         if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "WorkshopTextShadowHost") is { } shadowHost)
-            Grid.SetRowSpan(shadowHost, 4);
+            Grid.SetRowSpan(shadowHost, 3);
 
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _tourChrome?.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
+        UiFlyouts.RefreshTheme(QueueFlyout);
+        UiFlyouts.RefreshTheme(SettingsFlyout);
+        UiFlyouts.RefreshTheme(RatingSafetyFlyout);
         ApplyWorkshopPresetBarTheme();
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
@@ -613,8 +631,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         {
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
             var elements = _tourChrome is not null
-                ? new FrameworkElement[] { ModeSwitchContainer, SettingsButton, _tourChrome.Root }
-                : new FrameworkElement[] { ModeSwitchContainer, SettingsButton };
+                ? new FrameworkElement[] { ModeSwitchContainer, QueuePopoverButton, SettingsButton, _tourChrome.Root }
+                : new FrameworkElement[] { ModeSwitchContainer, QueuePopoverButton, SettingsButton };
             var rects = TourChromeHelper.ComputePassthroughRects(
                 Root,
                 Root.XamlRoot.RasterizationScale,
@@ -685,9 +703,9 @@ public sealed partial class WorkshopBrowserWindow : Window
                 ResolveTarget: () => _filterRailExpanded && FilterRailCard.Visibility == Visibility.Visible ? FilterRailCard : ToggleFiltersButton),
             new(
                 Id: "ws-queue",
-                Title: UiText.Get("批量勾选与下载队列"),
-                Body: UiText.Get("勾选壁纸后可在底部查看预计体积与磁盘余量，展开队列查看分片订阅和下载进度。"),
-                ResolveTarget: () => BottomDockCard)
+                Title: UiText.Get("悬停一键订阅与下载队列"),
+                Body: UiText.Get("悬停封面右下角可直接订阅或设为壁纸；点击顶栏下载图标随时打开紧凑下载队列气泡。"),
+                ResolveTarget: () => QueuePopoverButton)
         ];
         _tourController.Start(steps);
     }
@@ -850,8 +868,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         {
             if (_detailDrawerOpen || OverlayDrawerHost.Visibility == Visibility.Visible)
             { e.Handled = true; CloseDetailDrawer(); CloseOverlayDrawer(); }
-            else if (_queueExpanded)
-            { e.Handled = true; _queueExpanded = false; UpdateQueueDrawerVisibility(); }
+            else if (_queuePopoverOpen)
+            { e.Handled = true; QueueFlyout.Hide(); }
             else if (IsTextInputFocused() && _activeTab == WorkshopBrowserTab.Explore)
             { e.Handled = true; CardsScrollViewer.Focus(FocusState.Programmatic); }
             return;
@@ -974,6 +992,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         Root.PreviewKeyDown -= Root_KeyDown;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;
         ModeSwitchContainer.SizeChanged -= TitleBarTourHost_SizeChanged;
+        QueuePopoverButton.SizeChanged -= TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
 
         // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)

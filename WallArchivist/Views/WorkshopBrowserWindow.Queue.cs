@@ -1,8 +1,9 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -28,6 +29,7 @@ public sealed partial class WorkshopBrowserWindow
         public required ulong Id { get; init; }
         public required string Title { get; init; }
         public required long EstimatedBytes { get; init; }
+        public BitmapImage? StaticThumbnail { get; set; }
         public QueueItemState State { get; set; } = QueueItemState.Queued;
         public ulong BytesDownloaded { get; set; }
         public ulong BytesTotal { get; set; }
@@ -45,13 +47,24 @@ public sealed partial class WorkshopBrowserWindow
     private long? _freeBytes;
     private readonly DispatcherTimer _queuePollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private readonly DispatcherTimer _refreshDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(2000) };
-    private bool _queueExpanded;
+    private bool _queuePopoverOpen;
     private bool _queueSubmitInFlight;
     private bool _queuePollingInFlight;
     private int _consecutiveQueuePollFailures;
 
     private void InitializeQueueAndModes()
     {
+        UiFlyouts.Decorate(QueueFlyout);
+        UiFlyouts.Decorate(SettingsFlyout);
+        UiFlyouts.Decorate(RatingSafetyFlyout);
+
+        QueueFlyout.Opening += (_, _) =>
+        {
+            _queuePopoverOpen = true;
+            RenderQueueList();
+        };
+        QueueFlyout.Closed += (_, _) => _queuePopoverOpen = false;
+
         QueueListHost.ItemTemplate = new QueueRowFactory(this);
         QueueListHost.ItemsSource = _queueEntries;
         _queuePollTimer.Tick += async (_, _) =>
@@ -69,6 +82,7 @@ public sealed partial class WorkshopBrowserWindow
                 catch (OperationCanceledException) { }
             }
             RefreshRealizedCardStates();
+            RenderQueueList();
         };
 
         if (_options.EmbeddedScreenshotView is { } embedded)
@@ -93,6 +107,16 @@ public sealed partial class WorkshopBrowserWindow
 
     private bool IsItemQueuedOrSubscribed(ulong id) =>
         _queueIdIndex.ContainsKey(id);
+
+    private BitmapImage? TryGetStaticCardThumbnail(ulong id)
+    {
+        foreach (var holder in _realizedCards)
+        {
+            if (holder.BoundItem?.Id == id && holder.BoundPreview is { IsAnimatedGif: false, IsDisposed: false } p)
+                return p.Bitmap;
+        }
+        return null;
+    }
 
     private void SelectAllEligibleButton_Click(object sender, RoutedEventArgs e)
     {
@@ -128,29 +152,33 @@ public sealed partial class WorkshopBrowserWindow
             unknown |= size <= 0;
             if (size > 0) total += Math.Min(size, long.MaxValue - total);
         }
+
         string estimate = total == 0 ? UiText.Get("大小待计算")
             : WallpaperDiskSize.FormatCompact(total) + (unknown ? " +" : "");
-        SelectionSummaryText.Text = count == 0 ? "" : UiText.Format($"已选 {count} 项 · 预计 {estimate}");
-        SelectionSummaryText.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SelectionSummaryText.FontWeight = count > 0 ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        string summaryText = count == 0 ? "" : UiText.Format($"已选 {count} 项 · 预计 {estimate}");
+        if (count > 0 && _freeBytes is { } freeBytes)
+        {
+            string freeStr = WallpaperDiskSize.FormatCompact(freeBytes);
+            summaryText = UiText.Format($"已选 {count} 项 · 预计 {estimate}（剩余 {freeStr}）");
+        }
+        SelectionSummaryText.Text = summaryText;
+
+        bool wasVisible = FloatingSelectionBar.Visibility == Visibility.Visible;
+        bool showBar = count > 0;
+        FloatingSelectionBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+        if (showBar && !wasVisible) SlideIn(FloatingSelectionBar, 0, 14);
+
         SubscribeSelectedButton.IsEnabled = count > 0;
-        SubscribeSelectedButton.Opacity = count > 0 ? 1.0 : 0.62;
         ToolTipService.SetToolTip(SubscribeSelectedButton, count > 0
             ? UiText.Get("订阅并让 Steam 开始下载已勾选的工坊作品。")
             : UiText.Get("请先勾选至少一项可订阅的工坊壁纸。"));
         ClearSelectionButton.IsEnabled = _selectedItems.Count > 0;
-        ClearSelectionButton.Visibility = _selectedItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(ClearSelectionButton, _selectedItems.Count > 0
             ? UiText.Get("清空当前已勾选的所有工坊壁纸。")
             : UiText.Get("当前未勾选任何项。"));
         DiskBudgetBar.Visibility = count > 0 && _freeBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        double width = Root.ActualWidth;
-        DiskSpaceText.Visibility = width == 0 || (count > 0 ? width >= 1100 : width >= 860)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        ToolTipService.SetToolTip(BudgetHost, count > 0 && !string.IsNullOrEmpty(DiskSpaceText.Text)
-            ? $"{SelectionSummaryText.Text} · {DiskSpaceText.Text}"
-            : (count > 0 ? SelectionSummaryText.Text : DiskSpaceText.Text));
+        UpdateDockLayout(Root.ActualWidth);
+        ToolTipService.SetToolTip(BudgetHost, count > 0 ? summaryText : DiskSpaceText.Text);
         if (_freeBytes is not { } free) return;
 
         double ratio = free == 0 ? 1 : (double)total / free;
@@ -158,7 +186,7 @@ public sealed partial class WorkshopBrowserWindow
         DiskBudgetBar.Foreground = tint;
         DiskSpaceText.Foreground = count > 0 ? tint : _textSecondaryBrush;
         DiskBudgetBar.Value = Math.Clamp(ratio * 100, 0, 100);
-        AutomationProperties.SetName(DiskBudgetBar, $"{SelectionSummaryText.Text} · {DiskSpaceText.Text}");
+        AutomationProperties.SetName(DiskBudgetBar, summaryText);
         if (count > 0 && total > free)
         {
             ShowDiagnosticBanner(WorkshopDiagnostics.DiskSpaceLow(total, free));
@@ -200,14 +228,18 @@ public sealed partial class WorkshopBrowserWindow
     private void EnqueueItems(IReadOnlyList<WorkshopBrowseItem> items, bool startImmediately)
     {
         int added = 0;
+        string? firstTitle = null;
         foreach (var bi in items)
         {
             if (bi.Id == 0 || _queueIdIndex.ContainsKey(bi.Id)) continue;
+            string title = string.IsNullOrWhiteSpace(bi.Title) ? $"#{bi.Id}" : bi.Title;
+            firstTitle ??= title;
             var entry = new QueueEntry
             {
                 Id = bi.Id,
-                Title = string.IsNullOrWhiteSpace(bi.Title) ? $"#{bi.Id}" : bi.Title,
-                EstimatedBytes = Math.Max(0, bi.Item.FileSizeBytes)
+                Title = title,
+                EstimatedBytes = Math.Max(0, bi.Item.FileSizeBytes),
+                StaticThumbnail = TryGetStaticCardThumbnail(bi.Id)
             };
             _queueIdIndex.Add(bi.Id, entry);
             _queueEntries.Add(entry);
@@ -216,14 +248,15 @@ public sealed partial class WorkshopBrowserWindow
         }
         if (added > 0)
         {
+            // Never auto-open a full-width drawer: update the compact top-bar popover badge, pulse softly, and show lightweight feedback.
             UpdateSelectionSummary();
             RefreshRealizedCardStates();
             RenderQueueList();
-            if (!_queueExpanded)
-            {
-                _queueExpanded = true;
-                UpdateQueueDrawerVisibility();
-            }
+            PulseElement(QueuePopoverButton);
+            string toastBody = added == 1 && firstTitle is not null
+                ? firstTitle
+                : UiText.Format($"共 {added} 项，点击顶栏下载图标查看进度");
+            _options.ShowToast?.Invoke(UiText.Get("已加入下载队列"), toastBody);
         }
         if (startImmediately)
             _ = ProcessPendingQueueAsync();
@@ -287,7 +320,6 @@ public sealed partial class WorkshopBrowserWindow
                             && !result.Unconfirmed.Contains(entry.Id)
                             && !result.NotAttempted.Contains(entry.Id))
                         {
-                            // Expanded collection container IDs return child IDs rather than the container itself.
                             entry.State = QueueItemState.Installed;
                             entry.IsStalled = false;
                         }
@@ -300,7 +332,6 @@ public sealed partial class WorkshopBrowserWindow
                         }
                         else if (entry.State == QueueItemState.Subscribing)
                         {
-                            // Never leave an entry stranded in indeterminate Subscribing state.
                             var missing = WorkshopDiagnostics.SteamInitFailed("MissingSubscriptionAck");
                             entry.State = QueueItemState.Failed;
                             entry.ErrorCode = missing.Code;
@@ -488,26 +519,30 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private void ToggleQueueButton_Click(object sender, RoutedEventArgs e)
-    {
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _queueExpanded = !_queueExpanded;
-        UpdateQueueDrawerVisibility();
-    }
-
-    private void UpdateQueueDrawerVisibility()
-    {
-        AnimateQueueDrawer();
-        if (_queueExpanded) RenderQueueList();
-        ToggleQueueChevron.Glyph = _queueExpanded ? "\uE70D" : "\uE70E";
-    }
-
     private void UpdateQueueToggleText()
     {
-        int active = _queueEntries.Count(e => e.State != QueueItemState.Installed);
-        ToggleQueueLabel.Text = active > 0
-            ? UiText.Format($"队列 ({active})")
-            : UiText.Get("队列");
+        int active = _queueEntries.Count(e => e.State is not QueueItemState.Installed);
+        int downloading = _queueEntries.Count(e => e.State is QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending);
+        int failed = _queueEntries.Count(e => e.State == QueueItemState.Failed || e.IsStalled);
+        int total = _queueEntries.Count;
+
+        if (active > 0)
+        {
+            QueueCountText.Text = active > 99 ? "99+" : active.ToString();
+            QueueCountBadge.Background = failed > 0 && downloading == 0 ? _dangerRedBrush : _accentBrush;
+            QueueCountBadge.Visibility = Visibility.Visible;
+            QueueActiveDot.Visibility = downloading > 0 ? Visibility.Visible : Visibility.Collapsed;
+            QueueHeaderStatusText.Text = UiText.Format($"· {active} 进行中");
+            NameAction(QueuePopoverButton, UiText.Format($"下载队列（{active} 进行中）"));
+        }
+        else
+        {
+            QueueCountBadge.Visibility = Visibility.Collapsed;
+            QueueActiveDot.Visibility = Visibility.Collapsed;
+            QueueHeaderStatusText.Text = total > 0 ? UiText.Format($"· {total} 已完成") : "";
+            NameAction(QueuePopoverButton, UiText.Get("下载队列"));
+        }
+        UpdateTitleBarPassthroughRects();
     }
 
     private void QueueRetryAllButton_Click(object sender, RoutedEventArgs e)
@@ -543,15 +578,15 @@ public sealed partial class WorkshopBrowserWindow
     private void RenderQueueList()
     {
         UpdateQueueToggleText();
-        QueueEmpty.Visibility = _queueEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool hasFailed = _queueEntries.Any(q => q.State == QueueItemState.Failed);
+        QueueEmptyHost.Visibility = _queueEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool hasFailed = _queueEntries.Any(q => q.State == QueueItemState.Failed || q.IsStalled);
         QueueRetryAllButton.IsEnabled = hasFailed;
         ToolTipService.SetToolTip(QueueRetryAllButton, hasFailed
             ? UiText.Get("重试下载队列中所有失败的订阅项。")
             : UiText.Get("当前下载队列没有失败项。"));
         QueueClearDoneButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Installed);
         if (_activeDetailItem is { } detail && _detailDrawerOpen) UpdateDetailActions(detail);
-        if (!_queueExpanded) return;
+        if (!_queuePopoverOpen) return;
         foreach (var row in _queueRows)
             if (row.Root.IsLoaded) UpdateQueueRow(row);
     }

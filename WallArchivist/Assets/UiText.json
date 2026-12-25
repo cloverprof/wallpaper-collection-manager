@@ -4665,6 +4665,25 @@
     "（预计释放 {0}）": "(est. saves {0})",
     "，并已同步到外部云盘目录。": ", and mirrored to your external sync folder.",
     "🏆 {0:N0}": "🏆 {0:N0}",
-    "🏆 精选": "🏆 Approved"
+    "🏆 精选": "🏆 Approved",
+    "· {0} 进行中": "· {0} active",
+    "· {0} 已完成": "· {0} done",
+    "按 Ctrl+V 粘贴截图，或拖拽图片到此处": "Press Ctrl+V to paste a screenshot, or drop images here",
+    "当前：紧凑密度（点击切换舒适）": "Density: Compact (click for Comfortable)",
+    "当前：舒适密度（点击切换紧凑）": "Density: Comfortable (click for Compact)",
+    "读取拖拽图片失败。{0}": "Could not read dropped image. {0}",
+    "共 {0} 项，点击顶栏下载图标查看进度": "{0} items queued. Click the top-bar download icon for progress.",
+    "批量订阅": "Subscribe Selected",
+    "全选本页": "Select Page",
+    "设为桌面壁纸": "Set as Desktop Wallpaper",
+    "未检测到支持的图片文件（PNG / JPG / WebP / BMP）。": "No supported image files found (PNG / JPG / WebP / BMP).",
+    "下载队列（{0} 进行中）": "Download Queue ({0} active)",
+    "下载中": "Downloading",
+    "悬停封面右下角可直接订阅或设为壁纸；点击顶栏下载图标随时打开紧凑下载队列气泡。": "Hover a cover's bottom-right corner to subscribe or apply in one click; open the top-bar download popover anytime for queue progress.",
+    "悬停一键订阅与下载队列": "One-Click Hover Subscribe & Queue",
+    "已加入下载队列": "Added to Download Queue",
+    "已选 {0} 项 · 预计 {1}（剩余 {2}）": "{0} selected · Est. {1} ({2} free)",
+    "粘贴剪贴板截图": "Paste Screenshot",
+    "支持 PNG / JPG / WebP / BMP，先本地拆卡识别标题，核对后再批量比对工坊封面。": "Supports PNG / JPG / WebP / BMP. Cards are split and recognized locally before matching Workshop covers."
   }
 }

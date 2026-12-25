@@ -1,8 +1,8 @@
-using System.Numerics;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
@@ -11,64 +11,97 @@ namespace WallArchivist.Views;
 public sealed partial class WorkshopBrowserWindow
 {
     private readonly HashSet<QueueRow> _queueRows = [];
-    private int _dockTransition;
 
-    private async void AnimateQueueDrawer()
-    {
-        if (_isClosed) return;
-        int transition = ++_dockTransition;
-        QueueDrawerPanel.IsHitTestVisible = _queueExpanded;
-        if (_queueExpanded)
-        {
-            QueueDrawerPanel.Visibility = Visibility.Visible;
-            SlideIn(QueueDrawerPanel, 0, 12);
-            return;
-        }
-        if (ThemeService.Active.Animations)
-        {
-            ElementCompositionPreview.SetIsTranslationEnabled(QueueDrawerPanel, true);
-            var visual = ElementCompositionPreview.GetElementVisual(QueueDrawerPanel);
-            using var slide = visual.Compositor.CreateVector3KeyFrameAnimation();
-            slide.Duration = TimeSpan.FromMilliseconds(110);
-            slide.InsertKeyFrame(1, new Vector3(0, 9, 0));
-            visual.StartAnimation("Translation", slide);
-            await Task.Delay(slide.Duration);
-            if (_isClosed || transition != _dockTransition || !Root.IsLoaded) return;
-            visual.StopAnimation("Translation");
-            visual.Properties.InsertVector3("Translation", Vector3.Zero);
-        }
-        if (_isClosed) return;
-        QueueDrawerPanel.Visibility = Visibility.Collapsed;
-    }
-
+    /// <summary>
+    /// Compact 48 DIP 2-line queue item card designed for the 380 DIP Edge-style download popover:
+    /// [36×36 thumbnail] [Title + Size / State + 3px ProgressBar] [Hover icons or inline "Apply" button]
+    /// </summary>
     private sealed class QueueRow
     {
         public readonly Grid Root = new()
         {
-            CornerRadius = new CornerRadius(6), ColumnSpacing = 10, Margin = new Thickness(0, 2, 10, 2),
-            Padding = new Thickness(12, 4, 5, 4), BorderThickness = new Thickness(1)
+            Height = 48,
+            CornerRadius = new CornerRadius(7),
+            ColumnSpacing = 8,
+            Margin = new Thickness(0, 2, 0, 2),
+            Padding = new Thickness(6, 5, 6, 5),
+            BorderThickness = new Thickness(1)
         };
-        public readonly FontIcon Signal = new() { FontSize = 14 };
-        public readonly TextBlock Title = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
-        public readonly TextBlock Size = new() { FontSize = 12, TextAlignment = TextAlignment.Right };
-        public readonly ProgressBar Bar = new() { Maximum = 100 };
-        public readonly TextBlock State = new() { FontSize = 12, FontWeight = FontWeights.SemiBold };
+        public readonly Border ThumbBox = new()
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        public readonly FontIcon ThumbFallback = new()
+        {
+            Glyph = "\uEB9F",
+            FontSize = 14,
+            Opacity = 0.65,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        public readonly Image ThumbImage = new()
+        {
+            Stretch = Stretch.UniformToFill
+        };
+        public readonly TextBlock Title = new()
+        {
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        public readonly TextBlock Size = new()
+        {
+            FontSize = 11,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        public readonly TextBlock State = new()
+        {
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        public readonly ProgressBar Bar = new()
+        {
+            Maximum = 100,
+            Height = 3,
+            MinHeight = 3,
+            CornerRadius = new CornerRadius(1.5),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        public readonly StackPanel HoverActions = new()
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        public readonly Button ApplyBtn = new()
+        {
+            Height = 24,
+            MinHeight = 24,
+            MinWidth = 0,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(5),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Visibility = Visibility.Collapsed
+        };
         public readonly Button Action = new();
         public readonly Button Remove = new();
+
         public QueueEntry? Entry;
         public QueueItemState? LastState;
         public bool LastStalled;
         public string? LastErrorCode;
         public int LastPercent = -1;
         public ulong LastTotal;
-
-        public void Add(FrameworkElement control, GridLength width)
-        {
-            Grid.SetColumn(control, Root.ColumnDefinitions.Count);
-            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-            control.VerticalAlignment = VerticalAlignment.Center;
-            Root.Children.Add(control);
-        }
+        public bool LastHasLocalPath;
+        public bool Hovered;
     }
 
     // The repeater owns realization. Polls touch only mounted rows and leave focus and scroll position intact.
@@ -81,7 +114,10 @@ public sealed partial class WorkshopBrowserWindow
             var row = _spares.TryPop(out var spare) ? spare : owner.CreateQueueRow();
             row.Entry = (QueueEntry)args.Data;
             row.Title.Text = row.Entry.Title;
+            row.ThumbImage.Source = row.Entry.StaticThumbnail;
+            row.ThumbFallback.Visibility = row.Entry.StaticThumbnail is null ? Visibility.Visible : Visibility.Collapsed;
             row.LastState = null;
+            row.Hovered = false;
             owner._queueRows.Add(row);
             owner.UpdateQueueRow(row);
             return row.Root;
@@ -92,7 +128,9 @@ public sealed partial class WorkshopBrowserWindow
             if (args.Element is not Grid { Tag: QueueRow row }) return;
             owner._queueRows.Remove(row);
             row.Bar.IsIndeterminate = false;
+            row.ThumbImage.Source = null;
             row.Entry = null;
+            row.Hovered = false;
             if (!owner._isClosed && _spares.Count < 10) _spares.Push(row);
         }
     }
@@ -103,22 +141,85 @@ public sealed partial class WorkshopBrowserWindow
         row.Root.Tag = row;
         row.Root.Background = _panelSubtleBrush;
         row.Root.BorderBrush = _borderHairlineBrush;
+        row.ThumbBox.Background = _coverFallbackBrush;
+        row.ThumbFallback.Foreground = _textSecondaryBrush;
+        row.ThumbBox.Child = new Grid { Children = { row.ThumbFallback, row.ThumbImage } };
         row.Title.Foreground = _textPrimaryBrush;
         row.Size.Foreground = _textSecondaryBrush;
         row.Bar.Background = _borderHairlineBrush;
-        row.Action.Style = row.Remove.Style = (Style)Root.Resources["WsCompactIconButtonStyle"];
-        row.Remove.Content = new FontIcon { Glyph = "\uE711", FontSize = 11 };
+        Typography.SetNumeralAlignment(row.Size, FontNumeralAlignment.Tabular);
+
+        var microStyle = (Style)Root.Resources["WsMicroIconButtonStyle"];
+        row.Action.Style = row.Remove.Style = microStyle;
+        row.Action.Foreground = _textPrimaryBrush;
+        row.Remove.Foreground = _textSecondaryBrush;
+        row.Remove.Content = new FontIcon { Glyph = "\uE711", FontSize = 10 };
         NameAction(row.Remove, UiText.Get("移除"));
-        row.Add(row.Signal, GridLength.Auto);
-        row.Add(row.Title, new GridLength(3, GridUnitType.Star));
-        row.Add(row.Size, new GridLength(80));
-        row.Add(row.Bar, new GridLength(1, GridUnitType.Star));
-        row.Add(row.State, new GridLength(122));
-        row.Add(row.Action, GridLength.Auto);
-        row.Add(row.Remove, GridLength.Auto);
+
+        row.ApplyBtn.Content = UiText.Get("设为壁纸");
+        row.ApplyBtn.Background = _tabActiveBgBrush;
+        row.ApplyBtn.Foreground = _accentBrush;
+        row.ApplyBtn.BorderThickness = new Thickness(1);
+        row.ApplyBtn.BorderBrush = _accentBrush;
+        NameAction(row.ApplyBtn, UiText.Get("设为壁纸"));
+
+        // Line 1: Title + Size
+        var line1 = new Grid { ColumnSpacing = 6 };
+        line1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line1.Children.Add(row.Title);
+        Grid.SetColumn(row.Size, 1);
+        line1.Children.Add(row.Size);
+
+        // Line 2: State + 3px ProgressBar
+        var line2 = new Grid { ColumnSpacing = 6 };
+        line2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line2.Children.Add(row.State);
+        Grid.SetColumn(row.Bar, 1);
+        line2.Children.Add(row.Bar);
+
+        var centerStack = new StackPanel
+        {
+            Spacing = 3,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { line1, line2 }
+        };
+
+        row.HoverActions.Children.Add(row.ApplyBtn);
+        row.HoverActions.Children.Add(row.Action);
+        row.HoverActions.Children.Add(row.Remove);
+
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Root.Children.Add(row.ThumbBox);
+        Grid.SetColumn(centerStack, 1);
+        row.Root.Children.Add(centerStack);
+        Grid.SetColumn(row.HoverActions, 2);
+        row.Root.Children.Add(row.HoverActions);
+
         row.Root.Loaded += (_, _) =>
         {
             if (!_isClosed) UpdateQueueRow(row);
+        };
+        row.Root.PointerEntered += (_, _) =>
+        {
+            row.Hovered = true;
+            row.Root.Background = _cardHoverBrush;
+            UpdateQueueRowActionVisibility(row);
+        };
+        row.Root.PointerExited += (_, _) =>
+        {
+            row.Hovered = false;
+            row.Root.Background = _panelSubtleBrush;
+            UpdateQueueRowActionVisibility(row);
+        };
+        row.ApplyBtn.Click += (_, _) =>
+        {
+            if (_isClosed || row.Entry is not { } entry) return;
+            if (_options.ResolveLocalProjectPath?.Invoke(entry.Id) is { Length: > 0 } path)
+                _options.SwitchWallpaper?.Invoke(path);
         };
         row.Action.Click += (_, _) =>
         {
@@ -133,7 +234,9 @@ public sealed partial class WorkshopBrowserWindow
                 _ = ProcessPendingQueueAsync();
             }
             else if (entry.State == QueueItemState.Queued && _queueEntries.IndexOf(entry) is int index && index > 0)
+            {
                 _queueEntries.Move(index, index - 1);
+            }
             RenderQueueList();
         };
         row.Remove.Click += (_, _) =>
@@ -147,36 +250,61 @@ public sealed partial class WorkshopBrowserWindow
         return row;
     }
 
+    private void UpdateQueueRowActionVisibility(QueueRow row)
+    {
+        if (row.Entry is not { } entry) return;
+        bool failedOrStalled = entry.State == QueueItemState.Failed || entry.IsStalled;
+        bool canMoveUp = entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry;
+        bool installed = entry.State == QueueItemState.Installed;
+        bool canApply = installed && _options.ResolveLocalProjectPath?.Invoke(entry.Id) is { Length: > 0 };
+
+        row.ApplyBtn.Visibility = canApply ? Visibility.Visible : Visibility.Collapsed;
+        row.Action.Visibility = (failedOrStalled || (row.Hovered && canMoveUp)) ? Visibility.Visible : Visibility.Collapsed;
+        row.Action.IsEnabled = failedOrStalled || canMoveUp;
+        row.Remove.Visibility = (row.Hovered || failedOrStalled || installed) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdateQueueRow(QueueRow row)
     {
         if (row.Entry is not { } entry) return;
         int pct = (int)Math.Round(entry.ProgressPercent);
         bool failed = entry.State == QueueItemState.Failed;
         bool stalled = entry.IsStalled && !failed;
-        row.Action.IsEnabled = failed || stalled || (entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry);
+        bool hasLocalPath = entry.State == QueueItemState.Installed
+            && _options.ResolveLocalProjectPath?.Invoke(entry.Id) is { Length: > 0 };
+
+        if (entry.StaticThumbnail is null && TryGetStaticCardThumbnail(entry.Id) is { } lateThumb)
+        {
+            entry.StaticThumbnail = lateThumb;
+            row.ThumbImage.Source = lateThumb;
+            row.ThumbFallback.Visibility = Visibility.Collapsed;
+        }
+
         string? rowErrorKey = entry.ErrorCode;
+        UpdateQueueRowActionVisibility(row);
+
         if (row.LastState == entry.State && row.LastStalled == stalled && row.LastErrorCode == rowErrorKey
-            && row.LastPercent == pct && row.LastTotal == entry.BytesTotal)
+            && row.LastPercent == pct && row.LastTotal == entry.BytesTotal && row.LastHasLocalPath == hasLocalPath)
             return;
 
         if (row.LastState != entry.State || row.LastStalled != stalled || row.LastErrorCode != rowErrorKey)
         {
-            var (glyph, tint) = stalled
-                ? ("\uE7BA", _warnAmberBrush)
+            var tint = stalled
+                ? _warnAmberBrush
                 : entry.State switch
                 {
-                    QueueItemState.Queued => ("\uE823", _textSecondaryBrush),
-                    QueueItemState.Subscribing => ("\uE898", _accentBrush),
-                    QueueItemState.Downloading => ("\uE896", _infoBlueBrush),
-                    QueueItemState.Pending => ("\uE823", _warnAmberBrush),
-                    QueueItemState.Installed => ("\uE73E", _safeGreenBrush),
-                    _ => ("\uE783", _dangerRedBrush)
+                    QueueItemState.Queued => _textSecondaryBrush,
+                    QueueItemState.Subscribing => _accentBrush,
+                    QueueItemState.Downloading => _infoBlueBrush,
+                    QueueItemState.Pending => _warnAmberBrush,
+                    QueueItemState.Installed => _safeGreenBrush,
+                    _ => _dangerRedBrush
                 };
-            row.Signal.Glyph = glyph;
-            row.Signal.Foreground = row.State.Foreground = row.Bar.Foreground = tint;
-            row.Action.Content = new FontIcon { Glyph = (failed || stalled) ? "\uE72C" : "\uE74A", FontSize = 12 };
+            row.State.Foreground = row.Bar.Foreground = tint;
+            row.Action.Content = new FontIcon { Glyph = (failed || stalled) ? "\uE72C" : "\uE74A", FontSize = 11 };
             NameAction(row.Action, (failed || stalled) ? UiText.Get("重试") : UiText.Get("上移"));
             ToolTipService.SetToolTip(row.State, entry.ErrorText ?? "");
+            ToolTipService.SetToolTip(row.Title, entry.Title);
         }
 
         row.State.Text = stalled
@@ -192,13 +320,18 @@ public sealed partial class WorkshopBrowserWindow
             };
         long bytes = entry.BytesTotal is > 0 and <= long.MaxValue ? (long)entry.BytesTotal : entry.EstimatedBytes;
         row.Size.Text = bytes > 0 ? WallpaperDiskSize.FormatCompact(bytes) : "—";
+
+        bool showBar = entry.State is QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending;
+        row.Bar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
         row.Bar.IsIndeterminate = !stalled && (entry.State == QueueItemState.Subscribing
             || (entry.State == QueueItemState.Downloading && entry.BytesTotal == 0));
         row.Bar.Value = entry.State == QueueItemState.Installed ? 100 : entry.ProgressPercent;
+
         row.LastState = entry.State;
         row.LastStalled = stalled;
         row.LastErrorCode = rowErrorKey;
         row.LastPercent = pct;
         row.LastTotal = entry.BytesTotal;
+        row.LastHasLocalPath = hasLocalPath;
     }
 }
