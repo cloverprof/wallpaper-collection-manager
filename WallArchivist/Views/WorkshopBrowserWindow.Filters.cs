@@ -389,8 +389,8 @@ public sealed partial class WorkshopBrowserWindow
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _customMinMbBox = new TextBox { PlaceholderText = UiText.Get("最小 MB"), FontSize = 11.5, Height = 28 };
-        _customMaxMbBox = new TextBox { PlaceholderText = UiText.Get("最大 MB"), FontSize = 11.5, Height = 28 };
+        _customMinMbBox = new TextBox { PlaceholderText = UiText.Get("最小 MB"), FontSize = 11.5, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
+        _customMaxMbBox = new TextBox { PlaceholderText = UiText.Get("最大 MB"), FontSize = 11.5, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
         _customMinMbBox.KeyDown += CustomSizeBox_KeyDown;
         _customMaxMbBox.KeyDown += CustomSizeBox_KeyDown;
 

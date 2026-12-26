@@ -63,13 +63,82 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="MinWidth" Value="0" />
             </Style>
-            <Style x:Key="WsSearchTextBoxStyle" TargetType="TextBox">
+            <Style x:Key="WsSearchTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
-                <Setter Property="Padding" Value="10,0,4,0" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="Padding" Value="10,4,4,4" />
+                <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="FontSize" Value="12.5" />
-                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="MinHeight" Value="28" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TextBox">
+                            <Grid Background="Transparent" Control.IsTemplateFocusTarget="True">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver" />
+                                        <VisualState x:Name="Focused" />
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentElement.Opacity" Value="0.45" />
+                                                <Setter Target="PlaceholderTextContentPresenter.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="ButtonStates">
+                                        <VisualState x:Name="ButtonVisible">
+                                            <VisualState.Setters>
+                                                <Setter Target="DeleteButton.Visibility" Value="Visible" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="ButtonCollapsed" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ScrollViewer x:Name="ContentElement"
+                                              HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                                              HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                              VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
+                                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                              IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
+                                              IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
+                                              IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                                              Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              VerticalAlignment="Center"
+                                              IsTabStop="False"
+                                              AutomationProperties.AccessibilityView="Raw"
+                                              ZoomMode="Disabled" />
+                                <TextBlock x:Name="PlaceholderTextContentPresenter"
+                                           Text="{TemplateBinding PlaceholderText}"
+                                           Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource TextSecondaryBrush}}"
+                                           Padding="{TemplateBinding Padding}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap"
+                                           IsHitTestVisible="False" />
+                                <Button x:Name="DeleteButton"
+                                        Grid.Column="1"
+                                        Visibility="Collapsed"
+                                        IsTabStop="False"
+                                        Width="24" Height="24" Padding="0" Margin="0,0,2,0"
+                                        CornerRadius="6" BorderThickness="0" Background="Transparent"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AccessibilityView="Raw">
+                                    <FontIcon Glyph="&#xE711;" FontSize="10"
+                                              Foreground="{Binding PlaceholderForeground, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue={ThemeResource TextSecondaryBrush}}" />
+                                </Button>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
         </Grid.Resources>
 
@@ -295,19 +364,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="SearchInput" Grid.Column="0" Style="{StaticResource WsSearchTextBoxStyle}"
-                                     Height="32" KeyDown="SearchInput_KeyDown" TextChanged="SearchInput_TextChanged"
-                                     GotFocus="SearchInput_GotFocus" LostFocus="SearchInput_LostFocus">
-                                <TextBox.Resources>
-                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
-                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
-                                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
-                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
-                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
-                                    <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
-                                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
-                                </TextBox.Resources>
-                            </TextBox>
+                                     KeyDown="SearchInput_KeyDown" TextChanged="SearchInput_TextChanged"
+                                     GotFocus="SearchInput_GotFocus" LostFocus="SearchInput_LostFocus" />
                             <Button x:Name="SearchSubmitButton" Grid.Column="1" Height="26" Padding="10,0"
                                     Margin="0,0,3,0" CornerRadius="6" VerticalAlignment="Center"
                                     Style="{StaticResource AccentButtonStyle}" Click="SearchSubmitButton_Click">
@@ -608,7 +666,7 @@
                                 </Button>
                                 <TextBlock x:Name="PagePrefixText" FontSize="12" VerticalAlignment="Center" />
                                 <TextBox x:Name="PageJumpInput" Width="54" Height="28" MinHeight="28" CornerRadius="5"
-                                         FontSize="13" Padding="3,0" TextAlignment="Center"
+                                         FontSize="13" Padding="3,4,3,4" TextAlignment="Center"
                                          VerticalContentAlignment="Center" KeyDown="PageJumpInput_KeyDown" />
                                 <TextBlock x:Name="PageTotalText" FontSize="12" VerticalAlignment="Center" />
                                 <Button x:Name="NextPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
