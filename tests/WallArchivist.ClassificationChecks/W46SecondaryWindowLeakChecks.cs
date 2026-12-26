@@ -243,6 +243,11 @@ internal static class W46SecondaryWindowLeakChecks
             && configPanelCs.Contains("if (_disposed || _hidden) return;", StringComparison.Ordinal)
             && tagOrgCs.Contains("MemoryTrimHelper.ScheduleTrim(compactLoh: false, debounceMs: 2500, gentle: true);", StringComparison.Ordinal),
             "v1.3 W6 SoakHygiene: Stops hidden Bilibili QR polling, prevents UsageStats live-glass rebuild storm & detaches bitmaps, balances StudioV2 & TagOrganizer trim");
+
+        int gifGateDisposeCount = statsCs.Split("_gifDecodeGate.Dispose()", StringSplitOptions.None).Length - 1;
+        check(gifGateDisposeCount == 1
+            && statsCs.Contains("ObjectDisposedException", StringComparison.Ordinal),
+            "v1.3 W6 UsageStats: _gifDecodeGate is disposed only once in OnWindowClosed (never in HideForReuse or RenderActiveTab)");
     }
 
     private static string? FindRepoRoot()

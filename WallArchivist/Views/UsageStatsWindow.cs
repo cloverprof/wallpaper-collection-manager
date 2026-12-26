@@ -488,7 +488,6 @@ internal sealed partial class UsageStatsWindow : Window
         CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
-        try { _gifDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
         CloseQuickFind();
         _kpiGrid = null;
         _kpiCards = null;
@@ -840,7 +839,6 @@ internal sealed partial class UsageStatsWindow : Window
             CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
-        try { _gifDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
         _healthLoadingText = null;
         _kpiGrid = null;
         _kpiCards = null;
@@ -1030,7 +1028,7 @@ internal sealed partial class UsageStatsWindow : Window
             else
                 DetachBitmapHandlers();
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
         {
             // Keep placeholder gracefully on cancellation or missing/corrupt preview
         }
