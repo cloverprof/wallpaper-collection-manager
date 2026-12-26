@@ -33,7 +33,7 @@
 | **标准安装版（推荐）** | `WallArchivist-Setup-1.2.0-win-x64.exe` | 基于 Inno Setup 6 构建，默认安装至当前用户目录（`%LOCALAPPDATA%\Programs\WallArchivist`），**无需 UAC 管理员权限**（可选所有用户或自定义路径）；自动创建开始菜单与可选桌面快捷方式，覆盖升级或卸载均不触碰个人资料库与自动备份。 |
 | **便携免安装版** | `WallArchivist-1.2.0-win-x64.zip` | 完整解压至任意可写目录后运行 `WallArchivist.exe`；支持 `--windowed`、`--fullscreen`、`--tray-start` 以及 `--profile "<目录>"` 独立资料库参数。 |
 
-- **GitHub Releases（官方主站）**：[下载最新版本](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)
+- **GitHub Releases（官方主站）**：[v1.2.0 发布页](https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.2.0)（或始终指向最新的 [Latest Release](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)）
 - **夸克网盘（国内高速镜像，无需提取码）**：[https://pan.quark.cn/s/12e0425b6c56](https://pan.quark.cn/s/12e0425b6c56)
 - **应用内无损在线更新**：自动识别安装版与便携版，应用前强制校验 `.sha256` 摘要并执行文件锁等待与回滚保护，完整保留 `%LOCALAPPDATA%\WallArchivist` 中的全部标签、统计、桌面滤镜配方与外观配置。
 
@@ -200,7 +200,7 @@
 - **默认完全离线**：浏览、13 维分类、视觉 V2 离线分析、人脸取景、桌面 GPU 氛围滤镜、截图拆卡/OCR 与 PKG/TEX 解包全部在本机完成；仅在用户主动触发检查更新、社区库更新、Steam 工坊查询或 B 站扫码登录时发起对应网络请求。
 - **凭据隔离与脱敏诊断**：B 站会话 Cookie 由 Windows DPAPI（`CurrentUser`）加密保存，永不进入备份包、贡献包或诊断日志；内置诊断报告导出自动脱敏本机用户名与用户路径。
 - **零破坏与原子落盘**：所有个人 JSON 配置与 Wallpaper Engine `config.json` 差异写入均采用原子替换并保留 `.previous` 快照；常规整理与滤镜操作绝不移动或改动原始工坊媒体文件。
-- **并行冷启动与主动内存回收**：采用 7 路并行冷启动、流式 UTF-8 JSON 解析与 24 处 `[GeneratedRegex]` 降低冷启动开销；ONNX 模型空闲 18 秒卸载、UI 音效句柄空闲 12 秒释放，关闭独立副窗或最小化至托盘时通过 `MemoryTrimHelper` 清理已实现图像并主动回收工作集与大对象堆；低占用模式将缩略图缓存上限由 128 降至 36（128px 解码）并自动暂停动态桌面滤镜。
+- **并行冷启动与主动内存回收**：采用 7 路并行冷启动、流式 UTF-8 JSON 解析与 24 处 `[GeneratedRegex]` 降低冷启动开销；ONNX 模型空闲 18 秒卸载、UI 音效句柄空闲 12 秒释放，关闭独立副窗或最小化至托盘时通过 `MemoryTrimHelper` 清理已实现图像并主动回收工作集与大对象堆；低占用模式将缩略图缓存上限由 80 降至 36（128px 解码）并自动暂停动态桌面滤镜。
 - **严格工程验证与早关稳定性加固**：Release x64 零警告编译，配套 C# 核心回归测试集、社区分类库校验工具与 Python 单元测试；针对 `.NET 10` 非打包 WinUI 3 关闭阶段 `ComWrappers` 锁竞争与 GIF 解码取消竞态启用 `System.Diagnostics.Debugger.IsSupported=false`、原生 WinRT 图像流与退出重入保护，消除早关 `0xc000027b` 闪退。
 
 ## 从源码构建与验证
@@ -267,7 +267,7 @@ WallArchivist 以 [MIT 协议](LICENSE)开源，基于 SpacervalLam 的 [Wallpap
 | [Microsoft.ML.OnnxRuntime](https://github.com/microsoft/onnxruntime) (1.22.0) | Microsoft | 纯 CPU 离线 ONNX 推理运行时 | MIT |
 | [deepghs/anime_face_detection](https://huggingface.co/deepghs/anime_face_detection) (`face_detect_v1.4_n`) | DeepGHS | 内置离线二次元人脸与头部取景模型（`anime_face_v1.4_n.onnx`） | MIT |
 | [OpenCV Zoo / face_detection_yunet](https://huggingface.co/opencv/face_detection_yunet) (`yunet_2023mar`) | Shiqi Yu / OpenCV | 内置离线写实人像与眼部关键点模型（`yunet_2023mar.onnx`） | MIT |
-| [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) & [TinyCLIP-ViT-8M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | Microsoft / wkcn / onnx-community | 内置离线多模态视觉特征模型（`tinyclip_vit8m_uint8.onnx`）及预计算景色/氛围向量库 | MIT |
+| [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) & [TinyCLIP-ViT-8M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | Microsoft / wkcn / onnx-community | 内置离线多模态视觉特征模型（`tinyclip_vit8m_uint8.onnx`）及预计算景色/画风向量库 | MIT |
 | [RustyFiles `rf-glass`](https://github.com/gelenmedya/rustyfiles/tree/b8cf0b581fc3df214bc77757a590cfe22c87eea3/crates/rf-glass) (v1.2.1) & `tomacco/amazing-glass` | Özer Güzel (`gelenmedya`) & Ivan Tomac | 可选原生实时桌面折射模块 `wall_glass.dll` 及其上游光学折射模型与预设 | MIT |
 | 18 个传递 Rust Crates | Crossbeam / dtolnay / Microsoft `windows-rs` 等 | `wall_glass.dll` 编译依赖（`crossbeam-channel`、`crossbeam-utils`、`log`、`proc-macro2`、`quote`、`syn`、`unicode-ident` 与 11 个 `windows-*` crate，正文见 [`native/WallGlass/NOTICES.txt`](native/WallGlass/NOTICES.txt)） | MIT / Apache-2.0 / BSD-3-Clause / CC-BY-3.0 / Unicode |
 | Oklab / OKLCH 色彩空间 | Björn Ottosson | 亮壁纸强调色与可读性数学转换（`OklchColorMath.cs`） | 公有领域（Public Domain） |
