@@ -244,7 +244,12 @@ internal sealed partial class WorkshopSubscribeDialog
     private void CleanupScreenshotOnClose()
     {
         PreviewKeyDown -= OnDialogPreviewKeyDown;
-        _screenshotRedrawTimer?.Stop();
+        if (_screenshotRedrawTimer is not null)
+        {
+            _screenshotRedrawTimer.Stop();
+            _screenshotRedrawTimer.Tick -= OnScreenshotRedrawTimerTick;
+            _screenshotRedrawTimer = null;
+        }
         _screenshotRedrawPending = false;
         try { _screenshotRenderCts.Cancel(); }
         catch (ObjectDisposedException) { }
@@ -252,6 +257,17 @@ internal sealed partial class WorkshopSubscribeDialog
         _screenshotRowControls.Clear();
         ClearSourceCoverBitmaps();
         _localMatchResults.Clear();
+        _screenshotCoordinator?.Dispose();
+        _screenshotCoordinator = null;
+    }
+
+    private void OnScreenshotRedrawTimerTick(object? sender, object e)
+    {
+        _screenshotRedrawTimer?.Stop();
+        if (_dialogClosed || !_screenshotRedrawPending) return;
+        _screenshotRedrawPending = false;
+        RenderScreenshotGroups();
+        UpdateSelectionSummary();
     }
 
     private void ScheduleScreenshotRedraw()
@@ -261,14 +277,7 @@ internal sealed partial class WorkshopSubscribeDialog
         if (_screenshotRedrawTimer is null)
         {
             _screenshotRedrawTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-            _screenshotRedrawTimer.Tick += (_, _) =>
-            {
-                _screenshotRedrawTimer.Stop();
-                if (_dialogClosed || !_screenshotRedrawPending) return;
-                _screenshotRedrawPending = false;
-                RenderScreenshotGroups();
-                UpdateSelectionSummary();
-            };
+            _screenshotRedrawTimer.Tick += OnScreenshotRedrawTimerTick;
         }
         if (!_screenshotRedrawTimer.IsEnabled)
             _screenshotRedrawTimer.Start();

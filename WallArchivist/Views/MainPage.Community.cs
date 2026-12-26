@@ -140,7 +140,13 @@ public sealed partial class MainPage
                 Padding = new Thickness(0, 2, 0, 0)
             };
             quarkLink.Click += async (_, _) =>
-                await Windows.System.Launcher.LaunchUriAsync(new Uri(CommunityClassification.QuarkDriveShareUrl));
+            {
+                try { await Windows.System.Launcher.LaunchUriAsync(new Uri(CommunityClassification.QuarkDriveShareUrl)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Failed to open Quark link: {ex.Message}");
+                }
+            };
 
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(enabledCheck);
@@ -452,7 +458,13 @@ public sealed partial class MainPage
                 Padding = new Thickness(0, 2, 0, 0)
             };
             issueLink.Click += async (_, _) =>
-                await Windows.System.Launcher.LaunchUriAsync(new Uri(CommunityClassification.RepoCommunityIssueUrl));
+            {
+                try { await Windows.System.Launcher.LaunchUriAsync(new Uri(CommunityClassification.RepoCommunityIssueUrl)); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Failed to open community issue link: {ex.Message}");
+                }
+            };
 
             var body = new StackPanel { Spacing = 10 };
             body.Children.Add(scopeBox);

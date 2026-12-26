@@ -547,6 +547,8 @@ public sealed class PersonalDataVaultService : IDisposable
                 return new AutoBackupRunResult(false, null, null, false, null, "Debounced.");
             }
 
+            FlushLiveStoresForProfile(_profileDirectory);
+
             bool hasData = HasMeaningfulPersonalData(_profileDirectory);
             string latestPath = Path.Combine(_autoBackupDirectory, LatestAutoBackupFileName);
 

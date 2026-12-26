@@ -715,7 +715,7 @@ public sealed partial class MainPage
                 if (aspect.Width > 0 && aspect.Height > 0)
                     AddMeta("分辨率", $"{aspect.Width} × {aspect.Height}");
             }
-            AddMeta("体积", ViewModel.FormatWallpaperSizeBadge(wallpaper));
+            AddMeta("体积", ViewModel.FormatWallpaperDiskSizeLabel(wallpaper));
             AddMeta("作者", wallpaper.ProjectAuthor);
 
             if (ViewModel.CurrentClassificationIndex is { } idxRules && !string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))

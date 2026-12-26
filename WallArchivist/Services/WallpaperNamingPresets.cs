@@ -283,14 +283,13 @@ internal sealed class WallpaperNamingPresetsStore
 
     private bool Save()
     {
-        WallpaperNamingPresetsDocument snap;
         lock (_gate)
         {
-            snap = NormalizeDocument(_document);
+            var snap = NormalizeDocument(_document);
             _document = snap;
+            string json = JsonSerializer.Serialize(snap, JsonOptions);
+            return TryWriteAtomic(_filePath, json);
         }
-        string json = JsonSerializer.Serialize(snap, JsonOptions);
-        return TryWriteAtomic(_filePath, json);
     }
 
     private static int FindIndex(List<WallpaperNamingPreset> list, string idOrName) =>

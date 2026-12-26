@@ -114,6 +114,7 @@ internal sealed record WorkshopPersistedSearchQuery
             && HideLocallyInstalled == other.HideLocallyInstalled
             && SetEq(ExcludedTerms, other.ExcludedTerms)
             && SetEq(RequiredTags, other.RequiredTags)
+            && TagGroupsEqual(RequiredTagGroups, other.RequiredTagGroups)
             && SetEq(ExcludedTags, other.ExcludedTags)
             && SetEq(Categories, other.Categories)
             && SetEq(WallpaperTypes, other.WallpaperTypes)
@@ -121,6 +122,34 @@ internal sealed record WorkshopPersistedSearchQuery
             && CreatedRange == other.CreatedRange
             && UpdatedRange == other.UpdatedRange
             && ResolutionEquals(Resolution, other.Resolution);
+    }
+
+    private static bool TagGroupsEqual(string[][]? a, string[][]? b)
+    {
+        static string[] NormalizeGroups(string[][]? groups)
+        {
+            if (groups is null || groups.Length == 0) return [];
+            var normalized = new List<string>(groups.Length);
+            foreach (var group in groups)
+            {
+                var tags = NormalizeStrings(group);
+                if (tags.Length == 0) continue;
+                Array.Sort(tags, StringComparer.OrdinalIgnoreCase);
+                normalized.Add(string.Join("\u001f", tags));
+            }
+            normalized.Sort(StringComparer.OrdinalIgnoreCase);
+            return normalized.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        var na = NormalizeGroups(a);
+        var nb = NormalizeGroups(b);
+        if (na.Length != nb.Length) return false;
+        for (int i = 0; i < na.Length; i++)
+        {
+            if (!string.Equals(na[i], nb[i], StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
     }
 
     private static bool ResolutionEquals(WorkshopResolutionFilter? a, WorkshopResolutionFilter? b)

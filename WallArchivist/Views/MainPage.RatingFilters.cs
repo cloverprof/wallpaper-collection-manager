@@ -188,7 +188,17 @@ public sealed partial class MainPage
         SyncOpenRandomDeckPool();
     }
 
-    private async void SceneryShortcutButton_Click(object sender, RoutedEventArgs e) => await EditSceneryShortcutAsync();
+    private async void SceneryShortcutButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await EditSceneryShortcutAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SceneryShortcutButton_Click failed: {ex.Message}");
+        }
+    }
 
     private void ClearSceneryShortcutButton_Click(object sender, RoutedEventArgs e)
     {
@@ -261,7 +271,7 @@ public sealed partial class MainPage
                 error.Text = message;
                 error.Visibility = Visibility.Visible;
             };
-            await dialog.ShowAsync();
+            await TryShowContentDialogAsync(dialog);
         }
         finally { _editingSceneryShortcut = false; }
     }

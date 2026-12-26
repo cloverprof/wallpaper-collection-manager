@@ -467,6 +467,7 @@ internal sealed partial class UsageStatsWindow
                 .Select(i => i.Tag).OfType<OrphanConfigRecord>().ToArray();
             if (chosen.Length == 0) return;
             cleanBtn.IsEnabled = false;
+            bool rebuilt = false;
             try
             {
                 int cleaned = await Task.Run(() => LibraryHealthScanner.CleanupOrphanRecords(LocalDataPaths.ProfileDirectory, chosen));
@@ -477,14 +478,21 @@ internal sealed partial class UsageStatsWindow
                         UiText.Format($"已安全清理 {cleaned:N0} 条孤立配置记录（已保留 .previous 备份）。"));
                     if (_options.ReloadAfterHealthCleanupAsync is not null)
                         await _options.ReloadAfterHealthCleanupAsync();
-                    if (!_isClosed)
+                    if (!_isClosed && !_isHidden)
+                    {
+                        rebuilt = true;
                         StartHealthScan(force: true);
+                    }
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 _options.NotifyToast?.Invoke(UiText.Get("清理失败"), ex.Message);
-                cleanBtn.IsEnabled = orphanList.SelectedItems.Count > 0;
+            }
+            finally
+            {
+                if (!rebuilt && !_isClosed && !_isHidden)
+                    cleanBtn.IsEnabled = orphanList.SelectedItems.Count > 0;
             }
         };
 

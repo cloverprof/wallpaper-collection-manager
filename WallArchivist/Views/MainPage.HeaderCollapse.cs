@@ -106,6 +106,8 @@ public sealed partial class MainPage
         AgeRatingFlyout.Closed += AgeRatingFlyout_Closed;
         ToolbarOverflowFlyout.Opened += ToolbarOverflowFlyout_Opened;
         ToolbarOverflowFlyout.Closed += ToolbarOverflowFlyout_Closed;
+        CardViewFlyout.Opened += PersistentHeaderFlyout_Opened;
+        CardViewFlyout.Closed += PersistentHeaderFlyout_Closed;
     }
 
     private void ReleaseHeaderCollapse()
@@ -140,6 +142,8 @@ public sealed partial class MainPage
         AgeRatingFlyout.Closed -= AgeRatingFlyout_Closed;
         ToolbarOverflowFlyout.Opened -= ToolbarOverflowFlyout_Opened;
         ToolbarOverflowFlyout.Closed -= ToolbarOverflowFlyout_Closed;
+        CardViewFlyout.Opened -= PersistentHeaderFlyout_Opened;
+        CardViewFlyout.Closed -= PersistentHeaderFlyout_Closed;
     }
 
     private void AttachWallpaperScrollViewer(ScrollViewer? scrollViewer)
@@ -193,6 +197,14 @@ public sealed partial class MainPage
     }
 
     private void HeaderAnchoredFlyout_Opened(object? sender, object e) => _openHeaderFlyouts++;
+
+    private void PersistentHeaderFlyout_Opened(object? sender, object e) => _openHeaderFlyouts++;
+
+    private void PersistentHeaderFlyout_Closed(object? sender, object e)
+    {
+        _openHeaderFlyouts = Math.Max(0, _openHeaderFlyouts - 1);
+        ReconcileCollapsedChromeAfterInteraction();
+    }
 
     private void HeaderAnchoredFlyout_Closed(object? sender, object e)
     {

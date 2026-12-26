@@ -1752,13 +1752,14 @@ public sealed class WallpaperUsageTracker : IDisposable
                     SignalReadySafe();
                     return;
                 }
+                Interlocked.Exchange(ref _hwnd, createdHwnd);
                 if (_disposed)
                 {
+                    Volatile.Write(ref _hwnd, IntPtr.Zero);
                     DestroyWindow(createdHwnd);
                     SignalReadySafe();
                     return;
                 }
-                Volatile.Write(ref _hwnd, createdHwnd);
 
                 try
                 {
@@ -1887,6 +1888,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            Thread.MemoryBarrier();
             IntPtr hwnd = Volatile.Read(ref _hwnd);
             if (hwnd != IntPtr.Zero)
                 PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);

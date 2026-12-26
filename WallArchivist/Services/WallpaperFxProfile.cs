@@ -887,7 +887,16 @@ public sealed class WallpaperFxStore
     /// </summary>
     internal static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
     {
-        var local = DeserializeDocument(localBytes);
+        PersistedFxDocument? local;
+        try
+        {
+            local = DeserializeDocument(localBytes);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WallpaperFxStore.MergeJsonBytes ignoring corrupt local JSON: {ex.Message}");
+            local = null;
+        }
         var imported = DeserializeDocument(importedBytes);
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;

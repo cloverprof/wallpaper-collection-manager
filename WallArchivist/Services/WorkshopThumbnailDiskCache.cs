@@ -351,6 +351,8 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDeleteFileQuietly(tempPath);
+            lock (_sync)
+                _dirty = true;
         }
     }
 

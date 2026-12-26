@@ -204,14 +204,10 @@ public sealed class WallpaperSwitchHistory
         {
             var wp = source[i];
             if (wp is null) continue;
-            if (sceneryPredicate is not null)
-            {
-                if (!sceneryPredicate(wp)) continue;
-            }
-            else if (publicSafeOnly && wp.EffectiveArchiveRating != ArchiveRating.Safe)
-            {
+            if (publicSafeOnly && wp.EffectiveArchiveRating != ArchiveRating.Safe)
                 continue;
-            }
+            if (sceneryPredicate is not null && !sceneryPredicate(wp))
+                continue;
             filtered.Add(wp);
         }
         return filtered.ToArray();

@@ -955,8 +955,8 @@ internal static class BilibiliHarvestV2Checks
             var stallGw = new R5MockWorkshopGateway(
                 new(StringComparer.OrdinalIgnoreCase) { ["极光星海"] = [stallCand, fastCand] },
                 new ConcurrentBag<string>(),
-                url => new DecodedImageBuffer(matchingArt, 32, 32),
-                _ => new DecodedImageBuffer(matchingArt, 32, 32),
+                url => new DecodedImageBuffer(matchingArt, 96, 96),
+                _ => new DecodedImageBuffer(matchingArt, 96, 96),
                 stallUrlSubstring: "/STALL/");
             using var stallCoord = new BilibiliHarvestCoordinator(stallBili, stallGw)
             {

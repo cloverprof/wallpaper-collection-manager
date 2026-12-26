@@ -321,10 +321,24 @@ public sealed partial class MainPage
             WallpaperConfigSidebarContent.Child = null;
         if (WallpaperConfigSidebarHost is not null)
             WallpaperConfigSidebarHost.Visibility = Visibility.Collapsed;
-        _wallpaperConfigWindow?.DetachPanel();
-        _wallpaperConfigWindow?.HideWindow();
-        _wallpaperConfigPanel?.Dispose();
-        _wallpaperConfigPanel = null;
+
+        // Keep the floating panel attached across hide/show cycles so StudioV2 doesn't rebuild
+        // its entire XAML/tour/DComp subtree on every open (still disposed on ShutdownWallpaperConfigWindow).
+        bool keepFloatingPanel = !wasInSidebar
+            && _wallpaperConfigWindow is not null
+            && _wallpaperConfigPanel is not null
+            && _wallpaperConfigWindow.HasAttachedPanel(_wallpaperConfigPanel);
+        if (keepFloatingPanel)
+        {
+            _wallpaperConfigWindow!.HideWindow();
+        }
+        else
+        {
+            _wallpaperConfigWindow?.DetachPanel();
+            _wallpaperConfigWindow?.HideWindow();
+            _wallpaperConfigPanel?.Dispose();
+            _wallpaperConfigPanel = null;
+        }
         UpdateWallpaperConfigRailState();
         if (wasInSidebar)
         {

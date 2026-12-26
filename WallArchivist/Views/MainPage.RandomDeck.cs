@@ -111,7 +111,7 @@ public sealed partial class MainPage
                 ViewModel.LoadMonitors();
                 return ViewModel.Monitors;
             },
-            FormatSizeBadge = wp => ViewModel.FormatWallpaperSizeBadge(wp)
+            FormatSizeBadge = wp => ViewModel.FormatWallpaperDiskSizeLabel(wp)
         };
 
         var win = new RandomPickDeckWindow(options);
@@ -208,10 +208,18 @@ public sealed partial class MainPage
             WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (WallpaperList.Items.Contains(revealed))
+                if (!CanTouchUi || !IsLoaded) return;
+                try
                 {
-                    WallpaperList.SelectedItem = revealed;
-                    WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
+                    if (WallpaperList.Items.Contains(revealed))
+                    {
+                        WallpaperList.SelectedItem = revealed;
+                        WallpaperList.ScrollIntoView(revealed, ScrollIntoViewAlignment.Leading);
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"LocateWallpaperInMainList scroll warning: {ex.Message}");
                 }
             });
             ShowToastNotification(UiText.Get("已定位壁纸"), target.DisplayName);

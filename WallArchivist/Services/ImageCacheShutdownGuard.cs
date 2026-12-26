@@ -67,7 +67,7 @@ public sealed class ImageCacheShutdownGuard
     }
 
     private readonly object _gate = new();
-    private GenerationState _active = new(0);
+    private GenerationState? _active = new(0);
     private int _generation;
     private bool _paused;
     private bool _shutdown;
@@ -93,7 +93,7 @@ public sealed class ImageCacheShutdownGuard
     {
         lock (_gate)
         {
-            if (_paused || _shutdown) return null;
+            if (_paused || _shutdown || _active is null) return null;
             return _active.TryAddRef() ? new DecodeLease(_active) : null;
         }
     }
@@ -106,16 +106,17 @@ public sealed class ImageCacheShutdownGuard
 
     public int ResetGeneration()
     {
-        GenerationState retired;
+        GenerationState? retired;
         int nextGen;
         lock (_gate)
         {
+            if (_shutdown) return _generation;
             nextGen = ++_generation;
             retired = _active;
             _active = new GenerationState(nextGen);
         }
-        retired.Cancel();
-        retired.Release();
+        retired?.Cancel();
+        retired?.Release();
         return nextGen;
     }
 
@@ -149,18 +150,18 @@ public sealed class ImageCacheShutdownGuard
 
     public bool Shutdown()
     {
-        GenerationState retired;
+        GenerationState? retired;
         lock (_gate)
         {
             if (_shutdown) return false;
             _shutdown = true;
             _paused = true;
-            int nextGen = ++_generation;
+            ++_generation;
             retired = _active;
-            _active = new GenerationState(nextGen);
+            _active = null;
         }
-        retired.Cancel();
-        retired.Release();
+        retired?.Cancel();
+        retired?.Release();
         return true;
     }
 }

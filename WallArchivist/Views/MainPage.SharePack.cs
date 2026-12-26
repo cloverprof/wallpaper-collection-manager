@@ -12,12 +12,26 @@ public sealed partial class MainPage
 {
     private async void SharePackExport_Click(object sender, RoutedEventArgs e)
     {
-        await OpenSharePackExportAsync();
+        try
+        {
+            await OpenSharePackExportAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SharePackExport_Click failed: {ex.Message}");
+        }
     }
 
     private async void SharePackImport_Click(object sender, RoutedEventArgs e)
     {
-        await OpenSharePackImportPickerAsync();
+        try
+        {
+            await OpenSharePackImportPickerAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"SharePackImport_Click failed: {ex.Message}");
+        }
     }
 
     private async void SharePackPasteImport_Click(object sender, RoutedEventArgs e)
@@ -61,7 +75,7 @@ public sealed partial class MainPage
                 return;
             }
             var dialog = new WallpaperShareExportDialog(ViewModel, scopes, root);
-            await dialog.ShowAsync();
+            if (await TryShowContentDialogAsync(dialog) is null) return;
             if (!string.IsNullOrEmpty(dialog.ResultToastTitle) && !string.IsNullOrEmpty(dialog.ResultToastMessage))
                 ShowToastNotification(dialog.ResultToastTitle, dialog.ResultToastMessage);
         }
@@ -116,9 +130,14 @@ public sealed partial class MainPage
                 wallpaperService,
                 pack,
                 root,
-                onLibraryUpdated: () => DispatcherQueue.TryEnqueue(() => UpdateUI()),
+                onLibraryUpdated: () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!CanTouchUi) return;
+                    UpdateUI();
+                }),
                 onWallpaperSetsUpdated: () => DispatcherQueue.TryEnqueue(() =>
                 {
+                    if (!CanTouchUi) return;
                     _wallpaperSetsView?.ReloadFromDisk();
                     RefreshPinnedSavedViews(force: true);
                 }));

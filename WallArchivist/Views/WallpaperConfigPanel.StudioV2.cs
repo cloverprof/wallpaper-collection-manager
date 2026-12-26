@@ -2613,14 +2613,24 @@ internal sealed partial class WallpaperConfigPanel
         if (_fxCommitTimer is null)
         {
             _fxCommitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
-            _fxCommitTimer.Tick += (_, _) =>
-            {
-                _fxCommitTimer.Stop();
-                FlushPendingFxCommit();
-            };
+            _fxCommitTimer.Tick += OnFxCommitTimerTick;
         }
         _fxCommitTimer.Stop();
         _fxCommitTimer.Start();
+    }
+
+    private void OnFxCommitTimerTick(object? sender, object e)
+    {
+        _fxCommitTimer?.Stop();
+        FlushPendingFxCommit();
+    }
+
+    private void DisposeFxCommitTimer()
+    {
+        if (_fxCommitTimer is null) return;
+        _fxCommitTimer.Stop();
+        _fxCommitTimer.Tick -= OnFxCommitTimerTick;
+        _fxCommitTimer = null;
     }
 
     private void FlushPendingFxCommit()

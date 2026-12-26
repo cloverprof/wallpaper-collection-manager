@@ -15,12 +15,25 @@ internal static class W24TrayAndBilibiliLogicChecks
     }
 
     private static WorkshopRemoteItem MakeWs(ulong id, bool isOwned = false) =>
-        new(id, $"WS-{id}", $"https://images.steamusercontent.com/ugc/{id}/preview/", 0, 0, 1_700_000_000, 25_000_000,
-            90, 5, 0.9f, 1200, 300, ["Scene", "1920 x 1080"], "", WallpaperContentRating.Everyone,
-            "Scene", "1920 x 1080", null, isOwned, false);
+        new(
+            Id: id, Title: $"WS-{id}", CleanDescription: "",
+            OwnerSteamId: 0, CreatedUnix: 0, UpdatedUnix: 1_700_000_000, FileSizeBytes: 25_000_000,
+            VotesUp: 90, VotesDown: 5, Score: 0.9f, Subscriptions: 1200, Favorites: 300,
+            Tags: ["Scene", "1920 x 1080"], PreviewUrl: $"https://images.steamusercontent.com/ugc/{id}/preview/",
+            Rating: WallpaperContentRating.Everyone, WallpaperType: "Scene", Resolution: "1920 x 1080",
+            SourceHint: null, IsInstalledOnSteam: isOwned, IsSubscribedOnSteam: false);
 
     private static RankedCandidateResult MakeRanked(ulong id, float visual, bool isOwned = false) =>
-        new(MakeWs(id, isOwned), visual, 0.8f, visual, false, isOwned, true, ScreenshotMatchConfidence.High, "test");
+        new(
+            Item: MakeWs(id, isOwned),
+            CombinedScore: visual,
+            TitleScore: 0.8f,
+            VisualScore: visual,
+            IsExactIdMatch: false,
+            HasTitleConflict: false,
+            PassedSimilarMatcher: true,
+            Confidence: ScreenshotMatchConfidence.High,
+            EvidenceSummary: "test");
 
     private static BilibiliHarvestItem MakeItem(
         string bvid,

@@ -469,6 +469,7 @@ public sealed partial class MainPage
         _backShortcut.IsEnabled = Free(_backShortcut);
         _forwardShortcut.IsEnabled = Free(_forwardShortcut);
         _randomShortcut.IsEnabled = Free(_randomShortcut);
+        _prevWallpaperShortcut.IsEnabled = Free(_prevWallpaperShortcut);
         _publicModeShortcut.IsEnabled = Free(_publicModeShortcut);
         _undoShortcut.IsEnabled = Free(_undoShortcut);
         _helpShortcut.IsEnabled = Free(_helpShortcut);

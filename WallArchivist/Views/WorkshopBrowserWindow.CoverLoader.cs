@@ -114,6 +114,19 @@ public sealed partial class WorkshopBrowserWindow
                 try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 _detailHeroItemId = 0;
             }
+            foreach (var q in _queueEntries)
+            {
+                if (ReferenceEquals(q.StaticThumbnail, entry.Source))
+                    q.StaticThumbnail = null;
+            }
+            foreach (var row in _queueRows)
+            {
+                if (ReferenceEquals(row.ThumbImage.Source, entry.Source))
+                {
+                    try { row.ThumbImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                    row.ThumbFallback.Visibility = Visibility.Visible;
+                }
+            }
         }
         entry.StopAndDispose();
     }

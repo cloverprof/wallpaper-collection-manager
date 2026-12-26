@@ -509,7 +509,7 @@ internal sealed partial class UsageStatsWindow
                 extraBackupFolder: prefs.ExtraBackupFolder,
                 force: true,
                 allowEmptyProfile: false));
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             if (result.Performed)
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -524,13 +524,13 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"备份失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
             {
                 UpdateFooterStatus();
                 RenderActiveTab(keepScroll: true);
@@ -556,20 +556,20 @@ internal sealed partial class UsageStatsWindow
 
             _options.UsageTracker?.Flush();
             var manifest = await Task.Run(() => vault.ExportBackupPackage(LocalDataPaths.ProfileDirectory, file.Path));
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             SetVaultStatus(UiText.Format($"已导出迁移包 {file.Name} · {UsageStatsFormatters.FormatManifestCompactSummary(manifest)}"), isError: false);
             _options.NotifyToast?.Invoke(UiText.Get("迁移包导出成功"), file.Name);
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"导出迁移包失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 RenderActiveTab(keepScroll: true);
         }
     }
@@ -585,18 +585,18 @@ internal sealed partial class UsageStatsWindow
             picker.FileTypeFilter.Add(".zip");
             InitializeWithWindow.Initialize(picker, _hwnd);
             var file = await picker.PickSingleFileAsync();
-            if (file is null || _isClosed) return;
+            if (file is null || _isClosed || _isHidden) return;
             await InspectPackageForPreviewCoreAsync(vault, file.Path);
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"选择备份包失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 RenderActiveTab(keepScroll: true);
         }
     }
@@ -612,7 +612,7 @@ internal sealed partial class UsageStatsWindow
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 RenderActiveTab(keepScroll: true);
         }
     }
@@ -624,7 +624,7 @@ internal sealed partial class UsageStatsWindow
             bool ok = vault.TryInspectBackupPackage(zipPath, out var res, out var err);
             return (ok, res, err);
         });
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         if (outcome.ok && outcome.res is not null)
         {
             _pendingImport = outcome.res;
@@ -654,7 +654,7 @@ internal sealed partial class UsageStatsWindow
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             string modeLabel = mode == VaultImportMode.Merge ? UiText.Get("合并导入") : UiText.Get("完整覆盖");
             _options.NotifyToast?.Invoke(UiText.Get("个人数据已恢复"), modeLabel);
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             ApplyTheme(ThemeService.Active);
             SetVaultStatus(
                 UiText.Format($"已完成{modeLabel}导入（写入 {result.FilesWritten} · 合并 {result.FilesMerged}）。导入前快照已保存为 {Path.GetFileName(result.RollbackBackupPath)}"),
@@ -663,13 +663,13 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"导入失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
             {
                 UpdateLiveHeaderPill();
                 UpdateFooterStatus();
@@ -689,20 +689,20 @@ internal sealed partial class UsageStatsWindow
             picker.FileTypeFilter.Add("*");
             InitializeWithWindow.Initialize(picker, _hwnd);
             var folder = await picker.PickSingleFolderAsync();
-            if (folder is null || _isClosed) return;
+            if (folder is null || _isClosed || _isHidden) return;
 
             SaveVaultAppearancePatch(p => p with { ExtraBackupFolder = folder.Path });
             await SyncExternalFolderCoreAsync(vault, folder.Path);
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"选择同步目录失败：{ex.Message}"), isError: true);
         }
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 RenderActiveTab(keepScroll: true);
         }
     }
@@ -719,7 +719,7 @@ internal sealed partial class UsageStatsWindow
         finally
         {
             _isVaultBusy = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 RenderActiveTab(keepScroll: true);
         }
     }
@@ -730,7 +730,7 @@ internal sealed partial class UsageStatsWindow
         {
             _options.UsageTracker?.Flush();
             var result = await Task.Run(() => vault.SyncExternalMirrorNow(folderPath));
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             if (result.ExternalMirrored)
             {
                 UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -743,7 +743,7 @@ internal sealed partial class UsageStatsWindow
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden)
                 SetVaultStatus(UiText.Format($"同步失败：{ex.Message}"), isError: true);
         }
     }

@@ -301,7 +301,14 @@ public sealed partial class BilibiliHarvestWindow
                 parent.Children.Remove(card.Frame);
             card.Clear();
             if (_cardPool.Count < 48)
+            {
                 _cardPool.Add(card);
+            }
+            else
+            {
+                card.Dispose();
+                ReleaseImageSlot(card.Cover);
+            }
         }
         _activeCards.Clear();
     }

@@ -426,6 +426,7 @@ namespace WallArchivist.Views
                 dlg.RequireNonEmpty = true;
 
                 var result = await dlg.ShowCenteredAsync();
+                if (_closed) return;
                 if (result)
                 {
                     string playlistName = dlg.Input?.Trim() ?? string.Empty;
@@ -472,6 +473,7 @@ namespace WallArchivist.Views
                     dlg.RequireNonEmpty = true;
 
                     bool ok = await dlg.ShowCenteredAsync();
+                    if (_closed) return;
                     if (ok)
                     {
                         string newName = dlg.Input?.Trim() ?? string.Empty;
@@ -843,23 +845,27 @@ namespace WallArchivist.Views
                     WeStatusText.Text = UiText.Get("请从系统托盘退出 Wallpaper Engine。退出后会保存。");
                     await Task.Run(() => _weStore.WaitForExitAsync(cancellation.Token), cancellation.Token);
                 }
+                if (_closed) return;
                 cancellation.Token.ThrowIfCancellationRequested();
                 _weWriting = true;
                 WeStatusText.Text = UiText.Get("正在保存播放列表…");
                 string savedName = await Task.Run(() => _weStore.Save(original, name, items));
+                if (_closed) return;
                 RefreshWePlaylists(savedName);
                 WeStatusText.Text = UiText.Format($"已保存「{savedName}」。重新打开 Wallpaper Engine 后可读取。");
             }
             catch (OperationCanceledException) { }
             catch (Exception error) when (IsWePlaylistError(error))
             {
-                WeStatusText.Text = UiText.Format($"保存失败。{error.Message}");
+                if (!_closed)
+                    WeStatusText.Text = UiText.Format($"保存失败。{error.Message}");
             }
             finally
             {
                 _weWriting = false;
                 _weSaveCancellation = null;
-                UpdateWeActions();
+                if (!_closed)
+                    UpdateWeActions();
             }
         }
 

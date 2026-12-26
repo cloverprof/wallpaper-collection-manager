@@ -751,7 +751,16 @@ public sealed class ThemePresetStore
 
     internal static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
     {
-        var local = DeserializeDocument(localBytes);
+        List<ThemePreset> local;
+        try
+        {
+            local = DeserializeDocument(localBytes);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ThemePresetStore.MergeJsonBytes ignoring corrupt local JSON: {ex.Message}");
+            local = [];
+        }
         var imported = DeserializeDocument(importedBytes);
         var byId = new Dictionary<Guid, ThemePreset>();
         foreach (var item in local)

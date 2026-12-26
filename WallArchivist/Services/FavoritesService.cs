@@ -262,7 +262,10 @@ namespace WallArchivist.Services
         public IReadOnlyDictionary<string, WallpaperMetadata> SetDisplayNames(
             IReadOnlyDictionary<string, (string? Previous, string? Name)> changes)
         {
-            if (changes.Count == 0) return ReadMetadata();
+            if (changes.Count == 0)
+            {
+                lock (_metadataLock) return ReadMetadata();
+            }
             return UpdateMetadata(metadata =>
             {
                 var updates = new Dictionary<string, WallpaperMetadata>();
@@ -432,15 +435,17 @@ namespace WallArchivist.Services
         private List<string> LoadGroups(bool strict = false) =>
             ReadJsonWithFallback<List<string>>(_groupsFilePath, () => new List<string>(), strict);
 
-        private void SaveGroups(List<string> groups)
+        private bool SaveGroups(List<string> groups)
         {
             try
             {
                 ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups), keepBackup: true);
+                return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"Error saving groups: {ex.Message}");
+                return false;
             }
         }
 
@@ -457,8 +462,8 @@ namespace WallArchivist.Services
                 if (!groups.Contains(groupName))
                 {
                     groups.Add(groupName);
-                    SaveGroups(groups);
-                    OnDataChanged("groups");
+                    if (SaveGroups(groups))
+                        OnDataChanged("groups");
                 }
             }
             catch (Exception ex) when (IsReadFailure(ex))
@@ -507,7 +512,8 @@ namespace WallArchivist.Services
                     {
                         groups.Add(newGroupName);
                     }
-                    SaveGroups(groups);
+                    if (!SaveGroups(groups))
+                        return;
 
                     // 更新所有使用该分组的壁纸的分组信息
                     UpdateMetadata(metadata =>
@@ -560,8 +566,8 @@ namespace WallArchivist.Services
                 if (!favorites.Contains(projectJsonPath) && !favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath)))
                 {
                     favorites.Add(projectJsonPath);
-                    SaveFavorites(favorites);
-                    OnDataChanged("favorites");
+                    if (SaveFavorites(favorites))
+                        OnDataChanged("favorites");
                 }
             }
             catch (Exception ex) when (IsReadFailure(ex))
@@ -578,8 +584,8 @@ namespace WallArchivist.Services
                 string reference = WorkshopWallpaperReference.ForPath(projectJsonPath);
                 if (favorites.RemoveAll(item => item == projectJsonPath || item == reference) > 0)
                 {
-                    SaveFavorites(favorites);
-                    OnDataChanged("favorites");
+                    if (SaveFavorites(favorites))
+                        OnDataChanged("favorites");
                 }
             }
             catch (Exception ex) when (IsReadFailure(ex))
@@ -623,11 +629,13 @@ namespace WallArchivist.Services
         {
             try
             {
-                var categoriesData = ReadJsonWithFallback<Dictionary<string, string>>(
-                    _categoriesFilePath, () => new Dictionary<string, string>(), throwOnUnrecoverableCorruption: true);
+                var raw = ReadJsonWithFallback<Dictionary<string, string>>(
+                    _categoriesFilePath, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
+                var categoriesData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (k, v) in raw) categoriesData[k] = v;
                 categoriesData[WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath)] = category;
-                SaveCategories(categoriesData);
-                OnDataChanged("categories");
+                if (SaveCategories(categoriesData))
+                    OnDataChanged("categories");
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
@@ -635,27 +643,31 @@ namespace WallArchivist.Services
             }
         }
 
-        private void SaveFavorites(List<string> favorites)
+        private bool SaveFavorites(List<string> favorites)
         {
             try
             {
                 ClassificationStore.WriteAtomic(_favoritesFilePath, JsonSerializer.Serialize(favorites), keepBackup: true);
+                return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"Error saving favorites: {ex.Message}");
+                return false;
             }
         }
 
-        private void SaveCategories(Dictionary<string, string> categoriesData)
+        private bool SaveCategories(Dictionary<string, string> categoriesData)
         {
             try
             {
                 ClassificationStore.WriteAtomic(_categoriesFilePath, JsonSerializer.Serialize(categoriesData), keepBackup: true);
+                return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"Error saving categories: {ex.Message}");
+                return false;
             }
         }
     }

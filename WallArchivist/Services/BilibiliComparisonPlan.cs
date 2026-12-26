@@ -174,7 +174,7 @@ internal sealed record BilibiliComparisonPlan(
                 PoolIndex: i,
                 DisplayRank: rawPresentations.Count,
                 Candidate: c,
-                IsEligible: isElig || evaluation is null,
+                IsEligible: isElig,
                 Reasons: [],
                 PrimaryExclusionText: decision.IsHardBlocked ? decision.PrimaryReasonText : "",
                 Decision: decision));

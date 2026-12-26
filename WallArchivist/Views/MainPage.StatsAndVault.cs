@@ -105,6 +105,7 @@ public sealed partial class MainPage
         if (wallpaper is null) return;
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (!CanTouchUi || !IsLoaded) return;
             try
             {
                 WindowMaterialHelper.BringToFront(App.Current.MainWindow);
@@ -135,12 +136,20 @@ public sealed partial class MainPage
 
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    var match = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
-                        .FirstOrDefault(e => e.Wallpaper is not null && e.Wallpaper.Equals(wallpaper));
-                    if (match is not null)
+                    if (!CanTouchUi || !IsLoaded) return;
+                    try
                     {
-                        WallpaperList.SelectedItem = match;
-                        WallpaperList.ScrollIntoView(match, ScrollIntoViewAlignment.Leading);
+                        var match = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
+                            .FirstOrDefault(e => e.Wallpaper is not null && e.Wallpaper.Equals(wallpaper));
+                        if (match is not null)
+                        {
+                            WallpaperList.SelectedItem = match;
+                            WallpaperList.ScrollIntoView(match, ScrollIntoViewAlignment.Leading);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"LocateWallpaperInGallery scroll warning: {ex.Message}");
                     }
                 });
             }

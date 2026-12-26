@@ -603,6 +603,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _disposed = true;
         ThemeService.Active.ThemeChanged -= OnPanelThemeChanged;
         CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
+        DisposeFxCommitTimer();
         _tourController?.Dispose();
         _tourController = null;
         _tourChrome?.Dispose();

@@ -705,7 +705,11 @@ public sealed partial class WallpaperItem : UserControl
         {
             if (App.Current.MainWindow.Content is Frame { Content: MainPage page })
             {
-                await page.OpenWallpaperConfigAsync(wallpaper);
+                try { await page.OpenWallpaperConfigAsync(wallpaper); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    ShowToast(UiText.Get("无法打开壁纸配置"), error.Message);
+                }
                 return;
             }
             if (wallpaperService is null) return;

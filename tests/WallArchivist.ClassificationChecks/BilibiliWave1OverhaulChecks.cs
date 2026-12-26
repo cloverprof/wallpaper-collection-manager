@@ -614,9 +614,12 @@ internal static class BilibiliWave1OverhaulChecks
         {
             var wsConflict = MakeWs(73001, "Different Title Alt", "scene", "3840 x 2160", 12_000_000);
             var wsOwned = new WorkshopRemoteItem(
-                73002, "Already Owned Alt", "https://images.steamusercontent.com/ugc/73002/preview/",
-                0, 0, 0, 12_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
-                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+                Id: 73002, Title: "Already Owned Alt", CleanDescription: "",
+                OwnerSteamId: 0, CreatedUnix: 0, UpdatedUnix: 0, FileSizeBytes: 12_000_000,
+                VotesUp: 10, VotesDown: 0, Score: 0.9f, Subscriptions: 500, Favorites: 100,
+                Tags: ["scene"], PreviewUrl: "https://images.steamusercontent.com/ugc/73002/preview/",
+                Rating: WallpaperContentRating.Everyone, WallpaperType: "scene", Resolution: "3840 x 2160",
+                SourceHint: null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
             var rankedConflict = new RankedCandidateResult(wsConflict, 0.72f, 0.40f, 0.80f, false, HasTitleConflict: true, true, ScreenshotMatchConfidence.Review, "");
             var rankedOwned = MakeRanked(wsOwned, 0.85f);
 
@@ -744,13 +747,19 @@ internal static class BilibiliWave1OverhaulChecks
         {
             var wsUnowned95 = MakeWs(77001, "Shorekeeper Unowned", "scene", "3840 x 2160", 20_000_000);
             var wsOwned97 = new WorkshopRemoteItem(
-                77002, "Shorekeeper Owned", "https://images.steamusercontent.com/ugc/77002/preview/",
-                0, 0, 0, 20_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
-                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+                Id: 77002, Title: "Shorekeeper Owned", CleanDescription: "",
+                OwnerSteamId: 0, CreatedUnix: 0, UpdatedUnix: 0, FileSizeBytes: 20_000_000,
+                VotesUp: 10, VotesDown: 0, Score: 0.9f, Subscriptions: 500, Favorites: 100,
+                Tags: ["scene"], PreviewUrl: "https://images.steamusercontent.com/ugc/77002/preview/",
+                Rating: WallpaperContentRating.Everyone, WallpaperType: "scene", Resolution: "3840 x 2160",
+                SourceHint: null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
             var wsOwned14 = new WorkshopRemoteItem(
-                77003, "Different Wallpaper Owned", "https://images.steamusercontent.com/ugc/77003/preview/",
-                0, 0, 0, 20_000_000, 10, 0, 0.9f, 500, 100, ["scene"], "",
-                WallpaperContentRating.Everyone, "scene", "3840 x 2160", null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
+                Id: 77003, Title: "Different Wallpaper Owned", CleanDescription: "",
+                OwnerSteamId: 0, CreatedUnix: 0, UpdatedUnix: 0, FileSizeBytes: 20_000_000,
+                VotesUp: 10, VotesDown: 0, Score: 0.9f, Subscriptions: 500, Favorites: 100,
+                Tags: ["scene"], PreviewUrl: "https://images.steamusercontent.com/ugc/77003/preview/",
+                Rating: WallpaperContentRating.Everyone, WallpaperType: "scene", Resolution: "3840 x 2160",
+                SourceHint: null, IsInstalledOnSteam: true, IsSubscribedOnSteam: true);
             var wsUnowned70 = MakeWs(77004, "Candidate 70", "scene", "3840 x 2160", 20_000_000);
 
             var noFake = new BilibiliFakeShareAssessment(false, [], [], null);
@@ -1245,8 +1254,13 @@ internal static class BilibiliWave1OverhaulChecks
         Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8L0AAAAASUVORK5CYII=");
 
     private static WorkshopRemoteItem MakeWs(ulong id, string title, string type, string res, long size, uint updatedUnix = 0) =>
-        new(id, title, $"https://images.steamusercontent.com/ugc/{id}/preview/", 0, 0, updatedUnix, size, 10, 0, 0.9f, 500, 100,
-            [type, res], "", WallpaperContentRating.Everyone, type, res, null, false, false);
+        new(
+            Id: id, Title: title, CleanDescription: "",
+            OwnerSteamId: 0, CreatedUnix: 0, UpdatedUnix: updatedUnix, FileSizeBytes: size,
+            VotesUp: 10, VotesDown: 0, Score: 0.9f, Subscriptions: 500, Favorites: 100,
+            Tags: [type, res], PreviewUrl: $"https://images.steamusercontent.com/ugc/{id}/preview/",
+            Rating: WallpaperContentRating.Everyone, WallpaperType: type, Resolution: res,
+            SourceHint: null, IsInstalledOnSteam: false, IsSubscribedOnSteam: false);
 
     private static RankedCandidateResult MakeRanked(WorkshopRemoteItem ws, float? visual) =>
         new(ws, visual ?? 0.5f, 0.8f, visual, false, false, true, ScreenshotMatchConfidence.Review, "");

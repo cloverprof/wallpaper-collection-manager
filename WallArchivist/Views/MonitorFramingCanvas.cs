@@ -1,5 +1,9 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Text;
@@ -10,6 +14,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Services;
+using Windows.Graphics.Imaging;
 using Windows.System;
 using Windows.UI;
 
@@ -76,6 +81,8 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
     private WallpaperFramingState _state = WallpaperFramingState.Default;
     private DetectedFace? _detectedFace;
     private string? _loadedPreviewPath;
+    private int _previewLoadGeneration;
+    private CancellationTokenSource? _previewCts;
     private FramingSnapGuides _activeSnapGuides = FramingSnapGuides.None;
     private double? _activeSnapX;
     private double? _activeSnapY;
@@ -318,6 +325,11 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
 
     internal void ClearPreview()
     {
+        _previewLoadGeneration++;
+        try { _previewCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _previewCts?.Dispose();
+        _previewCts = null;
         _wallpaperImage.Source = null;
         _loadedPreviewPath = null;
     }
@@ -398,6 +410,12 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
         if (string.Equals(_loadedPreviewPath, normalized, StringComparison.OrdinalIgnoreCase))
             return;
 
+        _previewLoadGeneration++;
+        try { _previewCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        _previewCts?.Dispose();
+        _previewCts = null;
+
         _loadedPreviewPath = normalized;
         if (normalized is null || !File.Exists(normalized))
         {
@@ -406,20 +424,82 @@ internal sealed class MonitorFramingCanvas : Grid, IDisposable
             return;
         }
 
+        if (normalized.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            _wallpaperImage.Source = null;
+            _emptyPreviewHint.Visibility = Visibility.Visible;
+            var cts = new CancellationTokenSource();
+            _previewCts = cts;
+            _ = LoadGifPreviewFirstFrameAsync(normalized, _previewLoadGeneration, cts.Token);
+            return;
+        }
+
         try
         {
+            var fi = new FileInfo(normalized);
+            if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, NativeImageStreamGuard.PreviewMaxImageBytes))
+            {
+                _wallpaperImage.Source = null;
+                _emptyPreviewHint.Visibility = Visibility.Visible;
+                return;
+            }
             _wallpaperImage.Source = new BitmapImage
             {
                 DecodePixelWidth = 640,
                 DecodePixelType = DecodePixelType.Physical,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache,
                 UriSource = new Uri(normalized)
             };
             _emptyPreviewHint.Visibility = Visibility.Collapsed;
         }
-        catch (Exception ex) when (ex is UriFormatException or IOException or ArgumentException)
+        catch (Exception ex) when (ex is UriFormatException or IOException or UnauthorizedAccessException or ArgumentException)
         {
             _wallpaperImage.Source = null;
             _emptyPreviewHint.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task LoadGifPreviewFirstFrameAsync(string path, int generation, CancellationToken token)
+    {
+        try
+        {
+            const ulong maxGifBytes = 32UL * 1024 * 1024;
+            var fi = new FileInfo(path);
+            if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, maxGifBytes)) return;
+            using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+            if (!NativeImageStreamGuard.IsReadableSize(ras.Size, maxGifBytes)) return;
+            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+            if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return;
+
+            uint scaledW = Math.Max(1u, Math.Min(640u, decoder.PixelWidth));
+            uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
+            var frame = await decoder.GetFrameAsync(0).AsTask(token);
+            var pixels = await frame.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                new BitmapTransform { ScaledWidth = scaledW, ScaledHeight = scaledH, InterpolationMode = BitmapInterpolationMode.Fant },
+                ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage).AsTask(token);
+            byte[] bgra = pixels.DetachPixelData();
+            if (token.IsCancellationRequested || _disposed || generation != _previewLoadGeneration) return;
+
+            var wb = new WriteableBitmap((int)scaledW, (int)scaledH);
+            using (var stream = wb.PixelBuffer.AsStream())
+                await stream.WriteAsync(bgra, 0, bgra.Length, token);
+            wb.Invalidate();
+            if (!token.IsCancellationRequested && !_disposed && generation == _previewLoadGeneration)
+            {
+                _wallpaperImage.Source = wb;
+                _emptyPreviewHint.Visibility = Visibility.Collapsed;
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
+        {
+            if (!_disposed && generation == _previewLoadGeneration)
+            {
+                _wallpaperImage.Source = null;
+                _emptyPreviewHint.Visibility = Visibility.Visible;
+            }
         }
     }
 

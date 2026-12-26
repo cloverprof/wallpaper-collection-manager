@@ -292,11 +292,13 @@ namespace WallArchivist.Services
                 if (disposing)
                 {
                     Hide();
-                    if (_notifyIconData.hIcon != IntPtr.Zero)
-                    {
-                        DestroyIcon(_notifyIconData.hIcon);
-                    }
                     RestoreWindowProc();
+                }
+
+                if (_notifyIconData.hIcon != IntPtr.Zero)
+                {
+                    DestroyIcon(_notifyIconData.hIcon);
+                    _notifyIconData.hIcon = IntPtr.Zero;
                 }
 
                 _disposed = true;

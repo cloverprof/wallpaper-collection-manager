@@ -72,7 +72,6 @@ namespace WallArchivist.Services
             _timer.Stop();
             _timer.Tick -= CheckPointer;
             _timer = null;
-            _setPreviewsPaused = null;
         }
 
         private void CheckPointer(object? sender, object args)

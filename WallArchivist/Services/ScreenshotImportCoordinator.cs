@@ -270,7 +270,7 @@ internal sealed record ScreenshotSelectionSummary(
     public int WillSubscribeCount => WillSubscribeIds.Length;
 }
 
-internal sealed class ScreenshotImportCoordinator
+internal sealed class ScreenshotImportCoordinator : IDisposable
 {
     private readonly IWorkshopSearchGateway _gateway;
     private readonly List<ScreenshotSourceCard> _cards = [];
@@ -283,6 +283,7 @@ internal sealed class ScreenshotImportCoordinator
     private WorkshopCandidateFilter _activeFilter = WorkshopCandidateFilter.Default;
     private int _batchCounter;
     private int _cardCounter;
+    private bool _disposed;
 
     public ScreenshotImportCoordinator(IWorkshopSearchGateway gateway)
     {
@@ -359,6 +360,14 @@ internal sealed class ScreenshotImportCoordinator
         _idDetailCache.Clear();
         _previewBytesCache.Clear();
         _previewProfileCache.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        ClearAll();
+        _previewDownloadGate.Dispose();
     }
 
     public void RemoveCard(string cardKey)
@@ -918,18 +927,29 @@ internal sealed class ScreenshotImportCoordinator
         string url = WorkshopSubscriptions.BuildCardPreviewUrl(item.PreviewUrl, 512);
         if (!_previewBytesCache.TryGetValue(item.Id, out byte[]? bytes))
         {
-            await _previewDownloadGate.WaitAsync(ct);
+            if (_disposed) return null;
+            bool entered = false;
             try
             {
+                await _previewDownloadGate.WaitAsync(ct);
+                entered = true;
                 if (!_previewBytesCache.TryGetValue(item.Id, out bytes))
                 {
                     bytes = await _gateway.DownloadPreviewBytesAsync(url, ct);
                     _previewBytesCache.Set(item.Id, bytes);
                 }
             }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
             finally
             {
-                _previewDownloadGate.Release();
+                if (entered)
+                {
+                    try { _previewDownloadGate.Release(); }
+                    catch (ObjectDisposedException) { }
+                }
             }
         }
 

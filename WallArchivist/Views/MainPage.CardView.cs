@@ -265,7 +265,6 @@ public sealed partial class MainPage
 
     private void ConfigureCardViewFlyout()
     {
-        TrackHeaderAnchoredFlyout(CardViewFlyout);
         CardViewFlyout.Opening += CardViewFlyout_Opening;
     }
 

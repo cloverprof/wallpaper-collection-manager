@@ -587,13 +587,21 @@ public sealed partial class WorkshopBrowserWindow
     {
         _refreshDebounceTimer.Stop();
         if (_isClosed || _isHidden || AutoRefreshCheck.IsChecked != true) return;
-        if (_options.OnLibraryRefreshRequestedAsync is { } refresh)
+        try
         {
-            try { await refresh(_windowCts.Token); }
-            catch (OperationCanceledException) { }
+            if (_options.OnLibraryRefreshRequestedAsync is { } refresh)
+            {
+                try { await refresh(_windowCts.Token); }
+                catch (OperationCanceledException) { return; }
+            }
+            if (_isClosed || _isHidden) return;
+            RefreshRealizedCardStates();
+            RenderQueueList();
         }
-        RefreshRealizedCardStates();
-        RenderQueueList();
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopBrowserWindow.OnRefreshDebounceTimerTick failed: {ex.Message}");
+        }
     }
 
     private void ClearQueueResourcesForHide()
