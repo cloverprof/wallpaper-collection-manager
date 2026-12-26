@@ -1013,6 +1013,19 @@ internal static class UsageStatsAndVaultChecks
             && UsageStatsFormatters.FormatLeaderboardStatsLine(0, 0, 0, english: true) == "Active 0s · Total 0s · 0 switches",
             "Leaderboard stats line uses plural 'switches' for 0 and >=2 in en-US");
 
+        foreach (string separator in new[] { "，", ", ", " · ", "—", " / ", "／", "：", ": ", " ", " › " })
+            check(UsageStatsFormatters.FormatLeaderboardTags(["明日方舟：终末地"], ["明日方舟：终末地" + separator + "佩丽卡"])
+                == "明日方舟：终末地 · 佩丽卡", $"Leaderboard removes one complete work prefix at '{separator}'");
+        check(UsageStatsFormatters.FormatLeaderboardTags(["Fate", "Fate / Zero"], ["Fate / Zero, Saber", "Fateful"])
+            == "Fate · Fate / Zero · Saber · Fateful", "Longest work wins without stripping partial words");
+        check(UsageStatsFormatters.FormatLeaderboardTags(["A", "B", "A: II"], ["A: II / Kai", "B / Jo·Jo", "C"])
+            == "A · B · A: II / Kai · Jo·Jo", "Undisplayed works and punctuation inside names survive the two-tag limit");
+        check(UsageStatsFormatters.FormatLeaderboardTags([" Work ", "WORK"], ["work", "Work，A", "A", "Work / B"])
+            == "Work · A · B", "Repeated labels and empty suffixes do not consume character slots");
+        check(UsageStatsFormatters.FormatLeaderboardTags([], [" A / B "]) == "A / B"
+            && UsageStatsFormatters.FormatLeaderboardTags(["Title"], ["Title"]) == "Title",
+            "Standalone characters keep their context and identical names appear once");
+
         // Verify UiText.json disambiguates Application wallpaper type vs Apply action verb
         check(UsageStatsFormatters.FormatWallpaperType("application") == "应用程序",
             "Application wallpaper type uses 应用程序 key instead of action verb 应用");

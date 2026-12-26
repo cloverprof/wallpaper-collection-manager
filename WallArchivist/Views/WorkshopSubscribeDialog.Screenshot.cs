@@ -953,34 +953,26 @@ internal sealed partial class WorkshopSubscribeDialog
         var accentFgBrush = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;
         var secBrush = ResolveAdaptiveSecondaryBrush();
 
-        var iconPlate = new Border
+        var heading = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heading.Children.Add(new FontIcon
         {
-            Width = 52,
-            Height = 52,
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Background = new SolidColorBrush(Colors.Transparent),
-            Child = new FontIcon
-            {
-                Glyph = "\uE722",
-                FontSize = 24,
-                Foreground = accentBrush,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
-        };
-        if (borderBrush is not null) iconPlate.BorderBrush = borderBrush;
-
-        var heading = new TextBlock
+            Glyph = "\uE722",
+            FontSize = 20,
+            Foreground = accentBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var title = new TextBlock
         {
             Text = UiText.Get("按 Ctrl+V 粘贴截图，或拖拽图片到此处"),
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center
         };
+        Grid.SetColumn(title, 1);
+        heading.Children.Add(title);
         var subtitle = new TextBlock
         {
             Text = UiText.Get("支持 PNG / JPG / WebP / BMP，先本地拆卡识别标题，核对后再批量比对工坊封面。"),
@@ -1020,10 +1012,10 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var actions = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
+            Orientation = XamlRoot.Size.Width < 480 ? Orientation.Vertical : Orientation.Horizontal,
             Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 6, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
             Children = { pasteCta, pickCta }
         };
 
@@ -1032,8 +1024,8 @@ internal sealed partial class WorkshopSubscribeDialog
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             Background = cardBrush,
-            Padding = new Thickness(28, 26, 28, 26),
-            Margin = new Thickness(0, 10, 0, 10),
+            Padding = new Thickness(20, 16, 20, 16),
+            Margin = new Thickness(0, 4, 0, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MaxWidth = 560,
             AllowDrop = true,
@@ -1041,7 +1033,7 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Spacing = 8,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Children = { iconPlate, heading, subtitle, actions }
+                Children = { heading, subtitle, actions }
             }
         };
         if (borderBrush is not null) dropZone.BorderBrush = borderBrush;

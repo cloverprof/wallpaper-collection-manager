@@ -89,6 +89,53 @@ internal static class UsageStatsFormatters
         return $"亮屏 {active} · 显示 {span} · 切换 {switchCount:N0} 次";
     }
 
+    internal static string FormatLeaderboardTags(string[] works, string[] characters)
+    {
+        if (works.Length == 0 && characters.Length == 0) return "";
+        var labels = new string[4];
+        int count = 0;
+        void Add(string label)
+        {
+            if (label.Length > 0 && !labels.AsSpan(0, count).Contains(label, StringComparer.OrdinalIgnoreCase))
+                labels[count++] = label;
+        }
+
+        foreach (string work in works)
+        {
+            Add(work.Trim());
+            if (count == 2) break;
+        }
+
+        int workCount = count;
+        foreach (string character in characters)
+        {
+            string name = character.Trim();
+            // Match the longest complete work name. A colon or space can itself be
+            // part of a title, and a work omitted from the line must stay qualified.
+            string prefix = "";
+            foreach (string work in works)
+            {
+                string title = work.Trim();
+                if (title.Length <= prefix.Length || !name.StartsWith(title, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (name.Length == title.Length || char.IsWhiteSpace(name[title.Length]) || IsSeparator(name[title.Length]))
+                    prefix = title;
+            }
+
+            if (labels.AsSpan(0, workCount).Contains(prefix, StringComparer.OrdinalIgnoreCase))
+            {
+                var rest = name.AsSpan(prefix.Length).TrimStart();
+                if (!rest.IsEmpty && IsSeparator(rest[0])) rest = rest[1..].TrimStart();
+                name = rest.ToString();
+            }
+            Add(name);
+            if (count == workCount + 2) break;
+        }
+        return string.Join(" · ", labels, 0, count);
+
+        static bool IsSeparator(char c) => c is '，' or ',' or '·' or '—' or '/' or '／' or '：' or ':' or '›';
+    }
+
     internal static string FormatWallpaperType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
     {
         "video" => UiText.Get("视频"),

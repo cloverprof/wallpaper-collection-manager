@@ -267,6 +267,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed || _isHidden) return;
+        if (!ThemeService.Active.IsHighContrast)
+            (_isUnpackTab ? UnpackTabButton : ExportTabButton).Focus(FocusState.Pointer);
         UpdateTourChromeRightMargin();
         _tourChrome?.UpdateCompactMode(Root.ActualWidth < 860);
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();

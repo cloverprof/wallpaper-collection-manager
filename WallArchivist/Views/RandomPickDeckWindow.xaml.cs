@@ -175,6 +175,8 @@ public sealed partial class RandomPickDeckWindow : Window
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
+        if (!ThemeService.Active.IsHighContrast)
+            (_isPkMode ? PkModeButton : DeckModeButton).Focus(FocusState.Pointer);
         UpdateTitleBarPassthroughRects();
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
@@ -1833,8 +1835,13 @@ public sealed partial class RandomPickDeckWindow : Window
             if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
                 return;
 
-            bool inTextBox = FocusManager.GetFocusedElement(root) is TextBox;
-            if (inTextBox && e.Key != VirtualKey.Escape)
+            var focused = FocusManager.GetFocusedElement(root);
+            // Leave horizontal keyboard navigation in the title strip to WinUI.
+            if (e.Key is VirtualKey.Left or VirtualKey.Right &&
+                focused is ToggleButton { FocusState: FocusState.Keyboard } tab &&
+                (tab == DeckModeButton || tab == PkModeButton))
+                return;
+            if (focused is TextBox && e.Key != VirtualKey.Escape)
                 return;
         }
 

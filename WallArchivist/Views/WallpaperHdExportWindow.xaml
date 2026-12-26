@@ -9,13 +9,6 @@
 
     <Grid x:Name="Root">
         <Grid.Resources>
-            <Style x:Key="ExportTabToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
-                <Setter Property="Height" Value="28" />
-                <Setter Property="Padding" Value="11,0" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="12" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-            </Style>
             <Style x:Key="CompactPillToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="MinWidth" Value="40" />
                 <Setter Property="Height" Value="28" />
@@ -61,15 +54,15 @@
             </Grid>
             <Border x:Name="TabSegmentTrack" Grid.Column="1" Padding="2" CornerRadius="8" BorderThickness="1"
                     VerticalAlignment="Center" Margin="4,0,8,0">
-                <StackPanel Orientation="Horizontal" Spacing="2">
-                    <ToggleButton x:Name="ExportTabButton" Style="{StaticResource ExportTabToggleStyle}"
+                <StackPanel Orientation="Horizontal" Spacing="2" XYFocusKeyboardNavigation="Enabled">
+                    <ToggleButton x:Name="ExportTabButton" Style="{StaticResource GlassTitleTabStyle}" FontWeight="SemiBold"
                                   Click="ExportTabButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <FontIcon Glyph="&#xEB9F;" FontSize="12" />
                             <TextBlock x:Name="ExportTabLabel" />
                         </StackPanel>
                     </ToggleButton>
-                    <ToggleButton x:Name="UnpackTabButton" Style="{StaticResource ExportTabToggleStyle}"
+                    <ToggleButton x:Name="UnpackTabButton" Style="{StaticResource GlassTitleTabStyle}" FontWeight="SemiBold"
                                   Click="UnpackTabButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
                             <FontIcon Glyph="&#xE7B8;" FontSize="12" />

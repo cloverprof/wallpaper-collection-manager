@@ -235,6 +235,7 @@ public sealed partial class BilibiliHarvestWindow
             ProgressStatusText.Foreground = _textSecondaryBrush;
             MaxScanLabel.Foreground = _textSecondaryBrush;
             QrLoginHeading.Foreground = _textPrimaryBrush;
+            QrStatusText.Foreground = _textPrimaryBrush;
             QrPrivacyHint.Foreground = _textSecondaryBrush;
             AccountNicknameText.Foreground = _textPrimaryBrush;
             AccountUidText.Foreground = _textSecondaryBrush;

@@ -532,6 +532,14 @@
         <Setter Property="CornerRadius" Value="6" />
     </Style>
 
+    <Style x:Key="GlassTitleTabStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="11,0" />
+        <Setter Property="FocusVisualPrimaryBrush" Value="{ThemeResource PrimaryBrush}" />
+        <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+        <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+    </Style>
+
     <!-- Quiet chrome for the collapsed sticky header: transparent at rest, foreground-tinted overlay on hover/press -->
     <Style x:Key="CompactHeaderButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />

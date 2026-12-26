@@ -387,7 +387,7 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
                                     <TextBlock x:Name="QrLoginHeading" FontSize="15" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="QrStatusText" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{StaticResource PrimaryBrush}" />
+                                    <TextBlock x:Name="QrStatusText" FontSize="13" FontWeight="SemiBold" LineHeight="20" TextWrapping="Wrap" />
                                     <TextBlock x:Name="QrPrivacyHint" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
                                     <Button x:Name="RefreshQrButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="RefreshQrButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">

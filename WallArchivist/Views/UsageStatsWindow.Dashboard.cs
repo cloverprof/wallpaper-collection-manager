@@ -494,7 +494,7 @@ internal sealed partial class UsageStatsWindow
         }
         details.Children.Add(titleRow);
 
-        string tagsLine = string.Join(" · ", item.Works.Take(2).Concat(item.Characters.Take(2)));
+        string tagsLine = UsageStatsFormatters.FormatLeaderboardTags(item.Works, item.Characters);
         string statsLine = UsageStatsFormatters.FormatLeaderboardStatsLine(
             item.ActiveScreenSeconds, item.CalendarSpanSeconds, item.SwitchCount);
         var statsText = new TextBlock

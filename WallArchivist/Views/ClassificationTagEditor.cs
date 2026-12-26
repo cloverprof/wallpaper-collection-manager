@@ -34,8 +34,10 @@ internal sealed class ClassificationTagEditor
     private readonly HashSet<FacetKey> _original = [];
     private readonly ContentDialog _dialog;
     private readonly XamlRoot _root;
-    private readonly ListView _current = TagList(140);
-    private readonly ListView _results = TagList(168);
+    private readonly ListView _current = TagList();
+    private readonly ListView _results = TagList();
+    private readonly Border _currentFrame;
+    private readonly Border _resultsFrame;
     private readonly TextBlock _currentHeading = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock _empty = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _noResults = new() { Text = UiText.Get("没有可加入的匹配标签"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
@@ -118,17 +120,17 @@ internal sealed class ClassificationTagEditor
         AutomationProperties.SetName(_results, UiText.Get("可加入的标签"));
         AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Polite);
 
-        var currentFrame = WrapTagList(_current);
-        var resultsFrame = WrapTagList(_results);
+        _currentFrame = WrapTagList(_current);
+        _resultsFrame = WrapTagList(_results);
 
         var currentSection = new StackPanel { Spacing = 5 };
         currentSection.Children.Add(_currentHeading);
-        currentSection.Children.Add(currentFrame);
+        currentSection.Children.Add(_currentFrame);
         currentSection.Children.Add(_empty);
 
         var searchSection = new StackPanel { Spacing = 5 };
         searchSection.Children.Add(_search);
-        searchSection.Children.Add(resultsFrame);
+        searchSection.Children.Add(_resultsFrame);
         searchSection.Children.Add(_noResults);
         searchSection.Children.Add(_create);
         searchSection.Children.Add(_createPanel);
@@ -765,6 +767,7 @@ internal sealed class ClassificationTagEditor
             : UiText.Format($"当前标签（{_selected.Count}）");
         SetRows(_current, _selected.Values.OrderBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name),
             UiText.Get("移除"), Remove, isAdd: false, showEvidence: _isReviewMode);
+        _currentFrame.Visibility = _selected.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         _empty.Visibility = _selected.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _reset.IsEnabled = !_resetRequested;
         _dialog.IsPrimaryButtonEnabled = _isReviewMode || _resetRequested || !_original.SetEquals(_selected.Keys);
@@ -780,6 +783,9 @@ internal sealed class ClassificationTagEditor
             .OrderByDescending(tag => WallpaperTagOverrides.MatchesName(tag, query))
             .ThenBy(tag => tag.Key.Kind).ThenBy(tag => tag.Name).Take(28).ToArray();
         SetRows(_results, results, UiText.Get("加入"), Add, isAdd: true);
+        _resultsFrame.Visibility = results.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        FitTagRows(_current);
+        FitTagRows(_results);
         _noResults.Visibility = query.Length > 0 && results.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         _create.Visibility = query.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -883,7 +889,31 @@ internal sealed class ClassificationTagEditor
         if (message is not null) _error.StartBringIntoView();
     }
 
-    private static ListView TagList(double height) => new() { MaxHeight = height, SelectionMode = ListViewSelectionMode.None };
+    private static ListView TagList() => new()
+    {
+        SelectionMode = ListViewSelectionMode.None,
+        Padding = new Thickness(0)
+    };
+
+    // A long label or review evidence can wrap. Measure only the first page,
+    // using the row minimum until WinUI has arranged those containers.
+    private void FitTagRows(ListView list)
+    {
+        int count = Math.Min(list.Items.Count, DialogLayout.TagRowLimit(_results.Items.Count > 0));
+        Span<double> heights = stackalloc double[count];
+        for (int i = 0; i < heights.Length; i++)
+            heights[i] = ((ListViewItem)list.Items[i]).ActualHeight;
+        double height = DialogLayout.TagListHeight(heights);
+        if (list.MaxHeight != height) list.MaxHeight = height;
+    }
+
+    private void OnTagRowSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (_closed || Math.Max(args.PreviousSize.Height, DialogLayout.TagRowHeight) ==
+                       Math.Max(args.NewSize.Height, DialogLayout.TagRowHeight)) return;
+        if (ItemsControl.ItemsControlFromItemContainer((ListViewItem)sender) is ListView list)
+            FitTagRows(list);
+    }
 
     private static Style WithButtonTip(Style? baseStyle, string description)
     {
@@ -892,10 +922,11 @@ internal sealed class ClassificationTagEditor
         return style;
     }
 
-    private static void SetRows(ListView list, IEnumerable<ClassificationTag> tags, string action, Action<ClassificationTag> apply,
+    private void SetRows(ListView list, IEnumerable<ClassificationTag> tags, string action, Action<ClassificationTag> apply,
         bool isAdd, bool showEvidence = false)
     {
         list.Items.Clear();
+        int firstPage = DialogLayout.TagRowLimit(sharingSpace: isAdd);
         Brush secondary = ReviewSetVisuals.ResolveSecondaryMetaBrush();
         foreach (var tag in tags)
         {
@@ -936,14 +967,17 @@ internal sealed class ClassificationTagEditor
             row.Children.Add(text);
             row.Children.Add(button);
             Grid.SetColumn(button, 1);
-            list.Items.Add(new ListViewItem
+            var item = new ListViewItem
             {
                 Content = row,
+                MinHeight = DialogLayout.TagRowHeight,
+                Margin = new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(0, 0, 4, 0),
                 IsTabStop = false
-            });
+            };
+            if (list.Items.Count < firstPage) item.SizeChanged += OnTagRowSizeChanged;
+            list.Items.Add(item);
         }
-        list.Visibility = list.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 }

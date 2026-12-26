@@ -587,6 +587,7 @@ WorkshopDiscoveryChecks.Run(Check);
 WallArchivist.ClassificationChecks.WorkshopBackendChecks.Run(Check);
 WorkshopDiagnosticsChecks.Run(Check);
 WorkshopControllerChecks.Run(Check);
+DialogLayoutChecks.Run(Check);
 ScreenshotImportChecks.Run(Check);
 BilibiliHarvestChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliHarvestV2Checks.Run(Check);

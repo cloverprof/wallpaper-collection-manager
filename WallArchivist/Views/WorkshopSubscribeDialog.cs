@@ -337,11 +337,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         bool narrow = root.Size.Width < (UiText.IsEnglish ? 760 : 560);
         bool compactBatchFilter = narrow || (UiText.IsEnglish && root.Size.Width < 920);
-        var container = new Grid
-        {
-            RowSpacing = 8,
-            Height = Math.Clamp(root.Size.Height - 196, 330, 656)
-        };
+        double height = DialogLayout.WorkshopHeight(root.Size.Height);
+        bool scrollForm = DialogLayout.ScrollWorkshopForm(height, compactBatchFilter);
+        var container = new Grid { RowSpacing = 8, Height = scrollForm ? double.NaN : height };
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         container.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -518,11 +516,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         resultsHost.Children.Add(_cardsGrid);
         resultsHost.Children.Add(_screenshotGroupsHost);
         resultsHost.Children.Add(_emptyHint);
-        _resultsScroll.Content = resultsHost;
-        _resultsScroll.VerticalAlignment = VerticalAlignment.Stretch;
-        _resultsScroll.MinHeight = 110;
-        Grid.SetRow(_resultsScroll, 1);
-        container.Children.Add(_resultsScroll);
+        if (!scrollForm) _resultsScroll.Content = resultsHost;
+        FrameworkElement results = scrollForm ? resultsHost : _resultsScroll;
+        Grid.SetRow(results, 1);
+        container.Children.Add(results);
 
         var bottomStack = new StackPanel { Spacing = 8 };
 
@@ -575,7 +572,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         Grid.SetRow(bottomStack, 2);
         container.Children.Add(bottomStack);
 
-        return container;
+        if (!scrollForm) return container;
+        _resultsScroll.MaxHeight = height;
+        _resultsScroll.Content = container;
+        return _resultsScroll;
     }
 
     private void WireEvents()

@@ -253,7 +253,7 @@ public sealed partial class MainPage
         _shortcutsDialogOpen = true;
         try
         {
-            var body = new StackPanel { Spacing = 14, Width = 472 };
+            var body = new StackPanel { Spacing = 14, MaxWidth = 472, Padding = new Thickness(0, 0, 0, 6) };
 
             void AddGroup(string title, (string Keys, string Desc)[] rows)
             {
@@ -348,7 +348,7 @@ public sealed partial class MainPage
                 Title = UiText.Get("快捷键一览"),
                 Content = new ScrollViewer
                 {
-                    MaxHeight = 460,
+                    MaxHeight = DialogLayout.HelpHeight(root.Size.Height),
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                     Content = body
                 },
