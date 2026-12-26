@@ -614,10 +614,10 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OnImageAssetReady(ImageAssetReadyEvent evt)
     {
-        if (_isClosed || Volatile.Read(ref _imagePipelineDisposed) != 0) return;
+        if (_isClosed || _isHidden || Volatile.Read(ref _imagePipelineDisposed) != 0) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             foreach (var slot in _trackedImageSlots.ToArray())
             {
                 if (string.Equals(slot.BoundLogicalKey, evt.AssetIdentity, StringComparison.Ordinal)

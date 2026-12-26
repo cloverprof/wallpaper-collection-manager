@@ -57,16 +57,16 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OnLiveGlassChanged()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ApplyThemeResources();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             ApplyThemeResources();
         });
     }

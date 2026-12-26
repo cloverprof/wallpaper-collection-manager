@@ -59,7 +59,12 @@ public sealed partial class BilibiliHarvestWindow : Window
     private bool _isDialogOpen;
     private bool _disposeDeferredUntilExecutionEnds;
     private bool _isClosed;
+    private bool _isHidden;
+    private bool _allowRealClose;
     private bool _suppressFilterEvents;
+
+    internal bool IsHidden => _isHidden;
+    internal event Action? HiddenForReuse;
     private int _layoutSyncQueued;
     private BilibiliV3WindowMetrics _currentMetrics = BilibiliComparisonLayout.ComputeV3WindowMetrics(1600, 900);
 
@@ -458,9 +463,89 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { _windowCts.Dispose(); } catch (ObjectDisposedException) { }
     }
 
+    internal void ShowAndRefresh()
+    {
+        if (_isClosed) return;
+        if (!_isHidden)
+        {
+            WindowMaterialHelper.BringToFront(this);
+            return;
+        }
+
+        _isHidden = false;
+        MemoryTrimHelper.RegisterWindowOpened();
+        ApplyThemeResources();
+        if (_coordinator.Items.Count > 0)
+            RebuildCurrentBucketList(preserveSelection: true);
+        else if (_account is not { IsLoggedIn: true })
+            _ = InitializeSessionOrQrAsync();
+        AppWindow.Show();
+        WindowMaterialHelper.BringToFront(this);
+    }
+
+    private void HideForReuse()
+    {
+        if (_isClosed || _isHidden) return;
+        bool wasScanning = _isScanning;
+        int completedCount = _coordinator.CurrentScanCompleted;
+        int totalCount = _coordinator.CurrentScanTotal;
+
+        _isHidden = true;
+        StopQrPolling();
+        CancelBackgroundCompilationQueue();
+        CancelBatchLookup();
+        CancelRescore();
+        CancelScan();
+        StopDownloadTracking();
+        ClearDrawerThumbs();
+        _wsSourceCover?.ClearAll();
+        CloseInspector();
+        ReleaseActiveCards();
+        ReleaseCompilationSlots();
+        ClearDecodedImagesForHide();
+
+        try
+        {
+            PersistRememberedScanOptionsCore(ignoreClosed: true);
+            if (_coordinator.Items.Count > 0 || _coordinator.PendingVideoQueue.Count > 0)
+                PersistCheckpointSync(isComplete: !wasScanning && _scanCompletedCleanly);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
+
+        if (wasScanning && (completedCount > 0 || totalCount > 0))
+        {
+            int displayTotal = Math.Max(totalCount, completedCount);
+            _options.ShowToast(
+                UiText.Get("B 站扫描已暂停"),
+                UiText.Format($"已保存进度（已完成 {completedCount}/{displayTotal} 条），下次打开可继续。"));
+        }
+
+        try { QrCodeImage.Source = null; } catch (Exception) { }
+        try { AccountAvatarImage.Source = null; } catch (Exception) { }
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _lastThemeSignature = null;
+        AppWindow.Hide();
+        MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+        HiddenForReuse?.Invoke();
+    }
+
+    internal void ForceClose()
+    {
+        _allowRealClose = true;
+        if (_isClosed) return;
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        if (!_allowRealClose)
+        {
+            args.Cancel = true;
+            HideForReuse();
+            return;
+        }
         try { PersistRememberedScanOptionsCore(ignoreClosed: true); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         _isClosed = true;
@@ -476,6 +561,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         _isClosed = true;
         Closed -= Window_Closed;
+        HiddenForReuse = null;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
         CancelBackgroundCompilationQueue();

@@ -363,7 +363,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     private readonly WorkshopPreviewMemoryPressure _pressure;
     private readonly Action<TResource> _disposeResource;
     private readonly Action<ulong, TResource>? _stopGifCallback;
-    private readonly CancellationTokenSource _disposeCts = new();
+    private CancellationTokenSource _cycleCts = new();
     private readonly object _gate = new();
 
     private readonly Dictionary<ulong, (TResource Resource, long Bytes, bool IsGif)> _resources = new();
@@ -424,9 +424,9 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
             if (!_inflight.TryGetValue(itemId, out shared!))
             {
                 int gen = _generation;
-                CancellationToken disposeToken = _disposeCts.Token;
+                CancellationToken cycleToken = _cycleCts.Token;
                 Task<TResource?> created = null!;
-                created = LoadSingleFlightAsync(itemId, gen, disposeToken, loader, () => created);
+                created = LoadSingleFlightAsync(itemId, gen, cycleToken, loader, () => created);
                 shared = created;
                 if (!shared.IsCompleted)
                     _inflight[itemId] = shared;
@@ -633,16 +633,28 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     {
         var detached = new List<(ulong Id, TResource Resource, bool WasGif)>();
         (ulong Id, TResource Resource, long Bytes)? oldHero;
+        CancellationTokenSource? canceledCycle;
 
         lock (_gate)
         {
             _generation++;
             _inflight.Clear();
+            canceledCycle = _cycleCts;
+            if (!_disposed)
+                _cycleCts = new CancellationTokenSource();
             oldHero = _detailHero;
             _detailHero = null;
             foreach (var item in _policy.ClearAll())
                 DetachAlreadyRemovedFromPolicyLocked(item.Id, item.FreedBytes, item.WasGif, detached);
             _pressure.ReleaseAll();
+        }
+
+        // Cancel in-flight HTTP downloads & decodes immediately (do not Dispose timer-less CTS here to stay
+        // 100% race-free with concurrent loader ct.Register calls; Dispose() cleans up the final _cycleCts).
+        if (canceledCycle is not null)
+        {
+            try { canceledCycle.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
 
         if (oldHero is { } hero)
@@ -654,11 +666,10 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     {
         if (_disposed) return;
         _disposed = true;
-        try { _disposeCts.Cancel(); }
-        catch (ObjectDisposedException) { }
         Clear();
         _pressure.Dispose();
-        _disposeCts.Dispose();
+        try { _cycleCts.Dispose(); }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task<TResource?> LoadSingleFlightAsync(

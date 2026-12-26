@@ -129,6 +129,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     internal bool IsHidden => _isHidden;
     private int _requestEpoch;
+    private int _hideEpoch;
 
     private WorkshopBrowsePage? _currentPageData;
     private List<WorkshopBrowseItem> _rawPageItems = [];
@@ -997,7 +998,8 @@ public sealed partial class WorkshopBrowserWindow : Window
             UpdateRatingSafetyPill();
         }
 
-        CardsRepeater.ItemsSource = _visibleItems;
+        if (CardsRepeater.ItemsSource is null)
+            CardsRepeater.ItemsSource = _visibleItems;
         QueueListHost.ItemsSource = _queueEntries;
         if (_queueEntries.Count > 0)
         {
@@ -1019,10 +1021,12 @@ public sealed partial class WorkshopBrowserWindow : Window
     {
         if (_isClosed || _isHidden) return;
         _isHidden = true;
+        Interlocked.Increment(ref _hideEpoch);
         SaveLastBrowseStateOnClose();
         StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();
+        _authorResolver?.CancelPending();
         StopAllHoverGifs();
         CloseDetailDrawer();
         CloseOverlayDrawer();

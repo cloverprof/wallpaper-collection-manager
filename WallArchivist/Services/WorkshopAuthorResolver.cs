@@ -80,6 +80,15 @@ internal sealed class WorkshopAuthorResolver(IWorkshopSearchGateway gateway, Can
         }
     }
 
+    public void CancelPending()
+    {
+        if (_disposed) return;
+        foreach (var request in _pending.Values)
+        {
+            try { request.Source.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

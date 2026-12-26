@@ -18,7 +18,7 @@ public sealed partial class MainPage
         if (_bilibiliHarvestWindow is { } win)
         {
             _bilibiliHarvestWindow = null;
-            try { win.Close(); }
+            try { win.ForceClose(); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
     }
@@ -51,7 +51,7 @@ public sealed partial class MainPage
 
         if (_bilibiliHarvestWindow is { } existing)
         {
-            WindowMaterialHelper.BringToFront(existing);
+            existing.ShowAndRefresh();
             MinimizeMainWindowForBilibili();
             return;
         }
@@ -97,12 +97,14 @@ public sealed partial class MainPage
 
         var win = new BilibiliHarvestWindow(options);
         MemoryTrimHelper.RegisterWindowOpened();
+        win.HiddenForReuse += RestoreMainWindowAfterBilibili;
         win.Closed += (_, _) =>
         {
             if (ReferenceEquals(_bilibiliHarvestWindow, win))
                 _bilibiliHarvestWindow = null;
             RestoreMainWindowAfterBilibili();
-            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+            if (!win.IsHidden)
+                MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _bilibiliHarvestWindow = win;
         win.Activate();

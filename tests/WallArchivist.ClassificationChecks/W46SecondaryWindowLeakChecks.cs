@@ -8,8 +8,64 @@ internal static class W46SecondaryWindowLeakChecks
     public static void Run(Action<bool, string> check)
     {
         CheckSharedHttpClientReuse(check);
+        CheckPreviewCacheClearCancelsInFlightLoad(check);
         CheckSecondaryWindowReuseAndCleanupGuards(check);
-        Console.WriteLine("W46 secondary-window singleton reuse, HttpClient sharing & cleanup checks passed.");
+        Console.WriteLine("W46/W48B secondary-window singleton reuse, HttpClient sharing & cleanup checks passed.");
+    }
+
+    private sealed class DummyPreviewResource : IDisposable
+    {
+        public int DisposedCount;
+        public void Dispose() => Interlocked.Increment(ref DisposedCount);
+    }
+
+    private static void CheckPreviewCacheClearCancelsInFlightLoad(Action<bool, string> check)
+    {
+        using var cache = new WorkshopPreviewCache<DummyPreviewResource>();
+        var loaderStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loaderObservedCancel = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var inflightTask = cache.GetOrLoadAsync(
+            99001,
+            async token =>
+            {
+                loaderStarted.TrySetResult(true);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10), token);
+                    return new WorkshopPreviewLoadResult<DummyPreviewResource>(new DummyPreviewResource(), 1024, false);
+                }
+                catch (OperationCanceledException)
+                {
+                    loaderObservedCancel.TrySetResult(true);
+                    throw;
+                }
+            },
+            CancellationToken.None);
+
+        check(loaderStarted.Task.Wait(TimeSpan.FromSeconds(2)),
+            "W48B PreviewCache: In-flight loader entered before Clear()");
+
+        cache.Clear();
+
+        check(loaderObservedCancel.Task.Wait(TimeSpan.FromSeconds(2)),
+            "W48B PreviewCache: Clear() immediately cancels in-flight loader CancellationToken via resettable _cycleCts");
+        var clearedResult = inflightTask.GetAwaiter().GetResult();
+        check(clearedResult is null,
+            "W48B PreviewCache: Cancelled in-flight GetOrLoadAsync resolves cleanly to null");
+
+        // Verify cache remains usable for subsequent cycles after Clear()
+        var fresh = new DummyPreviewResource();
+        var afterClear = cache.GetOrLoadAsync(
+            99002,
+            token =>
+            {
+                check(!token.IsCancellationRequested, "W48B PreviewCache: Post-Clear() cycle token is fresh and uncancelled");
+                return Task.FromResult<WorkshopPreviewLoadResult<DummyPreviewResource>?>(new(fresh, 1024, false));
+            },
+            CancellationToken.None).GetAwaiter().GetResult();
+        check(ReferenceEquals(afterClear, fresh),
+            "W48B PreviewCache: Subsequent GetOrLoadAsync after Clear() loads and caches normally");
     }
 
     private static void CheckSharedHttpClientReuse(Action<bool, string> check)
@@ -112,9 +168,34 @@ internal static class W46SecondaryWindowLeakChecks
 
         string biliCellCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateCell.cs"));
         string biliWinCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
+        string biliMainCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.BilibiliHarvest.cs"));
+        string previewCacheCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "WorkshopPreviewCache.cs"));
+        string authorResolverCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "WorkshopAuthorResolver.cs"));
+
         check(biliCellCs.Contains("MetaShadowHelper.Dispose();", StringComparison.Ordinal)
-            && biliWinCs.Contains("card.Dispose();", StringComparison.Ordinal),
-            "W46 Bilibili: CandidateCardView disposes MetaShadowHelper cleanly on window teardown");
+            && biliWinCs.Contains("card.Dispose();", StringComparison.Ordinal)
+            && biliWinCs.Contains("private void HideForReuse()", StringComparison.Ordinal)
+            && biliWinCs.Contains("internal void ForceClose()", StringComparison.Ordinal)
+            && biliWinCs.Contains("ClearDecodedImagesForHide();", StringComparison.Ordinal)
+            && biliMainCs.Contains("win.ForceClose();", StringComparison.Ordinal)
+            && biliMainCs.Contains("existing.ShowAndRefresh();", StringComparison.Ordinal),
+            "W46/W48B Bilibili: CandidateCardView disposes MetaShadowHelper and window uses HideForReuse + ForceClose");
+
+        int clearHideIdx = wsCardsCs.IndexOf("private void ClearCardsForHide()", StringComparison.Ordinal);
+        int disposeCardsIdx = wsCardsCs.IndexOf("private void DisposeCardsAndPreviewCache()", StringComparison.Ordinal);
+        string clearHideBody = clearHideIdx >= 0 && disposeCardsIdx > clearHideIdx
+            ? wsCardsCs[clearHideIdx..disposeCardsIdx]
+            : "";
+        check(previewCacheCs.Contains("private CancellationTokenSource _cycleCts", StringComparison.Ordinal)
+            && authorResolverCs.Contains("public void CancelPending()", StringComparison.Ordinal)
+            && wsXamlCs.Contains("_authorResolver?.CancelPending();", StringComparison.Ordinal)
+            && wsXamlCs.Contains("Interlocked.Increment(ref _hideEpoch);", StringComparison.Ordinal)
+            && wsCardsCs.Contains("_motionMode == WorkshopPreviewMotionMode.All", StringComparison.Ordinal)
+            && wsCardsCs.Contains("LoadHoverGifOnDemandAsync", StringComparison.Ordinal)
+            && clearHideBody.Length > 0
+            && !clearHideBody.Contains("_cardFactory?.Clear()", StringComparison.Ordinal)
+            && !clearHideBody.Contains("CardsRepeater.ItemsSource = null", StringComparison.Ordinal),
+            "W48B Workshop: Preserves _cardFactory pool across HideForReuse, enforces HoverOnly static-first lazy GIFs, and cancels pending author/preview work");
     }
 
     private static string? FindRepoRoot()

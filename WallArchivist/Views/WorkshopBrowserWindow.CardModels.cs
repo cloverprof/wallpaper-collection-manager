@@ -21,6 +21,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         public required BitmapImage Bitmap { get; init; }
         public required bool IsAnimatedGif { get; init; }
+        public bool SourceIsGif { get; init; }
         public required long AccountedBytes { get; init; }
         private int _disposed;
         public InMemoryRandomAccessStream? BackingStream { get; private set; }
@@ -83,15 +84,40 @@ public sealed partial class WorkshopBrowserWindow
         public required TextBlock StatsText { get; init; }
         public WorkshopBrowseItem? BoundItem { get; set; }
         public BoundedPreviewEntry? BoundPreview { get; set; }
+        public BoundedPreviewEntry? HoverGifPreview { get; set; }
         public ulong PinnedGifId { get; set; }
         public CancellationTokenSource? LoadCts { get; set; }
+        public CancellationTokenSource? HoverGifCts { get; set; }
         public CancellationTokenSource? AuthorCts { get; set; }
         public DispatcherTimer? HoverGifTimer { get; set; }
         public EventHandler<object>? HoverGifTickHandler { get; set; }
         public int BindGeneration { get; set; }
 
+        public void CancelAndDisposeHoverGif(bool restoreStaticCover = true)
+        {
+            HoverGifTimer?.Stop();
+            if (HoverGifCts is not null)
+            {
+                try { HoverGifCts.Cancel(); } catch (ObjectDisposedException) { }
+                HoverGifCts.Dispose();
+                HoverGifCts = null;
+            }
+            var hover = HoverGifPreview;
+            HoverGifPreview = null;
+            if (hover is not null)
+            {
+                if (restoreStaticCover)
+                {
+                    try { Cover.Source = BoundPreview?.Bitmap; }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                }
+                hover.StopAndDispose();
+            }
+        }
+
         public void DisposeHoverGifTimer()
         {
+            CancelAndDisposeHoverGif(restoreStaticCover: false);
             var timer = HoverGifTimer;
             var handler = HoverGifTickHandler;
             HoverGifTimer = null;
@@ -104,7 +130,7 @@ public sealed partial class WorkshopBrowserWindow
 
         public void CancelPreviewLoad()
         {
-            HoverGifTimer?.Stop();
+            CancelAndDisposeHoverGif(restoreStaticCover: false);
             if (LoadCts is not null)
             {
                 try { LoadCts.Cancel(); } catch (ObjectDisposedException) { }

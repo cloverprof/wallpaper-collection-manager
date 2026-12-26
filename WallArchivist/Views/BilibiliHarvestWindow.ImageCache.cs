@@ -179,6 +179,19 @@ public sealed partial class BilibiliHarvestWindow
         _steamDiskCache?.SetLowMemory(lowMemory);
     }
 
+    private void ClearDecodedImagesForHide()
+    {
+        _decodedCache.Clear();
+        lock (_singleFlightDecodes)
+        {
+            foreach (var entry in _singleFlightDecodes.Values)
+            {
+                try { entry.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            _singleFlightDecodes.Clear();
+        }
+    }
+
     private void DisposeImagePipeline()
     {
         if (Interlocked.Exchange(ref _imagePipelineDisposed, 1) != 0)
