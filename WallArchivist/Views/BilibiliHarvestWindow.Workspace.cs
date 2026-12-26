@@ -227,7 +227,7 @@ public sealed partial class BilibiliHarvestWindow
         _wsSearchBox = new TextBox
         {
             FontSize = 13,
-            Padding = new Thickness(10, 4, 8, 4),
+            Padding = new Thickness(10, 0, 8, 0),
             PlaceholderText = UiText.Get("输入壁纸名称或工坊ID")
         };
         if (Application.Current.Resources.TryGetValue("GlassEmbeddedTextBoxStyle", out object? tbStyleObj) && tbStyleObj is Style tbStyle)
@@ -240,9 +240,10 @@ public sealed partial class BilibiliHarvestWindow
             Content = UiText.Get("查找更多"),
             Height = 34,
             Padding = new Thickness(14, 0, 14, 0),
-            CornerRadius = new CornerRadius(6),
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            CornerRadius = new CornerRadius(8)
         };
+        if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out object? primaryBtnStyleObj) && primaryBtnStyleObj is Style primaryBtnStyle)
+            _wsSearchBtn.Style = primaryBtnStyle;
         ToolTipService.SetToolTip(_wsSearchBtn, UiText.Get("使用上方关键词或工坊 ID 搜索并合并候选。"));
         _wsSearchBtn.Click += (_, _) => _ = RunWorkspaceManualSearchAsync();
         _wsSearchBox.KeyDown += (_, e) =>
@@ -404,7 +405,7 @@ public sealed partial class BilibiliHarvestWindow
                 Height = 24,
                 Padding = new Thickness(8, 0, 8, 0),
                 FontSize = 11.5,
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 VerticalAlignment = VerticalAlignment.Center
             };
             string urlCopy = rawUrl;

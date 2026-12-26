@@ -9,24 +9,18 @@
 
     <Grid x:Name="Root">
         <Grid.Resources>
-            <Style x:Key="SegmentToggleStyle" TargetType="ToggleButton">
+            <Style x:Key="SegmentToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="Height" Value="28" />
                 <Setter Property="Padding" Value="11,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
             </Style>
-            <Style x:Key="BatchPillStyle" TargetType="ToggleButton">
+            <Style x:Key="BatchPillStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="MinWidth" Value="34" />
                 <Setter Property="Height" Value="26" />
                 <Setter Property="Padding" Value="9,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
             </Style>
         </Grid.Resources>
 
@@ -50,7 +44,8 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <FontIcon Glyph="&#xE8A9;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
-                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
+                               VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="180" />
                     <Border x:Name="ScopeBadge" Padding="8,2" CornerRadius="6"
                             MaxWidth="240"
                             BorderThickness="1"
@@ -114,9 +109,10 @@
                                 <ToggleButton x:Name="Batch12Button" Style="{StaticResource BatchPillStyle}" Content="12" Tag="12" Click="BatchSizeButton_Click" />
                             </StackPanel>
                         </Border>
-                        <TextBox x:Name="CustomBatchSizeBox" Width="54" Height="30" Padding="6,2"
+                        <TextBox x:Name="CustomBatchSizeBox" Style="{StaticResource GlassCompactTextBoxStyle}"
+                                 Width="54" Height="30" MinHeight="28" Padding="4,0,4,0"
                                  FontSize="12" CornerRadius="6" VerticalAlignment="Center"
-                                 TextAlignment="Center"
+                                 VerticalContentAlignment="Center" TextAlignment="Center"
                                  PlaceholderText="1-48"
                                  KeyDown="CustomBatchSizeBox_KeyDown"
                                  LostFocus="CustomBatchSizeBox_LostFocus" />
@@ -130,7 +126,8 @@
                                        Foreground="{StaticResource PrimaryBrush}" />
                         </Border>
                         <TextBlock x:Name="PkSubtitleText" FontSize="12" VerticalAlignment="Center"
-                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="280" />
                     </StackPanel>
                 </StackPanel>
 
@@ -146,9 +143,8 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Custom Pool Scope Drawer Toggle -->
-                    <ToggleButton x:Name="ScopeDrawerButton" Grid.Column="1" Height="34" Padding="11,0"
-                                  CornerRadius="8" BorderThickness="1"
-                                  BorderBrush="{StaticResource BorderBrush}"
+                    <ToggleButton x:Name="ScopeDrawerButton" Grid.Column="1" Style="{StaticResource GlassPillToggleStyle}"
+                                  Height="34" Padding="11,0" CornerRadius="8"
                                   Click="ScopeDrawerButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE71C;" FontSize="12.5" />
@@ -158,9 +154,8 @@
                     </ToggleButton>
 
                     <!-- Unplayed-First Toggle -->
-                    <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="2" Height="34" Padding="12,0"
-                                  CornerRadius="8" BorderThickness="1"
-                                  BorderBrush="{StaticResource BorderBrush}"
+                    <ToggleButton x:Name="UnplayedFirstToggle" Grid.Column="2" Style="{StaticResource GlassPillToggleStyle}"
+                                  Height="34" Padding="12,0" CornerRadius="8"
                                   Click="UnplayedFirstToggle_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE734;" FontSize="13" />
@@ -171,7 +166,7 @@
                     <!-- Primary Reroll / Restart Action -->
                     <Button x:Name="PrimaryActionButton" Grid.Column="4" Height="34" MinWidth="112" Padding="14,0"
                             HorizontalAlignment="Right"
-                            CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
+                            CornerRadius="8" Style="{StaticResource GlassPrimaryButtonStyle}"
                             Click="PrimaryActionButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <FontIcon x:Name="PrimaryActionGlyph" Glyph="&#xE8B1;" FontSize="13.5" />
@@ -314,10 +309,10 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="FooterHintText" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 <TextBlock x:Name="FooterStatsText" Grid.Column="1" FontSize="12"
                            Foreground="{StaticResource TextSecondaryBrush}"
-                           VerticalAlignment="Center" />
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="320" />
             </Grid>
         </Border>
     </Grid>

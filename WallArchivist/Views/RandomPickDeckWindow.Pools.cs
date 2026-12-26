@@ -227,10 +227,22 @@ public sealed partial class RandomPickDeckWindow
     private void UpdateScopeButtonVisual()
     {
         bool customActive = _poolFilter.BaseMode == DeckPoolBaseMode.CustomPool && _poolFilter.HasAnyCustomSelection;
-        bool highlight = _isPoolDrawerOpen || customActive;
-        ScopeDrawerButton.Background = highlight ? ThemeService.Brush("SelectionBrush") : _transparentBrush;
-        ScopeDrawerButton.BorderBrush = highlight ? ThemeService.Brush("PrimaryBrush") : _cardBorderBrush;
-        ScopeDrawerButton.Foreground = highlight ? ThemeService.Brush("PrimaryBrush") : _textPrimaryBrush;
+        if (customActive && !_isPoolDrawerOpen)
+        {
+            ScopeDrawerButton.Background = Application.Current.Resources.TryGetValue("GlassToolbarActiveBgBrush", out object? activeBg) && activeBg is Brush bg
+                ? bg
+                : ThemeService.Brush("SelectionBrush");
+            ScopeDrawerButton.BorderBrush = Application.Current.Resources.TryGetValue("GlassToolbarActiveBorderBrush", out object? activeBorder) && activeBorder is Brush bd
+                ? bd
+                : ThemeService.Brush("PrimaryBrush");
+            ScopeDrawerButton.Foreground = ThemeService.Brush("PrimaryBrush");
+        }
+        else
+        {
+            ScopeDrawerButton.ClearValue(Control.BackgroundProperty);
+            ScopeDrawerButton.ClearValue(Control.BorderBrushProperty);
+            ScopeDrawerButton.ClearValue(Control.ForegroundProperty);
+        }
         ScopeDrawerButtonLabel.Text = customActive
             ? UiText.Format($"范围 ({_poolFilter.TotalSelectedCount})")
             : UiText.Get("抽取范围");
@@ -274,8 +286,7 @@ public sealed partial class RandomPickDeckWindow
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             _poolFilter.UnionAllDimensions = !_poolFilter.UnionAllDimensions;
             ApplyPoolSelectionChange();
-        });
-        _poolMatchModeToggle.BorderThickness = new Thickness(1);
+        }, isPill: true);
         ToolTipService.SetToolTip(_poolMatchModeToggle,
             UiText.Get("默认：同一维度内多选为「或」，不同维度间为「且」（例如 鸣潮/战双 且 蓝调）。开启后任意维度命中即可。"));
         Grid.SetColumn(_poolMatchModeToggle, 1);
@@ -359,8 +370,7 @@ public sealed partial class RandomPickDeckWindow
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _activePoolTab = captured;
                 RefreshPoolDrawerContent();
-            });
-            btn.BorderThickness = new Thickness(1);
+            }, isPill: true);
             _poolTabButtons[(int)tab] = btn;
             tabsPanel.Children.Add(btn);
         }
@@ -373,13 +383,17 @@ public sealed partial class RandomPickDeckWindow
             Width = 220,
             MinWidth = 220,
             Height = 30,
-            Padding = new Thickness(8, 4, 8, 4),
+            MinHeight = 28,
+            Padding = new Thickness(10, 0, 8, 0),
             FontSize = 12,
             CornerRadius = new CornerRadius(8),
-            VerticalAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             PlaceholderText = UiText.Get("搜索抽取范围…")
         };
+        if (Application.Current.Resources.TryGetValue("GlassCompactTextBoxStyle", out object? compactTbObj) && compactTbObj is Style compactTbStyle)
+            _poolSearchBox.Style = compactTbStyle;
         _poolSearchBox.TextChanged += (_, _) =>
         {
             _poolSearchText = (_poolSearchBox.Text ?? "").Trim();
@@ -406,18 +420,19 @@ public sealed partial class RandomPickDeckWindow
         return root;
     }
 
-    private ToggleButton MakeCompactToggle(string label, Action onClick)
+    private ToggleButton MakeCompactToggle(string label, Action onClick, bool isPill = false)
     {
         var btn = new ToggleButton
         {
             Height = 30,
             Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(6),
             FontSize = 12,
-            BorderThickness = new Thickness(0),
-            Background = _transparentBrush,
             Content = label
         };
+        string styleKey = isPill ? "GlassPillToggleStyle" : "GlassGhostToggleStyle";
+        if (Application.Current.Resources.TryGetValue(styleKey, out object? styleObj) && styleObj is Style toggleStyle)
+            btn.Style = toggleStyle;
         btn.Click += (_, _) => onClick();
         return btn;
     }
@@ -488,18 +503,10 @@ public sealed partial class RandomPickDeckWindow
 
     private void RefreshPoolDrawerHeader()
     {
-        var selection = ThemeService.Brush("SelectionBrush");
-        var primary = ThemeService.Brush("PrimaryBrush");
-        var border = _cardBorderBrush;
-        var textPrimary = _textPrimaryBrush;
-        var textSecondary = _textSecondaryBrush;
-
-        void PaintMode(ToggleButton? btn, bool active)
+        static void PaintMode(ToggleButton? btn, bool active)
         {
             if (btn is null) return;
             btn.IsChecked = active;
-            btn.Background = active ? selection : _transparentBrush;
-            btn.Foreground = active ? primary : textSecondary;
         }
 
         PaintMode(_poolModeCurrentBtn, _poolFilter.BaseMode == DeckPoolBaseMode.CurrentMainFilter);
@@ -514,9 +521,6 @@ public sealed partial class RandomPickDeckWindow
             _poolMatchModeToggle.Content = _poolFilter.UnionAllDimensions
                 ? UiText.Get("任一维度命中即可")
                 : UiText.Get("跨维度同时满足");
-            _poolMatchModeToggle.Background = _poolFilter.UnionAllDimensions ? selection : _transparentBrush;
-            _poolMatchModeToggle.BorderBrush = _poolFilter.UnionAllDimensions ? primary : border;
-            _poolMatchModeToggle.Foreground = _poolFilter.UnionAllDimensions ? primary : textPrimary;
         }
 
         if (_poolMatchCountText is not null)
@@ -542,9 +546,6 @@ public sealed partial class RandomPickDeckWindow
             bool active = _activePoolTab == tab;
             btn.IsChecked = active;
             btn.Content = count > 0 ? $"{label} ({count})" : label;
-            btn.Background = active ? selection : _transparentBrush;
-            btn.BorderBrush = active ? primary : border;
-            btn.Foreground = active ? primary : textPrimary;
         }
 
         if (_poolSearchBox is not null)
@@ -693,11 +694,12 @@ public sealed partial class RandomPickDeckWindow
         }
 
         var wrap = new DeckChipWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
-        var selectionBrush = ThemeService.Brush("SelectionBrush");
         var primaryBrush = ThemeService.Brush("PrimaryBrush");
-        var borderBrush = _cardBorderBrush;
         var textPrimary = _textPrimaryBrush;
         var textSecondary = _textSecondaryBrush;
+        Style? chipStyle = Application.Current.Resources.TryGetValue("GlassPillToggleStyle", out object? pillObj) && pillObj is Style ps
+            ? ps
+            : null;
 
         foreach (var item in display)
         {
@@ -707,16 +709,15 @@ public sealed partial class RandomPickDeckWindow
 
             var chip = new ToggleButton
             {
-                Padding = new Thickness(10, 5, 10, 5),
+                Height = 28,
+                Padding = new Thickness(10, 0, 10, 0),
                 CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
                 IsChecked = isSelected,
-                Background = isSelected ? selectionBrush : _transparentBrush,
-                BorderBrush = isSelected ? primaryBrush : borderBrush,
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 5,
+                    VerticalAlignment = VerticalAlignment.Center,
                     Children =
                     {
                         new TextBlock
@@ -724,17 +725,21 @@ public sealed partial class RandomPickDeckWindow
                             Text = item.Label,
                             FontSize = 12,
                             FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal,
-                            Foreground = isSelected ? primaryBrush : textPrimary
+                            Foreground = isSelected ? primaryBrush : textPrimary,
+                            VerticalAlignment = VerticalAlignment.Center
                         },
                         new TextBlock
                         {
                             Text = item.Count.ToString("N0"),
                             FontSize = 11.5,
-                            Foreground = isSelected ? primaryBrush : textSecondary
+                            Foreground = isSelected ? primaryBrush : textSecondary,
+                            VerticalAlignment = VerticalAlignment.Center
                         }
                     }
                 }
             };
+            if (chipStyle is not null)
+                chip.Style = chipStyle;
             chip.Click += (_, _) =>
             {
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
