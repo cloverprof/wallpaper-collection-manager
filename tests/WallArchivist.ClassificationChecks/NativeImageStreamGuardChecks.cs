@@ -68,14 +68,8 @@ internal static partial class NativeImageStreamGuardChecks
 
     internal static string FindProductionSourceRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            string candidate = Path.Combine(dir.FullName, "WallArchivist");
-            if (File.Exists(Path.Combine(candidate, "WallArchivist.csproj")))
-                return candidate;
-            dir = dir.Parent;
-        }
+        if (CheckTestHelpers.FindRepoRoot() is { } root)
+            return Path.Combine(root, "WallArchivist");
         throw new DirectoryNotFoundException(
             $"Could not locate WallArchivist/WallArchivist.csproj above '{AppContext.BaseDirectory}'.");
     }

@@ -388,9 +388,7 @@ internal static class TagOrganizerChecks
 
     private static void CheckUiTextBilingualCoverage(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(dir is not null, "Locate UiText.json for TagOrganizer localization check");
         if (dir is null) return;
 
@@ -446,9 +444,7 @@ internal static class TagOrganizerChecks
         check(undo.TryUndo(out var d3, out var e3) && d3 == "style" && e3 == UndoEffects.None,
             "LibraryUndoManager defaults to UndoEffects.None");
 
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         if (dir is null) return;
 
         string root = Path.Combine(dir.FullName, "WallArchivist");

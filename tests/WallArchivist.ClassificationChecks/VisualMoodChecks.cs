@@ -482,9 +482,7 @@ internal static class VisualMoodChecks
             && expectedActive.All(allActive.Contains),
             "Dual-column dimension catalog partitions all active FacetKinds with zero Mood and zero duplicates");
 
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.xaml")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "MainPage.xaml");
         check(dir is not null, "Locate repository root for MainPage.xaml dual-column selector check");
         string mainXaml = File.ReadAllText(Path.Combine(dir!.FullName, "WallArchivist", "Views", "MainPage.xaml"));
         string mainCs = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.xaml.cs"));

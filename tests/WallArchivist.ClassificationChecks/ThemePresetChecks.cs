@@ -418,9 +418,7 @@ internal static class ThemePresetChecks
 
     private static void CheckSeasonsAssetRemoved(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "WallArchivist.csproj");
         check(dir is not null, "Locate repo root for theme asset check");
         string themesDir = Path.Combine(dir!.FullName, "WallArchivist", "Assets", "Themes");
         var pngs = Directory.GetFiles(themesDir, "*.png");

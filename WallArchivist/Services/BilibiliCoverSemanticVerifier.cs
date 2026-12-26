@@ -12,9 +12,7 @@ internal static class BilibiliCoverSemanticVerifier
     private const int EmbeddingDim = 512;
     private const int MaxCachedEmbeddings = 128;
 
-    private static readonly object CacheSync = new();
-    private static readonly Dictionary<string, LinkedListNode<(string Key, float[] Vec)>> EmbMap = new(StringComparer.Ordinal);
-    private static readonly LinkedList<(string Key, float[] Vec)> EmbLru = new();
+    private static readonly BoundedLruCache<float[]> Embeddings = new(MaxCachedEmbeddings);
 
     internal static bool IsAvailable => LocalVisualClassifier.Shared.HasEncoderModel;
     internal static bool Enabled { get; set; } = true;
@@ -203,53 +201,15 @@ internal static class BilibiliCoverSemanticVerifier
 
     private static float[]? GetOrComputeFullEmbedding(string? cacheKey, byte[] bgra, int w, int h)
     {
-        if (!string.IsNullOrWhiteSpace(cacheKey))
-        {
-            lock (CacheSync)
-            {
-                if (EmbMap.TryGetValue(cacheKey, out var node))
-                {
-                    if (!ReferenceEquals(EmbLru.First, node))
-                    {
-                        EmbLru.Remove(node);
-                        EmbLru.AddFirst(node);
-                    }
-                    return node.Value.Vec;
-                }
-            }
-        }
+        if (Embeddings.TryGet(cacheKey, out var cached)) return cached;
 
         float[] vec = new float[EmbeddingDim];
         if (!LocalVisualClassifier.Shared.TryComputeImageEmbedding(bgra, w, h, vec))
             return null;
 
-        if (!string.IsNullOrWhiteSpace(cacheKey))
-        {
-            lock (CacheSync)
-            {
-                if (EmbMap.TryGetValue(cacheKey, out var existing))
-                {
-                    EmbLru.Remove(existing);
-                    EmbMap.Remove(cacheKey);
-                }
-                var node = EmbLru.AddFirst((cacheKey, vec));
-                EmbMap[cacheKey] = node;
-                while (EmbMap.Count > MaxCachedEmbeddings && EmbLru.Last is { } tail)
-                {
-                    EmbLru.RemoveLast();
-                    EmbMap.Remove(tail.Value.Key);
-                }
-            }
-        }
+        Embeddings.Set(cacheKey, vec);
         return vec;
     }
 
-    internal static void ClearCache()
-    {
-        lock (CacheSync)
-        {
-            EmbMap.Clear();
-            EmbLru.Clear();
-        }
-    }
+    internal static void ClearCache() => Embeddings.Clear();
 }

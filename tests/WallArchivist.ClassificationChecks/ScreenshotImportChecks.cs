@@ -1,4 +1,5 @@
 using System.Globalization;
+using WallArchivist.ClassificationChecks;
 using WallArchivist.Services;
 
 internal static class ScreenshotImportChecks
@@ -533,7 +534,7 @@ internal static class ScreenshotImportChecks
         Dictionary<ulong, WorkshopRemoteItem> idResponses,
         Dictionary<string, DecodedImageBuffer> decodedPreviews,
         HashSet<ulong> installedIds,
-        string? failOnQuery) : IWorkshopSearchGateway
+        string? failOnQuery) : StubWorkshopSearchGateway, IWorkshopSearchGateway
     {
         public int SearchCallCount { get; private set; }
         public int QueryByIdCallCount { get; private set; }
@@ -558,7 +559,7 @@ internal static class ScreenshotImportChecks
             return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(result);
         }
 
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+        public override Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
             WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -570,22 +571,14 @@ internal static class ScreenshotImportChecks
             return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
         }
 
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             IProgress<string>? progress, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             QueryByIdCallCount++;
-            var found = new List<WorkshopRemoteItem>();
-            var missing = new List<ulong>();
-            foreach (ulong id in ids.Distinct())
-            {
-                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
-                else missing.Add(id);
-            }
-            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+            return Lookup(ids.Distinct(), idResponses);
         }
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
+        public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             if (decodedPreviews.ContainsKey(previewUrl))
@@ -593,14 +586,14 @@ internal static class ScreenshotImportChecks
             return Task.FromResult<byte[]?>(null);
         }
 
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        public override Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             string key = System.Text.Encoding.UTF8.GetString(encodedBytes);
             return Task.FromResult(decodedPreviews.TryGetValue(key, out var img) ? img : null);
         }
 
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             bool triggerDownload, IProgress<int>? progress, CancellationToken ct)
         {
             SubscribeCallCount++;
@@ -609,7 +602,7 @@ internal static class ScreenshotImportChecks
             return Task.FromResult(new WorkshopSubscribeResult(ok, new HashSet<ulong>(), ok, new HashSet<ulong>(), new HashSet<ulong>()));
         }
 
-        public bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
-        public string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
+        public override bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
+        public override string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
     }
 }

@@ -4,13 +4,16 @@ namespace WallArchivist.ClassificationChecks;
 
 internal static class CheckTestHelpers
 {
-    public static string? FindRepoRoot()
+    public static string? FindRepoRoot() => FindRepoDirectory("WallArchivist", "WallArchivist.csproj")?.FullName;
+
+    public static DirectoryInfo? FindRepoDirectory(params string[] marker)
     {
+        string relative = Path.Combine(marker);
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
+            if (File.Exists(Path.Combine(dir.FullName, relative)))
+                return dir;
             dir = dir.Parent;
         }
         return null;

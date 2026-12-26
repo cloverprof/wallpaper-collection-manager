@@ -428,9 +428,7 @@ internal static class BilibiliWave1OverhaulChecks
 
     private static void RunStaticRedlineAndBossKeyChecks(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.Shell.cs")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "MainPage.Shell.cs");
         if (dir is null) return;
 
         string shellSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.Shell.cs"));
@@ -871,9 +869,7 @@ internal static class BilibiliWave1OverhaulChecks
 
         // Bug 10 & Bug 11: Per-request timeout starts inside P3 pipeline delegate; strong rescored/restored ManualPick promotes out of Unmatched while preserving user selection & cleanup.
         {
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs")))
-                dir = dir.Parent;
+            var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs");
             if (dir is not null)
             {
                 string coversSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs"));

@@ -176,9 +176,7 @@ internal static class BilibiliCompareUiChecks
 
     private static void TestSettingsColorModeAndInlineCleanupBarContracts(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(dir is not null, "Locate repository root for Settings color mode & inline cleanup bar contracts");
         if (dir is null) return;
 
@@ -231,9 +229,7 @@ internal static class BilibiliCompareUiChecks
 
     private static void TestR5BScrollStabilityAndStage3CompilationUiContracts(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(dir is not null, "Locate repository root for R5B scroll stability & Stage 3 compilation UI contracts");
         if (dir is null) return;
 

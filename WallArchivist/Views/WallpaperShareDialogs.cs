@@ -14,6 +14,41 @@ using WinRT.Interop;
 
 namespace WallArchivist.Views;
 
+internal static class ShareDialogLayout
+{
+    internal static void ConfigureSizing(ResourceDictionary resources, XamlRoot root, double minWidth, double maxWidth)
+    {
+        double w = root.Size.Width;
+        if (w < 380)
+        {
+            resources["ContentDialogMinWidth"] = Math.Max(220, w - 12);
+            resources["ContentDialogMaxWidth"] = Math.Max(240, w - 8);
+            resources["ContentDialogPadding"] = new Thickness(12);
+        }
+        else
+        {
+            double target = Math.Min(maxWidth, w - 36);
+            resources["ContentDialogMinWidth"] = Math.Min(minWidth, target);
+            resources["ContentDialogMaxWidth"] = target;
+        }
+    }
+
+    internal static Grid RatingGrid(params CheckBox[] ratings)
+    {
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        for (int i = 0; i < 3; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int i = 0; i < ratings.Length; i++)
+        {
+            if (i % 3 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(ratings[i], i / 3);
+            Grid.SetColumn(ratings[i], i % 3);
+            grid.Children.Add(ratings[i]);
+        }
+        return grid;
+    }
+}
+
 internal sealed class WallpaperShareExportDialog : ContentDialog
 {
     private readonly MainViewModel _viewModel;
@@ -57,7 +92,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         CloseButtonText = UiText.Get("取消");
         DefaultButton = ContentDialogButton.Primary;
 
-        ConfigureSizing(root);
+        ShareDialogLayout.ConfigureSizing(Resources, root, 480, 600);
         InitializeControls();
         Content = BuildContent(root);
         WireEvents();
@@ -65,23 +100,6 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         _scopeBox.ItemsSource = _scopes;
         _scopeBox.SelectedIndex = 0;
         OnScopeChanged();
-    }
-
-    private void ConfigureSizing(XamlRoot root)
-    {
-        double w = root.Size.Width;
-        if (w < 380)
-        {
-            Resources["ContentDialogMinWidth"] = Math.Max(220, w - 12);
-            Resources["ContentDialogMaxWidth"] = Math.Max(240, w - 8);
-            Resources["ContentDialogPadding"] = new Thickness(12);
-        }
-        else
-        {
-            double target = Math.Min(600, w - 36);
-            Resources["ContentDialogMinWidth"] = Math.Min(480, target);
-            Resources["ContentDialogMaxWidth"] = target;
-        }
     }
 
     private void InitializeControls()
@@ -143,23 +161,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         ratingHeaderRow.Children.Add(safeOnlyLink);
         panel.Children.Add(ratingHeaderRow);
 
-        var ratingGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        ratingGrid.Children.Add(_rateG);
-        Grid.SetColumn(_ratePg13, 1);
-        ratingGrid.Children.Add(_ratePg13);
-        Grid.SetColumn(_rateNsfw, 2);
-        ratingGrid.Children.Add(_rateNsfw);
-        Grid.SetRow(_rateR18, 1);
-        ratingGrid.Children.Add(_rateR18);
-        Grid.SetRow(_rateUnknown, 1);
-        Grid.SetColumn(_rateUnknown, 1);
-        ratingGrid.Children.Add(_rateUnknown);
-        panel.Children.Add(ratingGrid);
+        panel.Children.Add(ShareDialogLayout.RatingGrid(_rateG, _ratePg13, _rateNsfw, _rateR18, _rateUnknown));
 
         var optPanel = new StackPanel { Spacing = 4 };
         optPanel.Children.Add(_includeRulesCheck);
@@ -450,29 +452,12 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         CloseButtonText = UiText.Get("关闭");
         DefaultButton = ContentDialogButton.Primary;
 
-        ConfigureSizing(root);
+        ShareDialogLayout.ConfigureSizing(Resources, root, 540, 680);
         RefreshInstalledSet();
         InitializeControls();
         Content = BuildContent(root);
         WireEvents();
         RebuildWorkChecklist(selectAll: true);
-    }
-
-    private void ConfigureSizing(XamlRoot root)
-    {
-        double w = root.Size.Width;
-        if (w < 380)
-        {
-            Resources["ContentDialogMinWidth"] = Math.Max(220, w - 12);
-            Resources["ContentDialogMaxWidth"] = Math.Max(240, w - 8);
-            Resources["ContentDialogPadding"] = new Thickness(12);
-        }
-        else
-        {
-            double target = Math.Min(680, w - 36);
-            Resources["ContentDialogMinWidth"] = Math.Min(540, target);
-            Resources["ContentDialogMaxWidth"] = target;
-        }
     }
 
     private void RefreshInstalledSet()
@@ -574,23 +559,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         };
         panel.Children.Add(ratingHeader);
 
-        var ratingGrid = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        ratingGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        ratingGrid.Children.Add(_rateG);
-        Grid.SetColumn(_ratePg13, 1);
-        ratingGrid.Children.Add(_ratePg13);
-        Grid.SetColumn(_rateNsfw, 2);
-        ratingGrid.Children.Add(_rateNsfw);
-        Grid.SetRow(_rateR18, 1);
-        ratingGrid.Children.Add(_rateR18);
-        Grid.SetRow(_rateUnknown, 1);
-        Grid.SetColumn(_rateUnknown, 1);
-        ratingGrid.Children.Add(_rateUnknown);
-        panel.Children.Add(ratingGrid);
+        panel.Children.Add(ShareDialogLayout.RatingGrid(_rateG, _ratePg13, _rateNsfw, _rateR18, _rateUnknown));
 
         var worksHeaderRow = new Grid { ColumnSpacing = 6 };
         worksHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

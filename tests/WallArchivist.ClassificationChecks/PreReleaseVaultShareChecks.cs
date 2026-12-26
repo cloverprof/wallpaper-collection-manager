@@ -402,13 +402,13 @@ internal static class PreReleaseVaultShareChecks
             "A13: WorkshopFilterPresetsStore.SaveLastBrowseState reloads restored presets after external change without overwriting");
     }
 
-    private sealed class StubPreviewGateway : IWorkshopSearchGateway
+    private sealed class StubPreviewGateway() : StubWorkshopSearchGateway(emptySubscription: true), IWorkshopSearchGateway
     {
         public Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(IReadOnlyList<string> queries, int maxPerQuery, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, IProgress<string>? progress, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>());
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
+        public override Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
             Task.FromResult(new WorkshopSearchPage([], 0, 1));
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
+        public override Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopDetailsLookupResult(
                 ids.Select(id => new WorkshopRemoteItem(
                     Id: id,
@@ -432,14 +432,8 @@ internal static class PreReleaseVaultShareChecks
                     IsSubscribedOnSteam: false,
                     IsInstalledOnSteam: false)).ToArray(),
                 [], 0));
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+        public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
             Task.FromResult<byte[]?>([1, 2, 3, 4]);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) =>
-            Task.FromResult<DecodedImageBuffer?>(null);
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 
     private static void CheckA14ScreenshotCoordinatorBoundedCaches(Action<bool, string> check)

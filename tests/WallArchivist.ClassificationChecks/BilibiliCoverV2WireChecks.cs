@@ -399,9 +399,7 @@ internal static class BilibiliCoverV2WireChecks
 
     private static void RunUiTextRescoreParityCheck(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(dir is not null, "Locate repository root for rescore UiText.json check");
         if (dir is null) return;
 

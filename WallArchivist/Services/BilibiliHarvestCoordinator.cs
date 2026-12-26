@@ -62,7 +62,7 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private readonly ConcurrentDictionary<ulong, bool> _nonWallpaperAppIds = new();
     private readonly BilibiliImageByteLruCache _imageByteCache = new(MaxImageCacheBytes, MaxImageCacheEntries);
     private readonly BilibiliCoverFeatureCache _coverFeatureCache = new();
-    private readonly BilibiliCompilationAlternativeCache _compilationAltCache = new();
+    private readonly BoundedLruCache<RankedCandidateResult[]> _compilationAltCache = new(BilibiliCompilationAlternatives.MaxCachedEntries);
     private readonly SemaphoreSlim _previewGate = new(PreviewDownloadConcurrency);
     private readonly SemaphoreSlim _ocrGate = new(CoverOcrConcurrency, CoverOcrConcurrency);
     private readonly ConcurrentDictionary<ulong, byte> _subscribedThisSession = new();

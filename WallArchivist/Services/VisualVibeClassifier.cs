@@ -1,7 +1,3 @@
-using System.Buffers.Binary;
-using System.IO;
-using System.Text.Json;
-
 namespace WallArchivist.Services;
 
 internal readonly record struct VisualVibeScore(string Id, float Cosine, float AdjustedScore, float Probability);
@@ -22,37 +18,24 @@ internal sealed class VisualVibeClassifier
 {
     internal static readonly VisualVibeClassifier Shared = new(LocalVisualClassifier.Shared);
 
-    internal const int EmbeddingDim = 512;
+    internal const int EmbeddingDim = ClipEmbeddingBank.Dimension;
     internal const float MinStyleRawCosine = 0.235f;
     internal const float MinStyleAdjustedScore = 0.245f;
     internal const float MinStyleLeadMargin = 0.018f;
     internal const float MinStyleProbability = 0.17f;
 
-    private sealed record StyleEmbeddingBank(
-        float StyleTemperature,
-        (string Id, float[] Vector)[] Styles);
-
     private readonly LocalVisualClassifier _encoder;
-    private readonly string _bankPath;
-    private readonly object _bankGate = new();
-    private StyleEmbeddingBank? _bank;
+    private readonly ClipEmbeddingBank.Source _bank;
 
     internal VisualVibeClassifier(LocalVisualClassifier encoder, string? modelsDirectory = null)
     {
         _encoder = encoder;
-        _bankPath = LocalVisionModels.ResolvePath(LocalVisionModels.VibeBankFile, modelsDirectory);
+        _bank = new(LocalVisionModels.ResolvePath(LocalVisionModels.VibeBankFile, modelsDirectory), scenery: false);
     }
 
-    internal bool IsSemanticAvailable => _encoder.HasEncoderModel && File.Exists(_bankPath);
+    internal bool IsSemanticAvailable => _encoder.HasEncoderModel && _bank.Exists;
 
-    internal IReadOnlyList<string> SupportedStyleIds()
-    {
-        var bank = EnsureBankLoaded();
-        if (bank is null) return [];
-        var ids = new string[bank.Styles.Length];
-        for (int i = 0; i < bank.Styles.Length; i++) ids[i] = bank.Styles[i].Id;
-        return ids;
-    }
+    internal IReadOnlyList<string> SupportedStyleIds() => _bank.LabelIds();
 
     /// <summary>
     /// Runs deterministic pixel analysis + TinyCLIP style scoring in a SINGLE pass
@@ -65,7 +48,7 @@ internal sealed class VisualVibeClassifier
         if (width < 16 || height < 16 || bgra.Length < width * height * 4)
             return new VisualVibeClassification(pixel, [], UsedSemanticModel: false);
 
-        var bank = EnsureBankLoaded();
+        var bank = _bank.Get();
         if (bank is null || !_encoder.HasEncoderModel)
             return new VisualVibeClassification(pixel, [], UsedSemanticModel: false);
 
@@ -80,7 +63,7 @@ internal sealed class VisualVibeClassifier
         ReadOnlySpan<float> normalizedImageEmbedding,
         in VisualPixelAnalysis pixel)
     {
-        var bank = EnsureBankLoaded();
+        var bank = _bank.Get();
         if (bank is null || normalizedImageEmbedding.Length != EmbeddingDim)
             return new VisualVibeClassification(pixel, [], UsedSemanticModel: false);
         return ScoreEmbedding(normalizedImageEmbedding, pixel, bank);
@@ -89,12 +72,12 @@ internal sealed class VisualVibeClassifier
     private static VisualVibeClassification ScoreEmbedding(
         ReadOnlySpan<float> imageEmb,
         in VisualPixelAnalysis pixel,
-        StyleEmbeddingBank bank)
+        ClipEmbeddingBank bank)
     {
         var styles = SelectConfidentTopStyle(
             imageEmb,
-            bank.Styles,
-            bank.StyleTemperature,
+            bank.Labels,
+            bank.Temperature,
             pixel,
             MinStyleRawCosine,
             MinStyleAdjustedScore,
@@ -182,65 +165,4 @@ internal sealed class VisualVibeClassifier
 
         _ => 0f
     };
-
-    private StyleEmbeddingBank? EnsureBankLoaded()
-    {
-        if (_bank is { } cached) return cached;
-        lock (_bankGate)
-        {
-            if (_bank is { } existing) return existing;
-            if (!File.Exists(_bankPath)) return null;
-            try
-            {
-                using var stream = File.OpenRead(_bankPath);
-                if (stream.Length == 0 || stream.Length > 2 * 1024 * 1024) return null;
-                using var doc = JsonDocument.Parse(stream);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("dim", out var dimEl) && dimEl.GetInt32() != EmbeddingDim)
-                    return null;
-
-                float styleTemp = root.TryGetProperty("styleTemperature", out var st) ? st.GetSingle() : 24f;
-                // Legacy "moods" and "moodTemperature" fields inside visual-vibe-bank.json are ignored cleanly.
-                var styles = ReadBankGroup(root.GetProperty("styles"));
-                if (styles.Length == 0) return null;
-
-                _bank = new StyleEmbeddingBank(styleTemp, styles);
-                return _bank;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
-            {
-                System.Diagnostics.Debug.WriteLine($"Visual style bank load failed ({_bankPath}): {ex.Message}");
-                return null;
-            }
-        }
-    }
-
-    private static (string Id, float[] Vector)[] ReadBankGroup(JsonElement groupEl)
-    {
-        var list = new List<(string Id, float[] Vector)>();
-        byte[] rawBuf = new byte[EmbeddingDim * 2];
-
-        foreach (var prop in groupEl.EnumerateObject())
-        {
-            string? b64 = prop.Value.GetString();
-            if (string.IsNullOrWhiteSpace(b64)) continue;
-            if (!Convert.TryFromBase64String(b64, rawBuf, out int written) || written != EmbeddingDim * 2)
-                continue;
-
-            float[] vec = new float[EmbeddingDim];
-            float sumSq = 0f;
-            for (int i = 0; i < EmbeddingDim; i++)
-            {
-                float v = (float)BinaryPrimitives.ReadHalfLittleEndian(rawBuf.AsSpan(i * 2, 2));
-                vec[i] = v;
-                sumSq += v * v;
-            }
-            if (sumSq <= 1e-8f) continue;
-            float invNorm = 1f / MathF.Sqrt(sumSq);
-            for (int i = 0; i < EmbeddingDim; i++) vec[i] *= invNorm;
-            list.Add((prop.Name, vec));
-        }
-
-        return list.ToArray();
-    }
 }

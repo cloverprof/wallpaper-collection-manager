@@ -711,11 +711,11 @@ namespace WallArchivist.ViewModels
             {
                 [playlistName] = [.. current, .. additions]
             };
-            Classification.ClassificationStore.WriteAtomic(_playlistContentsFilePath, JsonSerializer.Serialize(next));
+            Classification.ClassificationStore.WriteAtomic(_playlistContentsFilePath, JsonSerializer.Serialize(next), keepBackup: true);
             if (create)
             {
                 var names = new List<string>(_playlists) { playlistName };
-                Classification.ClassificationStore.WriteAtomic(_playlistsFilePath, JsonSerializer.Serialize(names));
+                Classification.ClassificationStore.WriteAtomic(_playlistsFilePath, JsonSerializer.Serialize(names), keepBackup: true);
                 _playlists = names;
             }
             _playlistContents = next;
@@ -1017,22 +1017,17 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                if (File.Exists(_playbackConfigFilePath))
-                {
-                    string json = File.ReadAllText(_playbackConfigFilePath);
-                    var config = JsonSerializer.Deserialize<PlaybackConfig>(json);
-                    if (config != null)
-                    {
-                        _currentPlayingPlaylist = config.CurrentPlayingPlaylist;
-                        _playInterval = Math.Max(5, config.PlayInterval);
-                        _playOrder = string.Equals(config.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
-                        _selectedMonitorIndex = config.TargetMonitorIndex >= 0 ? config.TargetMonitorIndex : -1;
-                        _isPlaying = false;
-                        _pendingResumePlayback = config.IsPlaying
-                            && !string.IsNullOrEmpty(_currentPlayingPlaylist)
-                            && _playlistContents.ContainsKey(_currentPlayingPlaylist);
-                    }
-                }
+                var config = Classification.ClassificationStore.ReadJsonWithPreviousFallback<PlaybackConfig>(_playbackConfigFilePath);
+                if (config is null) return;
+
+                _currentPlayingPlaylist = config.CurrentPlayingPlaylist;
+                _playInterval = Math.Max(5, config.PlayInterval);
+                _playOrder = string.Equals(config.PlayOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
+                _selectedMonitorIndex = config.TargetMonitorIndex >= 0 ? config.TargetMonitorIndex : -1;
+                _isPlaying = false;
+                _pendingResumePlayback = config.IsPlaying
+                    && !string.IsNullOrEmpty(_currentPlayingPlaylist)
+                    && _playlistContents.ContainsKey(_currentPlayingPlaylist);
             }
             catch (Exception ex)
             {

@@ -593,21 +593,13 @@ internal static class BilibiliV3CoreChecks
     }
 
     private sealed class ControlledSearchGateway(
-        Func<string, CancellationToken, Task<IReadOnlyList<WorkshopRemoteItem>>> onSearch) : IWorkshopSearchGateway
+        Func<string, CancellationToken, Task<IReadOnlyList<WorkshopRemoteItem>>> onSearch) : StubWorkshopSearchGateway
     {
-        public async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        public override async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
         {
             var hits = await onSearch(query, ct);
             return new WorkshopSearchPage(hits, (uint)hits.Count, page);
         }
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            throw new InvalidOperationException();
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 
     private static BilibiliHarvestCheckpoint MakeCheckpoint(

@@ -20,7 +20,7 @@ internal static class TypographyTokenChecks
 
     public static void Run(Action<bool, string> check)
     {
-        string repoRoot = FindRepoRoot();
+        string repoRoot = CheckTestHelpers.RequireRepoRoot();
         string tokensPath = Path.Combine(repoRoot, "WallArchivist", "Styles", "TypographyTokens.xaml");
         string appXamlPath = Path.Combine(repoRoot, "WallArchivist", "App.xaml");
 
@@ -180,14 +180,4 @@ internal static class TypographyTokenChecks
                 s => s.Attribute("Property")?.Value ?? "",
                 s => s.Attribute("Value")?.Value ?? "",
                 StringComparer.Ordinal);
-
-    private static string FindRepoRoot()
-    {
-        for (string? dir = AppContext.BaseDirectory; dir is not null; dir = Directory.GetParent(dir)?.FullName)
-        {
-            if (File.Exists(Path.Combine(dir, "WallArchivist", "WallArchivist.csproj")))
-                return dir;
-        }
-        throw new DirectoryNotFoundException("Could not locate WallArchivist repository root.");
-    }
 }

@@ -1,13 +1,11 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Services;
-using Windows.Graphics.Imaging;
 using Windows.UI;
 
 namespace WallArchivist.Views;
@@ -17,7 +15,6 @@ internal sealed partial class WallpaperNamingDialog
     private const int PreviewLimit = 8;
     private const int PreviewThumbDip = 32;
     private const int PreviewDecodeWidthPx = 64;
-    private const ulong MaxPreviewGifBytes = 32UL * 1024 * 1024;
 
     private readonly List<Image> _trackedPreviewImages = [];
     private CancellationTokenSource? _previewDecodeCts;
@@ -294,7 +291,7 @@ internal sealed partial class WallpaperNamingDialog
 
             if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
             {
-                var wb = await DecodeGifFirstFrameAsync(path, PreviewDecodeWidthPx, token);
+                var wb = await ReviewSetVisuals.DecodeSingleGifFrameAsync(path, PreviewDecodeWidthPx, token, namingPreview: true);
                 if (wb is null || token.IsCancellationRequested || _dialogClosed || generation != _previewGeneration)
                     return;
                 image.Source = wb;
@@ -321,48 +318,5 @@ internal sealed partial class WallpaperNamingDialog
         {
             // Keep placeholder gracefully on cancellation or unreadable image.
         }
-    }
-
-    private static async Task<WriteableBitmap?> DecodeGifFirstFrameAsync(string path, int targetWidth, CancellationToken token)
-    {
-        var fi = new FileInfo(path);
-        if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, MaxPreviewGifBytes))
-            return null;
-
-        using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
-        token.ThrowIfCancellationRequested();
-        if (!NativeImageStreamGuard.IsReadableSize(ras.Size, MaxPreviewGifBytes))
-            return null;
-
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
-        token.ThrowIfCancellationRequested();
-        if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0)
-            return null;
-
-        uint scaledW = Math.Max(1u, Math.Min((uint)Math.Max(1, targetWidth), decoder.PixelWidth));
-        uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
-        var frame = await decoder.GetFrameAsync(0);
-        token.ThrowIfCancellationRequested();
-        var pixels = await frame.GetPixelDataAsync(
-            BitmapPixelFormat.Bgra8,
-            BitmapAlphaMode.Premultiplied,
-            new BitmapTransform
-            {
-                ScaledWidth = scaledW,
-                ScaledHeight = scaledH,
-                InterpolationMode = BitmapInterpolationMode.Fant
-            },
-            ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage);
-
-        byte[] bgra = pixels.DetachPixelData();
-        if (token.IsCancellationRequested)
-            return null;
-
-        var wb = new WriteableBitmap((int)scaledW, (int)scaledH);
-        using (var pixelStream = wb.PixelBuffer.AsStream())
-            await pixelStream.WriteAsync(bgra, 0, bgra.Length, token);
-        wb.Invalidate();
-        return wb;
     }
 }

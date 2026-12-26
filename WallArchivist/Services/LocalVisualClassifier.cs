@@ -1,9 +1,6 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.Globalization;
-using System.IO;
 using System.Numerics;
-using System.Text.Json;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using WallArchivist.Classification;
@@ -59,32 +56,25 @@ internal sealed class LocalVisualClassifier : IDisposable
     internal const string VisionSourceTag = "本地视觉初筛 (TinyCLIP)";
 
     private const int InputSize = 224;
-    private const int EmbeddingDim = 512;
+    private const int EmbeddingDim = ClipEmbeddingBank.Dimension;
     private static readonly float[] ClipMean = [0.48145466f, 0.4578275f, 0.40821073f];
     private static readonly float[] ClipStd = [0.26862954f, 0.26130258f, 0.27577711f];
     private static readonly long[] DummyInputIds = [49406L, 49407L];
     private static readonly long[] DummyAttentionMask = [1L, 1L];
     private static readonly string[] ImageEmbedsOutputNames = ["image_embeds"];
 
-    private sealed record SceneryEmbeddingBank(
-        float Temperature,
-        (string Id, float[] Vector)[] Scenery,
-        (string Id, float[] Vector)[] Anchors);
-
     private readonly LazyOnnxSession _session;
-    private readonly string _bankPath;
-    private readonly object _bankGate = new();
-    private SceneryEmbeddingBank? _bank;
+    private readonly ClipEmbeddingBank.Source _bank;
 
     internal LocalVisualClassifier(string? modelsDirectory = null, TimeSpan? idleTimeout = null)
     {
         _session = new LazyOnnxSession(
             LocalVisionModels.ResolvePath(LocalVisionModels.VisualEncoderModelFile, modelsDirectory),
             idleTimeout);
-        _bankPath = LocalVisionModels.ResolvePath(LocalVisionModels.SceneryBankFile, modelsDirectory);
+        _bank = new(LocalVisionModels.ResolvePath(LocalVisionModels.SceneryBankFile, modelsDirectory), scenery: true);
     }
 
-    internal bool IsAvailable => _session.ModelExists && File.Exists(_bankPath);
+    internal bool IsAvailable => _session.ModelExists && _bank.Exists;
     internal bool HasEncoderModel => _session.ModelExists;
     internal bool IsSessionLoaded => _session.IsLoaded;
 
@@ -92,15 +82,7 @@ internal sealed class LocalVisualClassifier : IDisposable
 
     public void Dispose() => _session.Dispose();
 
-    internal IReadOnlyList<string> SupportedSceneryIds()
-    {
-        var bank = EnsureBankLoaded();
-        if (bank is null) return [];
-        var ids = new string[bank.Scenery.Length];
-        for (int i = 0; i < bank.Scenery.Length; i++)
-            ids[i] = bank.Scenery[i].Id;
-        return ids;
-    }
+    internal IReadOnlyList<string> SupportedSceneryIds() => _bank.LabelIds();
 
     /// <summary>
     /// Classifies a decoded BGRA8 image into up to 2 high-confidence WallArchivist scenery tags.
@@ -116,7 +98,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         if (width < 16 || height < 16 || bgra.Length < width * height * 4)
             return new([], null, 0f, false);
 
-        var bank = EnsureBankLoaded();
+        var bank = _bank.Get();
         if (bank is null || !_session.ModelExists)
             return new([], null, 0f, false);
 
@@ -134,7 +116,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         ReadOnlySpan<float> normalizedImageEmbedding,
         LocalVisualConfidenceConfig? config = null)
     {
-        var bank = EnsureBankLoaded();
+        var bank = _bank.Get();
         if (bank is null || normalizedImageEmbedding.Length != EmbeddingDim)
             return new([], null, 0f, false);
         return ScoreEmbedding(normalizedImageEmbedding, bank, config ?? LocalVisualConfidenceConfig.Default);
@@ -147,7 +129,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         float temperature = 22f,
         LocalVisualConfidenceConfig? config = null)
     {
-        var bank = new SceneryEmbeddingBank(
+        var bank = new ClipEmbeddingBank(
             temperature,
             sceneryVectors is (string, float[])[] sArr ? sArr : sceneryVectors.ToArray(),
             anchorVectors is (string, float[])[] aArr ? aArr : anchorVectors.ToArray());
@@ -156,10 +138,10 @@ internal sealed class LocalVisualClassifier : IDisposable
 
     private static LocalVisualClassificationResult ScoreEmbedding(
         ReadOnlySpan<float> imageEmb,
-        SceneryEmbeddingBank bank,
+        ClipEmbeddingBank bank,
         LocalVisualConfidenceConfig cfg)
     {
-        int sceneryCount = bank.Scenery.Length;
+        int sceneryCount = bank.Labels.Length;
         int anchorCount = bank.Anchors.Length;
         if (sceneryCount == 0 || imageEmb.Length != EmbeddingDim)
             return new([], null, 0f, false);
@@ -170,7 +152,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         float maxLogit = float.NegativeInfinity;
         for (int i = 0; i < sceneryCount; i++)
         {
-            float c = Dot(imageEmb, bank.Scenery[i].Vector);
+            float c = Dot(imageEmb, bank.Labels[i].Vector);
             sceneryCos[i] = c;
             float logit = c * bank.Temperature;
             if (logit > maxLogit) maxLogit = logit;
@@ -223,7 +205,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         if (best1 < 0)
             return new([], null, bestAnchor, false);
 
-        var top1 = new VisualSceneryMatch(bank.Scenery[best1].Id, cos1, sceneryExp[best1] * invSum);
+        var top1 = new VisualSceneryMatch(bank.Labels[best1].Id, cos1, sceneryExp[best1] * invSum);
         bool suppressed = anchorCount > 0 && top1.Cosine <= bestAnchor + cfg.AnchorMargin;
 
         if (suppressed || top1.Cosine < cfg.MinPrimaryCosine || top1.Probability < cfg.MinPrimaryProbability)
@@ -233,7 +215,7 @@ internal sealed class LocalVisualClassifier : IDisposable
 
         if (cfg.MaxTagsPerWallpaper >= 2 && best2 >= 0)
         {
-            var top2 = new VisualSceneryMatch(bank.Scenery[best2].Id, cos2, sceneryExp[best2] * invSum);
+            var top2 = new VisualSceneryMatch(bank.Labels[best2].Id, cos2, sceneryExp[best2] * invSum);
             bool beatsAnchor = anchorCount == 0 || top2.Cosine > bestAnchor + cfg.AnchorMargin;
             if (beatsAnchor
                 && top2.Cosine >= cfg.MinSecondaryCosine
@@ -559,65 +541,6 @@ internal sealed class LocalVisualClassifier : IDisposable
                 dst[p] = (r - meanR) * invStdR;
                 dst[plane + p] = (g - meanG) * invStdG;
                 dst[plane * 2 + p] = (b - meanB) * invStdB;
-            }
-        }
-    }
-
-    private SceneryEmbeddingBank? EnsureBankLoaded()
-    {
-        if (_bank is { } cached) return cached;
-        lock (_bankGate)
-        {
-            if (_bank is { } existing) return existing;
-            if (!File.Exists(_bankPath)) return null;
-            try
-            {
-                using var stream = File.OpenRead(_bankPath);
-                if (stream.Length == 0 || stream.Length > 2 * 1024 * 1024) return null;
-                using var doc = JsonDocument.Parse(stream);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("dim", out var dimEl) && dimEl.GetInt32() != EmbeddingDim)
-                    return null;
-                float temp = root.TryGetProperty("temperature", out var tEl) ? tEl.GetSingle() : 22f;
-                var embeddingsEl = root.GetProperty("embeddings");
-
-                var scenery = new List<(string Id, float[] Vector)>();
-                var anchors = new List<(string Id, float[] Vector)>();
-                byte[] rawBuf = new byte[EmbeddingDim * 2];
-
-                foreach (var prop in embeddingsEl.EnumerateObject())
-                {
-                    string? b64 = prop.Value.GetString();
-                    if (string.IsNullOrWhiteSpace(b64)) continue;
-                    if (!Convert.TryFromBase64String(b64, rawBuf, out int written) || written != EmbeddingDim * 2)
-                        continue;
-
-                    float[] vec = new float[EmbeddingDim];
-                    float sumSq = 0f;
-                    for (int i = 0; i < EmbeddingDim; i++)
-                    {
-                        float v = (float)BinaryPrimitives.ReadHalfLittleEndian(rawBuf.AsSpan(i * 2, 2));
-                        vec[i] = v;
-                        sumSq += v * v;
-                    }
-                    if (sumSq <= 1e-8f) continue;
-                    float invNorm = 1f / MathF.Sqrt(sumSq);
-                    for (int i = 0; i < EmbeddingDim; i++) vec[i] *= invNorm;
-
-                    if (prop.Name.StartsWith("_", StringComparison.Ordinal))
-                        anchors.Add((prop.Name, vec));
-                    else
-                        scenery.Add((prop.Name, vec));
-                }
-
-                if (scenery.Count == 0) return null;
-                _bank = new SceneryEmbeddingBank(temp, scenery.ToArray(), anchors.ToArray());
-                return _bank;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
-            {
-                System.Diagnostics.Debug.WriteLine($"Visual scenery bank load failed ({_bankPath}): {ex.Message}");
-                return null;
             }
         }
     }

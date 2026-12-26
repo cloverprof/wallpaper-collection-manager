@@ -176,9 +176,7 @@ internal static class BilibiliWorkbenchV2Checks
     private static void RunComparisonLayoutAndDecodeChecks(Action<bool, string> check)
     {
         // Static anti-regression guards against LayoutCycleException feedback loops (V3 Master-Detail)
-        var repoDir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (repoDir is not null && !File.Exists(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs")))
-            repoDir = repoDir.Parent;
+        var repoDir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs");
         check(repoDir is not null, "Locate repo root for Bilibili V3 layout cycle guards");
         if (repoDir is not null)
         {

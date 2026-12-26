@@ -450,70 +450,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
                 TextWrapping = TextWrapping.Wrap
             });
         }
-        else
-        {
-            for (int i = 0; i < list.Count; i++)
-            {
-                int index = i;
-                var kind = list[index];
-                var available = TagChoices.Where(choice => choice.Kind == kind || !list.Contains(choice.Kind)).ToArray();
-                var selectedChoice = available.FirstOrDefault(choice => choice.Kind == kind) ?? available.FirstOrDefault();
-                if (selectedChoice is null) continue;
-                var picker = Picker(null);
-                picker.ItemsSource = available;
-                picker.SelectedItem = selectedChoice;
-                AutomationProperties.SetName(picker, UiText.Format($"第 {index + 1} 个前缀标签"));
-                picker.SelectionChanged += (_, _) =>
-                {
-                    if (picker.SelectedItem is not TagChoice selected || list[index] == selected.Kind) return;
-                    list[index] = selected.Kind;
-                    RefreshPrefixKindRows();
-                    RefreshPrefixPreview();
-                };
-
-                var row = new Grid { ColumnSpacing = 4 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(picker);
-
-                var up = TagButton(Symbol.Up, UiText.Format($"上移{MainPage.FacetName(kind)}"));
-                up.IsEnabled = index > 0;
-                up.Click += (_, _) =>
-                {
-                    (list[index - 1], list[index]) = (list[index], list[index - 1]);
-                    RefreshPrefixKindRows();
-                    RefreshPrefixPreview();
-                };
-                var remove = TagButton(Symbol.Remove, UiText.Format($"移除{MainPage.FacetName(kind)}"));
-                remove.Click += (_, _) =>
-                {
-                    list.RemoveAt(index);
-                    RefreshPrefixKindRows();
-                    RefreshPrefixPreview();
-                };
-                Grid.SetColumn(up, 1);
-                Grid.SetColumn(remove, 2);
-                row.Children.Add(up);
-                row.Children.Add(remove);
-                _prefixKindRows.Children.Add(row);
-            }
-        }
-
-        var menu = UiFlyouts.CreateMenu();
-        foreach (var choice in TagChoices.Where(choice => !list.Contains(choice.Kind)))
-        {
-            var add = new MenuFlyoutItem { Text = choice.ToString() };
-            add.Click += (_, _) =>
-            {
-                list.Add(choice.Kind);
-                RefreshPrefixKindRows();
-                RefreshPrefixPreview();
-            };
-            menu.Items.Add(add);
-        }
-        _prefixAddKind.Flyout = menu;
-        _prefixAddKind.Visibility = menu.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        BuildKindRows(list, _prefixKindRows, _prefixAddKind, prefix: true);
     }
 
     private WallpaperDisplayPrefixSettings BuildCurrentPrefixSettings()
@@ -728,41 +665,61 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private void RefreshTagRows()
     {
         _tagRows.Children.Clear();
-        for (int i = 0; i < _kinds.Count; i++)
+        BuildKindRows(_kinds, _tagRows, _addKind, prefix: false);
+    }
+
+    private void BuildKindRows(List<FacetKind> kinds, StackPanel rows, DropDownButton addKind, bool prefix)
+    {
+        void Refresh(int focusIndex)
+        {
+            if (prefix)
+            {
+                RefreshPrefixKindRows();
+                RefreshPrefixPreview();
+            }
+            else
+            {
+                UpdateTagSelection(focusIndex);
+            }
+        }
+
+        for (int i = 0; i < kinds.Count; i++)
         {
             int index = i;
-            var kind = _kinds[index];
-            var available = TagChoices.Where(choice => choice.Kind == kind || !_kinds.Contains(choice.Kind)).ToArray();
+            var kind = kinds[index];
+            var available = TagChoices.Where(choice => choice.Kind == kind || !kinds.Contains(choice.Kind)).ToArray();
             var selectedChoice = available.FirstOrDefault(choice => choice.Kind == kind) ?? available.FirstOrDefault();
             if (selectedChoice is null) continue;
             var picker = Picker(null);
             picker.ItemsSource = available;
             picker.SelectedItem = selectedChoice;
-            AutomationProperties.SetName(picker, UiText.Format($"第 {index + 1} 个标签类别"));
+            AutomationProperties.SetName(picker, prefix
+                ? UiText.Format($"第 {index + 1} 个前缀标签")
+                : UiText.Format($"第 {index + 1} 个标签类别"));
             picker.SelectionChanged += (_, _) =>
             {
-                if (picker.SelectedItem is not TagChoice selected || _kinds[index] == selected.Kind) return;
-                _kinds[index] = selected.Kind;
-                UpdateTagSelection(index);
+                if (picker.SelectedItem is not TagChoice selected || kinds[index] == selected.Kind) return;
+                kinds[index] = selected.Kind;
+                Refresh(index);
             };
 
             var row = new Grid { ColumnSpacing = 4 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.Children.Add(picker);
-            if (_kinds.Count > 1)
+            if (prefix || kinds.Count > 1)
             {
                 var up = TagButton(Symbol.Up, UiText.Format($"上移{MainPage.FacetName(kind)}"));
                 up.IsEnabled = index > 0;
                 up.Click += (_, _) =>
                 {
-                    (_kinds[index - 1], _kinds[index]) = (_kinds[index], _kinds[index - 1]);
-                    UpdateTagSelection(index - 1);
+                    (kinds[index - 1], kinds[index]) = (kinds[index], kinds[index - 1]);
+                    Refresh(index - 1);
                 };
                 var remove = TagButton(Symbol.Remove, UiText.Format($"移除{MainPage.FacetName(kind)}"));
                 remove.Click += (_, _) =>
                 {
-                    _kinds.RemoveAt(index);
-                    UpdateTagSelection(Math.Min(index, _kinds.Count - 1));
+                    kinds.RemoveAt(index);
+                    Refresh(Math.Min(index, kinds.Count - 1));
                 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -771,22 +728,22 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
                 row.Children.Add(up);
                 row.Children.Add(remove);
             }
-            _tagRows.Children.Add(row);
+            rows.Children.Add(row);
         }
 
         var menu = UiFlyouts.CreateMenu();
-        foreach (var choice in TagChoices.Where(choice => !_kinds.Contains(choice.Kind)))
+        foreach (var choice in TagChoices.Where(choice => !kinds.Contains(choice.Kind)))
         {
             var add = new MenuFlyoutItem { Text = choice.ToString() };
             add.Click += (_, _) =>
             {
-                _kinds.Add(choice.Kind);
-                UpdateTagSelection(_kinds.Count - 1);
+                kinds.Add(choice.Kind);
+                Refresh(kinds.Count - 1);
             };
             menu.Items.Add(add);
         }
-        _addKind.Flyout = menu;
-        _addKind.Visibility = menu.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        addKind.Flyout = menu;
+        addKind.Visibility = menu.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateTagSelection(int focusIndex)

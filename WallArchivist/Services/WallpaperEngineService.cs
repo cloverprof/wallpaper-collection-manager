@@ -445,50 +445,12 @@ namespace WallArchivist.Services
 
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = wallpaperEnginePath,
-                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                startInfo.ArgumentList.Add("-control");
-                startInfo.ArgumentList.Add("openWallpaper");
-                startInfo.ArgumentList.Add("-file");
-                startInfo.ArgumentList.Add(projectJsonPath);
-                startInfo.ArgumentList.Add("-properties");
-                startInfo.ArgumentList.Add(string.IsNullOrWhiteSpace(propertiesJson)
+                string properties = string.IsNullOrWhiteSpace(propertiesJson)
                     ? "{\"audioFocus\":false}"
-                    : $"RAW~({propertiesJson})~END");
-                if (monitorIndex >= 0)
-                {
-                    startInfo.ArgumentList.Add("-monitor");
-                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-
-                using Process? process = Process.Start(startInfo);
-                if (process is null)
-                {
-                    Debug.WriteLine("Error starting Wallpaper Engine process.");
+                    : $"RAW~({propertiesJson})~END";
+                if (!await RunControlAsync(wallpaperEnginePath, "openWallpaper", monitorIndex, 10,
+                    cancellationToken, "-file", projectJsonPath, "-properties", properties).ConfigureAwait(false))
                     return false;
-                }
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                try
-                {
-                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    Debug.WriteLine("Wallpaper Engine switch command timed out after 10s.");
-                    return false;
-                }
-
-                if (process.ExitCode != 0)
-                {
-                    Debug.WriteLine($"Error switching wallpaper. Exit code: {process.ExitCode}");
-                    return false;
-                }
 
                 WallpaperSwitched?.Invoke(projectJsonPath);
                 WallpaperSwitchedOnMonitor?.Invoke(projectJsonPath, monitorIndex);
@@ -512,37 +474,8 @@ namespace WallArchivist.Services
 
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = wallpaperEnginePath,
-                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                startInfo.ArgumentList.Add("-control");
-                startInfo.ArgumentList.Add("applyProperties");
-                startInfo.ArgumentList.Add("-properties");
-                startInfo.ArgumentList.Add($"RAW~({propertiesJson})~END");
-                if (monitorIndex >= 0)
-                {
-                    startInfo.ArgumentList.Add("-monitor");
-                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-
-                using Process? process = Process.Start(startInfo);
-                if (process is null) return false;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
-                try
-                {
-                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    Debug.WriteLine("Wallpaper Engine applyProperties timed out.");
-                    return false;
-                }
-                return process.ExitCode == 0;
+                return await RunControlAsync(wallpaperEnginePath, "applyProperties", monitorIndex, 5,
+                    cancellationToken, "-properties", $"RAW~({propertiesJson})~END").ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -569,40 +502,45 @@ namespace WallArchivist.Services
 
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = wallpaperEnginePath,
-                    WorkingDirectory = Path.GetDirectoryName(wallpaperEnginePath)!,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                startInfo.ArgumentList.Add("-control");
-                startInfo.ArgumentList.Add(command);
-                if (monitorIndex >= 0 && command is "pause" or "play" or "stop" or "mute" or "unmute" or "closeWallpaper")
-                {
-                    startInfo.ArgumentList.Add("-monitor");
-                    startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-
-                using Process? process = Process.Start(startInfo);
-                if (process is null) return false;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
-                try
-                {
-                    await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    return false;
-                }
-                return process.ExitCode == 0;
+                return await RunControlAsync(wallpaperEnginePath, command, command == "nextWallpaper" ? -1 : monitorIndex,
+                    5, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Debug.WriteLine($"SendControlCommandAsync({command}) failed: {ex.Message}");
                 return false;
             }
+        }
+
+        private static async Task<bool> RunControlAsync(string executable, string command, int monitorIndex,
+            int timeoutSeconds, CancellationToken cancellationToken, params string[] arguments)
+        {
+            var startInfo = EngineStartInfo(executable);
+            startInfo.ArgumentList.Add("-control");
+            startInfo.ArgumentList.Add(command);
+            foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
+            if (monitorIndex >= 0)
+            {
+                startInfo.ArgumentList.Add("-monitor");
+                startInfo.ArgumentList.Add(monitorIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            using var process = Process.Start(startInfo);
+            if (process is null) return false;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                Debug.WriteLine($"Wallpaper Engine {command} timed out after {timeoutSeconds}s.");
+                return false;
+            }
+            if (process.ExitCode == 0) return true;
+            Debug.WriteLine($"Wallpaper Engine {command} failed with exit code {process.ExitCode}.");
+            return false;
         }
 
         public async Task OpenWallpaperConfigurationAsync(WallpaperInfo wallpaper)
@@ -662,14 +600,16 @@ namespace WallArchivist.Services
             finally { _configurationGate.Release(); }
         }
 
+        private static ProcessStartInfo EngineStartInfo(string executable) => new(executable)
+        {
+            WorkingDirectory = Path.GetDirectoryName(executable)!,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
         private static Process StartEngineProcess(string executable, params string[] arguments)
         {
-            var startInfo = new ProcessStartInfo(executable)
-            {
-                WorkingDirectory = Path.GetDirectoryName(executable)!,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+            var startInfo = EngineStartInfo(executable);
             foreach (string argument in arguments) startInfo.ArgumentList.Add(argument);
             try
             {

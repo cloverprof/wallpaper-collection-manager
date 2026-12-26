@@ -61,6 +61,16 @@ internal static class W17PersistenceRecoveryChecks
                 && items[0].Title == "Gaze",
                 "W17 Playlist: truncated playlist_contents.json recovers cleanly from .previous");
 
+            string playback = Path.Combine(tempDir, "playback.json");
+            ClassificationStore.WriteAtomic(playback, """{"PlayInterval":120}""", keepBackup: true);
+            ClassificationStore.WriteAtomic(playback, """{"PlayInterval":300}""", keepBackup: true);
+            int? Interval() => ClassificationStore.ReadJsonWithPreviousFallback<Dictionary<string, int>>(playback)?["PlayInterval"];
+            check(Interval() == 300, "Playback prefers a valid primary");
+            File.WriteAllText(playback, "{");
+            check(Interval() == 120, "Playback recovers truncated JSON from .previous");
+            File.Delete(playback);
+            check(Interval() == 120, "Playback recovers missing JSON from .previous");
+
             // Subsequent save keeps recovered entries intact
             recoveredNames!.Add("Fresh");
             ClassificationStore.WriteAtomic(playlistsPath, JsonSerializer.Serialize(recoveredNames), keepBackup: true);
@@ -247,6 +257,11 @@ internal static class W17PersistenceRecoveryChecks
         check(mainVm.Contains("ReadJsonWithPreviousFallback<List<string>>(_playlistsFilePath)", StringComparison.Ordinal)
             && mainVm.Contains("ReadJsonWithPreviousFallback<Dictionary<string, List<WallpaperInfo>>>(_playlistContentsFilePath)", StringComparison.Ordinal),
             "W17 P1: MainViewModel loads playlists & contents via .previous fallback helper");
+
+        check(mainVm.Contains("ReadJsonWithPreviousFallback<PlaybackConfig>(_playbackConfigFilePath)", StringComparison.Ordinal)
+            && mainVm.Contains("WriteAtomic(_playlistContentsFilePath, JsonSerializer.Serialize(next), keepBackup: true)", StringComparison.Ordinal)
+            && mainVm.Contains("WriteAtomic(_playlistsFilePath, JsonSerializer.Serialize(names), keepBackup: true)", StringComparison.Ordinal),
+            "Playback and both playlist append writes use the backup policy");
 
         string classStore = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Classification", "ClassificationStore.cs"));
         check(classStore.Contains("if (File.Exists(temporary)) File.Delete(temporary);", StringComparison.Ordinal)

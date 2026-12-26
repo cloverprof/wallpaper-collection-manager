@@ -150,123 +150,15 @@ internal sealed record BucketBatchActionResult(
 /// Thread-safe byte-budgeted LRU cache shared between Bilibili covers and Steam Workshop preview bytes.
 /// Guarantees bounded RAM (default 32 MB / 160 entries; 12 MB low-memory) while keeping visible rows fast on scroll.
 /// </summary>
-internal sealed class BilibiliImageByteLruCache
+internal sealed class BilibiliImageByteLruCache : BoundedLruCache<byte[]>
 {
     public const int DefaultMaxBytes = 32 * 1024 * 1024;
     public const int DefaultMaxEntries = 160;
     public const int LowMemoryMaxBytes = 12 * 1024 * 1024;
     public const int LowMemoryMaxEntries = 64;
 
-    private sealed class Entry
-    {
-        public required string Key { get; init; }
-        public required byte[] Bytes { get; set; }
-    }
-
-    private readonly object _sync = new();
-    private readonly Dictionary<string, LinkedListNode<Entry>> _map;
-    private readonly LinkedList<Entry> _lru = new();
-    private long _totalBytes;
-
-    public int MaxBytes { get; }
-    public int MaxEntries { get; }
-
     public BilibiliImageByteLruCache(int maxBytes = DefaultMaxBytes, int maxEntries = DefaultMaxEntries)
-    {
-        MaxBytes = Math.Max(1, maxBytes);
-        MaxEntries = Math.Max(1, maxEntries);
-        _map = new Dictionary<string, LinkedListNode<Entry>>(StringComparer.OrdinalIgnoreCase);
-    }
-
-    public int Count
-    {
-        get { lock (_sync) return _map.Count; }
-    }
-
-    public long TotalBytes
-    {
-        get { lock (_sync) return _totalBytes; }
-    }
-
-    public bool TryGet(string key, out byte[]? bytes)
-    {
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            bytes = null;
-            return false;
-        }
-
-        lock (_sync)
-        {
-            if (_map.TryGetValue(key, out var node))
-            {
-                if (!ReferenceEquals(_lru.First, node))
-                {
-                    _lru.Remove(node);
-                    _lru.AddFirst(node);
-                }
-                bytes = node.Value.Bytes;
-                return true;
-            }
-            bytes = null;
-            return false;
-        }
-    }
-
-    public void Set(string key, byte[]? bytes)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return;
-
-        lock (_sync)
-        {
-            if (bytes is not { Length: > 0 } || bytes.Length > MaxBytes)
-            {
-                if (_map.Remove(key, out var existing))
-                {
-                    _totalBytes -= existing.Value.Bytes.Length;
-                    _lru.Remove(existing);
-                }
-                return;
-            }
-
-            if (_map.TryGetValue(key, out var existingNode))
-            {
-                _totalBytes += bytes.Length - existingNode.Value.Bytes.Length;
-                existingNode.Value.Bytes = bytes;
-                if (!ReferenceEquals(_lru.First, existingNode))
-                {
-                    _lru.Remove(existingNode);
-                    _lru.AddFirst(existingNode);
-                }
-            }
-            else
-            {
-                var node = new LinkedListNode<Entry>(new Entry { Key = key, Bytes = bytes });
-                _lru.AddFirst(node);
-                _map[key] = node;
-                _totalBytes += bytes.Length;
-            }
-
-            while (_map.Count > MaxEntries || _totalBytes > MaxBytes)
-            {
-                var tail = _lru.Last;
-                if (tail is null) break;
-                _lru.RemoveLast();
-                _map.Remove(tail.Value.Key);
-                _totalBytes -= tail.Value.Bytes.Length;
-            }
-        }
-    }
-
-    public void Clear()
-    {
-        lock (_sync)
-        {
-            _map.Clear();
-            _lru.Clear();
-            _totalBytes = 0;
-        }
-    }
+        : base(maxEntries, maxBytes, static bytes => bytes.Length, StringComparer.OrdinalIgnoreCase) { }
 }
 
 internal enum CompilationResolveState

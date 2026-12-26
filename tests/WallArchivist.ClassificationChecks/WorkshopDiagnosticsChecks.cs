@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
+using WallArchivist.ClassificationChecks;
 using WallArchivist.Services;
 
 internal static class WorkshopDiagnosticsChecks
@@ -290,7 +291,7 @@ internal static class WorkshopDiagnosticsChecks
 
     private static async Task TestControllerPopulatesLastDiagnostic(Action<bool, string> check)
     {
-        var mock = new ThrowingGateway(new HttpRequestException("bad", null, HttpStatusCode.ServiceUnavailable));
+        var mock = new StubWorkshopBrowserGateway(new HttpRequestException("bad", null, HttpStatusCode.ServiceUnavailable));
         using var controller = new WorkshopBrowseController(mock);
         await controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "x" });
         var snap = controller.GetSnapshot();
@@ -313,26 +314,5 @@ internal static class WorkshopDiagnosticsChecks
                 resp.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(sec));
             return Task.FromResult(resp);
         }
-    }
-
-    private sealed class ThrowingGateway(Exception error) : IWorkshopBrowserGateway
-    {
-        public WorkshopGatewayCapabilities Capabilities => new();
-        public Task<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>> BatchSearchGroupedAsync(IReadOnlyList<string> queries, int maxPerQuery, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, IProgress<string>? progress, CancellationToken ct) => Task.FromException<IReadOnlyDictionary<string, IReadOnlyList<WorkshopRemoteItem>>>(error);
-        public Task<WorkshopBrowsePage> BrowseAsync(WorkshopSearchQuery query, CancellationToken ct) => Task.FromException<WorkshopBrowsePage>(error);
-        public Task<WorkshopBrowsePage> BrowseCollectionsAsync(WorkshopSearchQuery query, CancellationToken ct) => Task.FromException<WorkshopBrowsePage>(error);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<WorkshopBrowsePage> GetAuthorPublishedAsync(ulong authorSteamId, WorkshopSearchQuery query, CancellationToken ct) => Task.FromException<WorkshopBrowsePage>(error);
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
-        public Task<WorkshopBrowsePage> GetCollectionChildrenAsync(ulong collectionId, uint page, WallpaperRatingFilter ratingFilter, CancellationToken ct) => Task.FromException<WorkshopBrowsePage>(error);
-        public Task<IReadOnlyDictionary<ulong, WorkshopDownloadStatus>> GetDownloadStatusesAsync(IReadOnlyList<ulong> ids, CancellationToken ct) => Task.FromException<IReadOnlyDictionary<ulong, WorkshopDownloadStatus>>(error);
-        public Task<WorkshopBrowseItem?> GetItemDetailAsync(ulong workshopId, bool includeAdditionalPreviews, bool includeLongDescription, bool includeChildren, CancellationToken ct) => Task.FromException<WorkshopBrowseItem?>(error);
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) => Task.FromException<WorkshopDetailsLookupResult>(error);
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) => Task.FromException<WorkshopSearchPage>(error);
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) => Task.FromException<WorkshopSubscribeResult>(error);
-        public Task<WorkshopSubscribeResult> SubscribeChunkedAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, int chunkSize, IProgress<int>? progress, CancellationToken ct) => Task.FromException<WorkshopSubscribeResult>(error);
-        public Task<WorkshopUnsubscribeResult> UnsubscribeAsync(IReadOnlyList<ulong> ids, IProgress<int>? progress, CancellationToken ct) => Task.FromException<WorkshopUnsubscribeResult>(error);
     }
 }

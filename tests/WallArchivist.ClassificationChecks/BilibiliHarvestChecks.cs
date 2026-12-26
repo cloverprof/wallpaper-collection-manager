@@ -786,35 +786,24 @@ internal static class BilibiliHarvestChecks
     private sealed class MockBilibiliClient(
         IReadOnlyList<BilibiliVideoItem> watchLater,
         Dictionary<long, string> pinnedComments,
-        Dictionary<string, byte[]> coverBytes) : IBilibiliApiClient
+        Dictionary<string, byte[]> coverBytes) : SignedInBilibiliClient
     {
         public List<long> RemovedWatchLaterAids { get; } = [];
         public List<(long Aid, long MediaId)> RemovedFavoritePairs { get; } = [];
 
-        public bool HasSavedSession => true;
-        public bool IsLoggedIn => true;
-
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) =>
+        public override Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) =>
             Task.FromResult(new BilibiliQrGenerateResult("mock", "https://bilibili.com", QrCodeEncoder.Encode("https://bilibili.com")));
 
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) =>
+        public override Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) =>
             Task.FromResult(new BilibiliQrPollResult(BilibiliQrPollState.Success, 0, "ok"));
 
-        public void Logout() { }
-
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
+        public override Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
             Task.FromResult(new BilibiliAccountInfo(1, "MockUser", "", true));
 
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
+        public override Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
             Task.FromResult(watchLater);
 
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
-
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) =>
-            Task.FromResult(new BilibiliFavoritePage([], false, 0));
-
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        public override Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
         {
             var found = watchLater.FirstOrDefault(v => v.Bvid == bvid);
             if (found is null) return Task.FromResult<BilibiliVideoDetail?>(null);
@@ -823,19 +812,19 @@ internal static class BilibiliHarvestChecks
                 found.CategoryName, found.OwnerName, found.OwnerMid, found.DurationSeconds, found.Tags));
         }
 
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
+        public override Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) =>
             Task.FromResult(pinnedComments.TryGetValue(aid, out var text) ? text : null);
 
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
+        public override Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) =>
             Task.FromResult(coverBytes.TryGetValue(coverUrl, out var bytes) ? bytes : null);
 
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+        public override Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
         {
             RemovedWatchLaterAids.Add(aid);
             return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
         }
 
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct)
+        public override Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct)
         {
             RemovedFavoritePairs.Add((aid, mediaId));
             return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
@@ -909,41 +898,26 @@ internal static class BilibiliHarvestChecks
         Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResponses,
         Dictionary<ulong, WorkshopRemoteItem> idResponses,
         Dictionary<string, DecodedImageBuffer> decodedImages,
-        HashSet<ulong> installedIds) : IWorkshopSearchGateway
+        HashSet<ulong> installedIds) : StubWorkshopSearchGateway(searchResponses)
     {
         public int SubscribeCallCount { get; private set; }
         public ulong[] LastSubscribedIds { get; private set; } = [];
 
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
-            WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
-        {
-            var items = searchResponses.TryGetValue(query, out var list) ? list : [];
-            return Task.FromResult(new WorkshopSearchPage(items, (uint)items.Count, page));
-        }
-
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             IProgress<string>? progress, CancellationToken ct)
         {
-            var found = new List<WorkshopRemoteItem>();
-            var missing = new List<ulong>();
-            foreach (ulong id in ids.Distinct())
-            {
-                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
-                else missing.Add(id);
-            }
-            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+            return Lookup(ids.Distinct(), idResponses);
         }
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+        public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
             Task.FromResult<byte[]?>(decodedImages.ContainsKey(previewUrl) ? Encoding.UTF8.GetBytes(previewUrl) : null);
 
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        public override Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
         {
             string key = Encoding.UTF8.GetString(encodedBytes);
             return Task.FromResult(decodedImages.TryGetValue(key, out var img) ? img : null);
         }
 
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             bool triggerDownload, IProgress<int>? progress, CancellationToken ct)
         {
             SubscribeCallCount++;
@@ -952,8 +926,8 @@ internal static class BilibiliHarvestChecks
             return Task.FromResult(new WorkshopSubscribeResult(ok, new HashSet<ulong>(), ok, new HashSet<ulong>(), new HashSet<ulong>()));
         }
 
-        public bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
-        public string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
+        public override bool IsLocallyInstalled(ulong workshopId) => installedIds.Contains(workshopId);
+        public override string? GetCachedAuthorName(ulong ownerSteamId) => $"Author-{ownerSteamId}";
     }
 
     private static async Task RunTask14TimeoutAndRealDataRegressionChecks(Action<bool, string> check)
@@ -1156,23 +1130,11 @@ internal static class BilibiliHarvestChecks
         string? timeoutOnDetailBvid = null,
         long? timeoutOnPinnedAid = null,
         string? timeoutOnCoverUrl = null,
-        string? hangOnDetailBvid = null) : IBilibiliApiClient
+        string? hangOnDetailBvid = null) : SignedInBilibiliClient
     {
-        public bool HasSavedSession => true;
-        public bool IsLoggedIn => true;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
-        public void Logout() { }
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) =>
-            Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
+        public override Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) =>
             Task.FromResult(watchLater);
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) =>
-            Task.FromResult(new BilibiliFavoritePage([], false, 0));
-
-        public async Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        public override async Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
         {
             if (bvid == hangOnDetailBvid)
             {
@@ -1187,31 +1149,26 @@ internal static class BilibiliHarvestChecks
                 : new BilibiliVideoDetail(v.Aid, v.Bvid, v.Title, v.Description, v.CoverUrl, v.CategoryName, v.OwnerName, v.OwnerMid, v.DurationSeconds, v.Tags);
         }
 
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+        public override Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
         {
             if (aid == timeoutOnPinnedAid)
                 throw new TaskCanceledException("Simulated HttpClient.Timeout on pinned comment");
             return Task.FromResult<string?>(null);
         }
 
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        public override Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
         {
             if (coverUrl == timeoutOnCoverUrl)
                 throw new TaskCanceledException("Simulated HttpClient.Timeout on cover download");
             return Task.FromResult<byte[]?>(null);
         }
-
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) =>
-            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) =>
-            Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
     }
 
     private sealed class FaultInjectingWorkshopGateway(
         Dictionary<ulong, WorkshopRemoteItem> idResponses,
-        string? timeoutOnSearchQuery = null) : IWorkshopSearchGateway
+        string? timeoutOnSearchQuery = null) : StubWorkshopSearchGateway(emptySubscription: true)
     {
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+        public override Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
             WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
         {
             if (timeoutOnSearchQuery is not null && query.Contains(timeoutOnSearchQuery, StringComparison.OrdinalIgnoreCase))
@@ -1219,28 +1176,11 @@ internal static class BilibiliHarvestChecks
             return Task.FromResult(new WorkshopSearchPage([], 0, page));
         }
 
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             IProgress<string>? progress, CancellationToken ct)
         {
-            var found = new List<WorkshopRemoteItem>();
-            var missing = new List<ulong>();
-            foreach (ulong id in ids.Distinct())
-            {
-                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
-                else missing.Add(id);
-            }
-            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+            return Lookup(ids.Distinct(), idResponses);
         }
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
-            Task.FromResult<byte[]?>(null);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) =>
-            Task.FromResult<DecodedImageBuffer?>(null);
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
-            bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 
     private static async Task RunTask17SpeedConcurrencyAndPipelineOrderChecks(Action<bool, string> check)
@@ -1960,7 +1900,7 @@ internal static class BilibiliHarvestChecks
         IReadOnlyList<BilibiliVideoItem> watchLater,
         Dictionary<long, string> pinnedComments,
         Dictionary<string, byte[]> coverBytes,
-        List<string>? trace = null) : IBilibiliApiClient
+        List<string>? trace = null) : SignedInBilibiliClient
     {
         private int _detailCalls;
         private int _pinnedCalls;
@@ -1970,17 +1910,8 @@ internal static class BilibiliHarvestChecks
         public int PinnedCallCount => Volatile.Read(ref _pinnedCalls);
         public int CoverDownloadCount => Volatile.Read(ref _coverDownloads);
 
-        public bool HasSavedSession => true;
-        public bool IsLoggedIn => true;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotSupportedException();
-        public void Logout() { }
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Task.FromResult(new BilibiliAccountInfo(1, "Mock", "", true));
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult(watchLater);
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => Task.FromResult(new BilibiliFavoritePage([], false, 0));
-
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
+        public override Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult(watchLater);
+        public override Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct)
         {
             Interlocked.Increment(ref _detailCalls);
             if (trace is not null) lock (trace) trace.Add($"detail:{bvid}");
@@ -1988,22 +1919,19 @@ internal static class BilibiliHarvestChecks
             return Task.FromResult(v is null ? null : new BilibiliVideoDetail(v.Aid, v.Bvid, v.Title, v.Description, v.CoverUrl, v.CategoryName, v.OwnerName, v.OwnerMid, v.DurationSeconds, v.Tags));
         }
 
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
+        public override Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct)
         {
             Interlocked.Increment(ref _pinnedCalls);
             if (trace is not null) lock (trace) trace.Add($"pinned:{aid}");
             return Task.FromResult(pinnedComments.TryGetValue(aid, out var text) ? text : null);
         }
 
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        public override Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
         {
             Interlocked.Increment(ref _coverDownloads);
             if (trace is not null) lock (trace) trace.Add($"cover:{coverUrl}");
             return Task.FromResult(coverBytes.TryGetValue(coverUrl, out var bytes) ? bytes : null);
         }
-
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
     }
 
     private sealed class InstrumentedWorkshopGateway(
@@ -2011,7 +1939,7 @@ internal static class BilibiliHarvestChecks
         Dictionary<ulong, WorkshopRemoteItem> idResponses,
         Dictionary<string, DecodedImageBuffer> decodedImages,
         List<string>? trace = null,
-        int searchDelayMs = 0) : IWorkshopSearchGateway
+        int searchDelayMs = 0) : StubWorkshopSearchGateway(emptySubscription: true)
     {
         private int _searchCalls;
         private int _queryByIdsCalls;
@@ -2022,7 +1950,7 @@ internal static class BilibiliHarvestChecks
         public int QueryByIdsCallCount => Volatile.Read(ref _queryByIdsCalls);
         public int MaxConcurrentSearches => Volatile.Read(ref _maxConcurrentSearches);
 
-        public async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
+        public override async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag,
             WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
         {
             Interlocked.Increment(ref _searchCalls);
@@ -2048,35 +1976,20 @@ internal static class BilibiliHarvestChecks
             }
         }
 
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
+        public override Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections,
             IProgress<string>? progress, CancellationToken ct)
         {
             Interlocked.Increment(ref _queryByIdsCalls);
             if (trace is not null) lock (trace) trace.Add($"queryIds:{ids.Count}");
-            var found = new List<WorkshopRemoteItem>();
-            var missing = new List<ulong>();
-            foreach (ulong id in ids.Distinct())
-            {
-                if (idResponses.TryGetValue(id, out var item)) found.Add(item);
-                else missing.Add(id);
-            }
-            return Task.FromResult(new WorkshopDetailsLookupResult(found, missing.ToArray(), 0));
+            return Lookup(ids.Distinct(), idResponses);
         }
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
+        public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
             Task.FromResult<byte[]?>(decodedImages.ContainsKey(previewUrl) ? Encoding.UTF8.GetBytes(previewUrl) : null);
 
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        public override Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
         {
             string key = Encoding.UTF8.GetString(encodedBytes);
             return Task.FromResult(decodedImages.TryGetValue(key, out var img) ? img : null);
         }
-
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections,
-            bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
-
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

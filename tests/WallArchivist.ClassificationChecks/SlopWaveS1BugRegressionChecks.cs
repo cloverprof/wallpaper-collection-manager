@@ -252,7 +252,7 @@ internal static class SlopWaveS1BugRegressionChecks
 
     private static void CheckScreenshotCoordinatorDisposeClearsCards(Action<bool, string> check)
     {
-        var gateway = new NoopScreenshotGateway();
+        var gateway = new StubWorkshopSearchGateway(emptySubscription: true);
         var coord = new ScreenshotImportCoordinator(gateway);
         var card = new DetectedScreenshotCard(
             Index: 0,
@@ -269,29 +269,5 @@ internal static class SlopWaveS1BugRegressionChecks
         coord.Dispose();
         coord.Dispose(); // idempotent
         check(coord.Cards.Count == 0, "S1 s4-025: ScreenshotImportCoordinator.Dispose clears cards/LOH buffers and is idempotent");
-    }
-
-    private sealed class NoopScreenshotGateway : IWorkshopSearchGateway
-    {
-        public Task<WorkshopSearchPage> SearchAsync(
-            string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSearchPage([], 0, page));
-
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(
-            IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) =>
-            Task.FromResult<byte[]?>(null);
-
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) =>
-            Task.FromResult<DecodedImageBuffer?>(null);
-
-        public Task<WorkshopSubscribeResult> SubscribeAsync(
-            IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
-
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

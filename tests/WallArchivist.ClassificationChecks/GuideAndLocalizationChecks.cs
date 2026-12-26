@@ -16,9 +16,7 @@ internal static class GuideAndLocalizationChecks
 
     private static void CheckGuideExamples(Action<bool, string> check)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !File.Exists(Path.Combine(root.FullName, "docs", "AI-Classification.md")))
-            root = root.Parent;
+        var root = CheckTestHelpers.FindRepoDirectory("docs", "AI-Classification.md");
         check(root is not null, "Locate shipped guide examples");
         foreach (var file in new[] { "AI-Classification.md", "library-classification.md" })
         {
@@ -49,9 +47,7 @@ internal static class GuideAndLocalizationChecks
 
     private static void CheckEnglishTranslations(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(dir is not null, "Locate repository root for UiText.json localization check");
 
         string appDir = Path.Combine(dir!.FullName, "WallArchivist");

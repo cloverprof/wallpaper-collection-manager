@@ -4388,7 +4388,7 @@
     "跳过封面预览，直接展开合集并批量订阅所有未订阅项，同时触发 Steam 高优先级下载。": "Skip preview cards, expand any collections, subscribe all unsubscribed items, and trigger immediate Steam downloads.",
     "跳过并保留视频": "Skip and keep video",
     "跳过当前壁纸，继续审核下一张。": "Skip this wallpaper and move to the next one.",
-    "跳过当前条目并保留原视频": "Skip current item and keep source video",
+    "切换是否从 B 站列表移除原视频": "Toggle removal of the original video from the Bilibili list",
     "跳过泛题材占位作品名，保持标题清爽。": "Skip generic topic placeholder works to keep titles clean.",
     "跳过泛题材占位作品（如动漫人物）": "Skip generic placeholder works (e.g. Anime Characters)",
     "跳过清理「{0}」：Steam 订阅尚未确认成功。": "Skipped cleanup for “{0}”: Steam subscription not confirmed yet.",

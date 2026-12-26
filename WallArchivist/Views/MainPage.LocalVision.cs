@@ -130,7 +130,12 @@ public sealed partial class MainPage
                 return;
             }
 
-            var report = await RunLocalVisualScanWithProgressAsync(chosen.Scope, chosen.Count);
+            var report = await RunVisionScanAsync<LocalVisualScanProgress, LocalVisualScanReport>(
+                chosen.Count, UiText.Get("本地视觉初筛"),
+                UiText.Format($"正在加载离线视觉模型并分析 0 / {chosen.Count:N0} 张…"),
+                (progress, token) => ViewModel.ScanLocalVisualSceneryAsync(chosen.Scope, progress, token),
+                static p => (p.Completed, p.Total, UiText.Format($"已分析 {p.Completed:N0} / {p.Total:N0} 张 · 识别到 {p.Matched:N0} 张高置信度景色")),
+                keepPartialResults: false);
             if (report is null) return;
 
             if (report.Suggestions.Count == 0)
@@ -155,7 +160,11 @@ public sealed partial class MainPage
         }
     }
 
-    private async Task<LocalVisualScanReport?> RunLocalVisualScanWithProgressAsync(LocalVisualScanScope scope, int totalCount)
+    private async Task<TReport?> RunVisionScanAsync<TProgress, TReport>(
+        int totalCount, string title, string initialText,
+        Func<IProgress<TProgress>, CancellationToken, Task<TReport>> scan,
+        Func<TProgress, (int Completed, int Total, string Text)> describe,
+        bool keepPartialResults) where TReport : class
     {
         if (XamlRoot is null) return null;
 
@@ -163,7 +172,7 @@ public sealed partial class MainPage
         var progressBar = new ProgressBar { Minimum = 0, Maximum = Math.Max(1, totalCount), Value = 0 };
         var statusText = new TextBlock
         {
-            Text = UiText.Format($"正在加载离线视觉模型并分析 0 / {totalCount:N0} 张…"),
+            Text = initialText,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12
         };
@@ -173,7 +182,7 @@ public sealed partial class MainPage
 
         var dialog = new ContentDialog
         {
-            Title = UiText.Get("本地视觉初筛"),
+            Title = title,
             XamlRoot = XamlRoot,
             Content = content,
             CloseButtonText = UiText.Get("取消")
@@ -200,23 +209,23 @@ public sealed partial class MainPage
             CancelIfRunning();
         };
 
-        var progress = new Progress<LocalVisualScanProgress>(p =>
+        var progress = new Progress<TProgress>(update =>
         {
-            progressBar.Maximum = Math.Max(1, p.Total);
-            progressBar.Value = p.Completed;
-            statusText.Text = UiText.Format($"已分析 {p.Completed:N0} / {p.Total:N0} 张 · 识别到 {p.Matched:N0} 张高置信度景色");
+            var (completed, total, text) = describe(update);
+            progressBar.Maximum = Math.Max(1, total);
+            progressBar.Value = completed;
+            statusText.Text = text;
         });
 
-        LocalVisualScanReport? report = null;
+        TReport? report = null;
         Exception? failure = null;
 
-        // Start on UI thread so CollectLocalVisualCandidates snapshots UI-owned collections safely
-        // before ScanLocalVisualSceneryAsync hops to Task.Run for WIC decode + ONNX inference.
+        // Snapshot UI-owned collections before the scan hands work to the decoder.
         async Task RunScanAsync()
         {
             try
             {
-                report = await ViewModel.ScanLocalVisualSceneryAsync(scope, progress, cts.Token);
+                report = await scan(progress, cts.Token);
             }
             catch (Exception ex)
             {
@@ -243,7 +252,7 @@ public sealed partial class MainPage
         }
         await scanTask;
 
-        if (failure is OperationCanceledException || cts.IsCancellationRequested) return null;
+        if (failure is OperationCanceledException || (!keepPartialResults && cts.IsCancellationRequested)) return null;
         if (failure is not null) throw failure;
         return report;
     }
@@ -427,7 +436,12 @@ public sealed partial class MainPage
                 return;
 
             bool forceRescan = forceCheck.IsChecked == true;
-            var report = await RunVisualVibeScanWithProgressAsync(forceRescan, totalWithPreview);
+            var report = await RunVisionScanAsync<VisualVibeScanProgress, VisualVibeScanReport>(
+                totalWithPreview, UiText.Get("扫描色调与画风"),
+                UiText.Format($"正在准备扫描 0 / {totalWithPreview:N0} 张壁纸…"),
+                (progress, token) => ViewModel.ScanVisualVibeAsync(forceRescan, progress, token),
+                static p => (p.Completed, p.Total, UiText.Format($"进度 {p.Completed:N0} / {p.Total:N0} · 新分析 {p.Scanned:N0} 张 · 跳过最新 {p.SkippedUpToDate:N0} 张")),
+                keepPartialResults: true);
             if (report is null) return;
 
             UpdateUI(resetScroll: true);
@@ -453,95 +467,5 @@ public sealed partial class MainPage
         {
             _runningLocalVision = false;
         }
-    }
-
-    private async Task<VisualVibeScanReport?> RunVisualVibeScanWithProgressAsync(bool forceRescan, int totalCount)
-    {
-        if (XamlRoot is null) return null;
-
-        using var cts = new CancellationTokenSource();
-        var progressBar = new ProgressBar { Minimum = 0, Maximum = Math.Max(1, totalCount), Value = 0 };
-        var statusText = new TextBlock
-        {
-            Text = UiText.Format($"正在准备扫描 0 / {totalCount:N0} 张壁纸…"),
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12
-        };
-        var content = new StackPanel { Spacing = 10 };
-        content.Children.Add(statusText);
-        content.Children.Add(progressBar);
-
-        var dialog = new ContentDialog
-        {
-            Title = UiText.Get("扫描色调与画风"),
-            XamlRoot = XamlRoot,
-            Content = content,
-            CloseButtonText = UiText.Get("取消")
-        };
-        FitBatchDialog(dialog);
-
-        bool closedByWork = false;
-        bool dialogOpened = false;
-        void CancelIfRunning()
-        {
-            if (closedByWork) return;
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-        dialog.Opened += (_, _) =>
-        {
-            dialogOpened = true;
-            if (closedByWork) dialog.Hide();
-        };
-        dialog.CloseButtonClick += (_, _) => CancelIfRunning();
-        dialog.Closed += (_, _) =>
-        {
-            dialogOpened = false;
-            CancelIfRunning();
-        };
-
-        var progress = new Progress<VisualVibeScanProgress>(p =>
-        {
-            progressBar.Maximum = Math.Max(1, p.Total);
-            progressBar.Value = p.Completed;
-            statusText.Text = UiText.Format($"进度 {p.Completed:N0} / {p.Total:N0} · 新分析 {p.Scanned:N0} 张 · 跳过最新 {p.SkippedUpToDate:N0} 张");
-        });
-
-        VisualVibeScanReport? report = null;
-        Exception? failure = null;
-
-        async Task RunScanAsync()
-        {
-            try
-            {
-                report = await ViewModel.ScanVisualVibeAsync(forceRescan, progress, cts.Token);
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-            finally
-            {
-                closedByWork = true;
-                if (dialogOpened) dialog.Hide();
-            }
-        }
-
-        var scanTask = RunScanAsync();
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            CancelIfRunning();
-            await scanTask;
-            throw;
-        }
-        await scanTask;
-
-        if (failure is OperationCanceledException) return report;
-        if (failure is not null) throw failure;
-        return report;
     }
 }

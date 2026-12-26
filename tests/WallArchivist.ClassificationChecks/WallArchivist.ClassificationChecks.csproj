@@ -44,11 +44,13 @@
     <Compile Include="..\..\WallArchivist\Services\ThemeVisualAnalyzer.cs" Link="ThemeVisualAnalyzer.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalVisionSessionPool.cs" Link="LocalVisionSessionPool.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalFaceDetector.cs" Link="LocalFaceDetector.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ClipEmbeddingBank.cs" Link="ClipEmbeddingBank.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalVisualClassifier.cs" Link="LocalVisualClassifier.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualStyleTaxonomy.cs" Link="VisualStyleTaxonomy.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualPixelStyleAnalyzer.cs" Link="VisualPixelStyleAnalyzer.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualVibeClassifier.cs" Link="VisualVibeClassifier.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualStyleIndex.cs" Link="VisualStyleIndex.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WicNative.cs" Link="WicNative.cs" />
     <Compile Include="..\..\WallArchivist\Services\WicVisualFrameDecoder.cs" Link="WicVisualFrameDecoder.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualVibeScanner.cs" Link="VisualVibeScanner.cs" />
     <Compile Include="..\..\WallArchivist\Services\DesktopWallpaperResolver.cs" Link="DesktopWallpaperResolver.cs" />
@@ -86,6 +88,7 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliCoverMatcher.cs" Link="BilibiliCoverMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliImagePipeline.cs" Link="BilibiliImagePipeline.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopThumbnailDiskCache.cs" Link="WorkshopThumbnailDiskCache.cs" />
+    <Compile Include="..\..\WallArchivist\Services\BoundedLruCache.cs" Link="BoundedLruCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\BoundedFifoCache.cs" Link="BoundedFifoCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotImportCoordinator.cs" Link="ScreenshotImportCoordinator.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotUnmatchedCollageExporter.cs" Link="ScreenshotUnmatchedCollageExporter.cs" />

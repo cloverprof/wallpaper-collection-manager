@@ -107,95 +107,19 @@ internal sealed class CoverFeatureProfile
 }
 
 /// <summary>Thread-safe byte- and entry-bounded LRU cache (default 10 MiB / 512 entries).</summary>
-internal sealed class BilibiliCoverFeatureCache
+internal sealed class BilibiliCoverFeatureCache : BoundedLruCache<CoverFeatureProfile>
 {
     public const int DefaultMaxBytes = 10 * 1024 * 1024;
     public const int DefaultMaxEntries = 512;
 
-    private sealed class Entry
-    {
-        public required string Key { get; init; }
-        public required CoverFeatureProfile Profile { get; set; }
-        public int ByteSize { get; set; }
-    }
-
-    private readonly object _sync = new();
-    private readonly Dictionary<string, LinkedListNode<Entry>> _map = new(StringComparer.Ordinal);
-    private readonly LinkedList<Entry> _lru = new();
-    private long _totalBytes;
-
-    public int MaxBytes { get; }
-    public int MaxEntries { get; }
-
     public BilibiliCoverFeatureCache(int maxBytes = DefaultMaxBytes, int maxEntries = DefaultMaxEntries)
-    {
-        MaxBytes = Math.Max(1, maxBytes);
-        MaxEntries = Math.Max(1, maxEntries);
-    }
-
-    public int Count { get { lock (_sync) return _map.Count; } }
-    public long TotalBytes { get { lock (_sync) return _totalBytes; } }
+        : base(maxEntries, maxBytes, static profile => profile.EstimatedByteSize) { }
 
     public bool TryGet(CoverFeatureCacheKey key, out CoverFeatureProfile? profile) =>
         TryGet(key.ToCacheString(), out profile);
 
-    public bool TryGet(string key, out CoverFeatureProfile? profile)
-    {
-        profile = null;
-        if (string.IsNullOrWhiteSpace(key)) return false;
-        lock (_sync)
-        {
-            if (!_map.TryGetValue(key, out var node)) return false;
-            if (!ReferenceEquals(_lru.First, node)) { _lru.Remove(node); _lru.AddFirst(node); }
-            profile = node.Value.Profile;
-            return true;
-        }
-    }
-
     public void Set(CoverFeatureCacheKey key, CoverFeatureProfile? profile) =>
         Set(key.ToCacheString(), profile);
-
-    public void Set(string key, CoverFeatureProfile? profile)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return;
-        lock (_sync)
-        {
-            if (profile is null || profile.EstimatedByteSize <= 0 || profile.EstimatedByteSize > MaxBytes)
-            {
-                RemoveCore(key);
-                return;
-            }
-            int size = profile.EstimatedByteSize;
-            if (_map.TryGetValue(key, out var existing))
-            {
-                _totalBytes = _totalBytes - existing.Value.ByteSize + size;
-                existing.Value.Profile = profile;
-                existing.Value.ByteSize = size;
-                if (!ReferenceEquals(_lru.First, existing)) { _lru.Remove(existing); _lru.AddFirst(existing); }
-            }
-            else
-            {
-                _map[key] = _lru.AddFirst(new Entry { Key = key, Profile = profile, ByteSize = size });
-                _totalBytes += size;
-            }
-            while ((_map.Count > MaxEntries || _totalBytes > MaxBytes) && _lru.Last is { } tail)
-            {
-                _lru.RemoveLast();
-                _map.Remove(tail.Value.Key);
-                _totalBytes -= tail.Value.ByteSize;
-            }
-        }
-    }
-
-    public void Clear()
-    {
-        lock (_sync) { _map.Clear(); _lru.Clear(); _totalBytes = 0; }
-    }
-
-    private void RemoveCore(string key)
-    {
-        if (_map.Remove(key, out var existing)) { _totalBytes -= existing.Value.ByteSize; _lru.Remove(existing); }
-    }
 }
 
 /// <summary>

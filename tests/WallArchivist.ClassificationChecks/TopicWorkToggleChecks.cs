@@ -13,7 +13,7 @@ internal static class TopicWorkToggleChecks
 
     public static void Run(Action<bool, string> check)
     {
-        var repoRoot = LocateRepoRoot();
+        var repoRoot = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         check(repoRoot is not null, "Locate repository root for topic-work toggle checks");
         if (repoRoot is null) return;
 
@@ -321,13 +321,5 @@ internal static class TopicWorkToggleChecks
             && english.GetProperty(zhTip).GetString() == "e.g. \"Topic · Scenery\". Search and tags are unaffected."
             && !string.IsNullOrWhiteSpace(english.GetProperty("显示设置保存失败。{0}").GetString()),
             "UiText.json stays pure CRLF UTF-8 no-BOM with exact paired ZH/EN copy and <=30-char tooltip");
-    }
-
-    private static DirectoryInfo? LocateRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
-        return dir;
     }
 }

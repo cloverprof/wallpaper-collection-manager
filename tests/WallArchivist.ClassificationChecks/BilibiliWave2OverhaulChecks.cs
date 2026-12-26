@@ -314,9 +314,7 @@ internal static class BilibiliWave2OverhaulChecks
 
     private static void RunWave2StaticUiAndGlassChecks(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "BilibiliHarvestWindow.xaml");
         check(dir is not null, "Locate repo root for Wave 2 static checks");
         if (dir is null) return;
 
@@ -365,6 +363,9 @@ internal static class BilibiliWave2OverhaulChecks
             && insp.Contains("slot.Frame.Width = 72;", StringComparison.Ordinal)
             && insp.Contains("slot.Frame.Height = 72;", StringComparison.Ordinal),
             "Wave 2 inspector: full-width overlay hiding left rail, real decoded pixel size display, 72x72 square filmstrip");
+
+        check(nav.Contains("(\"X\", \"切换是否从 B 站列表移除原视频\")", StringComparison.Ordinal),
+            "F1 describes X as toggling original video removal from the Bilibili list");
 
         // 5. Complete shortcuts (1-9, 0, X, Space, Esc, Enter, Ctrl+Z) & clean copy (no pills / no AI jargon).
         check(nav.Contains("TryMapDigitKey", StringComparison.Ordinal)

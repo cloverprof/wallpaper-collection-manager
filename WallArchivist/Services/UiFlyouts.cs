@@ -21,7 +21,7 @@ internal static class UiFlyouts
         public DesktopAcrylicBackdrop? Acrylic;
         public Style? OriginalFlyoutStyle;
         public Style? OriginalMenuStyle;
-        public bool IsSolidApplied;
+        public Surface? Solid;
     }
 
     private static readonly ConditionalWeakTable<FlyoutBase, FlyoutDecoration> Decorated = new();
@@ -32,12 +32,35 @@ internal static class UiFlyouts
     private static readonly Color SolidLightBackground = Color.FromArgb(0xFF, 0xF7, 0xF8, 0xFB);
     private static readonly Color SolidLightBorder = Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
 
-    private static Style? s_solidDarkFlyoutStyle;
-    private static Style? s_solidLightFlyoutStyle;
-    private static Style? s_solidDarkMenuStyle;
-    private static Style? s_solidLightMenuStyle;
-    private static Style? s_highContrastFlyoutStyle;
-    private static Style? s_highContrastMenuStyle;
+    // ThemeService paints the same BackgroundBrush and TextPrimaryBrush instances on
+    // every system color change, including switches between two high contrast themes.
+    private sealed class Surface(SolidColorBrush background, SolidColorBrush border, ElementTheme theme)
+    {
+        internal SolidColorBrush Background { get; } = background;
+        internal SolidColorBrush Border { get; } = border;
+        internal ElementTheme Theme { get; } = theme;
+        internal Thickness Thickness { get; } = new(theme == ElementTheme.Default ? 2 : 1);
+
+        private Style? _flyout;
+        private Style? _menu;
+        internal Style FlyoutStyle => _flyout ??= Build(typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle");
+        internal Style MenuStyle => _menu ??= Build(typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle");
+
+        private Style Build(Type targetType, string baseStyleKey)
+        {
+            var style = new Style(targetType);
+            if (Application.Current.Resources.TryGetValue(baseStyleKey, out var value) && value is Style baseStyle)
+                style.BasedOn = baseStyle;
+            if (Theme != ElementTheme.Default)
+                style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, Theme));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Background));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Border));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, Thickness));
+            return style;
+        }
+    }
+
+    private static Surface? s_dark, s_light, s_highContrast;
 
     internal static MenuFlyout CreateMenu(FlyoutPlacementMode placement = FlyoutPlacementMode.Bottom)
     {
@@ -48,9 +71,9 @@ internal static class UiFlyouts
 
     internal static T Decorate<T>(T flyout) where T : FlyoutBase
     {
-        if (Decorated.TryGetValue(flyout, out _))
+        if (Decorated.TryGetValue(flyout, out var existing))
         {
-            ApplyState(flyout);
+            ApplyState(flyout, existing);
             return flyout;
         }
 
@@ -72,20 +95,15 @@ internal static class UiFlyouts
             Decorate(flyout);
             return;
         }
+        var previous = state.Solid;
         ApplyState(flyout, state);
         if (flyout is Flyout f && f.Content is FrameworkElement content)
-            UpdateLiveFlyoutPresenter(content, state.IsSolidApplied);
+            UpdateLiveFlyoutPresenter(content, state.Solid, previous);
     }
 
     private static void OnFlyoutOpening(object? sender, object e)
     {
         if (sender is FlyoutBase flyout && Decorated.TryGetValue(flyout, out var state))
-            ApplyState(flyout, state);
-    }
-
-    private static void ApplyState(FlyoutBase flyout)
-    {
-        if (Decorated.TryGetValue(flyout, out var state))
             ApplyState(flyout, state);
     }
 
@@ -112,13 +130,13 @@ internal static class UiFlyouts
 
         if (useAcrylic)
         {
-            if (state.IsSolidApplied)
+            if (state.Solid is not null)
             {
                 if (flyout is Flyout f)
                     f.FlyoutPresenterStyle = state.OriginalFlyoutStyle;
                 else if (flyout is MenuFlyout m)
                     m.MenuFlyoutPresenterStyle = state.OriginalMenuStyle;
-                state.IsSolidApplied = false;
+                state.Solid = null;
             }
             return;
         }
@@ -129,20 +147,16 @@ internal static class UiFlyouts
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
 
+        var surface = highContrast
+            ? s_highContrast ??= new(ThemeService.Brush("BackgroundBrush"), ThemeService.Brush("TextPrimaryBrush"), ElementTheme.Default)
+            : light
+                ? s_light ??= new(new(SolidLightBackground), new(SolidLightBorder), ElementTheme.Light)
+                : s_dark ??= new(new(SolidDarkBackground), new(SolidDarkBorder), ElementTheme.Dark);
         if (flyout is Flyout plainFlyout)
-        {
-            plainFlyout.FlyoutPresenterStyle = highContrast
-                ? GetHighContrastFlyoutStyle()
-                : GetSolidFlyoutStyle(light);
-            state.IsSolidApplied = true;
-        }
+            plainFlyout.FlyoutPresenterStyle = surface.FlyoutStyle;
         else if (flyout is MenuFlyout menuFlyout)
-        {
-            menuFlyout.MenuFlyoutPresenterStyle = highContrast
-                ? GetHighContrastMenuStyle()
-                : GetSolidMenuStyle(light);
-            state.IsSolidApplied = true;
-        }
+            menuFlyout.MenuFlyoutPresenterStyle = surface.MenuStyle;
+        state.Solid = surface;
     }
 
     private static ThemeService? TryGetThemeService()
@@ -166,87 +180,25 @@ internal static class UiFlyouts
         }
     }
 
-    private static void UpdateLiveFlyoutPresenter(FrameworkElement content, bool isSolidApplied)
+    private static void UpdateLiveFlyoutPresenter(FrameworkElement content, Surface? surface, Surface? previous)
     {
-        var theme = TryGetThemeService();
-        bool highContrast = theme?.IsHighContrast ?? s_accessibility.HighContrast;
-        bool light = theme?.Mode == ElementTheme.Light;
-        DependencyObject? current = content;
-        while (current is not null)
+        for (DependencyObject? node = content; node is not null; node = VisualTreeHelper.GetParent(node))
         {
-            if (current is FlyoutPresenter presenter)
+            if (node is not FlyoutPresenter presenter) continue;
+            presenter.RequestedTheme = surface?.Theme ?? TryGetThemeService()?.Mode ?? ElementTheme.Dark;
+            if (surface is not null)
             {
-                if (highContrast)
-                {
-                    if (isSolidApplied)
-                    {
-                        var ui = new UISettings();
-                        presenter.Background = new SolidColorBrush(ui.GetColorValue(UIColorType.Background));
-                        presenter.BorderBrush = new SolidColorBrush(ui.GetColorValue(UIColorType.Foreground));
-                        presenter.BorderThickness = new Thickness(2);
-                    }
-                }
-                else
-                {
-                    presenter.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
-                    if (isSolidApplied)
-                    {
-                        presenter.Background = new SolidColorBrush(light ? SolidLightBackground : SolidDarkBackground);
-                        presenter.BorderBrush = new SolidColorBrush(light ? SolidLightBorder : SolidDarkBorder);
-                        presenter.BorderThickness = new Thickness(1);
-                    }
-                }
-                return;
+                presenter.Background = surface.Background;
+                presenter.BorderBrush = surface.Border;
+                presenter.BorderThickness = surface.Thickness;
             }
-            current = VisualTreeHelper.GetParent(current);
+            else if (previous is not null && ReferenceEquals(presenter.Background, previous.Background))
+            {
+                presenter.ClearValue(Control.BackgroundProperty);
+                presenter.ClearValue(Control.BorderBrushProperty);
+                presenter.ClearValue(Control.BorderThicknessProperty);
+            }
+            return;
         }
-    }
-
-    private static Style GetSolidFlyoutStyle(bool light)
-    {
-        if (light)
-            return s_solidLightFlyoutStyle ??= BuildSolidStyle(
-                typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder, light: true);
-        return s_solidDarkFlyoutStyle ??= BuildSolidStyle(
-            typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder, light: false);
-    }
-
-    private static Style GetSolidMenuStyle(bool light)
-    {
-        if (light)
-            return s_solidLightMenuStyle ??= BuildSolidStyle(
-                typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidLightBackground, SolidLightBorder, light: true);
-        return s_solidDarkMenuStyle ??= BuildSolidStyle(
-            typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle", SolidDarkBackground, SolidDarkBorder, light: false);
-    }
-
-    private static Style GetHighContrastFlyoutStyle() =>
-        s_highContrastFlyoutStyle ??= BuildHighContrastStyle(typeof(FlyoutPresenter), "DefaultFlyoutPresenterStyle");
-
-    private static Style GetHighContrastMenuStyle() =>
-        s_highContrastMenuStyle ??= BuildHighContrastStyle(typeof(MenuFlyoutPresenter), "DefaultMenuFlyoutPresenterStyle");
-
-    private static Style BuildSolidStyle(Type targetType, string baseStyleKey, Color background, Color border, bool light)
-    {
-        var style = new Style(targetType);
-        if (Application.Current.Resources.TryGetValue(baseStyleKey, out var baseStyle) && baseStyle is Style s)
-            style.BasedOn = s;
-        style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, light ? ElementTheme.Light : ElementTheme.Dark));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(background)));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(border)));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        return style;
-    }
-
-    private static Style BuildHighContrastStyle(Type targetType, string baseStyleKey)
-    {
-        var ui = new UISettings();
-        var style = new Style(targetType);
-        if (Application.Current.Resources.TryGetValue(baseStyleKey, out var baseStyle) && baseStyle is Style s)
-            style.BasedOn = s;
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(ui.GetColorValue(UIColorType.Background))));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(ui.GetColorValue(UIColorType.Foreground))));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(2)));
-        return style;
     }
 }

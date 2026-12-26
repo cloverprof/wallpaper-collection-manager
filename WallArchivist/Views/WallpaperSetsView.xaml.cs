@@ -606,21 +606,19 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         if (_busy || sender is not FrameworkElement anchor) return;
         var scope = ResolvePlayableWallpapersForScope(_folderId, SetDirectorySearch.Text);
-        string label = CurrentScopeLabel();
-        var menu = BuildSetPlaybackMenu(label, scope);
-        menu.Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
+        var menu = UiFlyouts.CreateMenu(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight);
+        AddSetPlaybackItems(menu, CurrentScopeLabel(), scope, compact: false);
         menu.ShowAt(anchor);
         e.Handled = true;
     }
 
-    private MenuFlyout BuildSetPlaybackMenu(string scopeName, WallpaperInfo[] scope)
+    private void AddSetPlaybackItems(MenuFlyout menu, string scopeName, WallpaperInfo[] scope, bool compact)
     {
-        var menu = UiFlyouts.CreateMenu();
         var randomItem = new MenuFlyoutItem
         {
             Text = UiText.Get("集内随机换一张"),
             Icon = new FontIcon { Glyph = "\uE8B1" },
-            IsEnabled = scope.Length > 0 && _onRandomFromSet is not null
+            IsEnabled = compact || scope.Length > 0 && _onRandomFromSet is not null
         };
         randomItem.Click += (_, _) => _onRandomFromSet?.Invoke(scope, scopeName);
         menu.Items.Add(randomItem);
@@ -629,26 +627,22 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             Text = UiText.Get("直接播此壁纸集"),
             Icon = new SymbolIcon(Symbol.Play),
-            IsEnabled = scope.Length > 0 && _onStartSetSlideshow is not null
+            IsEnabled = compact || scope.Length > 0 && _onStartSetSlideshow is not null
         };
-        foreach (var (seconds, label, order) in new[]
-        {
-            (300, UiText.Get("每 5 分钟 · 随机"), "Random"),
-            (600, UiText.Get("每 10 分钟 · 随机"), "Random"),
-            (900, UiText.Get("每 15 分钟 · 随机"), "Random"),
-            (1800, UiText.Get("每 30 分钟 · 随机"), "Random"),
-            (3600, UiText.Get("每 1 小时 · 随机"), "Random"),
-            (300, UiText.Get("每 5 分钟 · 顺序"), "Sequential")
-        })
-        {
-            var opt = new MenuFlyoutItem { Text = label };
-            int interval = seconds;
-            string playOrder = order;
-            opt.Click += (_, _) => _onStartSetSlideshow?.Invoke(scopeName, scope, interval, playOrder);
-            playSub.Items.Add(opt);
-        }
+        AddInterval(300, UiText.Get("每 5 分钟 · 随机"));
+        AddInterval(600, UiText.Get("每 10 分钟 · 随机"));
+        if (!compact) AddInterval(900, UiText.Get("每 15 分钟 · 随机"));
+        AddInterval(1800, UiText.Get("每 30 分钟 · 随机"));
+        if (!compact) AddInterval(3600, UiText.Get("每 1 小时 · 随机"));
+        AddInterval(300, UiText.Get("每 5 分钟 · 顺序"), "Sequential");
         menu.Items.Add(playSub);
-        return menu;
+
+        void AddInterval(int seconds, string label, string order = "Random")
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) => _onStartSetSlideshow?.Invoke(scopeName, scope, seconds, order);
+            playSub.Items.Add(item);
+        }
     }
 
     private void ShowPage(Page page, string? status = null)
@@ -923,34 +917,7 @@ public sealed partial class WallpaperSetsView : UserControl
             var folderPlayScope = EvaluatePlayableForFolderOrSmart(folder);
             if (folderPlayScope.Length > 0 && (_onRandomFromSet is not null || _onStartSetSlideshow is not null))
             {
-                var randomFolderItem = new MenuFlyoutItem
-                {
-                    Text = UiText.Get("集内随机换一张"),
-                    Icon = new FontIcon { Glyph = "\uE8B1" }
-                };
-                randomFolderItem.Click += (_, _) => _onRandomFromSet?.Invoke(folderPlayScope, folder.Name);
-                menu.Items.Add(randomFolderItem);
-
-                var playFolderSub = new MenuFlyoutSubItem
-                {
-                    Text = UiText.Get("直接播此壁纸集"),
-                    Icon = new SymbolIcon(Symbol.Play)
-                };
-                foreach (var (seconds, label, order) in new[]
-                {
-                    (300, UiText.Get("每 5 分钟 · 随机"), "Random"),
-                    (600, UiText.Get("每 10 分钟 · 随机"), "Random"),
-                    (1800, UiText.Get("每 30 分钟 · 随机"), "Random"),
-                    (300, UiText.Get("每 5 分钟 · 顺序"), "Sequential")
-                })
-                {
-                    var opt = new MenuFlyoutItem { Text = label };
-                    int interval = seconds;
-                    string playOrder = order;
-                    opt.Click += (_, _) => _onStartSetSlideshow?.Invoke(folder.Name, folderPlayScope, interval, playOrder);
-                    playFolderSub.Items.Add(opt);
-                }
-                menu.Items.Add(playFolderSub);
+                AddSetPlaybackItems(menu, folder.Name, folderPlayScope, compact: true);
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             if (folder.Kind == WallpaperSetKind.SmartFilter)

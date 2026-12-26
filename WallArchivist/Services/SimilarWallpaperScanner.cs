@@ -7,6 +7,8 @@ using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
+using static WicNative;
+
 internal sealed record SimilarWallpaper(WallpaperInfo Wallpaper, long? FolderBytes, int PreviewWidth = 0, int PreviewHeight = 0);
 internal sealed record SimilarWallpaperGroup(SimilarWallpaper[] Members, SimilarGroupMatchSummary MatchSummary);
 internal sealed record SimilarWallpaperScan(int Compared, int Total, SimilarWallpaperGroup[] Groups, int IgnoredPairCount = 0);
@@ -351,7 +353,7 @@ internal static class SimilarWallpaperScanner
 
             const uint sampleDim = SimilarWallpaperMatcher.SampleSize;
             const uint interpFant = 3u;
-            Guid dstFmt = WicNative.GuidWicPixelFormat32bppBgra;
+            Guid dstFmt = GuidWicPixelFormat32bppBgra;
             IWICBitmapSource? finalSource = null;
 
             // Prefer scaler-first so WIC JPEG decoder uses fast DCT downscaling; fall back to convert-then-scale for indexed GIF/PNG.
@@ -377,17 +379,8 @@ internal static class SimilarWallpaperScanner
 
             if (finalSource is null) return false;
 
-            const uint stride = sampleDim * 4;
-            var pin = GCHandle.Alloc(pixelBuffer, GCHandleType.Pinned);
-            try
-            {
-                if (finalSource.CopyPixels(IntPtr.Zero, stride, (uint)pixelBuffer.Length, pin.AddrOfPinnedObject()) != 0)
-                    return false;
-            }
-            finally
-            {
-                pin.Free();
-            }
+            var sample = new WICRect { Width = (int)sampleDim, Height = (int)sampleDim };
+            if (!CopyBgra(finalSource, sample, pixelBuffer)) return false;
 
             frameWidth = (int)fw;
             frameHeight = (int)fh;
@@ -517,106 +510,5 @@ internal static class SimilarWallpaperScanner
             return size;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
-    }
-
-    private static IWICImagingFactory? CreateWicFactory()
-    {
-        try
-        {
-            if (Type.GetTypeFromCLSID(WicNative.ClsidWicImagingFactory) is not { } factoryType) return null;
-            return Activator.CreateInstance(factoryType) as IWICImagingFactory;
-        }
-        catch (Exception ex) when (ex is COMException or InvalidCastException)
-        {
-            return null;
-        }
-    }
-
-    private static void ReleaseCom(object? obj)
-    {
-        if (obj is not null && Marshal.IsComObject(obj))
-            Marshal.ReleaseComObject(obj);
-    }
-
-    private static class WicNative
-    {
-        public static readonly Guid ClsidWicImagingFactory = new("cacaf262-9370-4615-a13b-9f5539da4c0a");
-        public static readonly Guid GuidWicPixelFormat32bppBgra = new("6fddc324-4e03-4bfe-b185-3d77768dc90f");
-    }
-
-    [ComImport, Guid("ec5ec8a9-c395-4314-9c77-54d7a935ff70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICImagingFactory
-    {
-        [PreserveSig] int CreateDecoderFromFilename([MarshalAs(UnmanagedType.LPWStr)] string f, IntPtr v, uint a, uint m, out IWICBitmapDecoder d);
-        [PreserveSig] int CreateDecoderFromStream(IntPtr s, IntPtr v, uint m, out IntPtr d);
-        [PreserveSig] int CreateDecoderFromFileHandle(IntPtr h, IntPtr v, uint m, out IntPtr d);
-        [PreserveSig] int CreateComponentInfo(in Guid c, out IntPtr i);
-        [PreserveSig] int CreateDecoder(in Guid g, IntPtr v, out IntPtr d);
-        [PreserveSig] int CreateEncoder(in Guid g, IntPtr v, out IntPtr e);
-        [PreserveSig] int CreatePalette(out IntPtr p);
-        [PreserveSig] int CreateFormatConverter(out IWICFormatConverter c);
-        [PreserveSig] int CreateBitmapScaler(out IWICBitmapScaler s);
-        [PreserveSig] int CreateBitmapClipper(out IntPtr c);
-        [PreserveSig] int CreateBitmapFlipRotator(out IntPtr r);
-        [PreserveSig] int CreateStream(out IntPtr s);
-    }
-
-    [ComImport, Guid("9edde9e7-8dee-47ea-99df-e6faf2ed44bf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICBitmapDecoder
-    {
-        [PreserveSig] int QueryCapability(IntPtr s, out uint c);
-        [PreserveSig] int Initialize(IntPtr s, uint o);
-        [PreserveSig] int GetContainerFormat(out Guid g);
-        [PreserveSig] int GetDecoderInfo(out IntPtr i);
-        [PreserveSig] int CopyPalette(IntPtr p);
-        [PreserveSig] int GetMetadataQueryReader(out IntPtr r);
-        [PreserveSig] int GetPreview(out IntPtr s);
-        [PreserveSig] int GetColorContexts(uint c, IntPtr cc, out uint a);
-        [PreserveSig] int GetThumbnail(out IntPtr t);
-        [PreserveSig] int GetFrameCount(out uint count);
-        [PreserveSig] int GetFrame(uint index, out IWICBitmapFrameDecode frame);
-    }
-
-    [ComImport, Guid("00000120-a8f2-4877-ba0a-fd2b6645fb94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICBitmapSource
-    {
-        [PreserveSig] int GetSize(out uint w, out uint h);
-        [PreserveSig] int GetPixelFormat(out Guid f);
-        [PreserveSig] int GetResolution(out double dx, out double dy);
-        [PreserveSig] int CopyPalette(IntPtr p);
-        [PreserveSig] int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
-    }
-
-    [ComImport, Guid("3b16811b-6a43-4ec9-a813-3d930c13b940"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICBitmapFrameDecode : IWICBitmapSource
-    {
-        [PreserveSig] new int GetSize(out uint w, out uint h);
-        [PreserveSig] new int GetPixelFormat(out Guid f);
-        [PreserveSig] new int GetResolution(out double dx, out double dy);
-        [PreserveSig] new int CopyPalette(IntPtr p);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
-        [PreserveSig] int GetMetadataQueryReader(out IntPtr r);
-    }
-
-    [ComImport, Guid("00000301-a8f2-4877-ba0a-fd2b6645fb94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICFormatConverter : IWICBitmapSource
-    {
-        [PreserveSig] new int GetSize(out uint w, out uint h);
-        [PreserveSig] new int GetPixelFormat(out Guid f);
-        [PreserveSig] new int GetResolution(out double dx, out double dy);
-        [PreserveSig] new int CopyPalette(IntPtr p);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
-        [PreserveSig] int Initialize([MarshalAs(UnmanagedType.Interface)] IWICBitmapSource s, in Guid dst, uint d, IntPtr p, double a, uint pt);
-    }
-
-    [ComImport, Guid("00000302-a8f2-4877-ba0a-fd2b6645fb94"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IWICBitmapScaler : IWICBitmapSource
-    {
-        [PreserveSig] new int GetSize(out uint w, out uint h);
-        [PreserveSig] new int GetPixelFormat(out Guid f);
-        [PreserveSig] new int GetResolution(out double dx, out double dy);
-        [PreserveSig] new int CopyPalette(IntPtr p);
-        [PreserveSig] new int CopyPixels(IntPtr prc, uint cbStride, uint cbBufferSize, IntPtr pbBuffer);
-        [PreserveSig] int Initialize([MarshalAs(UnmanagedType.Interface)] IWICBitmapSource s, uint w, uint h, uint m);
     }
 }
