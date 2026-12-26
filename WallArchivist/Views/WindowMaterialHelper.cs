@@ -511,21 +511,25 @@ internal static class WindowMaterialHelper
                 if (c.IsDetached || !weakWindow.TryGetTarget(out var targetWin) || !weakRoot.TryGetTarget(out var targetRoot))
                     return;
 
-                // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
-                c.LastSignature = null;
-                if (c.LiveGlass is { Attached: false, Status: < 0 } && ReleaseLiveGlassSlot(c.Hwnd))
+                try
                 {
-                    ThemeService.Active.SetSecondaryLiveGlassYield(false);
+                    // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
+                    c.LastSignature = null;
+                    if (c.LiveGlass is { Attached: false, Status: < 0 } && ReleaseLiveGlassSlot(c.Hwnd))
+                    {
+                        ThemeService.Active.SetSecondaryLiveGlassYield(false);
+                    }
+                    if (c.OnLiveGlassStateChanged is { } callback)
+                    {
+                        callback();
+                    }
+                    else
+                    {
+                        SystemBackdrop? current = targetWin.SystemBackdrop;
+                        Sync(targetWin, targetRoot, ref current);
+                    }
                 }
-                if (c.OnLiveGlassStateChanged is { } callback)
-                {
-                    callback();
-                }
-                else
-                {
-                    SystemBackdrop? current = targetWin.SystemBackdrop;
-                    Sync(targetWin, targetRoot, ref current);
-                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
             });
         };
 
@@ -600,7 +604,7 @@ internal static class WindowMaterialHelper
             bar.ButtonPressedBackgroundColor = Color.FromArgb(56, foreground.R, foreground.G, foreground.B);
             cache.LastTitleBarForeground = foreground;
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 
     /// <summary>

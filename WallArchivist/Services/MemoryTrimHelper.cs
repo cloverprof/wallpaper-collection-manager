@@ -125,6 +125,21 @@ internal static class MemoryTrimHelper
                 return;
 
             GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, gentleOnly ? GCCollectionMode.Optimized : GCCollectionMode.Forced, blocking: true, compacting: false);
+            if (!gentleOnly)
+            {
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+            }
+            _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0);
+
+            // Idle settle trim (~20s after last heavy window closed) reclaims late-finalizing COM/WinRT RCWs
+            // and trims idle working-set page re-faults (cancelled immediately on RegisterWindowOpened).
+            await Task.Delay(14000, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)
+                return;
+
+            GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: true, compacting: false);
             _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0);
         }

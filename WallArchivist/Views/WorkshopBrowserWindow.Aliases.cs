@@ -317,51 +317,71 @@ public sealed partial class WorkshopBrowserWindow
                 return;
             }
 
-            DispatcherQueue.TryEnqueue(() =>
+            try
             {
-                if (_isClosed || _isHidden
-                    || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || epoch != _aliasRequestEpoch
-                    || !string.Equals(_aliasResolvedForQuery, query, StringComparison.Ordinal))
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    return;
-                }
+                    if (IsClosingOrHidden
+                        || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || epoch != _aliasRequestEpoch
+                        || !string.Equals(_aliasResolvedForQuery, query, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
 
-                _isOnlineAliasLoading = false;
-                if (online.HasSuggestions)
-                {
-                    var baseline = _currentAliasResolution ?? WorkshopAliasResolution.Empty(query);
-                    _currentAliasResolution = baseline.IsCompound
-                        ? GetOrCreateAliasIndex().ExpandQuery(query, ResolveLocalClassificationRules(), online: online)
-                        : WorkshopAliasIndex.MergeResolutions(baseline, online);
-                }
+                    try
+                    {
+                        _isOnlineAliasLoading = false;
+                        if (online.HasSuggestions)
+                        {
+                            var baseline = _currentAliasResolution ?? WorkshopAliasResolution.Empty(query);
+                            _currentAliasResolution = baseline.IsCompound
+                                ? GetOrCreateAliasIndex().ExpandQuery(query, ResolveLocalClassificationRules(), online: online)
+                                : WorkshopAliasIndex.MergeResolutions(baseline, online);
+                        }
 
-                RenderSmartAliasStrip();
-                if (EmptyStatePanel.Visibility == Visibility.Visible && _lastEmptyDiagnostic is null)
-                    UpdateEmptyStateAliasRescue();
-            });
+                        RenderSmartAliasStrip();
+                        if (EmptyStatePanel.Visibility == Visibility.Visible && _lastEmptyDiagnostic is null)
+                            UpdateEmptyStateAliasRescue();
+                    }
+                    catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+                });
+            }
+            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             System.Diagnostics.Debug.WriteLine($"WorkshopBrowserWindow online alias lookup skipped: {ex.Message}");
-            DispatcherQueue.TryEnqueue(() =>
+            try
             {
-                if (_isClosed || epoch != _aliasRequestEpoch) return;
-                _isOnlineAliasLoading = false;
-                RenderSmartAliasStrip();
-            });
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || epoch != _aliasRequestEpoch) return;
+                    _isOnlineAliasLoading = false;
+                    try { RenderSmartAliasStrip(); }
+                    catch (Exception uiEx) when (IsRoClosedOrWindowDestroyed(uiEx)) { }
+                });
+            }
+            catch (Exception uiEx) when (IsRoClosedOrWindowDestroyed(uiEx)) { }
         }
         finally
         {
-            DispatcherQueue.TryEnqueue(() =>
+            try
             {
-                if (ReferenceEquals(_onlineAliasCts, cts))
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    _onlineAliasCts = null;
-                    try { cts.Dispose(); } catch (ObjectDisposedException) { }
-                }
-            });
+                    if (ReferenceEquals(_onlineAliasCts, cts))
+                    {
+                        _onlineAliasCts = null;
+                        try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                    }
+                });
+            }
+            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+            {
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -378,7 +398,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         ClearAliasChipVisualTrees();
 
-        if (_isClosed
+        if (IsClosingOrHidden
             || _activeTab != WorkshopBrowserTab.Explore
             || _currentMode != WorkshopBrowseMode.Items)
         {
@@ -844,16 +864,17 @@ public sealed partial class WorkshopBrowserWindow
         _aliasResolvedForQuery = "";
         _pendingOnlineAliasQuery = "";
         _pendingOnlineAliasEpoch = 0;
-        WorkCharactersOverflowFlyout.Hide();
+        TryHideFlyout(WorkCharactersOverflowFlyout);
         ClearAliasChipVisualTrees();
         ClearEmptyStateAliasRescue();
         SmartAliasStrip.Visibility = Visibility.Collapsed;
 
         _onlineAliasClient?.ClearCache();
-        bool releasePack = _options.IsLowMemoryMode?.Invoke() == true;
-        _customAliasIndex?.TrimMemory(releaseOfflinePack: releasePack);
+        // Release compiled offline alias pack during hidden idle to keep G2-REUSE idle WS lean;
+        // ResolveLocalAliasOffThreadAsync reloads it lazily off-thread on the next search.
+        _customAliasIndex?.TrimMemory(releaseOfflinePack: true);
         if (WorkshopAliasIndex.IsSharedCreated)
-            WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: releasePack);
+            WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: true);
     }
 
     private void DisposeAliasesOnClose()

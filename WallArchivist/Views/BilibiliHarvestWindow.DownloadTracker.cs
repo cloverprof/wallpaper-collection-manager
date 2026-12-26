@@ -63,7 +63,7 @@ public sealed partial class BilibiliHarvestWindow
 
         try
         {
-            while (!ct.IsCancellationRequested && !_isClosed)
+            while (!ct.IsCancellationRequested && !_isClosed && !_isHidden)
             {
                 IReadOnlyDictionary<ulong, WorkshopDownloadStatus> statuses;
                 bool pollSucceeded = false;
@@ -81,7 +81,7 @@ public sealed partial class BilibiliHarvestWindow
                     statuses = new Dictionary<ulong, WorkshopDownloadStatus>();
                 }
 
-                if (_isClosed || ct.IsCancellationRequested)
+                if (_isClosed || _isHidden || ct.IsCancellationRequested)
                     break;
 
                 if (!pollSucceeded)

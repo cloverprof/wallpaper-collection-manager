@@ -802,7 +802,11 @@ namespace WallArchivist
                 bool inactive = !sender.IsVisible || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
                 ThemeService.Active.PauseGlass(inactive);
                 page.SetDesktopFollowActive(!inactive);
-                if (!IsDockMode && inactive != _previewsPaused)
+                // When MainWindow is auto-minimized behind an active secondary workbench (e.g. BilibiliHarvest),
+                // keep MainPage's decoded gallery cache warm so closing the secondary window doesn't trigger a
+                // full gallery teardown/re-decode WIC handle spike.
+                bool deferCacheEviction = inactive && MemoryTrimHelper.ActiveHeavyWindowCount > 0;
+                if (!IsDockMode && !deferCacheEviction && inactive != _previewsPaused)
                     SetDockPreviewsPaused(inactive);
             }
             if (!_switchingWindowMode && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))

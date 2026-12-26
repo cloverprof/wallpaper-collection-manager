@@ -343,7 +343,7 @@ public sealed partial class WorkshopBrowserWindow
         cardBorder.Tag = holder;
         cardBorder.Loaded += (_, _) =>
         {
-            if (_isClosed || holder.BoundItem is not { } item) return;
+            if (IsClosingOrHidden || holder.BoundItem is not { } item) return;
             ApplyCardStateVisuals(holder, item);
             StartCardPreview(holder, item);
             StartAuthorResolve(holder, item, holder.BindGeneration);
@@ -360,14 +360,14 @@ public sealed partial class WorkshopBrowserWindow
 
         cardBorder.PointerEntered += (_, _) =>
         {
-            if (_isClosed || !cardBorder.IsLoaded) return;
+            if (IsClosingOrHidden || !cardBorder.IsLoaded) return;
             SetCardHover(holder, true);
             if (_motionMode == WorkshopPreviewMotionMode.HoverOnly && holder.BoundItem is not null)
                 StartHoverGifTimer(holder);
         };
         cardBorder.PointerExited += (_, _) =>
         {
-            if (_isClosed || !cardBorder.IsLoaded) return;
+            if (IsClosingOrHidden || !cardBorder.IsLoaded) return;
             SetCardHover(holder, false);
             holder.HoverGifTimer?.Stop();
             if (_motionMode == WorkshopPreviewMotionMode.HoverOnly)
@@ -378,7 +378,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         cardBorder.Tapped += (_, args) =>
         {
-            if (_isClosed || !cardBorder.IsLoaded) return;
+            if (IsClosingOrHidden || !cardBorder.IsLoaded) return;
             if (IsDescendantOfInteractiveChild(args.OriginalSource as DependencyObject))
                 return;
             if (holder.BoundItem is { } item && _ratingFilter.Allows(item.Item.Rating))
@@ -393,7 +393,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void OnCardQuickActionClicked(CardHolder holder)
     {
-        if (_isClosed || holder.BoundItem is not { } bi || !CanPreview(bi.Item.Rating)) return;
+        if (IsClosingOrHidden || holder.BoundItem is not { } bi || !CanPreview(bi.Item.Rating)) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
 
         bool installed = _options.IsLocallyInstalled?.Invoke(bi.Id) == true || bi.Item.IsInstalledOnSteam;
@@ -561,7 +561,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void OnCardSelectionChanged(CardHolder holder, bool isChecked)
     {
-        if (_isClosed || !holder.Root.IsLoaded || _suppressUiEvents || holder.BoundItem is null) return;
+        if (IsClosingOrHidden || !holder.Root.IsLoaded || _suppressUiEvents || holder.BoundItem is null) return;
         int prevCount = _selectedItems.Count;
         ulong id = holder.BoundItem.Id;
         if (isChecked) _selectedItems[id] = holder.BoundItem;
@@ -688,9 +688,10 @@ public sealed partial class WorkshopBrowserWindow
 
     private void RefreshRealizedCardStates()
     {
+        if (IsClosingOrHidden) return;
         foreach (var holder in _realizedCards)
         {
-            if (!_isClosed && holder.Root.IsLoaded && holder.BoundItem is { } bi)
+            if (!IsClosingOrHidden && holder.Root.IsLoaded && holder.BoundItem is { } bi)
                 ApplyCardStateVisuals(holder, bi);
         }
     }
@@ -747,12 +748,13 @@ public sealed partial class WorkshopBrowserWindow
     {
         foreach (var holder in _realizedCards.ToArray())
             DetachCardHolder(holder);
+        _cardFactory?.ClearPooledCoverSources();
         // Clearing _visibleItems lets ItemsRepeater recycle realized cards back into _cardFactory._pool
         // so reopen reuses existing XAML/DComp card subtrees instead of creating ~30 brand-new WinRT trees.
         _visibleItems.Clear();
-        _realizedCards.Clear();
         _pinnedPreviewCounts.Clear();
         _previewCache?.Clear();
+        _realizedCards.Clear();
         _diskCache?.FlushNow();
     }
 

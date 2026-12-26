@@ -221,6 +221,15 @@ public sealed partial class WorkshopBrowserWindow
                 _pool.Push(card);
         }
 
+        public void ClearPooledCoverSources()
+        {
+            foreach (var elem in _pool)
+            {
+                if (elem is Border { Tag: CardHolder holder })
+                    _owner.DetachCardHolder(holder);
+            }
+        }
+
         public void Clear() => _pool.Clear();
     }
 

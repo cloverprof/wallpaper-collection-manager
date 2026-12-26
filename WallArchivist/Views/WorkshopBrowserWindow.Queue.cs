@@ -348,7 +348,7 @@ public sealed partial class WorkshopBrowserWindow
                     }
                 }
 
-                if (!_isClosed)
+                if (!IsClosingOrHidden)
                 {
                     RenderQueueList();
                     RefreshRealizedCardStates();
@@ -358,10 +358,14 @@ public sealed partial class WorkshopBrowserWindow
         finally
         {
             _queueSubmitInFlight = false;
-            if (!_isClosed)
+            if (!IsClosingOrHidden)
             {
-                RenderQueueList();
-                RefreshRealizedCardStates();
+                try
+                {
+                    RenderQueueList();
+                    RefreshRealizedCardStates();
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             }
         }
     }
@@ -388,7 +392,7 @@ public sealed partial class WorkshopBrowserWindow
         try
         {
             var statuses = await _options.Gateway.GetDownloadStatusesAsync(trackIds, timeoutCts.Token);
-            if (_isClosed) return;
+            if (IsClosingOrHidden) return;
             _consecutiveQueuePollFailures = 0;
             foreach (var entry in _queueEntries)
             {
@@ -706,7 +710,8 @@ public sealed partial class WorkshopBrowserWindow
     private async void ParseLinksToGalleryButton_Click(object sender, RoutedEventArgs e)
     {
         var parsed = WorkshopSubscriptions.ParseWorkshopIds(BatchLinksInput.Text);
-        if (parsed.Ids.Length == 0 || _isClosed) return;
+        if (parsed.Ids.Length == 0 || IsClosingOrHidden) return;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
 
         SwitchTab(WorkshopBrowserTab.Explore);
         ResetCoverFailureTracking();
@@ -717,7 +722,7 @@ public sealed partial class WorkshopBrowserWindow
         try
         {
             var lookup = await _options.Gateway.QueryByIdsAsync(parsed.Ids, expandCollections: true, progress: null, timeoutCts.Token);
-            if (_isClosed) return;
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch) return;
             _rawPageItems = lookup.Items.Select(static i => WorkshopBrowseItem.FromRemoteItem(i)).ToList();
             _currentPageData = new WorkshopBrowsePage(
                 _rawPageItems,
@@ -736,10 +741,11 @@ public sealed partial class WorkshopBrowserWindow
             RebuildVisibleItems();
             UpdateStatusAndPagination(_currentPageData);
         }
-        catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (IsClosingOrHidden || _windowCts.IsCancellationRequested) { }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) && IsClosingOrHidden) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch)
             {
                 bool userCanceled = _windowCts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
@@ -752,7 +758,11 @@ public sealed partial class WorkshopBrowserWindow
         }
         finally
         {
-            if (!_isClosed) SetSearchBusy(false);
+            if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch)
+            {
+                try { SetSearchBusy(false); }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            }
         }
     }
 

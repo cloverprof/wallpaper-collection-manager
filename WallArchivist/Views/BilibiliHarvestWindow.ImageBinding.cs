@@ -362,7 +362,7 @@ public sealed partial class BilibiliHarvestWindow
         int? cachedBytesQualityTier)
     {
         var ct = localCts.Token;
-        bool Current() => !_isClosed && !ct.IsCancellationRequested
+        bool Current() => !_isClosed && !_isHidden && !ct.IsCancellationRequested
             && slot.Generation == expectedGen
             && slot.BoundCacheKey == cacheKey;
 
@@ -619,19 +619,23 @@ public sealed partial class BilibiliHarvestWindow
     private void OnImageAssetReady(ImageAssetReadyEvent evt)
     {
         if (_isClosed || _isHidden || Volatile.Read(ref _imagePipelineDisposed) != 0) return;
-        DispatcherQueue.TryEnqueue(() =>
+        try
         {
-            if (_isClosed || _isHidden) return;
-            foreach (var slot in _trackedImageSlots.ToArray())
+            DispatcherQueue.TryEnqueue(() =>
             {
-                if (string.Equals(slot.BoundLogicalKey, evt.AssetIdentity, StringComparison.Ordinal)
-                    && (slot.IsFailed || slot.Image.Source is null || slot.DisplayedQualityTier < evt.QualityTier))
+                if (_isClosed || _isHidden) return;
+                foreach (var slot in _trackedImageSlots.ToArray())
                 {
-                    slot.UpgradeAction?.Invoke(evt);
+                    if (string.Equals(slot.BoundLogicalKey, evt.AssetIdentity, StringComparison.Ordinal)
+                        && (slot.IsFailed || slot.Image.Source is null || slot.DisplayedQualityTier < evt.QualityTier))
+                    {
+                        slot.UpgradeAction?.Invoke(evt);
+                    }
                 }
-            }
-            UpdateFailedImageRetryButton();
-        });
+                UpdateFailedImageRetryButton();
+            });
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 
     private int CountFailedSlotsOnPage()
@@ -736,19 +740,26 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task WarmDecodedCacheAsync(bool isBili, string identity, ulong updatedUnix, byte[] bytes, DecodeTarget target)
     {
+        if (_isClosed || _isHidden) return;
         string logicalKey = BuildLogicalImageKey(isBili, identity, updatedUnix);
         string cacheKey = BuildDecodedCacheKey(logicalKey, target, sourceQualityTier: 0);
         if (_decodedCache.TryGetExact(cacheKey, out _)) return;
         try
         {
             var decoded = await DecodeSingleFlightAsync(cacheKey, bytes, target, _windowCts.Token);
-            if (!_isClosed && decoded is { } px)
-                DispatcherQueue.TryEnqueue(() =>
+            if (!_isClosed && !_isHidden && decoded is { } px)
+            {
+                try
                 {
-                    if (_isClosed) return;
-                    if (!_decodedCache.TryGetExact(cacheKey, out _))
-                        _ = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height, px.SourceWidth, px.SourceHeight);
-                });
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_isClosed || _isHidden) return;
+                        if (!_decodedCache.TryGetExact(cacheKey, out _))
+                            _ = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Pixels, px.Width, px.Height, px.SourceWidth, px.SourceHeight);
+                    });
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }

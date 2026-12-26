@@ -247,32 +247,47 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ApplyWindowMetrics(force: true);
         UpdateTitleBarPassthroughRects();
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
-    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || _isHidden) return;
         UpdateTitleBarPassthroughRects();
+    }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ScheduleLayoutSync();
     }
 
     private void ScheduleLayoutSync()
     {
-        if (_isClosed || Interlocked.Exchange(ref _layoutSyncQueued, 1) != 0)
+        if (_isClosed || _isHidden || Interlocked.Exchange(ref _layoutSyncQueued, 1) != 0)
             return;
-        bool queued = DispatcherQueue.TryEnqueue(() =>
+        bool queued = false;
+        try
         {
-            Interlocked.Exchange(ref _layoutSyncQueued, 0);
-            if (_isClosed) return;
-            ApplyWindowMetrics(force: false);
-            UpdateTitleBarPassthroughRects();
-        });
+            queued = DispatcherQueue.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref _layoutSyncQueued, 0);
+                if (_isClosed || _isHidden) return;
+                try
+                {
+                    ApplyWindowMetrics(force: false);
+                    UpdateTitleBarPassthroughRects();
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            });
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            queued = false;
+        }
         if (!queued)
             Interlocked.Exchange(ref _layoutSyncQueued, 0);
     }
@@ -499,14 +514,17 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelRescore();
         CancelScan();
         StopDownloadTracking();
+        _authors.CancelPending();
         StopPulseTimerForHide();
         StopImageTimersForHide();
         StopWheelTimersForHide();
+        ClearWheelSlotImagesForHide();
         ClearDrawerThumbs();
         _wsSourceCover?.ClearAll();
         CloseInspector();
         ReleaseActiveCards();
         ReleaseCompilationSlots();
+        DetachActiveCandidateGridHandlers();
         ClearDecodedImagesForHide();
 
         try
@@ -529,7 +547,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { AccountAvatarImage.Source = null; } catch (Exception) { }
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
-        AppWindow.Hide();
+        try { AppWindow.Hide(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         HiddenForReuse?.Invoke();
     }
@@ -554,6 +573,14 @@ public sealed partial class BilibiliHarvestWindow : Window
         try { PersistRememberedScanOptionsCore(ignoreClosed: true); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         _isClosed = true;
+        ClearCachedQr();
+        StopQrPolling();
+        CancelBackgroundCompilationQueue();
+        CancelBatchLookup();
+        CancelRescore();
+        CancelScan();
+        StopDownloadTracking();
+        _authors.CancelPending();
         ApplyWindowAppUserModelId(WindowNative.GetWindowHandle(this), null);
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }

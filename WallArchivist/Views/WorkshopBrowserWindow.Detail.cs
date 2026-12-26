@@ -92,7 +92,7 @@ public sealed partial class WorkshopBrowserWindow
         _detailFrost = CreatePrivacyFrost();
         _detailHeroImage.Loaded += (_, _) =>
         {
-            if (!_isClosed && _detailDrawerOpen && _activeDetailItem is { } detail && _mediaCts is null)
+            if (!IsClosingOrHidden && _detailDrawerOpen && _activeDetailItem is { } detail && _mediaCts is null)
                 ShowDetailMedia(detail);
         };
         var heroFrame = new Border
@@ -107,7 +107,7 @@ public sealed partial class WorkshopBrowserWindow
         _detailHeroFrame = heroFrame;
         heroFrame.SizeChanged += (_, e) =>
         {
-            if (_isClosed || e.NewSize.Width < 1) return;
+            if (IsClosingOrHidden || e.NewSize.Width < 1) return;
             UpdateDetailHeroHeight(e.NewSize.Width);
         };
 
@@ -344,7 +344,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private async Task OpenDetailByIdAsync(ulong workshopId)
     {
-        if (_isClosed || workshopId == 0) return;
+        if (IsClosingOrHidden || workshopId == 0) return;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
         _activeDetailItem = null;
         _detailLastFailedId = workshopId;
         ClearDetailContent();
@@ -364,7 +365,7 @@ public sealed partial class WorkshopBrowserWindow
                 includeLongDescription: true,
                 includeChildren: true,
                 timeoutCts.Token);
-            if (_isClosed || !Root.IsLoaded || cts.IsCancellationRequested) return;
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || !Root.IsLoaded || cts.IsCancellationRequested) return;
             if (detail is null || detail.Id != workshopId)
             {
                 ShowDetailError(WorkshopDiagnostics.NotFound(1), workshopId);
@@ -384,10 +385,11 @@ public sealed partial class WorkshopBrowserWindow
             if (FriendlyAuthor(detail) is null && detail.OwnerSteamId != 0)
                 _ = ResolveDetailAuthorAsync(detail, cts.Token);
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed) { }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || IsClosingOrHidden) { }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) && IsClosingOrHidden) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed && Root.IsLoaded && !cts.IsCancellationRequested)
+            if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch && Root.IsLoaded && !cts.IsCancellationRequested)
             {
                 bool userCanceled = cts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
                 ShowDetailError(WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled), workshopId);
@@ -413,7 +415,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private async Task OpenDetailAsync(WorkshopBrowseItem browseItem)
     {
-        if (_isClosed || !_ratingFilter.Allows(browseItem.Item.Rating)) return;
+        if (IsClosingOrHidden || !_ratingFilter.Allows(browseItem.Item.Rating)) return;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
         ReleaseDetailHeroResources();
         _activeDetailItem = browseItem;
         ShowDetailDrawerShell();
@@ -436,7 +439,7 @@ public sealed partial class WorkshopBrowserWindow
                 includeLongDescription: true,
                 includeChildren: true,
                 timeoutCts.Token);
-            if (_isClosed || cts.IsCancellationRequested || enriched is null || _activeDetailItem?.Id != browseItem.Id)
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || enriched is null || _activeDetailItem?.Id != browseItem.Id)
                 return;
             if (!Root.IsLoaded || enriched.Id != browseItem.Id) return;
             // Enrichment can be less specific than the gallery. Never downgrade a protected item to G.

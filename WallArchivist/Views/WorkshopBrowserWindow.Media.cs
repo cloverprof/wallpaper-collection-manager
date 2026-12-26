@@ -20,7 +20,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void StartAuthorResolve(CardHolder holder, WorkshopBrowseItem browseItem, int gen)
     {
-        if (_isClosed || _authorResolver is null || browseItem.OwnerSteamId == 0 || !holder.Root.IsLoaded) return;
+        if (IsClosingOrHidden || _authorResolver is null || browseItem.OwnerSteamId == 0 || !holder.Root.IsLoaded) return;
         if (holder.AuthorCts is not null || FriendlyAuthor(browseItem) is not null) return;
         var cts = holder.AuthorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _ = ResolveCardAuthorAsync(holder, browseItem, gen, cts);
@@ -29,17 +29,19 @@ public sealed partial class WorkshopBrowserWindow
     private async Task ResolveCardAuthorAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationTokenSource authorCts)
     {
         var ct = authorCts.Token;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
         try
         {
             if (_authorResolver is null) return;
             string? resolved = await _authorResolver.ResolveAsync(browseItem.Item, ct);
-            if (_isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen || !holder.Root.IsLoaded) return;
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || holder.BindGeneration != gen || !holder.Root.IsLoaded) return;
             string? clean = DisplayName(resolved);
             if (clean is not null)
                 ApplyResolvedAuthorName(browseItem.OwnerSteamId, clean);
             else if (holder.BoundItem?.OwnerSteamId == browseItem.OwnerSteamId && FriendlyAuthor(holder.BoundItem) is null)
                 holder.AuthorText.Text = UiText.Get("未知作者");
         }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         finally
         {
             if (ReferenceEquals(holder.AuthorCts, authorCts))
@@ -52,16 +54,21 @@ public sealed partial class WorkshopBrowserWindow
 
     private async Task ResolveDetailAuthorAsync(WorkshopBrowseItem detail, CancellationToken ct)
     {
-        if (_authorResolver is null || detail.OwnerSteamId == 0 || FriendlyAuthor(detail) is not null) return;
-        string? resolved = await _authorResolver.ResolveAsync(detail.Item, ct);
-        if (_isClosed || ct.IsCancellationRequested) return;
-        if (DisplayName(resolved) is { } clean)
-            ApplyResolvedAuthorName(detail.OwnerSteamId, clean);
+        if (IsClosingOrHidden || _authorResolver is null || detail.OwnerSteamId == 0 || FriendlyAuthor(detail) is not null) return;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        try
+        {
+            string? resolved = await _authorResolver.ResolveAsync(detail.Item, ct);
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested) return;
+            if (DisplayName(resolved) is { } clean)
+                ApplyResolvedAuthorName(detail.OwnerSteamId, clean);
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
     private void ApplyResolvedAuthorName(ulong ownerId, string name)
     {
-        if (ownerId == 0 || _isClosed) return;
+        if (ownerId == 0 || IsClosingOrHidden) return;
         foreach (var holder in _realizedCards)
         {
             if (holder.Root.IsLoaded && holder.BoundItem?.OwnerSteamId == ownerId)
@@ -100,7 +107,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void ShowDetailMedia(WorkshopBrowseItem detail)
     {
-        if (_isClosed || _detailHeroImage is null || _detailFrost is null || _detailExtraPreviewsHost is null) return;
+        if (IsClosingOrHidden || _detailHeroImage is null || _detailFrost is null || _detailExtraPreviewsHost is null) return;
         if (!CanPreview(detail.Item.Rating))
         {
             ReleaseDetailHeroResources();
@@ -152,7 +159,7 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private bool CanShowMedia(ulong id, CancellationToken token) =>
-        !_isClosed && !token.IsCancellationRequested && _detailDrawerOpen && _detailHeroImage?.IsLoaded == true
+        !IsClosingOrHidden && !token.IsCancellationRequested && _detailDrawerOpen && _detailHeroImage?.IsLoaded == true
         && _activeDetailItem is { } item && item.Id == id && CanPreview(item.Item.Rating);
 
     private void SelectPreview(ulong id, string url, CancellationToken token)

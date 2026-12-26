@@ -28,8 +28,10 @@ internal sealed class GlassUnderlay : SystemBackdrop
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
-        target.SystemBackdrop = null;
-        _brush?.Dispose();
+        try { target.SystemBackdrop = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        try { _brush?.Dispose(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         _brush = null;
         base.OnTargetDisconnected(target);
     }

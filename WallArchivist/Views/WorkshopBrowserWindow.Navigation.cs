@@ -22,8 +22,14 @@ public sealed partial class WorkshopBrowserWindow
             return;
         }
         _isClosed = true;
+        Interlocked.Increment(ref _hideEpoch);
+        Interlocked.Increment(ref _requestEpoch);
+        StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();
+        CancelOnlineAliasLookup();
+        CancelDetailLoad();
+        _authorResolver?.CancelPending();
         StopAllHoverGifs();
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
@@ -42,17 +48,17 @@ public sealed partial class WorkshopBrowserWindow
 
     private void SearchInput_GotFocus(object sender, RoutedEventArgs e)
     {
-        if (!_isClosed) SearchBoxContainer.BorderBrush = _accentBrush;
+        if (!IsClosingOrHidden) SearchBoxContainer.BorderBrush = _accentBrush;
     }
 
     private void SearchInput_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (!_isClosed) SearchBoxContainer.BorderBrush = _pillBorderBrush;
+        if (!IsClosingOrHidden) SearchBoxContainer.BorderBrush = _pillBorderBrush;
     }
 
     private void SearchInput_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_suppressUiEvents || _isClosed) return;
+        if (_suppressUiEvents || IsClosingOrHidden) return;
         UpdateSmartPasteDetection(SearchInput.Text);
         OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         ScheduleDebouncedSearch();
@@ -60,7 +66,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void SearchInput_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        if (e.Key != VirtualKey.Enter || _isClosed) return;
+        if (e.Key != VirtualKey.Enter || IsClosingOrHidden) return;
         e.Handled = true;
         CancelDebouncedSearch();
         if (!TryHandleDirectPasteAction())
@@ -155,7 +161,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void SortCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressUiEvents || _isClosed) return;
+        if (_suppressUiEvents || IsClosingOrHidden) return;
         if (SortCombo.SelectedItem is SortOption option)
         {
             _currentSort = option.Sort;
@@ -172,7 +178,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void PrivacyBlurToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosed) return;
+        if (IsClosingOrHidden) return;
         _maskSensitive = PrivacyBlurToggle.IsChecked == true;
         var affected = _rawPageItems.Where(i => i.Item.Rating != WallpaperContentRating.Everyone)
             .Select(i => i.Id).ToHashSet();
@@ -260,8 +266,9 @@ public sealed partial class WorkshopBrowserWindow
 
     private async Task ExecuteBrowseAsync(WorkshopSearchQuery query, bool pushHistory, double restoreScrollOffset = 0)
     {
-        if (_isClosed) return;
+        if (IsClosingOrHidden) return;
         int epoch = Interlocked.Increment(ref _requestEpoch);
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
         CancelActiveSearch();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _searchCts = cts;
@@ -308,7 +315,7 @@ public sealed partial class WorkshopBrowserWindow
                     OnSearchTextChangedForAliases(SearchInput.Text);
                 int aliasEpoch = _aliasRequestEpoch;
                 await _pendingLocalLookup.WaitAsync(timeoutCts.Token);
-                if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch || aliasEpoch != _aliasRequestEpoch) return;
+                if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch || aliasEpoch != _aliasRequestEpoch) return;
             }
 
             string querySig = BuildQuerySignature(query);
@@ -368,7 +375,7 @@ public sealed partial class WorkshopBrowserWindow
                 };
             }
 
-            if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch) return;
 
             if (!string.IsNullOrWhiteSpace(page.NextCursor))
                 _cursorByPage[page.Page + 1u] = page.NextCursor;
@@ -382,20 +389,29 @@ public sealed partial class WorkshopBrowserWindow
 
             if (restoreScrollOffset > 0)
             {
-                DispatcherQueue.TryEnqueue(() =>
+                try
                 {
-                    if (!_isClosed && Root.IsLoaded && epoch == _requestEpoch) CardsScrollViewer.ChangeView(null, restoreScrollOffset, null, disableAnimation: true);
-                });
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch && Root.IsLoaded && epoch == _requestEpoch)
+                        {
+                            try { CardsScrollViewer.ChangeView(null, restoreScrollOffset, null, disableAnimation: true); }
+                            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+                        }
+                    });
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             }
             else
             {
                 CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
             }
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed || epoch != _requestEpoch) { }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || IsClosingOrHidden || epoch != _requestEpoch) { }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) && (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch)) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed && epoch == _requestEpoch)
+            if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch && epoch == _requestEpoch)
             {
                 _currentPageData = null;
                 _rawPageItems.Clear();
@@ -416,16 +432,20 @@ public sealed partial class WorkshopBrowserWindow
                 _searchCts = null;
                 try { cts.Dispose(); } catch (ObjectDisposedException) { }
             }
-            if (epoch == _requestEpoch && !_isClosed)
-                SetSearchBusy(false);
+            if (epoch == _requestEpoch && !IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch)
+            {
+                try { SetSearchBusy(false); }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            }
         }
     }
 
     private async Task RunWebOnlyRetryAsync()
     {
-        if (_isClosed || _options.RetryWebOnlyAsync is not { } webRetry) return;
+        if (IsClosingOrHidden || _options.RetryWebOnlyAsync is not { } webRetry) return;
         var query = BuildCurrentQuery(page: 1);
         int epoch = Interlocked.Increment(ref _requestEpoch);
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
         CancelActiveSearch();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _searchCts = cts;
@@ -439,17 +459,18 @@ public sealed partial class WorkshopBrowserWindow
         try
         {
             var page = await webRetry(query, timeoutCts.Token);
-            if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch) return;
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
             RebuildVisibleItems();
             UpdateStatusAndPagination(page);
             CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosed || epoch != _requestEpoch) { }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || IsClosingOrHidden || epoch != _requestEpoch) { }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) && (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch)) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed && epoch == _requestEpoch)
+            if (!IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch && epoch == _requestEpoch)
             {
                 _currentPageData = null;
                 _rawPageItems.Clear();
@@ -469,8 +490,11 @@ public sealed partial class WorkshopBrowserWindow
                 _searchCts = null;
                 try { cts.Dispose(); } catch (ObjectDisposedException) { }
             }
-            if (epoch == _requestEpoch && !_isClosed)
-                SetSearchBusy(false);
+            if (epoch == _requestEpoch && !IsClosingOrHidden && Volatile.Read(ref _hideEpoch) == hideEpoch)
+            {
+                try { SetSearchBusy(false); }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            }
         }
     }
 
@@ -599,7 +623,7 @@ public sealed partial class WorkshopBrowserWindow
         try
         {
             var parent = await _options.Gateway.GetItemDetailAsync(id, false, false, false, token);
-            if (_isClosed || !Root.IsLoaded || token.IsCancellationRequested || epoch != _requestEpoch
+            if (IsClosingOrHidden || !Root.IsLoaded || token.IsCancellationRequested || epoch != _requestEpoch
                 || _currentCollectionId != id || parent?.Id != id) return;
             _currentCollectionTitle = DisplayName(parent.Title);
             RenderContextHeader(_currentPageData);

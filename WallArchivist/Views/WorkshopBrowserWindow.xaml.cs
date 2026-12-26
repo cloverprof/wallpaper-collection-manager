@@ -130,8 +130,20 @@ public sealed partial class WorkshopBrowserWindow : Window
     private bool _suppressUiEvents;
 
     internal bool IsHidden => _isHidden;
+    private bool IsClosingOrHidden => _isClosed || _isHidden;
+    private const int RoEClosedHResult = unchecked((int)0x80000013);
     private int _requestEpoch;
     private int _hideEpoch;
+
+    private static bool IsRoClosedOrWindowDestroyed(Exception ex) =>
+        ex is COMException or InvalidOperationException or ObjectDisposedException;
+
+    private static void TryHideFlyout(Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase? flyout)
+    {
+        if (flyout is not { IsOpen: true }) return;
+        try { flyout.Hide(); }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+    }
 
     private WorkshopBrowsePage? _currentPageData;
     private List<WorkshopBrowseItem> _rawPageItems = [];
@@ -647,17 +659,22 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed || _isHidden) return;
-        DispatcherQueue.TryEnqueue(() =>
+        if (IsClosingOrHidden) return;
+        try
         {
-            if (_isClosed || _isHidden) return;
-            ApplyThemeResources();
-        });
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsClosingOrHidden) return;
+                try { ApplyThemeResources(); }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
-        if (_isClosed) return;
+        if (IsClosingOrHidden) return;
         UpdateTitleBarPassthroughRects();
         UpdateResponsiveLayout(Root.ActualWidth);
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
@@ -665,17 +682,20 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isClosed) return;
+        if (IsClosingOrHidden) return;
         UpdateTitleBarPassthroughRects();
         UpdateResponsiveLayout(e.NewSize.Width);
     }
 
-    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+    private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (IsClosingOrHidden) return;
         UpdateTitleBarPassthroughRects();
+    }
 
     private void UpdateTitleBarPassthroughRects()
     {
-        if (_isClosed || !Root.IsLoaded || Root.XamlRoot is null) return;
+        if (IsClosingOrHidden || !Root.IsLoaded || Root.XamlRoot is null) return;
         try
         {
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
@@ -902,7 +922,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void Root_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_isClosed) return;
+        if (IsClosingOrHidden) return;
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
@@ -953,14 +973,22 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     internal void RefreshExternalLibraryState()
     {
-        if (_isClosed || _isHidden) return;
-        DispatcherQueue.TryEnqueue(() =>
+        if (IsClosingOrHidden) return;
+        try
         {
-            if (_isClosed || _isHidden) return;
-            RefreshRealizedCardStates();
-            if (_activeDetailItem is { } active) BindDetail(active);
-            UpdateSelectionSummary();
-        });
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsClosingOrHidden) return;
+                try
+                {
+                    RefreshRealizedCardStates();
+                    if (_activeDetailItem is { } active) BindDetail(active);
+                    UpdateSelectionSummary();
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
     internal void ShowAndRefresh(WallpaperRatingFilter syncedRatingFilter)
@@ -1003,7 +1031,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         if (CardsRepeater.ItemsSource is null)
             CardsRepeater.ItemsSource = _visibleItems;
-        QueueListHost.ItemsSource = _queueEntries;
+        if (QueueListHost.ItemsSource is null)
+            QueueListHost.ItemsSource = _queueEntries;
         if (_queueEntries.Count > 0)
         {
             RenderQueueList();
@@ -1025,21 +1054,26 @@ public sealed partial class WorkshopBrowserWindow : Window
     private void HideForReuse()
     {
         if (_isClosed || _isHidden) return;
+        // Synchronously fence off all async callbacks & cancel active CTS BEFORE touching UI or AppWindow.Hide()
+        // so late WinRT/XAML mutations never hit RO_E_CLOSED (0x80000013 / 0xC000027B).
         _isHidden = true;
         Interlocked.Increment(ref _hideEpoch);
-        SaveLastBrowseStateOnClose();
+        Interlocked.Increment(ref _requestEpoch);
         StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();
-        CleanupAliasesForHide();
+        CancelOnlineAliasLookup();
+        CancelDetailLoad();
         _authorResolver?.CancelPending();
         StopAllHoverGifs();
+
+        SaveLastBrowseStateOnClose();
+        CleanupAliasesForHide();
         CloseDetailDrawer();
         CloseOverlayDrawer();
-        QueueFlyout.Hide();
-        SettingsFlyout.Hide();
-        RatingSafetyFlyout.Hide();
-        CancelDetailLoad();
+        TryHideFlyout(QueueFlyout);
+        TryHideFlyout(SettingsFlyout);
+        TryHideFlyout(RatingSafetyFlyout);
         ReleaseDetailHeroResources();
         ClearCardsForHide();
         ClearQueueResourcesForHide();
@@ -1053,7 +1087,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         _textShadowHelper?.Clear();
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
-        AppWindow.Hide();
+        try { AppWindow.Hide(); }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
     }
 

@@ -79,10 +79,10 @@ internal sealed partial class WallpaperHdExportWindow
             ApplyUnpackFilter();
         }
         catch (OperationCanceledException) { }
-        catch (ObjectDisposedException) when (_isClosed) { }
-        catch (Exception ex)
+        catch (ObjectDisposedException) when (_isClosed || _isHidden) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden && epoch == _sessionEpoch)
             {
                 UnpackEmptyText.Text = ex.Message;
                 UnpackEmptyPanel.Visibility = Visibility.Visible;
@@ -273,7 +273,7 @@ internal sealed partial class WallpaperHdExportWindow
 
     private async void ExtractSelectedButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_packageInfo is null || _isExtracting || _isClosed) return;
+        if (_packageInfo is null || _isExtracting || _isClosed || _isHidden) return;
         var selected = _allEntries.Where(x => x.IsSelected).Select(x => x.Entry).ToList();
         if (selected.Count == 0) return;
 
@@ -305,10 +305,10 @@ internal sealed partial class WallpaperHdExportWindow
             return;
         }
 
-        if (folder is null || _isClosed)
+        if (folder is null || _isClosed || _isHidden)
         {
             _isExtracting = false;
-            if (!_isClosed) UpdateUnpackSelectionSummary();
+            if (!_isClosed && !_isHidden) UpdateUnpackSelectionSummary();
             return;
         }
 
@@ -319,7 +319,7 @@ internal sealed partial class WallpaperHdExportWindow
         bool convertTex = ConvertTexCheckBox.IsChecked == true;
         var progress = new Progress<PkgExtractProgress>(p =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             UnpackProgressBar.Value = p.TotalCount > 0 ? p.CompletedCount * 100.0 / p.TotalCount : 0;
             UnpackProgressText.Text = UiText.Format($"正在导出 {p.CompletedCount}/{p.TotalCount} · {Path.GetFileName(p.CurrentEntryPath)}");
         });
@@ -327,14 +327,14 @@ internal sealed partial class WallpaperHdExportWindow
         if (!TryGetWindowToken(out var windowCt))
         {
             _isExtracting = false;
-            if (!_isClosed) UpdateUnpackSelectionSummary();
+            if (!_isClosed && !_isHidden) UpdateUnpackSelectionSummary();
             return;
         }
         try
         {
             var result = await PkgTexUnpacker.ExtractEntriesAsync(
                 _packageInfo.PackagePath, selected, folder.Path, convertTex, progress, windowCt);
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
 
             _lastOutputFolder = folder.Path;
             _exportPrefs = _exportPrefs with { LastUnpackDirectory = folder.Path };

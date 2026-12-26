@@ -25,6 +25,15 @@ public sealed partial class BilibiliHarvestWindow
     private ulong _pulseWorkshopId;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pulseTimer;
     private BilibiliV3GridPlan _lastGridPlan;
+    private Grid? _activeCandidateGrid;
+
+    private void DetachActiveCandidateGridHandlers()
+    {
+        if (_activeCandidateGrid is not { } grid) return;
+        _activeCandidateGrid = null;
+        grid.PointerWheelChanged -= OnCandidateGridWheel;
+        grid.KeyDown -= OnCandidateGridKeyDown;
+    }
 
     private void OnCandidateViewportSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -63,6 +72,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void RenderCandidateGrid(BilibiliHarvestItem item, WorkbenchWorkspaceSnapshot snap)
     {
+        DetachActiveCandidateGridHandlers();
         ReleaseActiveCards();
         ReleaseCompilationSlots();
         CandidateGridHost.Children.Clear();
@@ -195,6 +205,7 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         CandidateGridHost.Children.Add(outer);
+        _activeCandidateGrid = grid;
         grid.PointerWheelChanged += OnCandidateGridWheel;
         grid.KeyDown += OnCandidateGridKeyDown;
         UpdateFailedImageRetryButton();

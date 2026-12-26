@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Media;
@@ -29,6 +30,12 @@ internal sealed class FrostedBackdrop : SystemBackdrop
             HighContrastBackgroundColor = defaultConfig.HighContrastBackgroundColor,
             Theme = defaultConfig.Theme
         };
+        if (_controller is { } existing)
+        {
+            _controller = null;
+            try { existing.Dispose(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
         _controller = new DesktopAcrylicController();
         _controller.SetSystemBackdropConfiguration(_configuration);
         _controller.AddSystemBackdropTarget(target);
@@ -62,8 +69,10 @@ internal sealed class FrostedBackdrop : SystemBackdrop
         if (_controller is { } previous)
         {
             _controller = null;
-            previous.RemoveSystemBackdropTarget(target);
-            previous.Dispose();
+            try { previous.RemoveSystemBackdropTarget(target); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            try { previous.Dispose(); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
         base.OnTargetDisconnected(target);
     }

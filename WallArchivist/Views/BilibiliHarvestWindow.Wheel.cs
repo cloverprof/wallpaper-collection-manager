@@ -737,6 +737,17 @@ public sealed partial class BilibiliHarvestWindow
         _pendingWorkspaceBindIndex = -1;
     }
 
+    private void ClearWheelSlotImagesForHide()
+    {
+        for (int i = 0; i < _wheelSlots.Count; i++)
+        {
+            var slot = _wheelSlots[i];
+            slot.BoundItemIndex = int.MinValue;
+            slot.BoundItemKey = null;
+            slot.Cover.ClearAll();
+        }
+    }
+
     private void DisposeWheel()
     {
         StopWheelTimersForHide();

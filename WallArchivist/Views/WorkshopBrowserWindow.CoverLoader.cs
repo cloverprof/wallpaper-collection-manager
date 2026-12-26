@@ -49,38 +49,49 @@ public sealed partial class WorkshopBrowserWindow
     private void StopPreviewEntryOnUiThread(ulong id, BoundedPreviewEntry entry)
     {
         if (_isClosed) return;
-        if (DispatcherQueue.HasThreadAccess)
-            entry.SetPlaying(false);
-        else
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!_isClosed) entry.SetPlaying(false);
-            });
+        try
+        {
+            if (DispatcherQueue.HasThreadAccess)
+                entry.SetPlaying(false);
+            else
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_isClosed) entry.SetPlaying(false);
+                });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
     private void DisposePreviewEntryOnUiThread(BoundedPreviewEntry entry)
     {
-        if (DispatcherQueue.HasThreadAccess)
+        try
         {
-            DetachAndDisposeEntryOnUiThread(entry);
-            return;
-        }
-        if (_isClosed)
-        {
-            entry.Dispose();
-            return;
-        }
-        if (!DispatcherQueue.TryEnqueue(() =>
+            if (DispatcherQueue.HasThreadAccess)
             {
-                if (_isClosed)
-                {
-                    entry.Dispose();
-                    return;
-                }
                 DetachAndDisposeEntryOnUiThread(entry);
-            }))
+                return;
+            }
+            if (_isClosed)
+            {
+                entry.StopAndDispose();
+                return;
+            }
+            if (!DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed)
+                    {
+                        entry.StopAndDispose();
+                        return;
+                    }
+                    DetachAndDisposeEntryOnUiThread(entry);
+                }))
+            {
+                entry.StopAndDispose();
+            }
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
         {
-            entry.Dispose();
+            entry.StopAndDispose();
         }
     }
 
@@ -90,29 +101,40 @@ public sealed partial class WorkshopBrowserWindow
         {
             foreach (var holder in _realizedCards)
             {
-                if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Source))
+                try
                 {
-                    holder.CancelAndDisposeHoverGif(restoreStaticCover: false);
-                    holder.DetachBoundGifFailedHandler();
-                    if (holder.PinnedPreviewId != 0)
+                    if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Source))
                     {
-                        UnpinPreview(holder.PinnedPreviewId);
-                        holder.PinnedPreviewId = 0;
-                    }
-                    holder.BoundPreview = null;
-                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                    if (!_isHidden && holder.Root.IsLoaded && holder.BoundItem is { } item && CanPreview(item.Item.Rating))
-                    {
-                        SetCardCoverState(holder, string.IsNullOrWhiteSpace(item.Item.PreviewUrl)
-                            ? CoverLoadState.NoPreview
-                            : CoverLoadState.Failed);
+                        holder.CancelAndDisposeHoverGif(restoreStaticCover: false);
+                        holder.DetachBoundGifFailedHandler();
+                        if (holder.PinnedPreviewId != 0)
+                        {
+                            UnpinPreview(holder.PinnedPreviewId);
+                            holder.PinnedPreviewId = 0;
+                        }
+                        holder.BoundPreview = null;
+                        holder.Cover.Source = null;
+                        if (!_isHidden && holder.Root.IsLoaded && holder.BoundItem is { } item && CanPreview(item.Item.Rating))
+                        {
+                            SetCardCoverState(holder, string.IsNullOrWhiteSpace(item.Item.PreviewUrl)
+                                ? CoverLoadState.NoPreview
+                                : CoverLoadState.Failed);
+                        }
                     }
                 }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             }
-            if (_detailHeroImage is not null && ReferenceEquals(_detailHeroImage.Source, entry.Source))
+            if (_detailHeroImage is not null)
             {
-                try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                _detailHeroItemId = 0;
+                try
+                {
+                    if (ReferenceEquals(_detailHeroImage.Source, entry.Source))
+                    {
+                        _detailHeroImage.Source = null;
+                        _detailHeroItemId = 0;
+                    }
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             }
             foreach (var q in _queueEntries)
             {
@@ -121,12 +143,30 @@ public sealed partial class WorkshopBrowserWindow
             }
             foreach (var row in _queueRows)
             {
-                if (ReferenceEquals(row.ThumbImage.Source, entry.Source))
+                try
                 {
-                    try { row.ThumbImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                    row.ThumbFallback.Visibility = Visibility.Visible;
+                    if (ReferenceEquals(row.ThumbImage.Source, entry.Source))
+                    {
+                        row.ThumbImage.Source = null;
+                        row.ThumbFallback.Visibility = Visibility.Visible;
+                    }
                 }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             }
+        }
+
+        // Stop playback immediately, then defer IClosable.Dispose() (SoftwareBitmapSource / InMemoryRandomAccessStream)
+        // to a Low-priority UI tick so WinUI's current composition/hide/recycle frame never touches a closed WinRT object
+        // (eliminates 0x80000013 RO_E_CLOSED -> 0xC000027B stowed exception on WM_CLOSE / HideForReuse).
+        entry.SetPlaying(false);
+        if (!_isClosed)
+        {
+            try
+            {
+                if (DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => entry.StopAndDispose()))
+                    return;
+            }
+            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         }
         entry.StopAndDispose();
     }
@@ -350,14 +390,21 @@ public sealed partial class WorkshopBrowserWindow
         {
             if (!dispatchedToUi)
             {
-                DispatcherQueue.TryEnqueue(() =>
+                try
                 {
-                    if (ReferenceEquals(holder.HoverGifCts, cts))
+                    DispatcherQueue.TryEnqueue(() =>
                     {
-                        holder.HoverGifCts = null;
-                        try { cts.Dispose(); } catch (ObjectDisposedException) { }
-                    }
-                });
+                        if (ReferenceEquals(holder.HoverGifCts, cts))
+                        {
+                            holder.HoverGifCts = null;
+                            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                        }
+                    });
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+                {
+                    try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                }
             }
         }
     }
@@ -546,8 +593,24 @@ public sealed partial class WorkshopBrowserWindow
                 entry.SetPlaying(_motionMode == WorkshopPreviewMotionMode.All);
             }
 
-            holder.Cover.Source = entry.Source;
+            if (entry.IsDisposed || IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch)
+                return;
+
+            try
+            {
+                holder.Cover.Source = entry.Source;
+            }
+            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+            {
+                if (holder.PinnedPreviewId != 0)
+                {
+                    UnpinPreview(holder.PinnedPreviewId);
+                    holder.PinnedPreviewId = 0;
+                }
+                holder.BoundPreview = null;
+            }
         }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         finally
         {
             // Dispose linked CTS immediately on completion so _windowCts does not accumulate dead registrations.
@@ -827,52 +890,63 @@ public sealed partial class WorkshopBrowserWindow
             return null;
         }
 
-        bool enqueued = DispatcherQueue.TryEnqueue(async () =>
+        bool enqueued = false;
+        try
         {
-            SoftwareBitmapSource? surface = null;
-            try
+            enqueued = DispatcherQueue.TryEnqueue(async () =>
             {
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                SoftwareBitmapSource? surface = null;
+                try
                 {
-                    tcs.TrySetResult(null);
-                    return;
-                }
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        tcs.TrySetResult(null);
+                        return;
+                    }
 
-                surface = new SoftwareBitmapSource();
-                await surface.SetBitmapAsync(softBmp);
+                    surface = new SoftwareBitmapSource();
+                    await surface.SetBitmapAsync(softBmp);
 
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || ct.IsCancellationRequested || !CanPreview(item.Rating))
-                {
-                    surface.Dispose();
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        try { surface.Dispose(); } catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+                        surface = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+
+                    var entry = new BoundedPreviewEntry(stream: null, staticSurface: surface)
+                    {
+                        Source = surface,
+                        IsAnimatedGif = false,
+                        SourceIsGif = isGif,
+                        AccountedBytes = accountedBytes
+                    };
                     surface = null;
-                    tcs.TrySetResult(null);
-                    return;
+                    if (!tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accountedBytes, false)))
+                        entry.StopAndDispose();
                 }
-
-                var entry = new BoundedPreviewEntry(stream: null, staticSurface: surface)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    Source = surface,
-                    IsAnimatedGif = false,
-                    SourceIsGif = isGif,
-                    AccountedBytes = accountedBytes
-                };
-                surface = null;
-                if (!tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accountedBytes, false)))
-                    entry.StopAndDispose();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                surface?.Dispose();
-                System.Diagnostics.Debug.WriteLine($"WorkshopBrowser SoftwareBitmapSource bind skipped ({item.Id}): {ex.GetType().Name}");
-                tcs.TrySetResult(null);
-            }
-            finally
-            {
-                softBmp.Dispose();
-            }
-        });
+                    if (surface is not null)
+                    {
+                        try { surface.Dispose(); } catch (Exception disposeEx) when (IsRoClosedOrWindowDestroyed(disposeEx)) { }
+                    }
+                    System.Diagnostics.Debug.WriteLine($"WorkshopBrowser SoftwareBitmapSource bind skipped ({item.Id}): {ex.GetType().Name}");
+                    tcs.TrySetResult(null);
+                }
+                finally
+                {
+                    try { softBmp.Dispose(); } catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+                }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+        {
+            enqueued = false;
+        }
 
         if (!enqueued)
         {
@@ -907,90 +981,98 @@ public sealed partial class WorkshopBrowserWindow
         if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
             return null;
 
-        bool enqueued = DispatcherQueue.TryEnqueue(async () =>
+        bool enqueued = false;
+        try
         {
-            if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
-                || ct.IsCancellationRequested || !CanPreview(item.Rating)
-                || _motionMode != WorkshopPreviewMotionMode.All)
+            enqueued = DispatcherQueue.TryEnqueue(async () =>
             {
-                tcs.TrySetResult(null);
-                return;
-            }
-
-            Interlocked.Increment(ref _inFlightGifDecodes);
-            InMemoryRandomAccessStream? retainedStream = null;
-            try
-            {
-                var bmp = new BitmapImage
+                if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                    || ct.IsCancellationRequested || !CanPreview(item.Rating)
+                    || _motionMode != WorkshopPreviewMotionMode.All)
                 {
-                    DecodePixelHeight = decodeHeight,
-                    DecodePixelType = DecodePixelType.Physical,
-                    AutoPlay = true
-                };
-
-                retainedStream = new InMemoryRandomAccessStream();
-                await retainedStream.WriteAsync(bytes.AsBuffer());
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
-                {
-                    retainedStream.Dispose();
-                    retainedStream = null;
-                    tcs.TrySetResult(null);
-                    return;
-                }
-                await retainedStream.FlushAsync();
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
-                {
-                    retainedStream.Dispose();
-                    retainedStream = null;
-                    tcs.TrySetResult(null);
-                    return;
-                }
-                retainedStream.Seek(0);
-                await bmp.SetSourceAsync(retainedStream);
-
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
-                {
-                    retainedStream.Dispose();
-                    retainedStream = null;
                     tcs.TrySetResult(null);
                     return;
                 }
 
-                long decodedW = Math.Max(decodeHeight, bmp.PixelWidth);
-                long decodedH = Math.Max(decodeHeight, bmp.PixelHeight);
-                long decodedFrameBytes = decodedW * decodedH * 4L;
-                // Animated GIFs hold multi-frame native WIC/D2D surfaces plus the retained stream; budget realistically to cap native PM.
-                long nativeEstimate = Math.Max(decodedFrameBytes * 6L, bytes.Length * 4L);
-                long accounted = bytes.Length + nativeEstimate;
-                var entry = new BoundedPreviewEntry(retainedStream)
+                Interlocked.Increment(ref _inFlightGifDecodes);
+                InMemoryRandomAccessStream? retainedStream = null;
+                try
                 {
-                    Source = bmp,
-                    AnimatedBitmap = bmp,
-                    IsAnimatedGif = true,
-                    SourceIsGif = true,
-                    AccountedBytes = accounted
-                };
-                retainedStream = null;
-                if (!fromDiskCache && bytes.Length <= WorkshopThumbnailDiskCache.MaxEntryBytes)
-                {
-                    var diskCache = _diskCache;
-                    if (diskCache is not null)
-                        _ = Task.Run(() => diskCache.TryPut(item.Id, item.UpdatedUnix, WorkshopPreviewCacheLimits.DefaultCardPreviewDimension, bytes));
+                    var bmp = new BitmapImage
+                    {
+                        DecodePixelHeight = decodeHeight,
+                        DecodePixelType = DecodePixelType.Physical,
+                        AutoPlay = true
+                    };
+
+                    retainedStream = new InMemoryRandomAccessStream();
+                    await retainedStream.WriteAsync(bytes.AsBuffer());
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        retainedStream.Dispose();
+                        retainedStream = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+                    await retainedStream.FlushAsync();
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        retainedStream.Dispose();
+                        retainedStream = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+                    retainedStream.Seek(0);
+                    await bmp.SetSourceAsync(retainedStream);
+
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                    {
+                        retainedStream.Dispose();
+                        retainedStream = null;
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+
+                    long decodedW = Math.Max(decodeHeight, bmp.PixelWidth);
+                    long decodedH = Math.Max(decodeHeight, bmp.PixelHeight);
+                    long decodedFrameBytes = decodedW * decodedH * 4L;
+                    // Animated GIFs hold multi-frame native WIC/D2D surfaces plus the retained stream; budget realistically to cap native PM.
+                    long nativeEstimate = Math.Max(decodedFrameBytes * 6L, bytes.Length * 4L);
+                    long accounted = bytes.Length + nativeEstimate;
+                    var entry = new BoundedPreviewEntry(retainedStream)
+                    {
+                        Source = bmp,
+                        AnimatedBitmap = bmp,
+                        IsAnimatedGif = true,
+                        SourceIsGif = true,
+                        AccountedBytes = accounted
+                    };
+                    retainedStream = null;
+                    if (!fromDiskCache && bytes.Length <= WorkshopThumbnailDiskCache.MaxEntryBytes)
+                    {
+                        var diskCache = _diskCache;
+                        if (diskCache is not null)
+                            _ = Task.Run(() => diskCache.TryPut(item.Id, item.UpdatedUnix, WorkshopPreviewCacheLimits.DefaultCardPreviewDimension, bytes));
+                    }
+                    if (!tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accounted, true)))
+                        entry.StopAndDispose();
                 }
-                if (!tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, accounted, true)))
-                    entry.StopAndDispose();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                retainedStream?.Dispose();
-                System.Diagnostics.Debug.WriteLine($"WorkshopBrowser animated GIF decode skipped ({item.Id}): {ex.GetType().Name}");
-                tcs.TrySetResult(null);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _inFlightGifDecodes);
-            }
-        });
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    retainedStream?.Dispose();
+                    System.Diagnostics.Debug.WriteLine($"WorkshopBrowser animated GIF decode skipped ({item.Id}): {ex.GetType().Name}");
+                    tcs.TrySetResult(null);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _inFlightGifDecodes);
+                }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+        {
+            enqueued = false;
+        }
         if (!enqueued) return null;
         return await tcs.Task.ConfigureAwait(false);
     }
