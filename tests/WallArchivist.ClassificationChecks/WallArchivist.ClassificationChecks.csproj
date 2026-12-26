@@ -116,6 +116,7 @@
     <Compile Include="..\..\WallArchivist\Services\WorkshopPageLruCache.cs" Link="WorkshopPageLruCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopBrowseController.cs" Link="WorkshopBrowseController.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopBrowseController.Navigation.cs" Link="WorkshopBrowseController.Navigation.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopCoverRetryPolicy.cs" Link="WorkshopCoverRetryPolicy.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopPreviewStreamDownloader.cs" Link="WorkshopPreviewStreamDownloader.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopPreviewCache.cs" Link="WorkshopPreviewCache.cs" />
     <Compile Include="..\..\WallArchivist\Services\NativeImageStreamGuard.cs" Link="NativeImageStreamGuard.cs" />

@@ -3,6 +3,7 @@ using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
@@ -29,7 +30,7 @@ public sealed partial class WorkshopBrowserWindow
         public required ulong Id { get; init; }
         public required string Title { get; init; }
         public required long EstimatedBytes { get; init; }
-        public BitmapImage? StaticThumbnail { get; set; }
+        public ImageSource? StaticThumbnail { get; set; }
         public QueueItemState State { get; set; } = QueueItemState.Queued;
         public ulong BytesDownloaded { get; set; }
         public ulong BytesTotal { get; set; }
@@ -93,12 +94,12 @@ public sealed partial class WorkshopBrowserWindow
     private bool IsItemQueuedOrSubscribed(ulong id) =>
         _queueIdIndex.ContainsKey(id);
 
-    private BitmapImage? TryGetStaticCardThumbnail(ulong id)
+    private ImageSource? TryGetStaticCardThumbnail(ulong id)
     {
         foreach (var holder in _realizedCards)
         {
             if (holder.BoundItem?.Id == id && holder.BoundPreview is { IsAnimatedGif: false, IsDisposed: false } p)
-                return p.Bitmap;
+                return p.Source;
         }
         return null;
     }

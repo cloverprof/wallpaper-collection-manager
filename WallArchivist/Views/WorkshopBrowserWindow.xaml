@@ -45,14 +45,204 @@
                 <Setter Property="MinWidth" Value="0" />
             </Style>
             <Style x:Key="WsGhostToggleStyle" TargetType="ToggleButton">
-                <Setter Property="Height" Value="24" />
+                <Setter Property="Height" Value="26" />
+                <Setter Property="MinHeight" Value="24" />
+                <Setter Property="MinWidth" Value="0" />
                 <Setter Property="Padding" Value="8,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="11.5" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Background" Value="{StaticResource GlassSegmentTrackBgBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Grid x:Name="RootGrid"
+                                  Background="{TemplateBinding Background}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarHoverBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarPressedBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource PrimaryBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                                <Setter Target="RootGrid.Opacity" Value="0.88" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedDisabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                                <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="WsSearchSubmitButtonStyle" TargetType="Button">
+                <Setter Property="Height" Value="26" />
+                <Setter Property="MinHeight" Value="24" />
                 <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource PrimaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="FocusVisualMargin" Value="-2" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Grid x:Name="RootGrid"
+                                  Background="{TemplateBinding Background}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource PrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootGrid.Opacity" Value="0.82" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Padding="{TemplateBinding Padding}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  AutomationProperties.AccessibilityView="Raw" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="WsCompactPagerTextBoxStyle" TargetType="TextBox">
+                <Setter Property="Height" Value="28" />
+                <Setter Property="MinHeight" Value="28" />
+                <Setter Property="MinWidth" Value="48" />
+                <Setter Property="Padding" Value="4,0,4,0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TextBox">
+                            <Border x:Name="BorderElement"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="BorderElement.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Focused">
+                                            <VisualState.Setters>
+                                                <Setter Target="BorderElement.BorderBrush" Value="{ThemeResource PrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentElement.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ScrollViewer x:Name="ContentElement"
+                                              HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                                              HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollMode="Disabled"
+                                              VerticalScrollBarVisibility="Hidden"
+                                              Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Stretch"
+                                              IsTabStop="False"
+                                              AutomationProperties.AccessibilityView="Raw"
+                                              ZoomMode="Disabled" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style x:Key="WsMicroIconButtonStyle" TargetType="Button">
                 <Setter Property="Width" Value="24" />
@@ -366,12 +556,12 @@
                             <TextBox x:Name="SearchInput" Grid.Column="0" Style="{StaticResource WsSearchTextBoxStyle}"
                                      KeyDown="SearchInput_KeyDown" TextChanged="SearchInput_TextChanged"
                                      GotFocus="SearchInput_GotFocus" LostFocus="SearchInput_LostFocus" />
-                            <Button x:Name="SearchSubmitButton" Grid.Column="1" Height="26" Padding="10,0"
-                                    Margin="0,0,3,0" CornerRadius="6" VerticalAlignment="Center"
-                                    Style="{StaticResource AccentButtonStyle}" Click="SearchSubmitButton_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                    <FontIcon Glyph="&#xE721;" FontSize="11.5" />
-                                    <TextBlock x:Name="SearchSubmitLabel" FontSize="11.5" FontWeight="SemiBold" />
+                            <Button x:Name="SearchSubmitButton" Grid.Column="1"
+                                    Margin="0,0,3,0" VerticalAlignment="Center"
+                                    Style="{StaticResource WsSearchSubmitButtonStyle}" Click="SearchSubmitButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE721;" FontSize="11.5" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SearchSubmitLabel" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -638,11 +828,21 @@
                             </Grid.ColumnDefinitions>
 
                             <!-- Left: Quick toggles + subtle Select-Page trigger + degraded badges -->
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <ToggleButton x:Name="HideInstalledToggle" Style="{StaticResource WsGhostToggleStyle}"
-                                              Click="HideInstalledToggle_Click" />
+                                              Click="HideInstalledToggle_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xED1A;" FontSize="11" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="HideInstalledLabel" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </ToggleButton>
                                 <ToggleButton x:Name="PrivacyBlurToggle" Style="{StaticResource WsGhostToggleStyle}"
-                                              Click="PrivacyBlurToggle_Click" />
+                                              Click="PrivacyBlurToggle_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE72E;" FontSize="11" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="PrivacyBlurLabel" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </ToggleButton>
                                 <Button x:Name="QuickSelectPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
                                         Click="SelectAllEligibleButton_Click">
                                     <FontIcon Glyph="&#xE762;" FontSize="12" />
@@ -665,9 +865,10 @@
                                     <FontIcon Glyph="&#xE76B;" FontSize="12" />
                                 </Button>
                                 <TextBlock x:Name="PagePrefixText" FontSize="12" VerticalAlignment="Center" />
-                                <TextBox x:Name="PageJumpInput" Width="54" Height="28" MinHeight="28" CornerRadius="5"
-                                         FontSize="13" Padding="3,4,3,4" TextAlignment="Center"
-                                         VerticalContentAlignment="Center" KeyDown="PageJumpInput_KeyDown" />
+                                <TextBox x:Name="PageJumpInput" Width="54" Height="28"
+                                         Style="{StaticResource WsCompactPagerTextBoxStyle}"
+                                         IsSpellCheckEnabled="False" InputScope="Number"
+                                         KeyDown="PageJumpInput_KeyDown" />
                                 <TextBlock x:Name="PageTotalText" FontSize="12" VerticalAlignment="Center" />
                                 <Button x:Name="NextPageButton" Style="{StaticResource WsMicroIconButtonStyle}"
                                         Click="NextPageButton_Click">
