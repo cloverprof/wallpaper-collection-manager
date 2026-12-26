@@ -53,7 +53,7 @@ public sealed partial class MainPage
         if (_randomDeckWindow is { } win)
         {
             _randomDeckWindow = null;
-            try { win.Close(); }
+            try { win.ForceClose(); }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
         }
     }
@@ -71,8 +71,7 @@ public sealed partial class MainPage
 
         if (_randomDeckWindow is { } existing)
         {
-            existing.UpdatePool(scope, scopeLabel, isFiltered, switchToPk: startInPkMode ? true : null);
-            WindowMaterialHelper.BringToFront(existing);
+            existing.ShowAndRefresh(scope, scopeLabel, isFiltered, switchToPk: startInPkMode ? true : null);
             return;
         }
 
@@ -121,7 +120,8 @@ public sealed partial class MainPage
         {
             if (ReferenceEquals(_randomDeckWindow, win))
                 _randomDeckWindow = null;
-            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+            if (!win.IsHidden)
+                MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _randomDeckWindow = win;
         win.Activate();
@@ -138,7 +138,7 @@ public sealed partial class MainPage
 
     private void SyncOpenRandomDeckPool()
     {
-        if (_randomDeckWindow is not { } existing || ViewModel.IsLoading) return;
+        if (_randomDeckWindow is not { } existing || existing.IsHidden || ViewModel.IsLoading) return;
         var scope = CurrentFilteredPlaybackScope();
         bool isFiltered = scope.Length < ViewModel.LibraryCount
             || HasActiveSearchQuery

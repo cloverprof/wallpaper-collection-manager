@@ -99,7 +99,11 @@ public sealed partial class RandomPickDeckWindow : Window
     private bool _unplayedFirst;
     private int _batchSize = RandomPickDeckService.DefaultBatchSize;
     private bool _isClosed;
+    private bool _isHidden;
+    private bool _allowRealClose;
     private bool _suppressPkHoverAnimation;
+
+    internal bool IsHidden => _isHidden;
     private bool? _isTopStripTwoRows;
     private string _appliedFeedbackText = "";
 
@@ -288,6 +292,49 @@ public sealed partial class RandomPickDeckWindow : Window
         _pkPoolRevision = _poolRevision;
     }
 
+    internal void ShowAndRefresh(IReadOnlyList<WallpaperInfo> mainFilterPool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
+    {
+        if (_isClosed) return;
+        if (_isHidden)
+        {
+            _isHidden = false;
+            MemoryTrimHelper.RegisterWindowOpened();
+            ApplyThemeResources();
+            UpdatePool(mainFilterPool, scopeLabel, isFiltered, switchToPk);
+            AppWindow.Show();
+            WindowMaterialHelper.BringToFront(this);
+            return;
+        }
+        UpdatePool(mainFilterPool, scopeLabel, isFiltered, switchToPk);
+        WindowMaterialHelper.BringToFront(this);
+    }
+
+    private void HideForReuse()
+    {
+        if (_isClosed || _isHidden) return;
+        _isHidden = true;
+        ReleaseActiveImages();
+        DeckGridHost.Children.Clear();
+        PkLeftCardHost.Child = null;
+        PkRightCardHost.Child = null;
+        PkWinnerCardHost.Child = null;
+        _poolContentHost?.Children.Clear();
+        SetPoolDrawerOpen(false);
+        _textShadowHelper?.Clear();
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _lastThemeSignature = null;
+        AppWindow.Hide();
+        MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+    }
+
+    internal void ForceClose()
+    {
+        _allowRealClose = true;
+        if (_isClosed) return;
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
     internal void UpdatePool(IReadOnlyList<WallpaperInfo> mainFilterPool, string scopeLabel, bool isFiltered, bool? switchToPk = null)
     {
         if (_isClosed) return;
@@ -404,7 +451,7 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void OnLiveGlassChanged()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         // Owned surface brushes update in-place; never tear down and re-decode active deck/PK images on live-glass attach.
         ApplyThemeResources();
     }
@@ -513,10 +560,10 @@ public sealed partial class RandomPickDeckWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             if (!ApplyThemeResources()) return;
             if (_currentPool.Count == 0) return;
             if (_isPkMode) RenderPk();
@@ -1815,7 +1862,7 @@ public sealed partial class RandomPickDeckWindow : Window
             case VirtualKey.Escape:
                 e.Handled = true;
                 if (_isPoolDrawerOpen) SetPoolDrawerOpen(false);
-                else Close();
+                else HideForReuse();
                 break;
             case VirtualKey.Space or VirtualKey.R:
                 e.Handled = true;
@@ -1843,6 +1890,12 @@ public sealed partial class RandomPickDeckWindow : Window
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        if (!_allowRealClose)
+        {
+            args.Cancel = true;
+            HideForReuse();
+            return;
+        }
         _isClosed = true;
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
@@ -1850,6 +1903,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        Closed -= Window_Closed;
         AppWindow.Closing -= OnAppWindowClosing;
         _suppressPkHoverAnimation = true;
         try { _tourController?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }

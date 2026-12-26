@@ -103,6 +103,8 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
 {
     private const int ReadBufferSize = 8192;
     private static readonly TimeSpan ChannelPreferenceTtl = TimeSpan.FromMinutes(5);
+    private static readonly Lazy<HttpClient> SharedProxyClient = new(() => CreateDefaultClient(useProxy: true));
+    private static readonly Lazy<HttpClient> SharedDirectClient = new(() => CreateDefaultClient(useProxy: false));
 
     private readonly HttpClient _primaryClient;
     private readonly HttpClient? _fallbackClient;
@@ -122,9 +124,9 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
     {
         _limits = limits ?? new WorkshopPreviewCacheLimits();
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _primaryClient = CreateDefaultClient(useProxy: true);
-        _fallbackClient = CreateDefaultClient(useProxy: false);
-        _ownsClients = true;
+        _primaryClient = SharedProxyClient.Value;
+        _fallbackClient = SharedDirectClient.Value;
+        _ownsClients = false;
     }
 
     internal WorkshopPreviewStreamDownloader(

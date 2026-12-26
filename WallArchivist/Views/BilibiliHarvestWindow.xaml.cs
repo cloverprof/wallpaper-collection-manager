@@ -491,7 +491,10 @@ public sealed partial class BilibiliHarvestWindow : Window
         ReleaseActiveCards();
         ReleaseCompilationSlots();
         foreach (var card in _cardPool)
+        {
+            card.Dispose();
             ReleaseImageSlot(card.Cover);
+        }
         _cardPool.Clear();
         DisposeImagePipeline();
         DisposeVoteHydration();

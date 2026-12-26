@@ -15,6 +15,12 @@ public sealed partial class WorkshopBrowserWindow
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        if (!_allowRealClose)
+        {
+            args.Cancel = true;
+            HideForReuse();
+            return;
+        }
         _isClosed = true;
         CancelDebouncedSearch();
         CancelActiveSearch();
@@ -173,23 +179,33 @@ public sealed partial class WorkshopBrowserWindow
         if (_maskSensitive) PurgePreviewEntries(affected);
     }
 
+    private void OnSearchDebounceTimerTick(object? sender, object e)
+    {
+        CancelDebouncedSearch();
+        if (!_isClosed && !_isHidden && _lastDetectedPasteTarget is null)
+            _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
+    }
+
     private void ScheduleDebouncedSearch()
     {
         if (_searchDebounceTimer is null)
         {
             _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SearchDebounceMs) };
-            _searchDebounceTimer.Tick += (_, _) =>
-            {
-                CancelDebouncedSearch();
-                if (!_isClosed && _lastDetectedPasteTarget is null)
-                    _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
-            };
+            _searchDebounceTimer.Tick += OnSearchDebounceTimerTick;
         }
         _searchDebounceTimer.Stop();
         _searchDebounceTimer.Start();
     }
 
     private void CancelDebouncedSearch() => _searchDebounceTimer?.Stop();
+
+    private void DisposeDebouncedSearch()
+    {
+        if (_searchDebounceTimer is null) return;
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Tick -= OnSearchDebounceTimerTick;
+        _searchDebounceTimer = null;
+    }
 
     private void PushAndExecuteInitialBrowse()
     {

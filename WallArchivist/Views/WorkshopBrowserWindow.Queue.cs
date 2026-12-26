@@ -67,23 +67,8 @@ public sealed partial class WorkshopBrowserWindow
 
         QueueListHost.ItemTemplate = new QueueRowFactory(this);
         QueueListHost.ItemsSource = _queueEntries;
-        _queuePollTimer.Tick += async (_, _) =>
-        {
-            if (_isClosed) { _queuePollTimer.Stop(); return; }
-            await PollQueueDownloadsAsync();
-        };
-        _refreshDebounceTimer.Tick += async (_, _) =>
-        {
-            _refreshDebounceTimer.Stop();
-            if (_isClosed || AutoRefreshCheck.IsChecked != true) return;
-            if (_options.OnLibraryRefreshRequestedAsync is { } refresh)
-            {
-                try { await refresh(_windowCts.Token); }
-                catch (OperationCanceledException) { }
-            }
-            RefreshRealizedCardStates();
-            RenderQueueList();
-        };
+        _queuePollTimer.Tick += OnQueuePollTimerTick;
+        _refreshDebounceTimer.Tick += OnRefreshDebounceTimerTick;
 
         if (_options.EmbeddedScreenshotView is { } embedded)
         {
@@ -591,10 +576,51 @@ public sealed partial class WorkshopBrowserWindow
             if (row.Root.IsLoaded) UpdateQueueRow(row);
     }
 
-    private void StopQueuePolling()
+    private async void OnQueuePollTimerTick(object? sender, object e)
+    {
+        if (_isClosed || _isHidden) { _queuePollTimer.Stop(); return; }
+        await PollQueueDownloadsAsync();
+    }
+
+    private async void OnRefreshDebounceTimerTick(object? sender, object e)
+    {
+        _refreshDebounceTimer.Stop();
+        if (_isClosed || _isHidden || AutoRefreshCheck.IsChecked != true) return;
+        if (_options.OnLibraryRefreshRequestedAsync is { } refresh)
+        {
+            try { await refresh(_windowCts.Token); }
+            catch (OperationCanceledException) { }
+        }
+        RefreshRealizedCardStates();
+        RenderQueueList();
+    }
+
+    private void ClearQueueResourcesForHide()
     {
         _queuePollTimer.Stop();
         _refreshDebounceTimer.Stop();
+        foreach (var entry in _queueEntries)
+            entry.StaticThumbnail = null;
+        bool hasActive = _queueEntries.Any(e => e.State is QueueItemState.Queued or QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending);
+        if (!hasActive)
+        {
+            _queueEntries.Clear();
+            _queueIdIndex.Clear();
+        }
+        QueueListHost.ItemsSource = null;
+        _queueRows.Clear();
+    }
+
+    private void StopQueuePolling()
+    {
+        _queuePollTimer.Stop();
+        _queuePollTimer.Tick -= OnQueuePollTimerTick;
+        _refreshDebounceTimer.Stop();
+        _refreshDebounceTimer.Tick -= OnRefreshDebounceTimerTick;
+        foreach (var entry in _queueEntries)
+            entry.StaticThumbnail = null;
+        _queueEntries.Clear();
+        _queueIdIndex.Clear();
         QueueListHost.ItemsSource = null;
         _queueRows.Clear();
     }

@@ -87,7 +87,20 @@ public sealed partial class WorkshopBrowserWindow
         public CancellationTokenSource? LoadCts { get; set; }
         public CancellationTokenSource? AuthorCts { get; set; }
         public DispatcherTimer? HoverGifTimer { get; set; }
+        public EventHandler<object>? HoverGifTickHandler { get; set; }
         public int BindGeneration { get; set; }
+
+        public void DisposeHoverGifTimer()
+        {
+            var timer = HoverGifTimer;
+            var handler = HoverGifTickHandler;
+            HoverGifTimer = null;
+            HoverGifTickHandler = null;
+            if (timer is null) return;
+            timer.Stop();
+            if (handler is not null)
+                timer.Tick -= handler;
+        }
 
         public void CancelPreviewLoad()
         {

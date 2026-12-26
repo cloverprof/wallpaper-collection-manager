@@ -171,6 +171,26 @@ public sealed partial class WorkshopBrowserWindow
         EmptyDiagFooterRow.Visibility = Visibility.Collapsed;
     }
 
+    private void OnRateLimitTimerTick(object? sender, object e)
+    {
+        if (_isClosed || _isHidden)
+        {
+            StopRateLimitCountdown();
+            return;
+        }
+        _rateLimitRemainingSeconds--;
+        if (_rateLimitRemainingSeconds <= 0)
+        {
+            StopRateLimitCountdown();
+            EmptyRetryButton.IsEnabled = true;
+            EmptyRetryButton.Content = UiText.Get("重试");
+        }
+        else
+        {
+            EmptyRetryButton.Content = UiText.Format($"重试（{_rateLimitRemainingSeconds}s）");
+        }
+    }
+
     private void StartRateLimitCountdown(int seconds)
     {
         StopRateLimitCountdown();
@@ -179,25 +199,7 @@ public sealed partial class WorkshopBrowserWindow
         EmptyRetryButton.Content = UiText.Format($"重试（{_rateLimitRemainingSeconds}s）");
 
         _rateLimitTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _rateLimitTimer.Tick += (_, _) =>
-        {
-            if (_isClosed)
-            {
-                StopRateLimitCountdown();
-                return;
-            }
-            _rateLimitRemainingSeconds--;
-            if (_rateLimitRemainingSeconds <= 0)
-            {
-                StopRateLimitCountdown();
-                EmptyRetryButton.IsEnabled = true;
-                EmptyRetryButton.Content = UiText.Get("重试");
-            }
-            else
-            {
-                EmptyRetryButton.Content = UiText.Format($"重试（{_rateLimitRemainingSeconds}s）");
-            }
-        };
+        _rateLimitTimer.Tick += OnRateLimitTimerTick;
         _rateLimitTimer.Start();
     }
 
@@ -205,6 +207,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_rateLimitTimer is null) return;
         _rateLimitTimer.Stop();
+        _rateLimitTimer.Tick -= OnRateLimitTimerTick;
         _rateLimitTimer = null;
     }
 

@@ -59,7 +59,8 @@ public sealed partial class MainPage
         {
             if (ReferenceEquals(_usageStatsWindow, window))
                 _usageStatsWindow = null;
-            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+            if (!window.IsHidden)
+                MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _usageStatsWindow = window;
         window.Activate();
@@ -71,7 +72,7 @@ public sealed partial class MainPage
         _usageStatsWindow = null;
         if (window is not null)
         {
-            try { window.Close(); } catch { }
+            try { window.ForceClose(); } catch { }
         }
     }
 

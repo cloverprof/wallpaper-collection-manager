@@ -186,7 +186,7 @@ public sealed partial class MainPage
         if (_workshopBrowserWindow is { } win)
         {
             _workshopBrowserWindow = null;
-            try { win.Close(); }
+            try { win.ForceClose(); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
     }
@@ -195,9 +195,13 @@ public sealed partial class MainPage
     {
         if (ViewModel.IsLoading) return;
 
+        var syncedRating = ViewModel.GeneralSceneryOnly
+            ? WallArchivist.Services.WallpaperRatingFilter.Everyone
+            : WallArchivist.Services.WallpaperContentRatings.ToWorkshopFilter(ViewModel.AgeRatings);
+
         if (_workshopBrowserWindow is { } existing)
         {
-            WindowMaterialHelper.BringToFront(existing);
+            existing.ShowAndRefresh(syncedRating);
             return;
         }
 
@@ -313,7 +317,8 @@ public sealed partial class MainPage
         {
             if (ReferenceEquals(_workshopBrowserWindow, win))
                 _workshopBrowserWindow = null;
-            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+            if (!win.IsHidden)
+                MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _workshopBrowserWindow = win;
         win.Activate();

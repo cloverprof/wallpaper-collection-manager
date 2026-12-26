@@ -94,7 +94,11 @@ internal sealed partial class UsageStatsWindow : Window
     private CancellationTokenSource? _decodeCts;
     private int _renderGeneration;
     private bool _isClosed;
+    private bool _isHidden;
+    private bool _allowRealClose;
     private bool _cleanedUp;
+
+    internal bool IsHidden => _isHidden;
     private bool _isLight;
     private bool _isVaultBusy;
     private SystemBackdrop? _backdrop;
@@ -442,6 +446,19 @@ internal sealed partial class UsageStatsWindow : Window
     internal void SelectTab(UsageStatsTab tab)
     {
         if (_isClosed) return;
+        if (_isHidden)
+        {
+            _isHidden = false;
+            _activeTab = tab;
+            MemoryTrimHelper.RegisterWindowOpened();
+            ApplyTheme(ThemeService.Active);
+            _liveRefreshTimer.Start();
+            UpdateTabStyles();
+            RefreshAndRender(keepScroll: false);
+            AppWindow.Show();
+            WindowMaterialHelper.BringToFront(this);
+            return;
+        }
         if (_activeTab != tab)
         {
             _activeTab = tab;
@@ -449,6 +466,38 @@ internal sealed partial class UsageStatsWindow : Window
             RenderActiveTab(keepScroll: false);
         }
         WindowMaterialHelper.BringToFront(this);
+    }
+
+    private void HideForReuse()
+    {
+        if (_isClosed || _isHidden) return;
+        _isHidden = true;
+        _liveRefreshTimer.Stop();
+        CancelHealthScan();
+        CancelDecodes();
+        ClearTrackedImages();
+        CloseQuickFind();
+        _kpiGrid = null;
+        _kpiCards = null;
+        _kpiTwoByTwo = null;
+        _quickFindMatches.Clear();
+        _contentHost.Children.Clear();
+        _healthReport = null;
+        _healthError = null;
+        _insights = null;
+        _pendingImport = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _lastThemeSignature = null;
+        AppWindow.Hide();
+        MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+    }
+
+    internal void ForceClose()
+    {
+        _allowRealClose = true;
+        if (_isClosed) return;
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
     private void AddTabButton(UsageStatsTab tab, string glyph, string label)
@@ -484,10 +533,10 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             if (!ApplyTheme(ThemeService.Active)) return;
             RenderActiveTab(keepScroll: true);
         });
@@ -495,17 +544,17 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void OnTrackerChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
+            if (_isClosed || _isHidden || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
             RefreshAndRender(keepScroll: true);
         });
     }
 
     private void OnLiveGlassChanged()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ApplyTheme(ThemeService.Active);
     }
 
@@ -1070,13 +1119,19 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void OnLiveRefreshTimerTick(object? sender, object e)
     {
-        if (_isClosed || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
+        if (_isClosed || _isHidden || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
         RefreshAndRender(keepScroll: true);
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        if (!_allowRealClose)
+        {
+            args.Cancel = true;
+            HideForReuse();
+            return;
+        }
         _isClosed = true;
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
@@ -1086,6 +1141,7 @@ internal sealed partial class UsageStatsWindow : Window
         if (_cleanedUp) return;
         _cleanedUp = true;
         _isClosed = true;
+        Closed -= OnWindowClosed;
         AppWindow.Closing -= OnAppWindowClosing;
         _liveRefreshTimer.Stop();
         _liveRefreshTimer.Tick -= OnLiveRefreshTimerTick;
@@ -1148,7 +1204,7 @@ internal sealed partial class UsageStatsWindow : Window
         }
         if (_isVaultBusy) return;
         e.Handled = true;
-        Close();
+        HideForReuse();
     }
 
     private void OpenQuickFind()

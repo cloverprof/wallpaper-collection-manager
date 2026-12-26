@@ -123,7 +123,11 @@ public sealed partial class WorkshopBrowserWindow : Window
     private bool _overlayShowsDetail;
     private bool _isSearching;
     private bool _isClosed;
+    private bool _isHidden;
+    private bool _allowRealClose;
     private bool _suppressUiEvents;
+
+    internal bool IsHidden => _isHidden;
     private int _requestEpoch;
 
     private WorkshopBrowsePage? _currentPageData;
@@ -425,7 +429,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void OnLiveGlassChanged()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ApplyThemeResources();
     }
 
@@ -639,10 +643,10 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             ApplyThemeResources();
         });
     }
@@ -945,14 +949,110 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     internal void RefreshExternalLibraryState()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             RefreshRealizedCardStates();
             if (_activeDetailItem is { } active) BindDetail(active);
             UpdateSelectionSummary();
         });
+    }
+
+    internal void ShowAndRefresh(WallpaperRatingFilter syncedRatingFilter)
+    {
+        if (_isClosed) return;
+        if (!_isHidden)
+        {
+            WindowMaterialHelper.BringToFront(this);
+            return;
+        }
+
+        _isHidden = false;
+        MemoryTrimHelper.RegisterWindowOpened();
+        ApplyThemeResources();
+
+        if (syncedRatingFilter == WallpaperRatingFilter.Everyone)
+        {
+            _maskSensitive = true;
+            _suppressUiEvents = true;
+            try
+            {
+                PrivacyBlurToggle.IsChecked = true;
+                _ratingFilter = WallpaperRatingFilter.Everyone;
+                SyncRatingCheckboxes();
+            }
+            finally { _suppressUiEvents = false; }
+            UpdateRatingSafetyPill();
+        }
+        else if (_ratingFilter != syncedRatingFilter && syncedRatingFilter != WallpaperRatingFilter.None)
+        {
+            _suppressUiEvents = true;
+            try
+            {
+                _ratingFilter = syncedRatingFilter;
+                SyncRatingCheckboxes();
+            }
+            finally { _suppressUiEvents = false; }
+            UpdateRatingSafetyPill();
+        }
+
+        CardsRepeater.ItemsSource = _visibleItems;
+        QueueListHost.ItemsSource = _queueEntries;
+        if (_queueEntries.Count > 0)
+        {
+            RenderQueueList();
+            if (_queueEntries.Any(e => e.State is QueueItemState.Queued or QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending)
+                && !_queuePollTimer.IsEnabled)
+            {
+                _queuePollTimer.Start();
+            }
+        }
+        UpdateDiskSpaceSummary();
+        UpdateSelectionSummary();
+        AppWindow.Show();
+        WindowMaterialHelper.BringToFront(this);
+        PushAndExecuteInitialBrowse();
+    }
+
+    private void HideForReuse()
+    {
+        if (_isClosed || _isHidden) return;
+        _isHidden = true;
+        SaveLastBrowseStateOnClose();
+        StopRateLimitCountdown();
+        CancelDebouncedSearch();
+        CancelActiveSearch();
+        StopAllHoverGifs();
+        CloseDetailDrawer();
+        CloseOverlayDrawer();
+        QueueFlyout.Hide();
+        SettingsFlyout.Hide();
+        RatingSafetyFlyout.Hide();
+        CancelDetailLoad();
+        ReleaseDetailHeroResources();
+        ClearCardsForHide();
+        ClearQueueResourcesForHide();
+        _rawPageItems.Clear();
+        _selectedItems.Clear();
+        _history.Clear();
+        _historyIndex = -1;
+        _cursorByPage.Clear();
+        _detailTagButtons.Clear();
+        _currentPageData = null;
+        _textShadowHelper?.Clear();
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _lastThemeSignature = null;
+        AppWindow.Hide();
+        MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+    }
+
+    internal void ForceClose()
+    {
+        _allowRealClose = true;
+        if (_isClosed) return;
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
     private void UpdateApiKeyStatusUi()
@@ -1020,7 +1120,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         Closed -= Window_Closed;
         SaveLastBrowseStateOnClose();
         StopRateLimitCountdown();
-        CancelDebouncedSearch();
+        DisposeDebouncedSearch();
         CancelActiveSearch();
         StopQueuePolling();
         StopAllHoverGifs();
@@ -1040,6 +1140,12 @@ public sealed partial class WorkshopBrowserWindow : Window
         CancelDetailLoad();
         ReleaseDetailHeroResources();
         DisposeCardsAndPreviewCache();
+        _rawPageItems.Clear();
+        _selectedItems.Clear();
+        _history.Clear();
+        _cursorByPage.Clear();
+        _detailTagButtons.Clear();
+        _currentPageData = null;
         _authorResolver?.Dispose();
         _authorResolver = null;
 

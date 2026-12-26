@@ -57,6 +57,12 @@ public sealed partial class BilibiliHarvestWindow
             IsHovered = false;
             IsPulsing = false;
         }
+
+        public void Dispose()
+        {
+            Clear();
+            MetaShadowHelper.Dispose();
+        }
     }
 
     private CandidateCardView CreateCandidateCardView()

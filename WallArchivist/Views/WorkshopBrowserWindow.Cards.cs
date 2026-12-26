@@ -605,13 +605,16 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (holder.HoverGifTimer is null)
         {
-            holder.HoverGifTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            holder.HoverGifTimer.Tick += (_, _) =>
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            EventHandler<object> handler = (_, _) =>
             {
-                holder.HoverGifTimer.Stop();
-                if (!_isClosed && holder.Root.IsLoaded && holder.Hovered && _motionMode == WorkshopPreviewMotionMode.HoverOnly)
+                timer.Stop();
+                if (!_isClosed && !_isHidden && holder.Root.IsLoaded && holder.Hovered && _motionMode == WorkshopPreviewMotionMode.HoverOnly)
                     holder.BoundPreview?.SetPlaying(true);
             };
+            timer.Tick += handler;
+            holder.HoverGifTimer = timer;
+            holder.HoverGifTickHandler = handler;
         }
         holder.HoverGifTimer.Stop();
         holder.HoverGifTimer.Start();
@@ -621,6 +624,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         ResetCardHover(holder);
         holder.CancelLoads();
+        holder.DisposeHoverGifTimer();
         if (holder.PinnedGifId != 0)
         {
             UnpinGif(holder.PinnedGifId);
@@ -859,14 +863,21 @@ public sealed partial class WorkshopBrowserWindow
                     await bmp.SetSourceAsync(ras);
                 }
 
-                if (_isClosed || ct.IsCancellationRequested || !CanPreview(item.Rating))
+                if (_isClosed || _isHidden || ct.IsCancellationRequested || !CanPreview(item.Rating))
                 {
                     retainedStream?.Dispose();
                     tcs.TrySetResult(null);
                     return;
                 }
 
-                long accounted = dl.Bytes.Length + (decodeHeight * decodeHeight * 4L);
+                long decodedW = Math.Max(decodeHeight, bmp.PixelWidth);
+                long decodedH = Math.Max(decodeHeight, bmp.PixelHeight);
+                long decodedFrameBytes = decodedW * decodedH * 4L;
+                // Animated GIFs hold multi-frame native WIC/D2D surfaces plus the retained stream; budget realistically to cap native PM.
+                long nativeEstimate = allowGifStream
+                    ? Math.Max(decodedFrameBytes * 6L, dl.Bytes.Length * 4L)
+                    : decodedFrameBytes;
+                long accounted = dl.Bytes.Length + nativeEstimate;
                 var entry = new BoundedPreviewEntry(retainedStream)
                 {
                     Bitmap = bmp,
@@ -1034,7 +1045,7 @@ public sealed partial class WorkshopBrowserWindow
     private void PurgePreviewEntries(IEnumerable<ulong> ids) =>
         _previewCache?.RemoveItems(ids);
 
-    private void DisposeCardsAndPreviewCache()
+    private void ClearCardsForHide()
     {
         foreach (var holder in _realizedCards.ToArray())
             DetachCardHolder(holder);
@@ -1042,9 +1053,14 @@ public sealed partial class WorkshopBrowserWindow
         _pinnedGifCounts.Clear();
         _visibleItems.Clear();
         CardsRepeater.ItemsSource = null;
-        // Never set CardsRepeater.ItemTemplate = null (WinUI 3 throws ArgumentException("ItemTemplate")).
         _cardFactory?.Clear();
+        _previewCache?.Clear();
+    }
 
+    private void DisposeCardsAndPreviewCache()
+    {
+        ClearCardsForHide();
+        // Never set CardsRepeater.ItemTemplate = null (WinUI 3 throws ArgumentException("ItemTemplate")).
         _previewCache?.Dispose();
         _previewCache = null;
         _previewDownloader?.Dispose();
