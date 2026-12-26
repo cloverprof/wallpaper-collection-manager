@@ -1,0 +1,826 @@
+using System.IO;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using WallArchivist.ViewModels;
+
+namespace WallArchivist.Views;
+
+public sealed partial class WorkshopBrowserWindow
+{
+    private const int OnlineAliasDebounceMs = 450;
+    private const int MaxRenderedAliasChips = 8;
+    private const int MaxInlineWorkCharacters = 6;
+    private const int MaxOverflowWorkCharacters = 24;
+    private const int MaxEmptyRescueChips = 5;
+
+    private static string OnlineAliasPreferencePath =>
+        System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, "workshop-online-alias.txt");
+
+    // Strictly lazy handles: 0 bytes / 0 ms at cold app startup and Workshop open before searching.
+    private WorkshopAliasIndex? _customAliasIndex;
+    private WorkshopOnlineAliasClient? _onlineAliasClient;
+    private WorkshopMultiAliasSearchCoordinator? _multiAliasCoordinator;
+
+    private bool _enableOnlineAliasExpansion = true;
+    private bool _multiAliasModeActive;
+    private bool _isOnlineAliasLoading;
+    private bool _onlineAttemptedForCurrentQuery;
+    private string _aliasResolvedForQuery = "";
+    private string _pendingOnlineAliasQuery = "";
+    private int _pendingOnlineAliasEpoch;
+    private int _aliasRequestEpoch;
+    private WorkshopAliasResolution? _currentAliasResolution;
+    private WorkshopMultiAliasPage? _lastMultiAliasPage;
+    private CancellationTokenSource? _onlineAliasCts;
+    private DispatcherTimer? _onlineAliasDebounceTimer;
+    private readonly Dictionary<uint, Dictionary<string, string>> _multiAliasCursorsByPage = [];
+
+    private void InitializeSmartAliasExpansion()
+    {
+        _enableOnlineAliasExpansion = LoadOnlineAliasPreference();
+        _suppressUiEvents = true;
+        try
+        {
+            SettingsOnlineAliasCheck.IsChecked = _enableOnlineAliasExpansion;
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+    }
+
+    private void ApplyAliasLocalizedText()
+    {
+        SettingsOnlineAliasCheck.Content = UiText.Get("在线别名与角色联想 (Bangumi / AniList)");
+        SettingsOnlineAliasNote.Text = UiText.Get("离线词典始终零延迟本地生效；开启后可在未命中时联网补充 Bangumi / AniList 跨语种别名，超时自动静默忽略。");
+        AutomationProperties.SetName(SettingsOnlineAliasCheck, UiText.Get("在线别名与角色联想 (Bangumi / AniList)"));
+        OnlineAliasStatusText.Text = UiText.Get("正在联网查别名…");
+        OnlineAliasLookupButton.Content = UiText.Get("在线查别名");
+        ToolTipService.SetToolTip(OnlineAliasLookupButton, UiText.Get("通过 Bangumi / AniList 查询跨语种别名与角色"));
+        AutomationProperties.SetName(OnlineAliasLookupButton, UiText.Get("在线查别名"));
+        ToolTipService.SetToolTip(WorkCharactersOverflowButton, UiText.Get("查看更多角色"));
+        AutomationProperties.SetName(WorkCharactersOverflowButton, UiText.Get("查看更多角色"));
+        EmptyAliasRescueHeading.Text = UiText.Get("试试以下别名或作品角色：");
+    }
+
+    private void ApplyAliasThemeResources()
+    {
+        SmartAliasStrip.Background = _panelSubtleBrush;
+        SmartAliasStrip.BorderBrush = _borderHairlineBrush;
+        WorkCharactersIcon.Foreground = _textSecondaryBrush;
+        WorkCharactersLabel.Foreground = _textSecondaryBrush;
+        OnlineAliasStatusText.Foreground = _textSecondaryBrush;
+        OnlineAliasBusyRing.Foreground = _accentBrush;
+        OnlineAliasLookupButton.Background = _panelSubtleBrush;
+        OnlineAliasLookupButton.BorderBrush = _borderHairlineBrush;
+        OnlineAliasLookupButton.Foreground = _textPrimaryBrush;
+        WorkCharactersOverflowButton.Background = _panelSubtleBrush;
+        WorkCharactersOverflowButton.BorderBrush = _borderHairlineBrush;
+        WorkCharactersOverflowButton.Foreground = _accentBrush;
+        EmptyAliasRescueCard.Background = _panelSubtleBrush;
+        EmptyAliasRescueCard.BorderBrush = _borderHairlineBrush;
+        EmptyAliasRescueHeading.Foreground = _textSecondaryBrush;
+        UiFlyouts.RefreshTheme(WorkCharactersOverflowFlyout);
+    }
+
+    private void SettingsOnlineAliasCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _isClosed) return;
+        _enableOnlineAliasExpansion = SettingsOnlineAliasCheck.IsChecked == true;
+        SaveOnlineAliasPreference(_enableOnlineAliasExpansion);
+
+        if (!_enableOnlineAliasExpansion)
+        {
+            CancelOnlineAliasLookup();
+            _isOnlineAliasLoading = false;
+            RenderSmartAliasStrip();
+        }
+        else if (!string.IsNullOrWhiteSpace(_aliasResolvedForQuery))
+        {
+            RenderSmartAliasStrip();
+            if (_currentAliasResolution is null || !_currentAliasResolution.IsExactMatch)
+                ScheduleOnlineAliasLookup(_aliasResolvedForQuery, _aliasRequestEpoch);
+        }
+    }
+
+    private static bool LoadOnlineAliasPreference()
+    {
+        try
+        {
+            if (!File.Exists(OnlineAliasPreferencePath)) return true;
+            string raw = File.ReadAllText(OnlineAliasPreferencePath).Trim();
+            return !string.Equals(raw, "0", StringComparison.Ordinal)
+                && !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static void SaveOnlineAliasPreference(bool enabled)
+    {
+        try
+        {
+            ClassificationStore.WriteAtomic(OnlineAliasPreferencePath, enabled ? "1" : "0");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopBrowserWindow online alias preference save skipped: {ex.Message}");
+        }
+    }
+
+    private ClassificationRules? ResolveLocalClassificationRules()
+    {
+        if (_options.GetClassificationRules is { } provider)
+            return provider();
+        try
+        {
+            return (App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel)?.CurrentClassificationRules;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private WorkshopAliasIndex GetOrCreateAliasIndex() =>
+        _customAliasIndex ?? WorkshopAliasIndex.Shared;
+
+    private WorkshopOnlineAliasClient GetOrCreateOnlineAliasClient() =>
+        _onlineAliasClient ??= new WorkshopOnlineAliasClient();
+
+    private WorkshopMultiAliasSearchCoordinator GetOrCreateMultiAliasCoordinator() =>
+        _multiAliasCoordinator ??= new WorkshopMultiAliasSearchCoordinator(_options.Gateway);
+
+    private void OnSearchTextChangedForAliases(string? rawText, bool resetMultiAlias = true)
+    {
+        if (_isClosed) return;
+
+        if (resetMultiAlias)
+        {
+            _multiAliasModeActive = false;
+            _lastMultiAliasPage = null;
+            _multiAliasCursorsByPage.Clear();
+        }
+
+        string trimmedRaw = (rawText ?? "").Trim();
+        var (searchTerms, _) = ParseSearchAndExcludedTerms(trimmedRaw);
+        int epoch = Interlocked.Increment(ref _aliasRequestEpoch);
+        CancelOnlineAliasLookup();
+        _isOnlineAliasLoading = false;
+        _onlineAttemptedForCurrentQuery = false;
+
+        if (searchTerms.Length == 0
+            || _currentMode != WorkshopBrowseMode.Items
+            || WorkshopSubscriptions.ParseWorkshopIds(trimmedRaw).Ids.Length > 0
+            || (searchTerms.Length == 1 && char.IsAscii(searchTerms[0])))
+        {
+            _aliasResolvedForQuery = "";
+        _pendingOnlineAliasQuery = "";
+        _pendingOnlineAliasEpoch = 0;
+            _currentAliasResolution = null;
+            RenderSmartAliasStrip();
+            ClearEmptyStateAliasRescue();
+            return;
+        }
+
+        _aliasResolvedForQuery = searchTerms;
+        var localRules = ResolveLocalClassificationRules();
+        bool warmPackReady = _customAliasIndex is { IsOfflinePackLoaded: true }
+            || (WorkshopAliasIndex.IsSharedCreated && WorkshopAliasIndex.Shared.IsOfflinePackLoaded);
+
+        if (warmPackReady)
+        {
+            // Strictly 0ms O(1) lookup once offline pack is warm.
+            var resolution = GetOrCreateAliasIndex().Resolve(searchTerms, localRules);
+            ApplyLocalAliasResolution(searchTerms, resolution, epoch);
+            return;
+        }
+
+        // First-ever search: decompress Assets/WorkshopAliasPack.json.gz on thread-pool (zero UI jank).
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        _ = Task.Run(() => GetOrCreateAliasIndex().Resolve(searchTerms, localRules))
+            .ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.IsCanceled || _isClosed || _isHidden) return;
+                var resolved = t.Result;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || _isHidden
+                        || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || epoch != _aliasRequestEpoch
+                        || !string.Equals(_aliasResolvedForQuery, searchTerms, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                    ApplyLocalAliasResolution(searchTerms, resolved, epoch);
+                });
+            }, TaskScheduler.Default);
+    }
+
+    private void ApplyLocalAliasResolution(string searchTerms, WorkshopAliasResolution resolution, int epoch)
+    {
+        _currentAliasResolution = resolution;
+        if (_multiAliasModeActive && !resolution.CanMultiAliasSearch)
+        {
+            _multiAliasModeActive = false;
+            _multiAliasCursorsByPage.Clear();
+        }
+
+        RenderSmartAliasStrip();
+        if (EmptyStatePanel.Visibility == Visibility.Visible && _lastEmptyDiagnostic is null)
+            UpdateEmptyStateAliasRescue();
+
+        // Trigger async Bangumi / AniList enrichment after debounce only on local miss or sparse local aliases.
+        bool shouldFetchOnline = _enableOnlineAliasExpansion
+            && searchTerms.Length >= 2
+            && (!resolution.IsExactMatch || (!resolution.HasSuggestions || (resolution.Aliases.Count <= 1 && !resolution.IsWorkMatch)));
+
+        if (shouldFetchOnline)
+            ScheduleOnlineAliasLookup(searchTerms, epoch);
+    }
+
+    private void ScheduleOnlineAliasLookup(string query, int epoch)
+    {
+        CancelOnlineAliasLookup();
+        if (!_enableOnlineAliasExpansion || _isClosed || _isHidden || query.Length < 2)
+            return;
+
+        if (_onlineAliasDebounceTimer is null)
+        {
+            _onlineAliasDebounceTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(OnlineAliasDebounceMs)
+            };
+            _onlineAliasDebounceTimer.Tick += OnOnlineAliasDebounceTick;
+        }
+        _pendingOnlineAliasQuery = query;
+        _pendingOnlineAliasEpoch = epoch;
+        _onlineAliasDebounceTimer.Stop();
+        _onlineAliasDebounceTimer.Start();
+    }
+
+    private void OnOnlineAliasDebounceTick(object? sender, object e)
+    {
+        _onlineAliasDebounceTimer?.Stop();
+        if (_isClosed || _isHidden || !_enableOnlineAliasExpansion) return;
+
+        string query = _pendingOnlineAliasQuery;
+        int epoch = _pendingOnlineAliasEpoch;
+        if (string.IsNullOrEmpty(query)
+            || epoch != _aliasRequestEpoch
+            || !string.Equals(_aliasResolvedForQuery, query, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _ = ExecuteOnlineAliasLookupAsync(query, epoch);
+    }
+
+    private void OnlineAliasLookupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _isHidden || string.IsNullOrWhiteSpace(_aliasResolvedForQuery)) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _ = ExecuteOnlineAliasLookupAsync(_aliasResolvedForQuery, _aliasRequestEpoch);
+    }
+
+    private async Task ExecuteOnlineAliasLookupAsync(string query, int epoch)
+    {
+        if (_isClosed || _isHidden || string.IsNullOrWhiteSpace(query)) return;
+        CancelOnlineAliasLookup();
+
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        _onlineAliasCts = cts;
+        _onlineAttemptedForCurrentQuery = true;
+        _isOnlineAliasLoading = true;
+        RenderSmartAliasStrip();
+
+        try
+        {
+            var online = await GetOrCreateOnlineAliasClient().LookupAsync(query, cts.Token).ConfigureAwait(false);
+            if (_isClosed || _isHidden || cts.IsCancellationRequested
+                || Volatile.Read(ref _hideEpoch) != hideEpoch
+                || epoch != _aliasRequestEpoch)
+            {
+                return;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed || _isHidden
+                    || Volatile.Read(ref _hideEpoch) != hideEpoch
+                    || epoch != _aliasRequestEpoch
+                    || !string.Equals(_aliasResolvedForQuery, query, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _isOnlineAliasLoading = false;
+                if (online.HasSuggestions)
+                {
+                    var baseline = _currentAliasResolution ?? WorkshopAliasResolution.Empty(query);
+                    _currentAliasResolution = WorkshopAliasIndex.MergeResolutions(baseline, online);
+                }
+
+                RenderSmartAliasStrip();
+                if (EmptyStatePanel.Visibility == Visibility.Visible && _lastEmptyDiagnostic is null)
+                    UpdateEmptyStateAliasRescue();
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopBrowserWindow online alias lookup skipped: {ex.Message}");
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed || epoch != _aliasRequestEpoch) return;
+                _isOnlineAliasLoading = false;
+                RenderSmartAliasStrip();
+            });
+        }
+    }
+
+    private void CancelOnlineAliasLookup()
+    {
+        _onlineAliasDebounceTimer?.Stop();
+        if (_onlineAliasCts is null) return;
+        try { _onlineAliasCts.Cancel(); } catch (ObjectDisposedException) { }
+        _onlineAliasCts.Dispose();
+        _onlineAliasCts = null;
+    }
+
+    private void RenderSmartAliasStrip()
+    {
+        ClearAliasChipVisualTrees();
+
+        if (_isClosed
+            || _activeTab != WorkshopBrowserTab.Explore
+            || _currentMode != WorkshopBrowseMode.Items)
+        {
+            SmartAliasStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var res = _currentAliasResolution;
+        bool hasAliases = res is { Aliases.Count: > 0 };
+        bool hasChars = res is { RelatedCharacters.Count: > 0 };
+        bool showOnlineManualButton = _enableOnlineAliasExpansion
+            && !_isOnlineAliasLoading
+            && !_onlineAttemptedForCurrentQuery
+            && res is { HasSuggestions: true }
+            && res.Aliases.Count <= 1
+            && _aliasResolvedForQuery.Length >= 2;
+
+        if (!hasAliases && !hasChars && !_isOnlineAliasLoading)
+        {
+            SmartAliasStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        // Row A: Multi-Alias Toggle + cross-script alias chips + online indicator.
+        bool showAliasRow = hasAliases || _isOnlineAliasLoading || showOnlineManualButton;
+        AliasRowGrid.Visibility = showAliasRow ? Visibility.Visible : Visibility.Collapsed;
+
+        if (showAliasRow)
+        {
+            bool canMulti = res is { CanMultiAliasSearch: true };
+            MultiAliasToggleButton.Visibility = canMulti ? Visibility.Visible : Visibility.Collapsed;
+            if (canMulti && res is not null)
+            {
+                _suppressUiEvents = true;
+                try { MultiAliasToggleButton.IsChecked = _multiAliasModeActive; }
+                finally { _suppressUiEvents = false; }
+
+                int termCount = res.MultiSearchTerms.Count;
+                MultiAliasToggleLabel.Text = UiText.Format($"多别名并搜 ({termCount})");
+                string termList = string.Join(" · ", res.MultiSearchTerms);
+                ToolTipService.SetToolTip(MultiAliasToggleButton, UiText.Format($"并行搜索并去重：{termList}"));
+                AutomationProperties.SetName(MultiAliasToggleButton, MultiAliasToggleLabel.Text);
+            }
+
+            if (hasAliases && res is not null)
+            {
+                HashSet<string>? activeMultiSet = _multiAliasModeActive && res.CanMultiAliasSearch
+                    ? new HashSet<string>(res.MultiSearchTerms, StringComparer.OrdinalIgnoreCase)
+                    : null;
+
+                int count = Math.Min(res.Aliases.Count, MaxRenderedAliasChips);
+                for (int i = 0; i < count; i++)
+                {
+                    var term = res.Aliases[i];
+                    bool inActiveMulti = activeMultiSet is not null && activeMultiSet.Contains(term.DisplayText);
+                    AliasChipsHost.Children.Add(BuildAliasChipButton(term.DisplayText, inActiveMulti));
+                }
+            }
+
+            OnlineAliasBusyRing.IsActive = _isOnlineAliasLoading;
+            OnlineAliasBusyRing.Visibility = _isOnlineAliasLoading ? Visibility.Visible : Visibility.Collapsed;
+            OnlineAliasStatusText.Visibility = _isOnlineAliasLoading ? Visibility.Visible : Visibility.Collapsed;
+            OnlineAliasLookupButton.Visibility = showOnlineManualButton ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // Row B: Work -> Character quick-pick pills + overflow flyout (> 6 characters).
+        WorkCharactersRowGrid.Visibility = hasChars ? Visibility.Visible : Visibility.Collapsed;
+        if (hasChars && res is not null)
+        {
+            WorkCharactersLabel.Text = res.MatchedWork is { DisplayName.Length: > 0 } work
+                ? UiText.Format($"《{work.DisplayName}》角色")
+                : UiText.Get("作品→角色");
+
+            int totalChars = Math.Min(res.RelatedCharacters.Count, MaxOverflowWorkCharacters);
+            int inlineCount = Math.Min(totalChars, MaxInlineWorkCharacters);
+            for (int i = 0; i < inlineCount; i++)
+            {
+                var ch = res.RelatedCharacters[i];
+                WorkCharacterChipsHost.Children.Add(BuildWorkCharacterChipButton(ch, closeOverflowFlyout: false));
+            }
+
+            if (totalChars > MaxInlineWorkCharacters)
+            {
+                int overflowCount = totalChars - MaxInlineWorkCharacters;
+                WorkCharactersOverflowButton.Content = $"+{overflowCount}";
+                WorkCharactersOverflowButton.Visibility = Visibility.Visible;
+                for (int i = MaxInlineWorkCharacters; i < totalChars; i++)
+                {
+                    var ch = res.RelatedCharacters[i];
+                    WorkCharactersOverflowHost.Children.Add(BuildWorkCharacterOverflowRow(ch));
+                }
+            }
+            else
+            {
+                WorkCharactersOverflowButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        SmartAliasStrip.Visibility = Visibility.Visible;
+    }
+
+    private Button BuildAliasChipButton(string aliasText, bool isIncludedInMultiSearch)
+    {
+        UIElement content;
+        if (isIncludedInMultiSearch)
+        {
+            var dot = new Ellipse
+            {
+                Width = 5,
+                Height = 5,
+                Fill = _accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var text = new TextBlock
+            {
+                Text = aliasText,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _accentBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { dot, text }
+            };
+        }
+        else
+        {
+            content = new TextBlock
+            {
+                Text = aliasText,
+                FontSize = 11.5,
+                Foreground = _textPrimaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        var btn = new Button
+        {
+            Style = (Style)Root.Resources["WsChipButtonStyle"],
+            Background = isIncludedInMultiSearch ? _tabActiveBgBrush : _panelSubtleBrush,
+            BorderBrush = isIncludedInMultiSearch ? _accentBrush : _borderHairlineBrush,
+            Foreground = isIncludedInMultiSearch ? _accentBrush : _textPrimaryBrush,
+            Content = content
+        };
+        ToolTipService.SetToolTip(btn, UiText.Format($"点击按此别名搜索：{aliasText}"));
+        AutomationProperties.SetName(btn, aliasText);
+        btn.Click += (_, _) => OnAliasChipClicked(aliasText);
+        return btn;
+    }
+
+    private Button BuildWorkCharacterChipButton(WorkshopWorkCharacterSummary character, bool closeOverflowFlyout)
+    {
+        var btn = new Button
+        {
+            Style = (Style)Root.Resources["WsChipButtonStyle"],
+            Background = _panelSubtleBrush,
+            BorderBrush = _borderHairlineBrush,
+            Foreground = _textPrimaryBrush,
+            Content = character.DisplayName
+        };
+        string baseTip = UiText.Format($"点击搜索角色：{character.DisplayName}");
+        string tip = character.Aliases.Length > 0
+            ? $"{baseTip} ({string.Join(" / ", character.Aliases.Take(3))})"
+            : baseTip;
+        ToolTipService.SetToolTip(btn, tip);
+        AutomationProperties.SetName(btn, character.DisplayName);
+        btn.Click += (_, _) =>
+        {
+            if (closeOverflowFlyout) WorkCharactersOverflowFlyout.Hide();
+            OnWorkCharacterChipClicked(character);
+        };
+        return btn;
+    }
+
+    private Button BuildWorkCharacterOverflowRow(WorkshopWorkCharacterSummary character)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var nameText = new TextBlock
+        {
+            Text = character.DisplayName,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(nameText);
+
+        if (character.Aliases.Length > 0)
+        {
+            var aliasHint = new TextBlock
+            {
+                Text = string.Join(" · ", character.Aliases.Take(2)),
+                FontSize = 11,
+                Foreground = _textSecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(aliasHint, 1);
+            row.Children.Add(aliasHint);
+        }
+
+        var btn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = 30,
+            Padding = new Thickness(9, 0, 9, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = _panelSubtleBrush,
+            BorderBrush = _borderHairlineBrush,
+            Content = row
+        };
+        ToolTipService.SetToolTip(btn, UiText.Get("点击切换到此角色并展开其多语种别名"));
+        AutomationProperties.SetName(btn, character.DisplayName);
+        btn.Click += (_, _) =>
+        {
+            WorkCharactersOverflowFlyout.Hide();
+            OnWorkCharacterChipClicked(character);
+        };
+        return btn;
+    }
+
+    private void MultiAliasToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents || _isClosed) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        bool nextState = MultiAliasToggleButton.IsChecked == true;
+        if (nextState && _currentAliasResolution is not { CanMultiAliasSearch: true })
+        {
+            _suppressUiEvents = true;
+            try { MultiAliasToggleButton.IsChecked = false; }
+            finally { _suppressUiEvents = false; }
+            return;
+        }
+
+        _multiAliasModeActive = nextState;
+        _multiAliasCursorsByPage.Clear();
+        RenderSmartAliasStrip();
+        CancelDebouncedSearch();
+        _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
+    }
+
+    private void OnAliasChipClicked(string aliasTerm)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(aliasTerm)) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        ApplySearchTermFromAliasUi(aliasTerm);
+    }
+
+    private void OnWorkCharacterChipClicked(WorkshopWorkCharacterSummary character)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(character.DisplayName)) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        ApplySearchTermFromAliasUi(character.DisplayName);
+    }
+
+    private void ApplySearchTermFromAliasUi(string newSearchTerm)
+    {
+        CancelDebouncedSearch();
+        var (_, excludedTerms) = ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "");
+        string combined = excludedTerms.Length > 0
+            ? $"{newSearchTerm} {string.Join(" ", excludedTerms.Select(static t => "-" + t))}"
+            : newSearchTerm;
+
+        _suppressUiEvents = true;
+        try
+        {
+            SearchInput.Text = combined;
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+
+        UpdateSmartPasteDetection(combined);
+        OnSearchTextChangedForAliases(combined, resetMultiAlias: true);
+        _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+    }
+
+    private bool TryGetActiveMultiAliasTerms(string? querySearchText, out IReadOnlyList<string> terms)
+    {
+        terms = [];
+        if (!_multiAliasModeActive || _currentMode != WorkshopBrowseMode.Items)
+            return false;
+        if (_currentAliasResolution is not { CanMultiAliasSearch: true } res)
+            return false;
+        if (!string.Equals(res.RawQuery, (querySearchText ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        terms = res.MultiSearchTerms;
+        return terms.Count >= 2;
+    }
+
+    private async Task<WorkshopBrowsePage> ExecuteMultiAliasBrowseAsync(
+        WorkshopSearchQuery effectiveQuery,
+        IReadOnlyList<string> aliasTerms,
+        CancellationToken ct)
+    {
+        _multiAliasCursorsByPage.TryGetValue(effectiveQuery.NormalizedPage, out var pageCursors);
+        var multiPage = await GetOrCreateMultiAliasCoordinator()
+            .SearchAsync(effectiveQuery, aliasTerms, pageCursors, ct);
+
+        _lastMultiAliasPage = multiPage;
+        if (multiPage.NextCursorsByAlias is { Count: > 0 })
+        {
+            _multiAliasCursorsByPage[multiPage.Page.Page + 1u] =
+                new Dictionary<string, string>(multiPage.NextCursorsByAlias, StringComparer.OrdinalIgnoreCase);
+        }
+
+        return multiPage.Page;
+    }
+
+    private void ApplyMultiAliasStatusSummary(WorkshopMultiAliasPage? multiPage)
+    {
+        if (multiPage is null || !_multiAliasModeActive) return;
+
+        int executedCount = multiPage.ExecutedTerms.Count;
+        int dedupedVisible = _visibleItems.Count;
+        ResultSummaryText.Text = UiText.Format($"多别名并搜 ({executedCount} 词) · 去重后 {dedupedVisible} 项");
+        string executedJoined = string.Join(" · ", multiPage.ExecutedTerms);
+        ToolTipService.SetToolTip(
+            ResultSummaryText,
+            UiText.Format($"并行搜索并去重：{executedJoined}"));
+
+        if (multiPage.WasDowngradedForRateLimit)
+        {
+            DowngradeNoticeBadge.Visibility = Visibility.Visible;
+            DowngradeNoticeText.Text = UiText.Get("已降级");
+            ToolTipService.SetToolTip(DowngradeNoticeBadge, UiText.Get("已降级为单词搜索（触发速率限制）"));
+        }
+        else if (multiPage.FailedTerms.Count > 0)
+        {
+            int okCount = Math.Max(0, multiPage.ExecutedTerms.Count - multiPage.FailedTerms.Count);
+            DowngradeNoticeBadge.Visibility = Visibility.Visible;
+            DowngradeNoticeText.Text = UiText.Get("已降级");
+            ToolTipService.SetToolTip(DowngradeNoticeBadge, UiText.Format($"部分别名查询失败（已合并 {okCount}/{executedCount} 词）"));
+        }
+        else if (multiPage.WasDowngradedForNativeCircuit)
+        {
+            DowngradeNoticeBadge.Visibility = Visibility.Visible;
+            DowngradeNoticeText.Text = UiText.Get("已降级");
+            ToolTipService.SetToolTip(DowngradeNoticeBadge, UiText.Get("本地接口回退：已限制为 2 词顺序查询"));
+        }
+    }
+
+    private void UpdateEmptyStateAliasRescue()
+    {
+        ClearEmptyStateAliasRescue();
+        if (_isClosed
+            || _lastEmptyDiagnostic is not null
+            || _currentMode != WorkshopBrowseMode.Items
+            || _currentAliasResolution is not { HasSuggestions: true } res)
+        {
+            return;
+        }
+
+        bool showMultiCta = res.CanMultiAliasSearch && !_multiAliasModeActive;
+        if (showMultiCta)
+        {
+            string previewTerms = string.Join(" · ", res.MultiSearchTerms.Skip(1).Take(2));
+            EmptyAliasMultiSearchButton.Content = UiText.Format($"多别名并搜（{previewTerms}）");
+            EmptyAliasMultiSearchButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            EmptyAliasMultiSearchButton.Visibility = Visibility.Collapsed;
+        }
+
+        // Surface clickable alias & Work -> Character chips right inside EmptyStatePanel for 1-click recovery.
+        int added = 0;
+        int aliasLimit = res.RelatedCharacters.Count > 0 ? 3 : MaxEmptyRescueChips;
+        for (int i = 0; i < res.Aliases.Count && added < aliasLimit; i++)
+        {
+            EmptyAliasRescueChipsHost.Children.Add(BuildAliasChipButton(res.Aliases[i].DisplayText, isIncludedInMultiSearch: false));
+            added++;
+        }
+        for (int i = 0; i < res.RelatedCharacters.Count && added < MaxEmptyRescueChips; i++)
+        {
+            EmptyAliasRescueChipsHost.Children.Add(BuildWorkCharacterChipButton(res.RelatedCharacters[i], closeOverflowFlyout: false));
+            added++;
+        }
+
+        if (showMultiCta || added > 0)
+            EmptyAliasRescueCard.Visibility = Visibility.Visible;
+    }
+
+    private void EmptyAliasMultiSearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _currentAliasResolution is not { CanMultiAliasSearch: true }) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _multiAliasModeActive = true;
+        _multiAliasCursorsByPage.Clear();
+        RenderSmartAliasStrip();
+        CancelDebouncedSearch();
+        _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
+    }
+
+    private void ClearEmptyStateAliasRescue()
+    {
+        EmptyAliasRescueChipsHost.Children.Clear();
+        EmptyAliasMultiSearchButton.Visibility = Visibility.Collapsed;
+        EmptyAliasRescueCard.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearAliasChipVisualTrees()
+    {
+        AliasChipsHost.Children.Clear();
+        WorkCharacterChipsHost.Children.Clear();
+        WorkCharactersOverflowHost.Children.Clear();
+    }
+
+    private void CleanupAliasesForHide()
+    {
+        Interlocked.Increment(ref _aliasRequestEpoch);
+        CancelOnlineAliasLookup();
+        _isOnlineAliasLoading = false;
+        _onlineAttemptedForCurrentQuery = false;
+        _multiAliasModeActive = false;
+        _currentAliasResolution = null;
+        _lastMultiAliasPage = null;
+        _aliasResolvedForQuery = "";
+        _pendingOnlineAliasQuery = "";
+        _pendingOnlineAliasEpoch = 0;
+        _multiAliasCursorsByPage.Clear();
+        WorkCharactersOverflowFlyout.Hide();
+        ClearAliasChipVisualTrees();
+        ClearEmptyStateAliasRescue();
+        SmartAliasStrip.Visibility = Visibility.Collapsed;
+
+        _onlineAliasClient?.ClearCache();
+        bool releasePack = _options.IsLowMemoryMode?.Invoke() == true;
+        _customAliasIndex?.TrimMemory(releaseOfflinePack: releasePack);
+        if (WorkshopAliasIndex.IsSharedCreated)
+            WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: releasePack);
+    }
+
+    private void DisposeAliasesOnClose()
+    {
+        CleanupAliasesForHide();
+        if (_onlineAliasDebounceTimer is not null)
+        {
+            _onlineAliasDebounceTimer.Stop();
+            _onlineAliasDebounceTimer.Tick -= OnOnlineAliasDebounceTick;
+            _onlineAliasDebounceTimer = null;
+        }
+        _onlineAliasClient?.Dispose();
+        _onlineAliasClient = null;
+        _multiAliasCoordinator = null;
+        _customAliasIndex?.TrimMemory(releaseOfflinePack: true);
+        _customAliasIndex = null;
+        if (WorkshopAliasIndex.IsSharedCreated)
+            WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: true);
+    }
+}
