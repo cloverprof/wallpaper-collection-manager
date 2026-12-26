@@ -178,10 +178,18 @@ public sealed class PersonalDataVaultService : IDisposable
     private string? _pendingExtraFolder;
     private volatile bool _disposed;
 
-    internal static string DefaultAutoBackupDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        AppIdentity.Name,
-        "AutoBackup");
+    internal static string ResolveAutoBackupDirectory(
+        string profileDirectory,
+        bool hasExplicitProfileOverride,
+        string localAppData) =>
+        hasExplicitProfileOverride
+            ? Path.Combine(Path.GetFullPath(profileDirectory), "AutoBackup")
+            : Path.Combine(localAppData, AppIdentity.Name, "AutoBackup");
+
+    internal static string DefaultAutoBackupDirectory => ResolveAutoBackupDirectory(
+        LocalDataPaths.ProfileDirectory,
+        LocalDataPaths.IsExplicitProfileOverride,
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
     internal string ProfileDirectory => _profileDirectory;
     internal string AutoBackupDirectory => _autoBackupDirectory;
@@ -216,7 +224,10 @@ public sealed class PersonalDataVaultService : IDisposable
     {
         _profileDirectory = Path.GetFullPath(profileDirectory);
         _autoBackupDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(autoBackupDirectory)
-            ? DefaultAutoBackupDirectory
+            ? ResolveAutoBackupDirectory(
+                _profileDirectory,
+                LocalDataPaths.IsExplicitProfileOverride,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
             : autoBackupDirectory);
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _minAutoBackupIntervalSeconds = Math.Max(0, minAutoBackupIntervalSeconds);
@@ -2027,11 +2038,11 @@ public sealed class PersonalDataVaultService : IDisposable
                 int plus = info.IndexOf('+');
                 return plus > 0 ? info[..plus] : info;
             }
-            return asm.GetName().Version?.ToString(3) ?? "1.2.0";
+            return asm.GetName().Version?.ToString(3) ?? "1.3.0";
         }
         catch
         {
-            return "1.2.0";
+            return "1.3.0";
         }
     }
 }

@@ -25,6 +25,7 @@ internal static class UsageStatsAndVaultChecks
             TestAppearanceBackupSettingsNormalization(root.FullName, check);
             TestWin32SystemHooksLifecycleSmoke(root.FullName, check);
             TestNewCuratedStoresSmartMergeExclusionsAndConfigReload(root.FullName, check);
+            TestAutoBackupProfileIsolation(root.FullName, check);
             TestFormattersAndLocalization(root.FullName, check);
         }
         finally
@@ -974,6 +975,31 @@ internal static class UsageStatsAndVaultChecks
         catch (InvalidDataException) { tamperedRejected = true; }
         check(tamperedRejected,
             "B7: Tampered legacy visual-scenery-bank.json inside Vault backup is still rejected by SHA-256 check");
+    }
+
+    private static void TestAutoBackupProfileIsolation(string root, Action<bool, string> check)
+    {
+        string customProfile = Path.Combine(root, "isolated-profile");
+        string localAppData = Path.Combine(root, "fake-localappdata");
+        string expectedDefault = Path.Combine(localAppData, AppIdentity.Name, "AutoBackup");
+        string expectedIsolated = Path.Combine(Path.GetFullPath(customProfile), "AutoBackup");
+
+        check(LocalDataPaths.HasExplicitProfileOverride(["--profile", customProfile], null)
+              && LocalDataPaths.HasExplicitProfileOverride(["--windowed"], customProfile)
+              && !LocalDataPaths.HasExplicitProfileOverride(["--windowed"], null)
+              && !LocalDataPaths.HasExplicitProfileOverride(["--profile"], null)
+              && !LocalDataPaths.HasExplicitProfileOverride(["--profile", "--windowed"], null),
+            "W5: LocalDataPaths.HasExplicitProfileOverride detects --profile and env overrides accurately");
+
+        check(string.Equals(
+                  PersonalDataVaultService.ResolveAutoBackupDirectory(customProfile, hasExplicitProfileOverride: true, localAppData),
+                  expectedIsolated,
+                  StringComparison.OrdinalIgnoreCase)
+              && string.Equals(
+                  PersonalDataVaultService.ResolveAutoBackupDirectory(customProfile, hasExplicitProfileOverride: false, localAppData),
+                  expectedDefault,
+                  StringComparison.OrdinalIgnoreCase),
+            "W5: PersonalDataVaultService isolates AutoBackup under active profile when overridden and preserves LocalAppData default");
     }
 
     private static void TestFormattersAndLocalization(string root, Action<bool, string> check)

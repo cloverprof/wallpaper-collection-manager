@@ -34,6 +34,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private readonly WallpaperInfo _wallpaper;
     private readonly string? _wallpaperEnginePath;
     private readonly WallpaperExportSource? _source;
+    private readonly object _ctsGate = new();
+    private bool _windowCtsDisposed;
     private readonly CancellationTokenSource _windowCts = new();
     private readonly List<Image> _filmstripImages = [];
     private readonly List<Border> _filmstripBorders = [];
@@ -813,36 +815,41 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async Task LoadImagePreviewAsync(string imagePath)
     {
-        var ct = _windowCts.Token;
-        var frame = await Task.Run(() =>
+        try
         {
-            byte[] bytes = File.ReadAllBytes(imagePath);
-            return WicImageCodec.TryDecodeImageBytesToBgra(bytes, maxEdgeOrNull: 1600, out var decoded)
-                ? decoded
-                : null;
-        }, ct);
+            if (!TryGetWindowToken(out var ct)) return;
+            var frame = await Task.Run(() =>
+            {
+                byte[] bytes = File.ReadAllBytes(imagePath);
+                return WicImageCodec.TryDecodeImageBytesToBgra(bytes, maxEdgeOrNull: 1600, out var decoded)
+                    ? decoded
+                    : null;
+            }, ct);
 
-        if (_isClosed || frame is null) return;
-        if (_nativeWidth <= 0 || _nativeHeight <= 0)
-        {
-            _nativeWidth = frame.Width;
-            _nativeHeight = frame.Height;
-            UpdateSourceResolutionBadge();
-            UpdateOutputSizeReadout();
+            if (_isClosed || ct.IsCancellationRequested || frame is null) return;
+            if (_nativeWidth <= 0 || _nativeHeight <= 0)
+            {
+                _nativeWidth = frame.Width;
+                _nativeHeight = frame.Height;
+                UpdateSourceResolutionBadge();
+                UpdateOutputSizeReadout();
+            }
+
+            SetPreviewFrame(new BgraFrame(frame.Width, frame.Height, frame.Pixels), pngBytes: null,
+                displayW: _nativeWidth > 0 ? _nativeWidth : frame.Width,
+                displayH: _nativeHeight > 0 ? _nativeHeight : frame.Height);
         }
-
-        SetPreviewFrame(new BgraFrame(frame.Width, frame.Height, frame.Pixels), pngBytes: null,
-            displayW: _nativeWidth > 0 ? _nativeWidth : frame.Width,
-            displayH: _nativeHeight > 0 ? _nativeHeight : frame.Height);
+        catch (ObjectDisposedException) when (_isClosed) { }
     }
 
     private async Task InitializeVideoAsync(string videoPath)
     {
+        if (!TryGetWindowToken(out var windowCt)) return;
         SetBusy(true, UiText.Get("正在读取视频信息…"));
         try
         {
-            var probe = await WallpaperHdExporter.ProbeVideoAsync(videoPath, _windowCts.Token);
-            if (_isClosed) return;
+            var probe = await WallpaperHdExporter.ProbeVideoAsync(videoPath, windowCt);
+            if (_isClosed || windowCt.IsCancellationRequested) return;
 
             _nativeWidth = probe.Width;
             _nativeHeight = probe.Height;
@@ -859,96 +866,103 @@ internal sealed partial class WallpaperHdExportWindow : Window
             UpdateOutputSizeReadout();
 
             await CapturePreviewAsync(allowWhenBusy: true);
+            if (_isClosed || windowCt.IsCancellationRequested) return;
             _ = BuildVideoFilmstripAsync(videoPath, _videoDurationSeconds);
         }
         finally
         {
-            SetBusy(false);
+            if (!_isClosed)
+                SetBusy(false);
         }
     }
 
     private async Task BuildVideoFilmstripAsync(string videoPath, double duration)
     {
-        CancelFilmstrip();
-        _filmstripCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var ct = _filmstripCts.Token;
-
-        FilmstripPanel.Children.Clear();
-        _filmstripImages.Clear();
-        _filmstripBorders.Clear();
-        _filmstripTimes.Clear();
-
-        var candidates = WallpaperHdExporter.ComputeCandidateTimestamps(duration);
-        foreach (double t in candidates)
+        if (_isClosed || !TryResetChildCts(ref _filmstripCts, out var ct)) return;
+        try
         {
-            var img = new Image { Width = 84, Height = 48, Stretch = Stretch.Uniform };
-            var overlay = new Border
+            FilmstripPanel.Children.Clear();
+            _filmstripImages.Clear();
+            _filmstripBorders.Clear();
+            _filmstripTimes.Clear();
+
+            var candidates = WallpaperHdExporter.ComputeCandidateTimestamps(duration);
+            foreach (double t in candidates)
             {
-                Background = _filmstripOverlayBgBrush,
-                CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(3, 0, 3, 0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 3, 3),
-                Child = new TextBlock
-                {
-                    Text = $"{t:0.#}s",
-                    FontSize = 11.5,
-                    Foreground = _filmstripTextFgBrush
-                }
-            };
-
-            var grid = new Grid { Width = 84, Height = 48 };
-            grid.Children.Add(img);
-            grid.Children.Add(overlay);
-
-            var border = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(2),
-                BorderBrush = _cardBorderBrush ?? ThemeService.Brush("BorderBrush"),
-                Background = _filmstripSlotBgBrush,
-                Child = grid,
-                Tag = t
-            };
-            double capturedTime = t;
-            border.Tapped += async (_, _) =>
-            {
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-                _videoTimestampSeconds = capturedTime;
-                _suppressInputEvents = true;
-                VideoTimestampBox.Text = capturedTime.ToString("0.0", CultureInfo.InvariantCulture);
-                if (_videoDurationSeconds > 0)
-                    VideoTimestampSlider.Value = Math.Clamp(capturedTime, 0, _videoDurationSeconds);
-                _suppressInputEvents = false;
-                UpdateFilmstripHighlight();
-                await CapturePreviewAsync();
-            };
-
-            _filmstripImages.Add(img);
-            _filmstripBorders.Add(border);
-            _filmstripTimes.Add(t);
-            FilmstripPanel.Children.Add(border);
-        }
-
-        UpdateFilmstripHighlight();
-
-        for (int i = 0; i < candidates.Count; i++)
-        {
-            if (ct.IsCancellationRequested || _isClosed) return;
-            try
-            {
-                var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(videoPath, candidates[i], maxEdgeOrNull: 200, ct);
                 if (ct.IsCancellationRequested || _isClosed) return;
-                if (i < _filmstripImages.Count)
-                    _filmstripImages[i].Source = CreateWriteableBitmap(frame);
+                var img = new Image { Width = 84, Height = 48, Stretch = Stretch.Uniform };
+                var overlay = new Border
+                {
+                    Background = _filmstripOverlayBgBrush,
+                    CornerRadius = new CornerRadius(3),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 3, 3),
+                    Child = new TextBlock
+                    {
+                        Text = $"{t:0.#}s",
+                        FontSize = 11.5,
+                        Foreground = _filmstripTextFgBrush
+                    }
+                };
+
+                var grid = new Grid { Width = 84, Height = 48 };
+                grid.Children.Add(img);
+                grid.Children.Add(overlay);
+
+                var border = new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(2),
+                    BorderBrush = _cardBorderBrush ?? ThemeService.Brush("BorderBrush"),
+                    Background = _filmstripSlotBgBrush,
+                    Child = grid,
+                    Tag = t
+                };
+                double capturedTime = t;
+                border.Tapped += async (_, _) =>
+                {
+                    if (_isClosed) return;
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    _videoTimestampSeconds = capturedTime;
+                    _suppressInputEvents = true;
+                    VideoTimestampBox.Text = capturedTime.ToString("0.0", CultureInfo.InvariantCulture);
+                    if (_videoDurationSeconds > 0)
+                        VideoTimestampSlider.Value = Math.Clamp(capturedTime, 0, _videoDurationSeconds);
+                    _suppressInputEvents = false;
+                    UpdateFilmstripHighlight();
+                    await CapturePreviewAsync();
+                };
+
+                _filmstripImages.Add(img);
+                _filmstripBorders.Add(border);
+                _filmstripTimes.Add(t);
+                FilmstripPanel.Children.Add(border);
             }
-            catch (OperationCanceledException) { return; }
-            catch (Exception)
+
+            UpdateFilmstripHighlight();
+
+            for (int i = 0; i < candidates.Count; i++)
             {
-                // Ignore individual thumbnail failure; keep remaining frames.
+                if (ct.IsCancellationRequested || _isClosed) return;
+                try
+                {
+                    var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(videoPath, candidates[i], maxEdgeOrNull: 200, ct);
+                    if (ct.IsCancellationRequested || _isClosed) return;
+                    if (i < _filmstripImages.Count)
+                        _filmstripImages[i].Source = CreateWriteableBitmap(frame);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (ObjectDisposedException) when (_isClosed || ct.IsCancellationRequested) { return; }
+                catch (Exception)
+                {
+                    // Ignore individual thumbnail failure; keep remaining frames.
+                }
             }
         }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) when (_isClosed || ct.IsCancellationRequested) { }
     }
 
     private void UpdateFilmstripHighlight()
@@ -1014,9 +1028,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private async Task<bool> CapturePreviewAsync(bool allowWhenBusy = false)
     {
         if (_source is null || (!allowWhenBusy && _isBusy) || _isClosed) return false;
-        CancelCapture();
-        _captureCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var ct = _captureCts.Token;
+        if (!TryResetChildCts(ref _captureCts, out var ct)) return false;
 
         ExportStatusText.Text = string.Empty;
         try
@@ -1096,6 +1108,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
         {
             if (!_isClosed)
                 ExportStatusText.Text = UiText.Get("已取消截取。");
+            return false;
+        }
+        catch (ObjectDisposedException) when (_isClosed || ct.IsCancellationRequested)
+        {
             return false;
         }
         catch (Exception ex)
@@ -1268,6 +1284,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
 
         ExportStatusText.Text = string.Empty;
+        if (!TryGetWindowToken(out var windowCt))
+        {
+            if (!_isClosed) SetBusy(false);
+            return;
+        }
         try
         {
             var (cw, ch) = ParseCustomDimensions();
@@ -1279,24 +1300,24 @@ internal sealed partial class WallpaperHdExportWindow : Window
             if (_source.Kind == ExportWallpaperKind.Image && _source.PrimaryFilePath is { Length: > 0 } imgPath)
             {
                 result = await WallpaperHdExporter.ExportImageWallpaperAsync(
-                    imgPath, _preset, cw, ch, _format, file.Path, _windowCts.Token, allowUpscale);
+                    imgPath, _preset, cw, ch, _format, file.Path, windowCt, allowUpscale);
             }
             else if (_source.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath)
             {
                 CommitVideoTimestampText();
                 result = await WallpaperHdExporter.ExportVideoFrameAsync(
-                    vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, _windowCts.Token, allowUpscale);
+                    vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, windowCt, allowUpscale);
             }
             else if (!needFreshRender && _previewPngBytes is { Length: > 0 } cachedPng)
             {
                 result = await WallpaperHdExporter.SavePngOrConvertAsync(
-                    cachedPng, outW, outH, _format, file.Path, _windowCts.Token);
+                    cachedPng, outW, outH, _format, file.Path, windowCt);
             }
             else if (!needFreshRender && _previewBgra is { } cachedBgra)
             {
                 result = await WallpaperHdExporter.SaveBgraAsImageAsync(
                     cachedBgra.Pixels, cachedBgra.Width, cachedBgra.Height,
-                    outW, outH, _format, file.Path, _windowCts.Token);
+                    outW, outH, _format, file.Path, windowCt);
             }
             else
             {
@@ -1304,9 +1325,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 if (!ok || _isClosed) return;
                 SetBusy(true, UiText.Get("正在导出图像…"));
                 if (_previewPngBytes is { Length: > 0 } png)
-                    result = await WallpaperHdExporter.SavePngOrConvertAsync(png, outW, outH, _format, file.Path, _windowCts.Token);
+                    result = await WallpaperHdExporter.SavePngOrConvertAsync(png, outW, outH, _format, file.Path, windowCt);
                 else if (_previewBgra is { } bgra)
-                    result = await WallpaperHdExporter.SaveBgraAsImageAsync(bgra.Pixels, bgra.Width, bgra.Height, outW, outH, _format, file.Path, _windowCts.Token);
+                    result = await WallpaperHdExporter.SaveBgraAsImageAsync(bgra.Pixels, bgra.Width, bgra.Height, outW, outH, _format, file.Path, windowCt);
                 else
                     return;
             }
@@ -1335,6 +1356,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private async void CopyClipboardButton_Click(object sender, RoutedEventArgs e)
     {
         if ((_previewBgra is null && _previewPngBytes is null) || _isBusy || _isCopyingClipboard || _isClosed) return;
+        if (!TryGetWindowToken(out var windowCt)) return;
         _isCopyingClipboard = true;
         CopyClipboardButton.IsEnabled = false;
         InMemoryRandomAccessStream? ras = null;
@@ -1346,7 +1368,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
             {
                 var (cw, ch) = ParseCustomDimensions();
                 bool allowUpscale = _preset == ExportResolutionPreset.Custom && (cw > _nativeWidth || ch > _nativeHeight);
-                await EncodeImageFileToPngStreamAsync(imgPath, _preset, cw, ch, allowUpscale, ras, _windowCts.Token);
+                await EncodeImageFileToPngStreamAsync(imgPath, _preset, cw, ch, allowUpscale, ras, windowCt);
             }
             else if (_previewPngBytes is { Length: > 0 } cached
                 && (_previewBgra is null || (_previewBgra.Width == outW && _previewBgra.Height == outH)))
@@ -1356,7 +1378,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
             else
             {
                 var frame = _previewBgra!;
-                await EncodeBgraToPngStreamAsync(frame.Pixels, frame.Width, frame.Height, outW, outH, ras, _windowCts.Token);
+                await EncodeBgraToPngStreamAsync(frame.Pixels, frame.Width, frame.Height, outW, outH, ras, windowCt);
             }
 
             if (_isClosed) return;
@@ -1509,19 +1531,80 @@ internal sealed partial class WallpaperHdExportWindow : Window
         return wb;
     }
 
-    private void CancelCapture()
+    private bool TryGetWindowToken(out CancellationToken token)
     {
-        try { _captureCts?.Cancel(); } catch { }
-        try { _captureCts?.Dispose(); } catch { }
-        _captureCts = null;
+        lock (_ctsGate)
+        {
+            if (_isClosed || _windowCtsDisposed)
+            {
+                token = new CancellationToken(canceled: true);
+                return false;
+            }
+            token = _windowCts.Token;
+            return true;
+        }
     }
 
-    private void CancelFilmstrip()
+    private bool TryResetChildCts(ref CancellationTokenSource? slot, out CancellationToken token)
     {
-        try { _filmstripCts?.Cancel(); } catch { }
-        try { _filmstripCts?.Dispose(); } catch { }
-        _filmstripCts = null;
+        CancellationTokenSource? old;
+        lock (_ctsGate)
+        {
+            old = slot;
+            slot = null;
+            if (_isClosed || _windowCtsDisposed)
+            {
+                token = new CancellationToken(canceled: true);
+            }
+            else
+            {
+                var next = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+                slot = next;
+                token = next.Token;
+            }
+        }
+        DisposeCtsSafely(old);
+        return !token.IsCancellationRequested;
     }
+
+    private bool TryGetOrCreateChildToken(ref CancellationTokenSource? slot, out CancellationToken token)
+    {
+        lock (_ctsGate)
+        {
+            if (_isClosed || _windowCtsDisposed)
+            {
+                token = new CancellationToken(canceled: true);
+                return false;
+            }
+            slot ??= CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+            token = slot.Token;
+            return true;
+        }
+    }
+
+    private void CancelAndDisposeCts(ref CancellationTokenSource? slot)
+    {
+        CancellationTokenSource? old;
+        lock (_ctsGate)
+        {
+            old = slot;
+            slot = null;
+        }
+        DisposeCtsSafely(old);
+    }
+
+    private static void DisposeCtsSafely(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        try { cts.Dispose(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void CancelCapture() => CancelAndDisposeCts(ref _captureCts);
+
+    private void CancelFilmstrip() => CancelAndDisposeCts(ref _filmstripCts);
 
     private void PersistExportPreferences()
     {
@@ -1543,13 +1626,25 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
-        _isClosed = true;
+        lock (_ctsGate)
+        {
+            _isClosed = true;
+        }
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
 
     private void Window_Closed(object sender, WindowEventArgs args)
     {
-        _isClosed = true;
+        CancellationTokenSource? windowCtsToDispose = null;
+        lock (_ctsGate)
+        {
+            _isClosed = true;
+            if (!_windowCtsDisposed)
+            {
+                _windowCtsDisposed = true;
+                windowCtsToDispose = _windowCts;
+            }
+        }
         AppWindow.Closing -= OnAppWindowClosing;
         PersistExportPreferences();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
@@ -1570,8 +1665,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         try { _lastClipboardStream?.Dispose(); } catch { }
         _lastClipboardStream = null;
 
-        try { _windowCts.Cancel(); } catch { }
-        try { _windowCts.Dispose(); } catch { }
+        DisposeCtsSafely(windowCtsToDispose);
 
         PreviewImage.Source = null;
         foreach (var img in _filmstripImages) img.Source = null;

@@ -228,8 +228,8 @@ internal static class W11FlagshipUxChecks
             "W12.1 P1-3: StepBackPreviousWallpaper awaits SwitchWallpaperAsync and cancels pending replay on failure");
 
         string appxManifest = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Package.appxmanifest"));
-        check(appxManifest.Contains("Version=\"1.2.0.0\"", StringComparison.Ordinal),
-            "W12.1 P2: Package.appxmanifest Version aligned to 1.2.0.0");
+        check(appxManifest.Contains("Version=\"1.3.0.0\"", StringComparison.Ordinal),
+            "W13 W5: Package.appxmanifest Version aligned to 1.3.0.0");
 
         string biliCoord = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "BilibiliHarvestCoordinator.cs"));
         check(!biliCoord.Contains("catch { }", StringComparison.Ordinal),
@@ -387,6 +387,35 @@ internal static class W11FlagshipUxChecks
 
         check(mainXaml.Contains("x:Name=\"MainGrid\" AllowDrop=\"True\"", StringComparison.Ordinal),
             "W11 F3: MainGrid enables AllowDrop for external screenshot files");
+
+        // W13 W5 safety, privacy & version guards
+        string csprojSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "WallArchivist.csproj"));
+        string issSrc = File.ReadAllText(Path.Combine(repoRoot, "installer", "WallArchivist.iss"));
+        string vaultSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "PersonalDataVaultService.cs"));
+        check(csprojSrc.Contains("<Version>1.3.0</Version>", StringComparison.Ordinal)
+            && issSrc.Contains("#define MyAppVersion \"1.3.0\"", StringComparison.Ordinal)
+            && !vaultSrc.Contains("\"1.2.0\"", StringComparison.Ordinal),
+            "W13 W5: Active app version bumped consistently to 1.3.0");
+
+        string hdExportSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
+        string hdUnpackSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.Unpack.cs"));
+        check(hdExportSrc.Contains("TryResetChildCts(ref _filmstripCts, out var ct)", StringComparison.Ordinal)
+            && hdExportSrc.Contains("TryGetWindowToken(out var windowCt)", StringComparison.Ordinal)
+            && (hdExportSrc.Contains("if (_isClosed || windowCt.IsCancellationRequested) return;\r\n            _ = BuildVideoFilmstripAsync", StringComparison.Ordinal)
+                || hdExportSrc.Contains("if (_isClosed || windowCt.IsCancellationRequested) return;\n            _ = BuildVideoFilmstripAsync", StringComparison.Ordinal)),
+            "W13 W5: WallpaperHdExportWindow guards BuildVideoFilmstripAsync and CTS lifetimes");
+        check(hdUnpackSrc.Contains("TryGetOrCreateChildToken(ref _thumbCts, out var ct)", StringComparison.Ordinal)
+            && !hdUnpackSrc.Contains("_windowCts.Token", StringComparison.Ordinal),
+            "W13 W5: WallpaperHdExportWindow.Unpack avoids direct _windowCts.Token reads");
+
+        string namingVmSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Naming.cs"));
+        check(namingVmSrc.Contains("MatchesContentRating(wallpaper)", StringComparison.Ordinal),
+            "W13 W5: WallpapersForNaming enforces active rating filter lock");
+
+        string organizerSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.TagOrganizer.cs"));
+        check(organizerSrc.Contains("ClearWallpaperListSelectionSafely()", StringComparison.Ordinal)
+            && organizerSrc.Contains("COMException", StringComparison.Ordinal),
+            "W13 W5: MainPage.TagOrganizer guards WallpaperList.SelectedItems.Clear() against detach COMException");
     }
 
     private static string? FindRepoRoot()

@@ -343,6 +343,20 @@ public sealed partial class MainPage
         _organizerAllCandidates.Clear();
     }
 
+    private void ClearWallpaperListSelectionSafely()
+    {
+        if (WallpaperList is not { IsLoaded: true } list) return;
+        try
+        {
+            if (list.SelectedItems is { Count: > 0 } selected)
+                selected.Clear();
+        }
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WallpaperList selection clear skipped: 0x{ex.HResult:X8} {ex.Message}");
+        }
+    }
+
     private void ExitTagOrganizer(bool refreshIfPending = true)
     {
         if (!_tagOrganizer.IsActive) return;
@@ -355,7 +369,7 @@ public sealed partial class MainPage
         _restoringOrganizerSelection = true;
         try
         {
-            WallpaperList.SelectedItems.Clear();
+            ClearWallpaperListSelectionSafely();
             WallpaperList.SelectionMode = ListViewSelectionMode.None;
             WallpaperList.IsItemClickEnabled = true;
             WallpaperList.CanDragItems = true;
@@ -390,7 +404,7 @@ public sealed partial class MainPage
             TagOrganizerToggle.IsChecked = false;
             TagOrganizerContainer.Visibility = Visibility.Collapsed;
             ClearOrganizerTransientRefs();
-            WallpaperList.SelectedItems.Clear();
+            ClearWallpaperListSelectionSafely();
             WallpaperList.SelectionMode = ListViewSelectionMode.None;
             WallpaperList.IsItemClickEnabled = true;
             WallpaperList.CanDragItems = true;

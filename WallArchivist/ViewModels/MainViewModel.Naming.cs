@@ -10,6 +10,7 @@ public partial class MainViewModel
         var indexed = folder.Where(key => key.Kind != FacetKind.Preference).ToArray();
         var preferences = folder.Where(key => key.Kind == FacetKind.Preference).ToArray();
         return _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 } path
+            && MatchesContentRating(wallpaper)
             && (indexed.Length == 0 || _classificationIndex?.Matches(path, indexed) == true)
             && MatchesPreferences(wallpaper, preferences)).ToArray();
     }
