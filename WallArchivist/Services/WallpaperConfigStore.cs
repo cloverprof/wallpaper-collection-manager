@@ -1328,85 +1328,75 @@ internal sealed class WallpaperConfigStore
 
     private static PersistedState LoadState(string path)
     {
-        if (!File.Exists(path)) return new PersistedState();
-        try
+        var parsed = ClassificationStore.ReadJsonWithPreviousFallback<PersistedState>(path, StoreJsonOptions);
+        if (parsed is null) return new PersistedState();
+
+        // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.
+        var normalized = new PersistedState
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var parsed = JsonSerializer.Deserialize<PersistedState>(fs, StoreJsonOptions);
-            if (parsed is null) return new PersistedState();
+            Version = parsed.Version > 0 ? parsed.Version : 1,
+            Preferences = parsed.Preferences ?? new WallpaperConfigWindowPreferences(),
+            PresetsByWallpaper = new Dictionary<string, List<PersistedPreset>>(StringComparer.OrdinalIgnoreCase),
+            CachedValues = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.OrdinalIgnoreCase),
+            FilterRecipes = []
+        };
 
-            // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.
-            var normalized = new PersistedState
-            {
-                Version = parsed.Version > 0 ? parsed.Version : 1,
-                Preferences = parsed.Preferences ?? new WallpaperConfigWindowPreferences(),
-                PresetsByWallpaper = new Dictionary<string, List<PersistedPreset>>(StringComparer.OrdinalIgnoreCase),
-                CachedValues = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.OrdinalIgnoreCase),
-                FilterRecipes = []
-            };
-
-            if (parsed.PresetsByWallpaper is not null)
-            {
-                foreach (var (rawKey, rawList) in parsed.PresetsByWallpaper)
-                {
-                    if (string.IsNullOrWhiteSpace(rawKey) || rawList is null) continue;
-                    string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
-                    if (!normalized.PresetsByWallpaper.TryGetValue(key, out var list))
-                    {
-                        list = [];
-                        normalized.PresetsByWallpaper[key] = list;
-                    }
-                    foreach (var p in rawList)
-                    {
-                        if (p is null || string.IsNullOrWhiteSpace(p.Name)) continue;
-                        p.Properties ??= new JsonObject();
-                        list.Add(p);
-                    }
-                }
-            }
-
-            if (parsed.CachedValues is not null)
-            {
-                foreach (var (rawKey, rawMonMap) in parsed.CachedValues)
-                {
-                    if (string.IsNullOrWhiteSpace(rawKey) || rawMonMap is null) continue;
-                    string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
-                    if (!normalized.CachedValues.TryGetValue(key, out var monMap))
-                    {
-                        monMap = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
-                        normalized.CachedValues[key] = monMap;
-                    }
-                    foreach (var (monKey, obj) in rawMonMap)
-                    {
-                        if (string.IsNullOrWhiteSpace(monKey) || obj is null) continue;
-                        monMap[monKey] = obj;
-                    }
-                }
-            }
-
-            if (parsed.FilterRecipes is not null)
-            {
-                foreach (var recipe in parsed.FilterRecipes)
-                {
-                    if (recipe is not null && !string.IsNullOrWhiteSpace(recipe.Name))
-                        normalized.FilterRecipes.Add(recipe.CloneNormalized());
-                }
-            }
-
-            return normalized;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        if (parsed.PresetsByWallpaper is not null)
         {
-            Debug.WriteLine($"Failed to load wallpaper-config.json: {ex.Message}");
-            return new PersistedState();
+            foreach (var (rawKey, rawList) in parsed.PresetsByWallpaper)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey) || rawList is null) continue;
+                string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
+                if (!normalized.PresetsByWallpaper.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    normalized.PresetsByWallpaper[key] = list;
+                }
+                foreach (var p in rawList)
+                {
+                    if (p is null || string.IsNullOrWhiteSpace(p.Name)) continue;
+                    p.Properties ??= new JsonObject();
+                    list.Add(p);
+                }
+            }
         }
+
+        if (parsed.CachedValues is not null)
+        {
+            foreach (var (rawKey, rawMonMap) in parsed.CachedValues)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey) || rawMonMap is null) continue;
+                string key = WallpaperConfigSchema.NormalizeFileKey(rawKey);
+                if (!normalized.CachedValues.TryGetValue(key, out var monMap))
+                {
+                    monMap = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+                    normalized.CachedValues[key] = monMap;
+                }
+                foreach (var (monKey, obj) in rawMonMap)
+                {
+                    if (string.IsNullOrWhiteSpace(monKey) || obj is null) continue;
+                    monMap[monKey] = obj;
+                }
+            }
+        }
+
+        if (parsed.FilterRecipes is not null)
+        {
+            foreach (var recipe in parsed.FilterRecipes)
+            {
+                if (recipe is not null && !string.IsNullOrWhiteSpace(recipe.Name))
+                    normalized.FilterRecipes.Add(recipe.CloneNormalized());
+            }
+        }
+
+        return normalized;
     }
 
     private void SaveStateLocked()
     {
         try
         {
-            ClassificationStore.WriteAtomic(_storePath, JsonSerializer.Serialize(_state, StoreJsonOptions));
+            ClassificationStore.WriteAtomic(_storePath, JsonSerializer.Serialize(_state, StoreJsonOptions), keepBackup: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

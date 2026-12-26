@@ -223,7 +223,7 @@ public sealed partial class MainPage
             checkButton.HorizontalAlignment = HorizontalAlignment.Left;
             var statusText = new TextBlock
             {
-                Text = UiText.Get("点击「检查更新」查看 GitHub 最新版本。"),
+                Text = UiText.Get("点击“检查更新”查看 GitHub 最新版本。"),
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextSecondaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center
@@ -296,27 +296,31 @@ public sealed partial class MainPage
 
             // Always-available quick links (Quark mirror + GitHub home + Issues)
             var linksRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            var quarkQuickLink = new HyperlinkButton { Content = UiText.Get("夸克网盘高速镜像"), Padding = new Thickness(0, 2, 0, 2) };
-            quarkQuickLink.Click += async (_, _) =>
+            Brush linkBaseBrush = Application.Current.Resources.TryGetValue("TextFillColorSecondaryBrush", out var secRes) && secRes is Brush sb
+                ? sb
+                : ThemeService.Brush("TextPrimaryBrush");
+            Brush linkHoverBrush = ThemeService.Brush("PrimaryBrush");
+            HyperlinkButton MakeQuickLink(string label, string url, string logTag)
             {
-                try { await Launcher.LaunchUriAsync(new Uri(AppUpdateService.QuarkMirrorUrl)); }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch Quark mirror failed: {ex.Message}"); }
-            };
-            var githubQuickLink = new HyperlinkButton { Content = UiText.Get("GitHub 主页"), Padding = new Thickness(0, 2, 0, 2) };
-            githubQuickLink.Click += async (_, _) =>
-            {
-                try { await Launcher.LaunchUriAsync(new Uri(GitHubHomeUrl)); }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch GitHub home failed: {ex.Message}"); }
-            };
-            var issuesQuickLink = new HyperlinkButton { Content = UiText.Get("反馈问题"), Padding = new Thickness(0, 2, 0, 2) };
-            issuesQuickLink.Click += async (_, _) =>
-            {
-                try { await Launcher.LaunchUriAsync(new Uri(GitHubIssuesUrl)); }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch GitHub issues failed: {ex.Message}"); }
-            };
-            linksRow.Children.Add(quarkQuickLink);
-            linksRow.Children.Add(githubQuickLink);
-            linksRow.Children.Add(issuesQuickLink);
+                var link = new HyperlinkButton
+                {
+                    Content = UiText.Get(label),
+                    Padding = new Thickness(0, 2, 0, 2),
+                    Foreground = linkBaseBrush
+                };
+                link.Resources["HyperlinkButtonForeground"] = linkBaseBrush;
+                link.Resources["HyperlinkButtonForegroundPointerOver"] = linkHoverBrush;
+                link.Resources["HyperlinkButtonForegroundPressed"] = linkHoverBrush;
+                link.Click += async (_, _) =>
+                {
+                    try { await Launcher.LaunchUriAsync(new Uri(url)); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Launch {logTag} failed: {ex.Message}"); }
+                };
+                return link;
+            }
+            linksRow.Children.Add(MakeQuickLink("夸克网盘高速镜像", AppUpdateService.QuarkMirrorUrl, "Quark mirror"));
+            linksRow.Children.Add(MakeQuickLink("GitHub 主页", GitHubHomeUrl, "GitHub home"));
+            linksRow.Children.Add(MakeQuickLink("反馈问题", GitHubIssuesUrl, "GitHub issues"));
             aboutUpdatePanel.Children.Add(linksRow);
             body.Children.Add(aboutUpdatePanel);
 

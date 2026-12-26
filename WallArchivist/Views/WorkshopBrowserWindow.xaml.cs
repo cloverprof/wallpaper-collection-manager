@@ -143,6 +143,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private bool _themeBindingsInitialized;
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _topScrimBrush;
+    private readonly SolidColorBrush _statusBarGlazeBrush = new(Colors.Transparent);
     private TextShadowHelper? _textShadowHelper;
 
     // Owned theme brushes mutated in-place (zero allocation churn on theme/live-glass updates)
@@ -440,14 +441,26 @@ public sealed partial class WorkshopBrowserWindow : Window
         bool darkLiveGlass = !light && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
 
         WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214, darkLiveGlass));
-        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92, darkLiveGlass));
+        if (darkLiveGlass && !theme.IsHighContrast)
+        {
+            byte chipAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x30);
+            byte rimAlpha = Math.Max(palette.BorderHairline.A, (byte)0x48);
+            WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Color.FromArgb(chipAlpha, 0x0B, 0x11, 0x1C));
+            WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, Color.FromArgb(rimAlpha, 0xFF, 0xFF, 0xFF));
+            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Color.FromArgb(0x32, 0x08, 0x0D, 0x16));
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92, darkLiveGlass));
+            WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
+            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Colors.Transparent);
+        }
         WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
-        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
         WindowMaterialHelper.SetBrushColor(_pillBgBrush, Surface(palette.PillBackground, 120, 210, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
@@ -509,6 +522,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             EmptyStatePanel.Background = _raisedBrush;
             SearchProgress.Foreground = ContextIcon.Foreground = _accentBrush;
             ContextHeader.BorderBrush = DiskBudgetBar.Background = _borderHairlineBrush;
+            ExploreStatusBar.Background = _statusBarGlazeBrush;
             ExploreStatusBar.BorderBrush = _borderHairlineBrush;
             FloatingBarSeparator.Background = _borderHairlineBrush;
             ContextSeal.Background = _tabActiveBgBrush;
@@ -577,6 +591,15 @@ public sealed partial class WorkshopBrowserWindow : Window
             SelectionSummaryText.Foreground = _textPrimaryBrush;
             DiskSpaceText.Foreground = _textSecondaryBrush;
         }
+
+        // Lift bottom status/pagination text foregrounds on bright desktop wallpapers in dark live glass
+        var statusInk = darkLiveGlass && !theme.IsHighContrast ? _textPrimaryBrush : _textSecondaryBrush;
+        HideInstalledToggle.Foreground = statusInk;
+        PrivacyBlurToggle.Foreground = statusInk;
+        QuickSelectPageButton.Foreground = statusInk;
+        PagePrefixText.Foreground = statusInk;
+        ResultSummaryText.Foreground = statusInk;
+        DiskSpaceText.Foreground = statusInk;
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(
@@ -865,7 +888,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             e.Handled = true;
             _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "创意工坊浏览",
             [
-                ("Ctrl + F / /", "聚焦工坊搜索框"),
+                ("Ctrl + F, /", "聚焦工坊搜索框"),
                 ("Ctrl + Shift + G", "立即切换至全年龄安全模式"),
                 ("Alt + ← / →", "后退或前进浏览历史"),
                 ("[ / ]", "切换上一页或下一页"),
