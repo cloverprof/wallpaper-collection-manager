@@ -802,7 +802,8 @@ public sealed partial class SimilarWallpapersWindow : Window
                     PrimaryButtonText = UiText.Get("移入回收站"),
                     CloseButtonText = UiText.Get("暂不清理"),
                     DefaultButton = ContentDialogButton.Close,
-                    XamlRoot = Content.XamlRoot
+                    XamlRoot = Content.XamlRoot,
+                    RequestedTheme = Root.RequestedTheme
                 };
                 _isDialogOpen = true;
                 ContentDialogResult orphanChoice;

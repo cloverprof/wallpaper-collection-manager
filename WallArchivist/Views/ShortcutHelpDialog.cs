@@ -84,6 +84,7 @@ internal static class ShortcutHelpDialog
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
+                RequestedTheme = ThemeService.Active.Mode,
                 Title = $"{UiText.Get(windowTitle)} · {UiText.Get("快捷键一览")}",
                 Content = new ScrollViewer
                 {
