@@ -497,7 +497,9 @@ public sealed partial class MainPage
 
     private void ApplySwitchableHeaderButton(Button button, bool collapsed, bool small)
     {
-        var style = collapsed ? _compactHeaderButtonStyle : _sceneButtonStyle;
+        var themes = ThemeService.Active;
+        bool lightNoScene = !collapsed && !themes.ShowScene && themes.Mode == ElementTheme.Light;
+        var style = (collapsed || lightNoScene) ? _compactHeaderButtonStyle : _sceneButtonStyle;
         if (!ReferenceEquals(button.Style, style)) button.Style = style;
         if (collapsed)
         {
@@ -507,7 +509,14 @@ public sealed partial class MainPage
             button.MinWidth = 32;
             return;
         }
-        var themes = ThemeService.Active;
+        if (lightNoScene)
+        {
+            ClearLightScenePillOverrides(button);
+            button.Foreground = ThemeService.Brush("TextPrimaryBrush");
+            button.Height = 34;
+            button.MinWidth = 34;
+            return;
+        }
         bool useLightScene = themes.IsLightAdaptiveSurface() && !themes.IsHighContrast;
         if (useLightScene)
         {

@@ -435,10 +435,12 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingFlipToggle = new ToggleButton
         {
+            Style = TryGetAppStyle("GlassPillToggleStyle"),
             Height = 26,
-            Padding = new Thickness(7, 0, 7, 0),
+            Padding = new Thickness(8, 0, 8, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = UiText.Get("镜像")
         };
         ToolTipService.SetToolTip(_framingFlipToggle, UiText.Get("水平翻转壁纸画面"));
@@ -502,11 +504,13 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingStepToggle = new ToggleButton
         {
+            Style = TryGetAppStyle("GlassPillToggleStyle"),
             Height = 26,
             MinWidth = 48,
             Padding = new Thickness(6, 0, 6, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = "0.5%",
             IsChecked = _framingMicroStep
         };
@@ -1056,11 +1060,13 @@ internal sealed partial class WallpaperConfigPanel
 
         _lutBrowserToggle = new ToggleButton
         {
+            Style = TryGetAppStyle("GlassPillToggleStyle"),
             Height = 28,
             Padding = new Thickness(8, 0, 8, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = UiText.Get("浏览 25 款")
         };
         SetColumn(_lutBrowserToggle, 2);
@@ -1081,22 +1087,27 @@ internal sealed partial class WallpaperConfigPanel
         var drawerStack = new StackPanel { Spacing = 6 };
         _lutSearchBox = new TextBox
         {
+            Style = TryGetAppStyle("GlassCompactTextBoxStyle"),
             PlaceholderText = UiText.Get("搜索滤镜名称、氛围或标签…"),
             Height = 30,
+            MinHeight = 28,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 3, 8, 3)
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         _lutSearchBox.TextChanged += (_, _) => PopulateLutList();
         drawerStack.Children.Add(_lutSearchBox);
 
         var chipsRow = new DeckChipWrapPanel { HorizontalSpacing = 4, VerticalSpacing = 4 };
         _lutCategoryChips.Clear();
+        var lutChipStyle = TryGetAppStyle("GlassPillToggleStyle");
         foreach (var cat in LutCategoryOrder)
         {
             string label = cat is { } c ? WallpaperColorFilters.GetCategoryLabel(c) : UiText.Get("全部");
             var chip = new ToggleButton
             {
+                Style = lutChipStyle,
                 Content = label,
                 Height = 28,
                 Padding = new Thickness(10, 0, 10, 0),
@@ -2274,9 +2285,12 @@ internal sealed partial class WallpaperConfigPanel
         var combo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 30,
+            Height = 32,
+            MinHeight = 30,
             FontSize = 12,
-            CornerRadius = new CornerRadius(6)
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(10, 0, 8, 0)
         };
         (FogPlacement Mode, string Label)[] options =
         [
