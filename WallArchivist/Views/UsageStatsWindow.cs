@@ -88,6 +88,8 @@ internal sealed partial class UsageStatsWindow : Window
     private readonly TextBlock _statusText;
     private readonly Dictionary<UsageStatsTab, Button> _tabButtons = new();
     private readonly List<Image> _trackedImages = new();
+    private readonly List<Action> _trackedBitmapDetachers = new();
+    private readonly SemaphoreSlim _gifDecodeGate = new(3, 3);
     private readonly DispatcherTimer _liveRefreshTimer;
     private readonly Random _random = new();
 
@@ -100,6 +102,7 @@ internal sealed partial class UsageStatsWindow : Window
 
     internal bool IsHidden => _isHidden;
     private bool _isLight;
+    private bool _lastHighContrast;
     private bool _isVaultBusy;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
@@ -485,6 +488,7 @@ internal sealed partial class UsageStatsWindow : Window
         CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
+        try { _gifDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
         CloseQuickFind();
         _kpiGrid = null;
         _kpiCards = null;
@@ -546,8 +550,13 @@ internal sealed partial class UsageStatsWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_isClosed || _isHidden) return;
+            bool prevLight = _isLight;
+            bool prevHc = _lastHighContrast;
             if (!ApplyTheme(ThemeService.Active)) return;
-            RenderActiveTab(keepScroll: true);
+            // Owned SolidColorBrushes already update in-place inside ApplyTheme; only rebuild
+            // the tab visual tree when light/dark or HighContrast mode actually switches.
+            if (prevLight != _isLight || prevHc != _lastHighContrast)
+                RenderActiveTab(keepScroll: true);
         });
     }
 
@@ -578,6 +587,7 @@ internal sealed partial class UsageStatsWindow : Window
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         _isLight = palette.IsLight;
+        _lastHighContrast = themes.IsHighContrast;
         Color accent = GetThemeAccentColor(themes);
 
         bool darkLiveGlass = !_isLight && palette.IsTranslucent && !themes.IsHighContrast
@@ -830,6 +840,7 @@ internal sealed partial class UsageStatsWindow : Window
             CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
+        try { _gifDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
         _healthLoadingText = null;
         _kpiGrid = null;
         _kpiCards = null;
@@ -968,8 +979,23 @@ internal sealed partial class UsageStatsWindow : Window
 
             if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
             {
-                var wb = await DecodeGifFirstFrameAsync(path, ThumbnailDecodeWidth, token);
-                if (wb is null || token.IsCancellationRequested || _isClosed || generation != _renderGeneration) return;
+                bool acquired = false;
+                WriteableBitmap? wb = null;
+                try
+                {
+                    await _gifDecodeGate.WaitAsync(token);
+                    acquired = true;
+                    if (token.IsCancellationRequested || _isClosed || _isHidden || generation != _renderGeneration) return;
+                    wb = await DecodeGifFirstFrameAsync(path, ThumbnailDecodeWidth, token);
+                }
+                finally
+                {
+                    if (acquired)
+                    {
+                        try { _gifDecodeGate.Release(); } catch (ObjectDisposedException) { }
+                    }
+                }
+                if (wb is null || token.IsCancellationRequested || _isClosed || _isHidden || generation != _renderGeneration) return;
                 image.Source = wb;
                 placeholder.Visibility = Visibility.Collapsed;
                 return;
@@ -991,14 +1017,15 @@ internal sealed partial class UsageStatsWindow : Window
             onOpened = (_, _) =>
             {
                 DetachBitmapHandlers();
-                if (generation == _renderGeneration && !_isClosed)
+                if (generation == _renderGeneration && !_isClosed && !_isHidden)
                     placeholder.Visibility = Visibility.Collapsed;
             };
             onFailed = (_, _) => DetachBitmapHandlers();
             bmp.ImageOpened += onOpened;
             bmp.ImageFailed += onFailed;
+            _trackedBitmapDetachers.Add(DetachBitmapHandlers);
             bmp.UriSource = new Uri(path);
-            if (!token.IsCancellationRequested && !_isClosed && generation == _renderGeneration)
+            if (!token.IsCancellationRequested && !_isClosed && !_isHidden && generation == _renderGeneration)
                 image.Source = bmp;
             else
                 DetachBitmapHandlers();
@@ -1141,6 +1168,11 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void ClearTrackedImages()
     {
+        for (int i = 0; i < _trackedBitmapDetachers.Count; i++)
+        {
+            try { _trackedBitmapDetachers[i](); } catch { }
+        }
+        _trackedBitmapDetachers.Clear();
         foreach (var img in _trackedImages)
         {
             try { img.Source = null; } catch { }
@@ -1193,6 +1225,7 @@ internal sealed partial class UsageStatsWindow : Window
         CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
+        try { _gifDecodeGate.Dispose(); } catch (ObjectDisposedException) { }
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;

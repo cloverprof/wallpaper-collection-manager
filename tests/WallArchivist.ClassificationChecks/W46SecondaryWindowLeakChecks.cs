@@ -199,6 +199,50 @@ internal static class W46SecondaryWindowLeakChecks
             && !clearHideBody.Contains("_cardFactory?.Clear()", StringComparison.Ordinal)
             && !clearHideBody.Contains("CardsRepeater.ItemsSource = null", StringComparison.Ordinal),
             "W48B Workshop: Preserves _cardFactory pool across HideForReuse, enforces HoverOnly static-first lazy GIFs, and cancels pending author/preview work");
+
+        // W6 Soak Leak Guards: HdExport singleton reuse, bounded video decode cancellation,
+        // MemoryTrimHelper blocking compaction + settle trim, and Bilibili/UsageStats/StudioV2/TagOrganizer hygiene.
+        string hdExportWinCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
+        string hdExportUnpackCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.Unpack.cs"));
+        string hdExportMainCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.HdExport.cs"));
+        string hdExporterCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "WallpaperHdExporter.cs"));
+        string memTrimCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "MemoryTrimHelper.cs"));
+        string biliAuthCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
+        string configWinCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
+        string configPanelCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.cs"));
+        string tagOrgCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.TagOrganizer.cs"));
+
+        check(hdExportWinCs.Contains("internal void RebindWallpaper(", StringComparison.Ordinal)
+            && hdExportWinCs.Contains("private void HideForReuse()", StringComparison.Ordinal)
+            && hdExportWinCs.Contains("internal void ForceClose()", StringComparison.Ordinal)
+            && hdExportWinCs.Contains("if (!_allowRealClose)", StringComparison.Ordinal)
+            && hdExportWinCs.Contains("ClearUnpackResourcesForHide();", StringComparison.Ordinal)
+            && hdExportUnpackCs.Contains("private void ClearUnpackResourcesForHide()", StringComparison.Ordinal)
+            && hdExportMainCs.Contains("existing.RebindWallpaper(", StringComparison.Ordinal)
+            && hdExportMainCs.Contains("win.ForceClose();", StringComparison.Ordinal)
+            && hdExportMainCs.Contains("if (!window.IsHidden)", StringComparison.Ordinal),
+            "v1.3 W6 HdExport: Uses singleton HideForReuse + RebindWallpaper + ForceClose with balanced MemoryTrimHelper");
+
+        check(hdExporterCs.Contains("VideoDecodeGate", StringComparison.Ordinal)
+            && hdExporterCs.Contains("\"-threads\"", StringComparison.Ordinal)
+            && (hdExporterCs.Contains(".GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame)\r\n            .AsTask(ct)", StringComparison.Ordinal)
+                || hdExporterCs.Contains(".GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame)\n            .AsTask(ct)", StringComparison.Ordinal)),
+            "v1.3 W6 HdExporter: Serializes video decodes via VideoDecodeGate, bounds ffmpeg threads, and cancels WinRT MediaComposition calls");
+
+        check(memTrimCs.Contains("blocking: true, compacting: compactLoh", StringComparison.Ordinal)
+            && memTrimCs.Contains("await Task.Delay(3500, token)", StringComparison.Ordinal),
+            "v1.3 W6 MemoryTrimHelper: Runs blocking Gen2/LOH compaction before SetProcessWorkingSetSizeEx plus cancelable settle trim");
+
+        check(biliAuthCs.Contains("if (_isClosed || _isHidden) return;", StringComparison.Ordinal)
+            && biliAuthCs.Contains("Interlocked.Increment(ref _qrRequestEpoch);", StringComparison.Ordinal)
+            && statsCs.Contains("_trackedBitmapDetachers", StringComparison.Ordinal)
+            && statsCs.Contains("_gifDecodeGate", StringComparison.Ordinal)
+            && statsCs.Contains("if (prevLight != _isLight || prevHc != _lastHighContrast)", StringComparison.Ordinal)
+            && configWinCs.Contains("MemoryTrimHelper.RegisterWindowOpened();", StringComparison.Ordinal)
+            && configWinCs.Contains("MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);", StringComparison.Ordinal)
+            && configPanelCs.Contains("if (_disposed || _hidden) return;", StringComparison.Ordinal)
+            && tagOrgCs.Contains("MemoryTrimHelper.ScheduleTrim(compactLoh: false, debounceMs: 2500, gentle: true);", StringComparison.Ordinal),
+            "v1.3 W6 SoakHygiene: Stops hidden Bilibili QR polling, prevents UsageStats live-glass rebuild storm & detaches bitmaps, balances StudioV2 & TagOrganizer trim");
     }
 
     private static string? FindRepoRoot()

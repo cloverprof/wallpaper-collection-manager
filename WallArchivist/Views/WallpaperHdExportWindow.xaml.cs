@@ -31,12 +31,16 @@ namespace WallArchivist.Views;
 
 internal sealed partial class WallpaperHdExportWindow : Window
 {
-    private readonly WallpaperInfo _wallpaper;
-    private readonly string? _wallpaperEnginePath;
-    private readonly WallpaperExportSource? _source;
+    private const int PreviewMaxEdge = 1600;
+    private const int FilmstripStartDelayMs = 150;
+
+    private WallpaperInfo _wallpaper;
+    private string? _wallpaperEnginePath;
+    private WallpaperExportSource? _source;
     private readonly object _ctsGate = new();
     private bool _windowCtsDisposed;
     private readonly CancellationTokenSource _windowCts = new();
+    private CancellationTokenSource? _sessionCts;
     private readonly List<Image> _filmstripImages = [];
     private readonly List<Border> _filmstripBorders = [];
     private readonly List<double> _filmstripTimes = [];
@@ -60,7 +64,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private bool _suppressInputEvents;
     private bool _isUnpackTab;
     private bool _isClosed;
+    private bool _isHidden;
+    private bool _allowRealClose;
     private bool _isBusy;
+    private int _sessionEpoch;
+
+    internal bool IsHidden => _isHidden;
+    internal bool IsClosed => _isClosed;
 
     private readonly WallpaperHdExportPreferencesStore _exportPrefsStore = new();
     private WallpaperHdExportPreferences _exportPrefs = new();
@@ -95,16 +105,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         _wallpaper = wallpaper;
         _wallpaperEnginePath = wallpaperEnginePath;
-        try
-        {
-            _source = WallpaperHdExporter.InspectWallpaperSource(wallpaper);
-            _nativeWidth = _source.NativeWidth ?? 0;
-            _nativeHeight = _source.NativeHeight ?? 0;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            _source = null;
-        }
+        _sessionCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        InspectSourceForCurrentWallpaper();
 
         InitializeComponent();
         ConfigureWindowChrome();
@@ -121,6 +123,118 @@ internal sealed partial class WallpaperHdExportWindow : Window
         Closed += Window_Closed;
 
         _ = InitializePreviewAsync();
+    }
+
+    private void InspectSourceForCurrentWallpaper()
+    {
+        _nativeWidth = 0;
+        _nativeHeight = 0;
+        _videoTimestampSeconds = 0;
+        _videoDurationSeconds = 0;
+        try
+        {
+            _source = WallpaperHdExporter.InspectWallpaperSource(_wallpaper);
+            _nativeWidth = _source.NativeWidth ?? 0;
+            _nativeHeight = _source.NativeHeight ?? 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _source = null;
+        }
+    }
+
+    internal void RebindWallpaper(WallpaperInfo wallpaper, string? wallpaperEnginePath = null)
+    {
+        if (_isClosed) return;
+        bool wasHidden = _isHidden;
+
+        ResetSessionResources(forHide: false);
+        _wallpaper = wallpaper;
+        _wallpaperEnginePath = wallpaperEnginePath;
+        InspectSourceForCurrentWallpaper();
+
+        CancellationTokenSource? oldSession;
+        lock (_ctsGate)
+        {
+            _isHidden = false;
+            _sessionEpoch++;
+            oldSession = _sessionCts;
+            _sessionCts = !_windowCtsDisposed
+                ? CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token)
+                : null;
+        }
+        DisposeCtsSafely(oldSession);
+
+        if (wasHidden)
+            MemoryTrimHelper.RegisterWindowOpened();
+
+        HeaderWallpaperTitle.Text = _wallpaper.Title;
+        ExportStatusText.Text = string.Empty;
+        ApplyWindowMaterialAndTheme();
+        InitializeControlsFromSource();
+
+        if (wasHidden)
+            AppWindow.Show();
+        WindowMaterialHelper.BringToFront(this);
+
+        _ = InitializePreviewAsync();
+    }
+
+    private void HideForReuse()
+    {
+        if (_isClosed || _isHidden) return;
+
+        CancellationTokenSource? oldSession;
+        lock (_ctsGate)
+        {
+            if (_isClosed || _isHidden) return;
+            _isHidden = true;
+            _sessionEpoch++;
+            oldSession = _sessionCts;
+            _sessionCts = null;
+        }
+
+        PersistExportPreferences();
+        ResetSessionResources(forHide: true);
+        DisposeCtsSafely(oldSession);
+
+        WindowMaterialHelper.Detach(this, ref _backdrop);
+        _lastThemeSignature = null;
+        AppWindow.Hide();
+        MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+    }
+
+    private void ResetSessionResources(bool forHide)
+    {
+        CancelCapture();
+        CancelFilmstrip();
+        CancelThumbnailLoads();
+        DisposeActiveWebView(force: true);
+
+        try { _lastClipboardStream?.Dispose(); } catch { }
+        _lastClipboardStream = null;
+        _isCopyingClipboard = false;
+
+        SetBusy(false);
+        PreviewImage.Source = null;
+        _previewBgra = null;
+        _previewPngBytes = null;
+        foreach (var img in _filmstripImages) img.Source = null;
+        _filmstripImages.Clear();
+        _filmstripBorders.Clear();
+        _filmstripTimes.Clear();
+        FilmstripPanel.Children.Clear();
+        ClearUnpackResourcesForHide();
+        if (forHide)
+            ExportStatusText.Text = string.Empty;
+    }
+
+    internal void ForceClose()
+    {
+        _allowRealClose = true;
+        if (_isClosed) return;
+        try { Close(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
     private void InitializeSpotlightTour()
@@ -152,7 +266,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         UpdateTourChromeRightMargin();
         _tourChrome?.UpdateCompactMode(e.NewSize.Width < 860);
     }
@@ -188,7 +302,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
         else
         {
-            Close();
+            HideForReuse();
         }
     }
 
@@ -281,7 +395,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private void OnLiveGlassChanged()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         ApplyWindowMaterialAndTheme();
     }
 
@@ -405,10 +519,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed) return;
+            if (_isClosed || _isHidden) return;
             ApplyWindowMaterialAndTheme();
         });
     }
@@ -815,18 +929,19 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async Task LoadImagePreviewAsync(string imagePath)
     {
+        int epoch = _sessionEpoch;
         try
         {
             if (!TryGetWindowToken(out var ct)) return;
             var frame = await Task.Run(() =>
             {
                 byte[] bytes = File.ReadAllBytes(imagePath);
-                return WicImageCodec.TryDecodeImageBytesToBgra(bytes, maxEdgeOrNull: 1600, out var decoded)
+                return WicImageCodec.TryDecodeImageBytesToBgra(bytes, bytes.Length, maxEdgeOrNull: PreviewMaxEdge, out var decoded)
                     ? decoded
                     : null;
             }, ct);
 
-            if (_isClosed || ct.IsCancellationRequested || frame is null) return;
+            if (_isClosed || _isHidden || epoch != _sessionEpoch || ct.IsCancellationRequested || frame is null) return;
             if (_nativeWidth <= 0 || _nativeHeight <= 0)
             {
                 _nativeWidth = frame.Width;
@@ -844,12 +959,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private async Task InitializeVideoAsync(string videoPath)
     {
+        int epoch = _sessionEpoch;
         if (!TryGetWindowToken(out var windowCt)) return;
         SetBusy(true, UiText.Get("正在读取视频信息…"));
         try
         {
             var probe = await WallpaperHdExporter.ProbeVideoAsync(videoPath, windowCt);
-            if (_isClosed || windowCt.IsCancellationRequested) return;
+            if (_isClosed || _isHidden || epoch != _sessionEpoch || windowCt.IsCancellationRequested) return;
 
             _nativeWidth = probe.Width;
             _nativeHeight = probe.Height;
@@ -871,16 +987,20 @@ internal sealed partial class WallpaperHdExportWindow : Window
         }
         finally
         {
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden && epoch == _sessionEpoch)
                 SetBusy(false);
         }
     }
 
     private async Task BuildVideoFilmstripAsync(string videoPath, double duration)
     {
-        if (_isClosed || !TryResetChildCts(ref _filmstripCts, out var ct)) return;
+        int epoch = _sessionEpoch;
+        if (_isClosed || _isHidden || !TryResetChildCts(ref _filmstripCts, out var ct)) return;
         try
         {
+            await Task.Delay(FilmstripStartDelayMs, ct);
+            if (ct.IsCancellationRequested || _isClosed || _isHidden || epoch != _sessionEpoch) return;
+
             FilmstripPanel.Children.Clear();
             _filmstripImages.Clear();
             _filmstripBorders.Clear();
@@ -1044,13 +1164,18 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     CommitVideoTimestampText();
                     SetBusy(true, UiText.Get("正在截取视频帧…"));
                     var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(
-                        vidPath, _videoTimestampSeconds, maxEdgeOrNull: null, ct);
-                    if (_isClosed) return false;
-                    _nativeWidth = frame.Width;
-                    _nativeHeight = frame.Height;
+                        vidPath, _videoTimestampSeconds, maxEdgeOrNull: PreviewMaxEdge, ct);
+                    if (_isClosed || _isHidden || ct.IsCancellationRequested) return false;
+                    if (_nativeWidth <= 0 || _nativeHeight <= 0)
+                    {
+                        _nativeWidth = frame.Width;
+                        _nativeHeight = frame.Height;
+                    }
                     UpdateSourceResolutionBadge();
                     UpdateOutputSizeReadout();
-                    SetPreviewFrame(frame, pngBytes: null, frame.Width, frame.Height);
+                    SetPreviewFrame(frame, pngBytes: null,
+                        displayW: _nativeWidth > 0 ? _nativeWidth : frame.Width,
+                        displayH: _nativeHeight > 0 ? _nativeHeight : frame.Height);
                     return true;
                 }
 
@@ -1370,6 +1495,14 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 bool allowUpscale = _preset == ExportResolutionPreset.Custom && (cw > _nativeWidth || ch > _nativeHeight);
                 await EncodeImageFileToPngStreamAsync(imgPath, _preset, cw, ch, allowUpscale, ras, windowCt);
             }
+            else if (_source?.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath
+                && (_previewBgra is null || outW > _previewBgra.Width || outH > _previewBgra.Height))
+            {
+                CommitVideoTimestampText();
+                var fullFrame = await WallpaperHdExporter.ExtractVideoFrameAsync(vidPath, _videoTimestampSeconds, maxEdgeOrNull: null, windowCt);
+                if (_isClosed || _isHidden) return;
+                await EncodeBgraToPngStreamAsync(fullFrame.Pixels, fullFrame.Width, fullFrame.Height, outW, outH, ras, windowCt);
+            }
             else if (_previewPngBytes is { Length: > 0 } cached
                 && (_previewBgra is null || (_previewBgra.Width == outW && _previewBgra.Height == outH)))
             {
@@ -1535,12 +1668,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         lock (_ctsGate)
         {
-            if (_isClosed || _windowCtsDisposed)
+            if (_isClosed || _isHidden || _windowCtsDisposed || _sessionCts is null)
             {
                 token = new CancellationToken(canceled: true);
                 return false;
             }
-            token = _windowCts.Token;
+            token = _sessionCts.Token;
             return true;
         }
     }
@@ -1552,13 +1685,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
         {
             old = slot;
             slot = null;
-            if (_isClosed || _windowCtsDisposed)
+            if (_isClosed || _isHidden || _windowCtsDisposed || _sessionCts is null)
             {
                 token = new CancellationToken(canceled: true);
             }
             else
             {
-                var next = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+                var next = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
                 slot = next;
                 token = next.Token;
             }
@@ -1571,12 +1704,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         lock (_ctsGate)
         {
-            if (_isClosed || _windowCtsDisposed)
+            if (_isClosed || _isHidden || _windowCtsDisposed || _sessionCts is null)
             {
                 token = new CancellationToken(canceled: true);
                 return false;
             }
-            slot ??= CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+            slot ??= CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
             token = slot.Token;
             return true;
         }
@@ -1626,6 +1759,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (args.Cancel) return;
+        if (!_allowRealClose)
+        {
+            args.Cancel = true;
+            HideForReuse();
+            return;
+        }
         lock (_ctsGate)
         {
             _isClosed = true;
@@ -1636,15 +1775,19 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         CancellationTokenSource? windowCtsToDispose = null;
+        CancellationTokenSource? sessionCtsToDispose = null;
         lock (_ctsGate)
         {
             _isClosed = true;
+            sessionCtsToDispose = _sessionCts;
+            _sessionCts = null;
             if (!_windowCtsDisposed)
             {
                 _windowCtsDisposed = true;
                 windowCtsToDispose = _windowCts;
             }
         }
+        Closed -= Window_Closed;
         AppWindow.Closing -= OnAppWindowClosing;
         PersistExportPreferences();
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
@@ -1665,6 +1808,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         try { _lastClipboardStream?.Dispose(); } catch { }
         _lastClipboardStream = null;
 
+        DisposeCtsSafely(sessionCtsToDispose);
         DisposeCtsSafely(windowCtsToDispose);
 
         PreviewImage.Source = null;

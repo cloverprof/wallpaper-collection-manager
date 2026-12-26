@@ -21,10 +21,17 @@ public sealed partial class MainPage
     internal void OpenHdExportWindow(WallpaperInfo wallpaper)
     {
         if (wallpaper.ProjectJsonPath is not { Length: > 0 }) return;
-        ShutdownHdExportWindow();
 
         var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
         string? enginePath = wallpaperService?.GetWallpaperEnginePath();
+
+        if (_hdExportWindow is { } existing && !existing.IsClosed)
+        {
+            existing.RebindWallpaper(wallpaper, enginePath);
+            return;
+        }
+
+        ShutdownHdExportWindow();
 
         var window = new WallpaperHdExportWindow(wallpaper, enginePath);
         _hdExportWindow = window;
@@ -33,7 +40,8 @@ public sealed partial class MainPage
         {
             if (ReferenceEquals(_hdExportWindow, window))
                 _hdExportWindow = null;
-            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+            if (!window.IsHidden)
+                MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         window.Activate();
     }
@@ -42,7 +50,7 @@ public sealed partial class MainPage
     {
         if (_hdExportWindow is not { } win) return;
         _hdExportWindow = null;
-        try { win.Close(); }
+        try { win.ForceClose(); }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
     }
 }

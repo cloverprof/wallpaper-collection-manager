@@ -190,6 +190,7 @@ public sealed partial class BilibiliHarvestWindow
             }
             _singleFlightDecodes.Clear();
         }
+        _steamDiskCache?.FlushNow();
     }
 
     private void DisposeImagePipeline()
