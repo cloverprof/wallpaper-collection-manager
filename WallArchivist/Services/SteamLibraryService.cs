@@ -18,62 +18,137 @@ namespace WallArchivist.Services
 
         public string? GetSteamPath()
         {
-            // Try to get Steam path from registry (HKCU, 32-bit WOW6432Node on 64-bit Windows, and native HKLM)
-            try
+            static string? ReadRegistryValue(RegistryKey hive, string subKey, string valueName)
             {
-                using (RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+                try
                 {
-                    if (key?.GetValue("SteamPath") is string steamPath && !string.IsNullOrWhiteSpace(steamPath))
-                        return steamPath;
+                    using RegistryKey? key = hive.OpenSubKey(subKey);
+                    return key?.GetValue(valueName) is string s && !string.IsNullOrWhiteSpace(s) ? s : null;
                 }
-
-                using (RegistryKey? wow64Key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam"))
+                catch (Exception ex)
                 {
-                    if (wow64Key?.GetValue("InstallPath") is string wow64Path && !string.IsNullOrWhiteSpace(wow64Path))
-                        return wow64Path;
-                }
-
-                using (RegistryKey? localKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Valve\Steam"))
-                {
-                    if (localKey?.GetValue("InstallPath") is string localPath && !string.IsNullOrWhiteSpace(localPath))
-                        return localPath;
+                    Console.WriteLine($"Error reading registry: {ex.Message}");
+                    return null;
                 }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error reading registry: {ex.Message}");
-            }
 
-            // Fallback: standard Program Files (x86)\Steam when portable or after OS reinstall
+            string? programFilesX86 = null;
             try
             {
-                string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-                if (!string.IsNullOrWhiteSpace(programFilesX86))
-                {
-                    string defaultSteam = Path.Combine(programFilesX86, "Steam");
-                    if (File.Exists(Path.Combine(defaultSteam, "steam.exe"))
-                        || Directory.Exists(Path.Combine(defaultSteam, "steamapps")))
-                    {
-                        return defaultSteam;
-                    }
-                }
+                programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 Console.WriteLine($"Error probing default Steam path: {ex.Message}");
             }
 
-            // Fallback: user-configured custom Steam root
-            foreach (string custom in LoadCustomLibraryPaths())
+            return ResolveSteamPathCore(
+                hkcuSteamPath: () => ReadRegistryValue(Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
+                wow64InstallPath: () => ReadRegistryValue(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+                hklmInstallPath: () => ReadRegistryValue(Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath"),
+                programFilesX86Dir: programFilesX86,
+                customPaths: LoadCustomLibraryPaths());
+        }
+
+        internal static string? ResolveSteamPathCore(
+            Func<string?> hkcuSteamPath,
+            Func<string?> wow64InstallPath,
+            Func<string?> hklmInstallPath,
+            string? programFilesX86Dir,
+            IReadOnlyList<string> customPaths)
+        {
+            static bool LooksLikeExistingSteamInstall(string path)
             {
-                if (File.Exists(Path.Combine(custom, "steam.exe"))
-                    || File.Exists(Path.Combine(custom, "steamapps", "libraryfolders.vdf")))
+                try
                 {
-                    return custom;
+                    return Directory.Exists(path)
+                        && (File.Exists(Path.Combine(path, "steam.exe"))
+                            || Directory.Exists(Path.Combine(path, "steamapps")));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    return false;
                 }
             }
 
-            return null;
+            // Try registry in priority order: HKCU -> 32-bit WOW6432Node on 64-bit Windows -> native HKLM.
+            // Prefer an existing on-disk install so a stale registry key from an old OS/drive never masks a live install.
+            string? firstNonEmptyRegistry = null;
+            Func<string?>[] probes = [hkcuSteamPath, wow64InstallPath, hklmInstallPath];
+            foreach (var probe in probes)
+            {
+                string? candidate = probe();
+                if (string.IsNullOrWhiteSpace(candidate)) continue;
+                firstNonEmptyRegistry ??= candidate;
+                if (LooksLikeExistingSteamInstall(candidate))
+                    return candidate;
+            }
+
+            // Fallback: standard Program Files (x86)\Steam when portable or after OS reinstall
+            if (!string.IsNullOrWhiteSpace(programFilesX86Dir))
+            {
+                try
+                {
+                    string defaultSteam = Path.Combine(programFilesX86Dir, "Steam");
+                    if (LooksLikeExistingSteamInstall(defaultSteam))
+                        return defaultSteam;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    Console.WriteLine($"Error probing default Steam path: {ex.Message}");
+                }
+            }
+
+            // Fallback: user-configured custom Steam root
+            foreach (string custom in customPaths)
+            {
+                if (string.IsNullOrWhiteSpace(custom)) continue;
+                try
+                {
+                    if (File.Exists(Path.Combine(custom, "steam.exe"))
+                        || File.Exists(Path.Combine(custom, "steamapps", "libraryfolders.vdf")))
+                    {
+                        return custom;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    // Skip malformed custom path
+                }
+            }
+
+            return firstNonEmptyRegistry;
+        }
+
+        internal static List<string> ParseLibraryFoldersVdf(string content)
+        {
+            var paths = new List<string>();
+            if (string.IsNullOrWhiteSpace(content)) return paths;
+
+            string[] lines = content.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string line in lines)
+            {
+                string trimmedLine = line.Trim();
+                int firstQuote = trimmedLine.IndexOf('"');
+                if (firstQuote == -1) continue;
+                int secondQuote = trimmedLine.IndexOf('"', firstQuote + 1);
+                if (secondQuote == -1) continue;
+
+                string key = trimmedLine.Substring(firstQuote + 1, secondQuote - firstQuote - 1);
+                if (!string.Equals(key, "path", StringComparison.OrdinalIgnoreCase)) continue;
+
+                int thirdQuote = trimmedLine.IndexOf('"', secondQuote + 1);
+                if (thirdQuote == -1) continue;
+                int fourthQuote = trimmedLine.IndexOf('"', thirdQuote + 1);
+                if (fourthQuote == -1) continue;
+
+                string path = trimmedLine.Substring(thirdQuote + 1, fourthQuote - thirdQuote - 1)
+                    .Trim()
+                    .Replace("\\\\", "\\");
+                if (!string.IsNullOrWhiteSpace(path))
+                    paths.Add(path);
+            }
+            return paths;
         }
 
         internal static string? NormalizeLibraryRootPath(string? rawPath)
@@ -219,34 +294,8 @@ namespace WallArchivist.Services
                 if (!File.Exists(libraryFoldersPath)) return;
                 try
                 {
-                    string content = File.ReadAllText(libraryFoldersPath);
-                    string[] lines = content.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (string line in lines)
-                    {
-                        string trimmedLine = line.Trim();
-                        if (trimmedLine.Contains("path"))
-                        {
-                            int firstQuote = trimmedLine.IndexOf('"');
-                            if (firstQuote != -1)
-                            {
-                                int secondQuote = trimmedLine.IndexOf('"', firstQuote + 1);
-                                if (secondQuote != -1)
-                                {
-                                    int thirdQuote = trimmedLine.IndexOf('"', secondQuote + 1);
-                                    if (thirdQuote != -1)
-                                    {
-                                        int fourthQuote = trimmedLine.IndexOf('"', thirdQuote + 1);
-                                        if (fourthQuote != -1)
-                                        {
-                                            string path = trimmedLine.Substring(thirdQuote + 1, fourthQuote - thirdQuote - 1);
-                                            path = path.Trim().Replace("\\\\", "\\");
-                                            TryAddLibrary(path);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    foreach (string parsedPath in ParseLibraryFoldersVdf(File.ReadAllText(libraryFoldersPath)))
+                        TryAddLibrary(parsedPath);
                 }
                 catch (Exception ex)
                 {

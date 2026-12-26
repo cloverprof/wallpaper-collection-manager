@@ -174,7 +174,7 @@ internal sealed class WorkshopPreviewCachePolicy
         _detailHeroBytes = Math.Max(0, estimatedBytes);
         evictedCardIds = [];
         var detailed = new List<(ulong Id, long FreedBytes, bool WasGif)>();
-        EnforceBudgetsDetailed(incomingBytes: 0, incomingIsGif: false, detailed);
+        EnforceBudgetsDetailed(incomingBytes: 0, incomingStatic: 0, incomingGif: 0, detailed);
         foreach (var item in detailed) evictedCardIds.Add(item.Id);
         return _detailHeroBytes - previous;
     }
@@ -209,7 +209,7 @@ internal sealed class WorkshopPreviewCachePolicy
         }
 
         var evictedDetailed = new List<(ulong, long, bool)>();
-        EnforceBudgetsDetailed(safeBytes, isGif, evictedDetailed);
+        EnforceBudgetsDetailed(safeBytes, incomingStatic: isGif ? 0 : 1, incomingGif: isGif ? 1 : 0, evictedDetailed);
         evicted.AddRange(evictedDetailed);
 
         if (safeBytes + TotalBytes > limits.MaxTotalBytes)
@@ -253,7 +253,7 @@ internal sealed class WorkshopPreviewCachePolicy
         var evicted = new List<(ulong, long, bool)>();
         if (EffectivePlaybackMode == WorkshopPreviewPlaybackMode.Off)
             EvictAllGifs(evicted);
-        EnforceBudgetsDetailed(incomingBytes: 0, incomingIsGif: false, evicted);
+        EnforceBudgetsDetailed(incomingBytes: 0, incomingStatic: 0, incomingGif: 0, evicted);
         return evicted;
     }
 
@@ -290,12 +290,13 @@ internal sealed class WorkshopPreviewCachePolicy
 
     private void EnforceBudgetsDetailed(
         long incomingBytes,
-        bool incomingIsGif,
+        int incomingStatic,
+        int incomingGif,
         List<(ulong Id, long FreedBytes, bool WasGif)> evicted)
     {
         var limits = ActiveLimits;
 
-        while (incomingIsGif && _activeGifCount >= limits.MaxActiveGifStreams)
+        while (incomingGif > 0 && _activeGifCount + incomingGif > limits.MaxActiveGifStreams)
         {
             var victim = FindOldest(requireGif: true, requireStatic: false);
             if (victim is null) break;
@@ -304,7 +305,7 @@ internal sealed class WorkshopPreviewCachePolicy
             _evictedCount++;
         }
 
-        while (!incomingIsGif && _staticCount >= limits.MaxStaticEntries && limits.MaxStaticEntries > 0)
+        while (limits.MaxStaticEntries > 0 && _staticCount + incomingStatic > limits.MaxStaticEntries)
         {
             var victim = FindOldest(requireGif: false, requireStatic: true);
             if (victim is null) break;
@@ -475,7 +476,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
                 admitted = TryAdmitLocked(itemId, resource, estimatedBytes, isGif, toDispose);
                 if (!admitted)
                 {
-                    _rejectedOversizeCount++;
+                    Interlocked.Increment(ref _rejectedOversizeCount);
                     toDispose.Add((itemId, resource, isGif));
                 }
             }
@@ -502,7 +503,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
                 long safeBytes = Math.Max(0, estimatedBytes);
                 if (safeBytes > _policy.ActiveLimits.MaxTotalBytes)
                 {
-                    _rejectedOversizeCount++;
+                    Interlocked.Increment(ref _rejectedOversizeCount);
                     oldHero = (itemId, resource, 0);
                 }
                 else
@@ -770,7 +771,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
                 }
                 else
                 {
-                    _rejectedOversizeCount++;
+                    Interlocked.Increment(ref _rejectedOversizeCount);
                     toDispose.Add((itemId, loaded.Resource, loaded.IsGif));
                     winner = null;
                 }

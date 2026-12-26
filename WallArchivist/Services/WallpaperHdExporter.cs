@@ -160,12 +160,12 @@ public static class WallpaperHdExporter
                 else if (customW > 0)
                 {
                     boxW = Math.Clamp(customW, MinCustomDimension, MaxCustomDimension);
-                    boxH = Math.Clamp((int)Math.Round(boxW * (double)srcH / srcW), 1, MaxCustomDimension);
+                    boxH = (int)Math.Round(Math.Clamp(boxW * (double)srcH / srcW, 1.0, MaxCustomDimension));
                 }
                 else
                 {
                     boxH = Math.Clamp(customH, MinCustomDimension, MaxCustomDimension);
-                    boxW = Math.Clamp((int)Math.Round(boxH * (double)srcW / srcH), 1, MaxCustomDimension);
+                    boxW = (int)Math.Round(Math.Clamp(boxH * (double)srcW / srcH, 1.0, MaxCustomDimension));
                 }
                 break;
             default:

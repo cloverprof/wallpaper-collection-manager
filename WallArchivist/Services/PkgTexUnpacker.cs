@@ -228,9 +228,10 @@ public static class PkgTexUnpacker
         for (int i = 0; i < rawEntries.Count; i++)
         {
             var (normalizedPath, relOffset, entryLen) = rawEntries[i];
-            long absOffset = checked(dataStart + relOffset);
-            long absEnd = checked(absOffset + entryLen);
-            if (absOffset < dataStart || absEnd > fileLength)
+            if (relOffset > fileLength - dataStart)
+                throw new InvalidDataException($"PKG entry '{normalizedPath}' exceeds archive bounds.");
+            long absOffset = dataStart + relOffset;
+            if (entryLen > fileLength - absOffset)
                 throw new InvalidDataException($"PKG entry '{normalizedPath}' exceeds archive bounds.");
 
             string ext = Path.GetExtension(normalizedPath);
@@ -278,7 +279,7 @@ public static class PkgTexUnpacker
             throw new InvalidDataException($"Entry '{entry.FullPath}' size ({entry.Length}) is out of allowed bounds.");
 
         using var stream = OpenReadShared(pkgPath);
-        if (entry.AbsoluteOffset < 0 || entry.AbsoluteOffset + entry.Length > stream.Length)
+        if (entry.AbsoluteOffset < 0 || entry.Length > stream.Length || entry.AbsoluteOffset > stream.Length - entry.Length)
             throw new InvalidDataException($"Entry '{entry.FullPath}' exceeds archive bounds.");
 
         stream.Position = entry.AbsoluteOffset;
@@ -319,7 +320,7 @@ public static class PkgTexUnpacker
                 try
                 {
                     using var stream = OpenReadShared(pkgPath);
-                    if (entry.AbsoluteOffset + entry.Length > stream.Length) return null;
+                    if (entry.AbsoluteOffset < 0 || entry.Length > stream.Length || entry.AbsoluteOffset > stream.Length - entry.Length) return null;
                     stream.Position = entry.AbsoluteOffset;
                     stream.ReadExactly(rented, 0, entry.Length);
 
@@ -380,7 +381,7 @@ public static class PkgTexUnpacker
 
                     try
                     {
-                        if (entry.AbsoluteOffset < 0 || entry.Length < 0 || entry.AbsoluteOffset + entry.Length > pkgStream.Length)
+                        if (entry.AbsoluteOffset < 0 || entry.Length < 0 || entry.Length > pkgStream.Length || entry.AbsoluteOffset > pkgStream.Length - entry.Length)
                             throw new InvalidDataException($"Entry '{entry.FullPath}' is outside archive bounds.");
 
                         bool isTex = entry.Extension.Equals(".tex", StringComparison.OrdinalIgnoreCase);
@@ -661,7 +662,7 @@ public static class TexImageDecoder
     /// </summary>
     public static TexMetadata? TryPeekHeader(Stream stream, long entryOffset, int entryLength)
     {
-        if (entryLength < 32 || entryOffset < 0 || entryOffset + entryLength > stream.Length)
+        if (entryLength < 32 || entryOffset < 0 || entryLength > stream.Length || entryOffset > stream.Length - entryLength)
             return null;
 
         int headerPeekLen = Math.Min(entryLength, 512);
@@ -696,7 +697,7 @@ public static class TexImageDecoder
         int length,
         int maxEdge)
     {
-        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || offset + length > stream.Length)
+        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || length > stream.Length || offset > stream.Length - length)
             return null;
 
         byte[] rented = ArrayPool<byte>.Shared.Rent(length);
@@ -782,7 +783,14 @@ public static class TexImageDecoder
             if (parsed.Metadata.ImageHeight > 0 && parsed.Metadata.TextureHeight > 0 && parsed.Metadata.ImageHeight < parsed.Metadata.TextureHeight)
                 cropH = Math.Clamp((int)Math.Round(mipH * ((double)parsed.Metadata.ImageHeight / parsed.Metadata.TextureHeight)), 1, mipH);
 
-            int pixelBytes = checked(cropW * cropH * 4);
+            long requiredPayload = GetRequiredPayloadBytes(parsed.Metadata.Format, mipW, mipH);
+            if (requiredPayload < 0 || payload.Length < requiredPayload)
+                return null;
+
+            long pixelBytesLong = (long)cropW * cropH * 4L;
+            if (pixelBytesLong <= 0 || pixelBytesLong > MaxDecompressedMipBytes)
+                return null;
+            int pixelBytes = (int)pixelBytesLong;
             int longest = Math.Max(cropW, cropH);
             if (longest <= maxEdge)
             {
@@ -878,7 +886,7 @@ public static class TexImageDecoder
         int length,
         bool decodeEmbeddedImageToBgra = false)
     {
-        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || offset + length > stream.Length)
+        if (length <= 0 || length > PkgTexUnpacker.MaxTexEntryBytes || offset < 0 || length > stream.Length || offset > stream.Length - length)
             throw new InvalidDataException($"TEX slice length ({length}) is out of allowed bounds.");
 
         byte[] rented = ArrayPool<byte>.Shared.Rent(length);
@@ -1138,6 +1146,8 @@ public static class TexImageDecoder
             mipW = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
             mipH = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
             byteCount = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4)); pos += 4;
+            if (mipW <= 0 || mipW > MaxDimension || mipH <= 0 || mipH > MaxDimension) return false;
+            if (byteCount <= 0 || (long)pos + byteCount > totalEntryLength) return false;
             isLz4 = false;
             uncompressedSize = byteCount;
         }
@@ -1349,6 +1359,20 @@ public static class TexImageDecoder
         _ => ".png"
     };
 
+    internal static long GetRequiredPayloadBytes(TexPixelFormat format, int mipWidth, int mipHeight)
+    {
+        if (mipWidth <= 0 || mipHeight <= 0) return -1;
+        return format switch
+        {
+            TexPixelFormat.Rgba8888 => (long)mipWidth * mipHeight * 4L,
+            TexPixelFormat.Rg88 => (long)mipWidth * mipHeight * 2L,
+            TexPixelFormat.R8 => (long)mipWidth * mipHeight,
+            TexPixelFormat.Dxt1 => (long)((mipWidth + 3) >> 2) * ((mipHeight + 3) >> 2) * 8L,
+            TexPixelFormat.Dxt3 or TexPixelFormat.Dxt5 => (long)((mipWidth + 3) >> 2) * ((mipHeight + 3) >> 2) * 16L,
+            _ => -1
+        };
+    }
+
     private static byte[] DecodePixelsToBgra(
         ReadOnlySpan<byte> payload,
         TexPixelFormat format,
@@ -1357,7 +1381,18 @@ public static class TexImageDecoder
         int cropWidth,
         int cropHeight)
     {
-        byte[] dst = new byte[checked(cropWidth * cropHeight * 4)];
+        // Validate format, payload length, and output byte budget BEFORE allocating dst to prevent OOM bombs.
+        long required = GetRequiredPayloadBytes(format, mipWidth, mipHeight);
+        if (required < 0)
+            throw new NotSupportedException($"Unsupported TEX pixel format: {format}.");
+        if (payload.Length < required)
+            throw new InvalidDataException($"{format} payload too short ({payload.Length} < {required}).");
+
+        long outBytes = (long)cropWidth * cropHeight * 4L;
+        if (outBytes <= 0 || outBytes > MaxDecompressedMipBytes)
+            throw new InvalidDataException($"Decoded TEX output size ({outBytes} bytes) exceeds allowed limit.");
+
+        byte[] dst = new byte[(int)outBytes];
         DecodePixelsToBgra(payload, format, mipWidth, mipHeight, cropWidth, cropHeight, dst);
         return dst;
     }
