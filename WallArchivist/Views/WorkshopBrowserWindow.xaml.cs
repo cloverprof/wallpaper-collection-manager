@@ -131,7 +131,6 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     internal bool IsHidden => _isHidden;
     private bool IsClosingOrHidden => _isClosed || _isHidden;
-    private const int RoEClosedHResult = unchecked((int)0x80000013);
     private int _requestEpoch;
     private int _hideEpoch;
 
@@ -1085,7 +1084,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         _detailTagButtons.Clear();
         _currentPageData = null;
         _textShadowHelper?.Clear();
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         try { AppWindow.Hide(); }
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }

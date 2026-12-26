@@ -321,7 +321,7 @@ public sealed partial class RandomPickDeckWindow : Window
         _poolContentHost?.Children.Clear();
         SetPoolDrawerOpen(false);
         _textShadowHelper?.Clear();
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         AppWindow.Hide();
         MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);

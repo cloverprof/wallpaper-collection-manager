@@ -659,6 +659,7 @@ WallArchivist.ClassificationChecks.SlopWaveS1BugRegressionChecks.Run(Check);
 WallArchivist.ClassificationChecks.TypographyTokenChecks.Run(Check);
 WallArchivist.ClassificationChecks.CoreAlgorithmVerificationChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveS7HandlesAndRoClosedChecks.Run(Check);
+WallArchivist.ClassificationChecks.WaveS9DcompReuseChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

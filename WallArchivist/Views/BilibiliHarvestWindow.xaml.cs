@@ -545,7 +545,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         try { QrCodeImage.Source = null; } catch (Exception) { }
         try { AccountAvatarImage.Source = null; } catch (Exception) { }
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         try { AppWindow.Hide(); }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }

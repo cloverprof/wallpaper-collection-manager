@@ -498,7 +498,7 @@ internal sealed partial class UsageStatsWindow : Window
         _healthError = null;
         _insights = null;
         _pendingImport = null;
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         AppWindow.Hide();
         MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);

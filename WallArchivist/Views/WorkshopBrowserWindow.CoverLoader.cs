@@ -155,9 +155,11 @@ public sealed partial class WorkshopBrowserWindow
             }
         }
 
-        // Stop playback immediately, then defer IClosable.Dispose() (SoftwareBitmapSource / InMemoryRandomAccessStream)
-        // to a Low-priority UI tick so WinUI's current composition/hide/recycle frame never touches a closed WinRT object
+        // Mark disposed synchronously BEFORE deferring IClosable.Dispose() so in-flight LoadCardPreviewAsync
+        // continuations immediately observe entry.IsDisposed == true and never re-bind a dying entry,
+        // while WinUI's current composition/hide/recycle frame never touches a closed WinRT object
         // (eliminates 0x80000013 RO_E_CLOSED -> 0xC000027B stowed exception on WM_CLOSE / HideForReuse).
+        entry.MarkDisposed();
         entry.SetPlaying(false);
         if (!_isClosed)
         {

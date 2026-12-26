@@ -76,6 +76,8 @@ public sealed partial class ThemeService : IThemeService
     private readonly Dictionary<string, int> _inflightSampleGenerations = new(StringComparer.Ordinal);
     private int _statsGeneration;
     private SystemBackdrop? _backdrop;
+    private FrostedBackdrop? _cachedFrosted;
+    private GlassUnderlay? _cachedUnderlay;
     internal DesktopGlass Glass { get; } = new();
     private bool _hidden;
     private bool _ready;
@@ -84,16 +86,17 @@ public sealed partial class ThemeService : IThemeService
     internal bool SecondaryLiveGlassYielded => _secondaryGlassYield;
 
     /// <summary>
-    /// Temporarily yields MainWindow's live wall_glass.dll slot to a foreground secondary window
-    /// so the single-threaded rf-glass engine never runs two full-window capture/blur/readback
-    /// pipelines simultaneously. MainWindow seamlessly stays on hardware DWM FrostedBackdrop.
+    /// Temporarily yields MainWindow's live-glass priority to a foreground secondary window without
+    /// detaching MainWindow's rf-glass SwapChain/DComp target or churning SystemBackdrop.
+    /// rf-glass freezes behind/covered windows automatically; on resume, MainWindow restores its
+    /// full LookParams and FreezeBehind in-place.
     /// </summary>
     internal void SetSecondaryLiveGlassYield(bool yield)
     {
         if (_disposed || _secondaryGlassYield == yield) return;
         _secondaryGlassYield = yield;
         if (_root is not null && _ready)
-            ApplyCore(Current, preserveProcessFreeze: !yield && Current.FreezeBehind);
+            ApplyFinish(_accessibility.HighContrast, Mode == ElementTheme.Light, preserveProcessFreeze: !yield && Current.FreezeBehind);
     }
 
     internal void StartBackdrop()
@@ -123,8 +126,10 @@ public sealed partial class ThemeService : IThemeService
         _hidden = pause;
         if (pause)
         {
-            Glass.Stop();
-            DetachSystemBackdrop();
+            // Non-destructive suspend: stop watch timer while keeping native DComp target &
+            // SystemBackdrop attached. rf-glass skips hidden/minimized windows and trims idle
+            // capture sessions/pyramids automatically without SwapChain recreate handle leaks.
+            Glass.Suspend();
         }
         else if (!_disposed && _root is not null && _ready)
         {
@@ -176,20 +181,23 @@ public sealed partial class ThemeService : IThemeService
                 && !highContrast && !Current.LowMemory && _ui.AdvancedEffectsEnabled
                 && !Current.RailFollowWindowMaterial && Current.RailTranslucent
                 && DesktopAcrylicController.IsSupported();
-            SystemBackdrop? next = _hidden ? null : finish switch
-            {
-                WindowFinish.Solid when railOnlyBackdrop => _backdrop as FrostedBackdrop ?? new FrostedBackdrop(),
-                WindowFinish.Solid => null,
-                WindowFinish.Glass when live => _backdrop as GlassUnderlay ?? new GlassUnderlay(),
-                WindowFinish.Mica => _backdrop as MicaBackdrop ?? new MicaBackdrop(),
-                _ => _backdrop as FrostedBackdrop ?? new FrostedBackdrop()
-            };
+            SystemBackdrop? next = _hidden && (finish != WindowFinish.Solid || railOnlyBackdrop)
+                ? _backdrop
+                : finish switch
+                {
+                    WindowFinish.Solid when railOnlyBackdrop => _backdrop as FrostedBackdrop ?? (_cachedFrosted ??= new FrostedBackdrop()),
+                    WindowFinish.Solid => null,
+                    WindowFinish.Glass when live => _backdrop as GlassUnderlay ?? (_cachedUnderlay ??= new GlassUnderlay()),
+                    WindowFinish.Mica => _backdrop as MicaBackdrop ?? new MicaBackdrop(),
+                    _ => _backdrop as FrostedBackdrop ?? (_cachedFrosted ??= new FrostedBackdrop())
+                };
             if (next is FrostedBackdrop acrylic) acrylic.Configure(Current, CanvasColor, day);
             // Swap to FrostedBackdrop BEFORE stopping native DComp glass so MainWindow never flashes black,
             // and never stop a starting wall_glass.dll session that is still waiting for its first frame.
             if (!ReferenceEquals(_backdrop, next)) window.SystemBackdrop = next;
             _backdrop = next;
             if (glassStep.StopGlass) Glass.Stop();
+            else if (glassStep.SuspendGlass) Glass.Suspend();
             Finish = finish;
             RailBackdropActive = railOnlyBackdrop;
         }
@@ -926,6 +934,8 @@ public sealed partial class ThemeService : IThemeService
         ReleaseArtworkCache();
         // Detach SystemBackdrop BEFORE stopping wall_glass.dll so GlassUnderlay never loses its native target mid-frame.
         DetachSystemBackdrop();
+        _cachedFrosted = null;
+        _cachedUnderlay = null;
         Glass.Stop();
     }
 

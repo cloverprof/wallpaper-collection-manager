@@ -53,7 +53,8 @@ internal sealed class DesktopGlass
         AppearanceSettings settings,
         bool day,
         bool preserveProcessFreeze = false,
-        SecondaryGlassLook? lookOverride = null)
+        SecondaryGlassLook? lookOverride = null,
+        bool forceFreezeBehind = false)
     {
         if (!Available || _state.Failed) return false;
         var handle = WindowNative.GetWindowHandle(window);
@@ -66,9 +67,9 @@ internal sealed class DesktopGlass
                 lookOverride?.Tint ?? settings.Tint,
                 lookOverride?.Refraction ?? settings.Refraction,
                 lookOverride?.Saturation ?? settings.Saturation,
-                settings.FreezeBehind,
+                settings.FreezeBehind || forceFreezeBehind,
                 _state.Status,
-                preserveProcessFreeze);
+                preserveProcessFreeze || forceFreezeBehind);
 
             // Skip redundant wa_glass_apply calls on ThemeChanged/Sync storms: rf-glass's
             // set_dark unconditionally marks the window stale and forces a full GPU blur + readback.
@@ -80,15 +81,19 @@ internal sealed class DesktopGlass
                 Stop(true);
                 return false;
             }
-            _state.RecordApplySuccess(key, out bool isNewWindow);
-            if (!isNewWindow) return true;
-            if (_watch is null)
+            _state.RecordApplySuccess(key, out bool isNewWindow, out bool wasSuspended);
+            if (!isNewWindow && wasSuspended)
             {
-                _watch = new DispatcherTimer();
-                _watch.Tick += OnWatchTick;
+                int nativeStatus = wa_glass_status(handle);
+                if (!_state.SyncNativeStatusOnResume(nativeStatus, out nint detachedWindow))
+                {
+                    StopWatch();
+                    TryDetachNative(detachedWindow);
+                    return false;
+                }
             }
-            _watch.Interval = TimeSpan.FromMilliseconds(400);
-            _watch.Start();
+            if (!isNewWindow && !wasSuspended) return true;
+            EnsureWatchStarted(_state.Status == 0 ? 400 : 2400);
             return true;
         }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -97,6 +102,17 @@ internal sealed class DesktopGlass
             Stop(true);
             return false;
         }
+    }
+
+    private void EnsureWatchStarted(int intervalMs)
+    {
+        if (_watch is null)
+        {
+            _watch = new DispatcherTimer();
+            _watch.Tick += OnWatchTick;
+        }
+        _watch.Interval = TimeSpan.FromMilliseconds(intervalMs);
+        _watch.Start();
     }
 
     private void OnWatchTick(object? sender, object e) => Check();
@@ -138,6 +154,17 @@ internal sealed class DesktopGlass
     }
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+
+    /// <summary>
+    /// Stops status polling while preserving the native rf-glass DComp/DXGI target on hidden or
+    /// yielded windows. rf-glass automatically skips hidden/minimized/frozen windows and trims
+    /// idle blur pyramids + capture sessions without SwapChain teardown/recreate handle leaks.
+    /// </summary>
+    internal void Suspend()
+    {
+        StopWatch();
+        _state.Suspend();
+    }
 
     internal void Stop(bool failed = false)
     {

@@ -398,15 +398,17 @@ internal readonly record struct DesktopGlassApplyKey(
 }
 
 /// <summary>
-/// Separates live-glass intent ("keep wall_glass.dll attached while waiting for frame 1")
-/// from presentation ("swap SystemBackdrop to GlassUnderlay only once Status &gt; 0") and
-/// teardown ("stop only when live glass is no longer desired, never on Apply failure").
+/// Separates live-glass intent ("keep wall_glass.dll attached while waiting for frame 1"),
+/// non-destructive suspend ("pause watch timer without detaching DComp/DXGI target on temporary
+/// hide or secondary-window yield"), presentation ("swap SystemBackdrop to GlassUnderlay only
+/// once Status &gt; 0"), and permanent teardown ("stop only when live glass is disabled or finish changes").
 /// </summary>
 internal readonly record struct DesktopGlassStepDecision(
     bool WantsLive,
     bool AttachOrApply,
     bool UseGlassUnderlay,
-    bool StopGlass)
+    bool StopGlass,
+    bool SuspendGlass = false)
 {
     internal static DesktopGlassStepDecision Evaluate(
         WindowFinish finish,
@@ -416,18 +418,32 @@ internal readonly record struct DesktopGlassStepDecision(
         bool applySucceeded,
         int glassStatus)
     {
-        bool wantsLive = finish == WindowFinish.Glass && realtimeGlass && !hidden && !secondaryYielded;
-        if (!wantsLive)
-            return new DesktopGlassStepDecision(WantsLive: false, AttachOrApply: false, UseGlassUnderlay: false, StopGlass: true);
+        bool liveEnabled = finish == WindowFinish.Glass && realtimeGlass;
+        if (!liveEnabled)
+            return new DesktopGlassStepDecision(WantsLive: false, AttachOrApply: false, UseGlassUnderlay: false, StopGlass: true, SuspendGlass: false);
+
+        if (hidden || secondaryYielded)
+        {
+            // Temporarily hidden/minimized or yielded to a foreground secondary window:
+            // suspend polling without detaching wall_glass.dll or swapping SystemBackdrop so
+            // DComp/DXGI targets and Composition handles are reused without churn.
+            return new DesktopGlassStepDecision(
+                WantsLive: false,
+                AttachOrApply: false,
+                UseGlassUnderlay: glassStatus > 0,
+                StopGlass: false,
+                SuspendGlass: true);
+        }
 
         bool liveReady = applySucceeded && glassStatus > 0;
-        return new DesktopGlassStepDecision(WantsLive: true, AttachOrApply: true, UseGlassUnderlay: liveReady, StopGlass: false);
+        return new DesktopGlassStepDecision(WantsLive: true, AttachOrApply: true, UseGlassUnderlay: liveReady, StopGlass: false, SuspendGlass: false);
     }
 }
 
 /// <summary>
 /// Pure state machine behind DesktopGlass tracking dedup cache, attachment, capture status,
-/// foreground timeout counting, and failure latch for offline regression testing.
+/// non-destructive hide/yield suspension, foreground timeout counting, and failure latch for
+/// offline regression testing.
 /// </summary>
 internal sealed class DesktopGlassSessionState
 {
@@ -436,16 +452,19 @@ internal sealed class DesktopGlassSessionState
     internal nint Window { get; private set; }
     internal int Status { get; private set; }
     internal bool Failed { get; private set; }
+    internal bool Suspended { get; private set; }
     internal int Checks { get; private set; }
     internal DesktopGlassApplyKey? LastApplied { get; private set; }
     internal bool Attached => Window != 0 && !Failed && Status > 0;
     internal int ReportedStatus => Failed ? -1 : Status;
 
     internal bool ShouldSkipApply(DesktopGlassApplyKey key) =>
-        Window == key.Hwnd && LastApplied == key;
+        !Suspended && Window == key.Hwnd && LastApplied == key;
 
-    internal bool RecordApplySuccess(DesktopGlassApplyKey key, out bool isNewWindow)
+    internal bool RecordApplySuccess(DesktopGlassApplyKey key, out bool isNewWindow, out bool wasSuspended)
     {
+        wasSuspended = Suspended;
+        Suspended = false;
         LastApplied = key;
         isNewWindow = Window != key.Hwnd;
         if (isNewWindow)
@@ -457,12 +476,46 @@ internal sealed class DesktopGlassSessionState
         return true;
     }
 
+    internal bool RecordApplySuccess(DesktopGlassApplyKey key, out bool isNewWindow) =>
+        RecordApplySuccess(key, out isNewWindow, out _);
+
+    /// <summary>
+    /// Synchronizes cached status with native wa_glass_status after resuming from a non-destructive
+    /// Suspend() so a GPU device reset or pre-frame-1 hide cannot leave stale Running state.
+    /// </summary>
+    internal bool SyncNativeStatusOnResume(int nativeStatus, out nint detachedWindow)
+    {
+        detachedWindow = 0;
+        if (Window == 0) return false;
+        if (nativeStatus < 0)
+        {
+            detachedWindow = Stop(failed: true);
+            return false;
+        }
+        Status = nativeStatus;
+        Checks = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Pauses status polling while keeping the attached HWND and native DComp/DXGI target warm.
+    /// Clears LastApplied so the next Apply() re-synchronizes LookParams and freeze-behind state.
+    /// </summary>
+    internal bool Suspend()
+    {
+        if (Window == 0 || Failed) return false;
+        Suspended = true;
+        Checks = 0;
+        LastApplied = null;
+        return true;
+    }
+
     internal bool RecordCheck(int state, bool isForeground, out bool statusChanged, out bool failedNow, out nint detachedWindow)
     {
         statusChanged = false;
         failedNow = false;
         detachedWindow = 0;
-        if (Window == 0) return false;
+        if (Window == 0 || Suspended) return false;
         if (state < 0 || (state == 0 && isForeground && ++Checks > ForegroundTimeoutChecks))
         {
             detachedWindow = Stop(failed: true);
@@ -483,6 +536,7 @@ internal sealed class DesktopGlassSessionState
         Window = 0;
         Status = 0;
         Failed = failed;
+        Suspended = false;
         Checks = 0;
         LastApplied = null;
         return previousWindow;

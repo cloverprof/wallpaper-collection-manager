@@ -27,15 +27,18 @@ internal static class WindowMaterialHelper
         public DesktopGlass? LiveGlass;
         public Action? LiveGlassChangedHandler;
         public Action? OnLiveGlassStateChanged;
+        public FrostedBackdrop? CachedFrosted;
+        public GlassUnderlay? CachedUnderlay;
         public bool BorderDisabled;
         public bool IsDetached;
+        public bool IsSuspended;
         public nint Hwnd;
     }
 
     private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
     private static readonly object SharedIconLock = new();
     private static readonly Dictionary<string, (nint Small, nint Big)> SharedIcons = new(StringComparer.OrdinalIgnoreCase);
-    private static nint s_liveGlassSlotOwner;
+    private static readonly HashSet<nint> ActiveLiveGlassSecondaryWindows = [];
 
     private const uint WmSetIcon = 0x0080;
     private const nuint IconSmall = 0;
@@ -103,25 +106,26 @@ internal static class WindowMaterialHelper
         catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException or InvalidOperationException) { }
     }
 
-    private static bool TryAcquireLiveGlassSlot(nint hwnd)
+    private static void PruneDeadSecondaryGlassOwners()
     {
-        if (hwnd == 0) return false;
-        nint owner = s_liveGlassSlotOwner;
-        if (owner == hwnd) return true;
-        if (owner == 0 || !IsWindow(owner))
-        {
-            s_liveGlassSlotOwner = hwnd;
-            return true;
-        }
-        return false;
+        if (ActiveLiveGlassSecondaryWindows.Count == 0) return;
+        ActiveLiveGlassSecondaryWindows.RemoveWhere(h => h == 0 || !IsWindow(h));
     }
 
-    private static bool ReleaseLiveGlassSlot(nint hwnd)
+    private static bool RegisterActiveLiveGlassSecondary(nint hwnd)
     {
-        if (hwnd == 0 || s_liveGlassSlotOwner != hwnd)
-            return false;
-        s_liveGlassSlotOwner = 0;
+        if (hwnd == 0) return false;
+        PruneDeadSecondaryGlassOwners();
+        ActiveLiveGlassSecondaryWindows.Add(hwnd);
         return true;
+    }
+
+    private static bool UnregisterActiveLiveGlassSecondary(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        bool removed = ActiveLiveGlassSecondaryWindows.Remove(hwnd);
+        PruneDeadSecondaryGlassOwners();
+        return removed && ActiveLiveGlassSecondaryWindows.Count == 0;
     }
 
     /// <summary>
@@ -321,8 +325,8 @@ internal static class WindowMaterialHelper
 
     /// <summary>
     /// Synchronizes a standalone secondary window's DWM backdrop and optional per-HWND wall_glass.dll
-    /// DComp realtime liquid glass layer. Always call <see cref="Detach"/> in the window's Closed
-    /// (and Hide, if reusable) handler so native DComp targets and capture exclusions are released immediately.
+    /// DComp realtime liquid glass layer. Call <see cref="SuspendForHide"/> on reusable HideForReuse
+    /// paths (zero DComp/DXGI teardown+recreate churn) and <see cref="Detach"/> on permanent Closed.
     /// </summary>
     internal static void Sync(
         Window window,
@@ -334,6 +338,7 @@ internal static class WindowMaterialHelper
         var theme = ThemeService.Active;
         var cache = WindowCaches.GetOrCreateValue(window);
         cache.IsDetached = false;
+        cache.IsSuspended = false;
         if (!cache.BorderDisabled)
         {
             WindowChrome.DisableBorder(window);
@@ -353,18 +358,20 @@ internal static class WindowMaterialHelper
             && DesktopGlass.Available;
 
         bool live = false;
-        if (wantsLiveGlass && TryAcquireLiveGlassSlot(hwnd))
+        if (wantsLiveGlass && RegisterActiveLiveGlassSecondary(hwnd))
         {
             var glass = EnsureLiveGlass(window, root, cache);
             var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
-            // Attach secondary first so rf-glass stays warm without tearing down the D3D11 device,
-            // then yield MainWindow to hardware DWM FrostedBackdrop to eliminate double-glass contention.
+            // Attach/resume secondary first with freeze-when-behind enabled so rf-glass keeps the
+            // D3D11 device warm and automatically freezes covered/behind MainWindow without
+            // destroying or recreating MainWindow's SwapChain/DComp target.
             bool applied = glass.Apply(
                 window,
                 theme.Current,
                 light,
-                preserveProcessFreeze: theme.Current.FreezeBehind,
-                lookOverride: secondaryLook);
+                preserveProcessFreeze: true,
+                lookOverride: secondaryLook,
+                forceFreezeBehind: true);
             if (applied)
             {
                 theme.SetSecondaryLiveGlassYield(true);
@@ -372,7 +379,7 @@ internal static class WindowMaterialHelper
             }
             else
             {
-                if (ReleaseLiveGlassSlot(hwnd))
+                if (UnregisterActiveLiveGlassSecondary(hwnd))
                     theme.SetSecondaryLiveGlassYield(false);
             }
         }
@@ -380,7 +387,7 @@ internal static class WindowMaterialHelper
         {
             if (cache.LiveGlass is { } existingGlass)
                 existingGlass.Stop();
-            if (ReleaseLiveGlassSlot(hwnd))
+            if (UnregisterActiveLiveGlassSecondary(hwnd))
                 theme.SetSecondaryLiveGlassYield(false);
         }
 
@@ -404,7 +411,7 @@ internal static class WindowMaterialHelper
             {
                 // Live wall_glass.dll draws its own DComp target behind WinUI; use transparent underlay
                 // so it never composites an opaque acrylic slab over the refracted desktop.
-                next = backdrop as GlassUnderlay ?? new GlassUnderlay();
+                next = backdrop as GlassUnderlay ?? (cache.CachedUnderlay ??= new GlassUnderlay());
             }
             else if (finish == WindowFinish.Mica && MicaController.IsSupported())
             {
@@ -414,7 +421,7 @@ internal static class WindowMaterialHelper
             {
                 if (DesktopAcrylicController.IsSupported())
                 {
-                    var frosted = backdrop as FrostedBackdrop ?? new FrostedBackdrop();
+                    var frosted = backdrop as FrostedBackdrop ?? (cache.CachedFrosted ??= new FrostedBackdrop());
                     frosted.Configure(theme.Current, theme.CanvasColor, light);
                     next = frosted;
                 }
@@ -436,7 +443,7 @@ internal static class WindowMaterialHelper
                 if (finish is WindowFinish.Acrylic or WindowFinish.Glass or WindowFinish.Blur
                     && DesktopAcrylicController.IsSupported())
                 {
-                    var frosted = backdrop as FrostedBackdrop ?? new FrostedBackdrop();
+                    var frosted = backdrop as FrostedBackdrop ?? (cache.CachedFrosted ??= new FrostedBackdrop());
                     frosted.Configure(theme.Current, theme.CanvasColor, light);
                     next = frosted;
                 }
@@ -497,7 +504,8 @@ internal static class WindowMaterialHelper
             if (!weakWindow.TryGetTarget(out var w)
                 || !weakRoot.TryGetTarget(out var r)
                 || !weakCache.TryGetTarget(out var c)
-                || c.IsDetached)
+                || c.IsDetached
+                || c.IsSuspended)
             {
                 return;
             }
@@ -508,14 +516,14 @@ internal static class WindowMaterialHelper
 
             dispatcher.TryEnqueue(() =>
             {
-                if (c.IsDetached || !weakWindow.TryGetTarget(out var targetWin) || !weakRoot.TryGetTarget(out var targetRoot))
+                if (c.IsDetached || c.IsSuspended || !weakWindow.TryGetTarget(out var targetWin) || !weakRoot.TryGetTarget(out var targetRoot))
                     return;
 
                 try
                 {
                     // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
                     c.LastSignature = null;
-                    if (c.LiveGlass is { Attached: false, Status: < 0 } && ReleaseLiveGlassSlot(c.Hwnd))
+                    if (c.LiveGlass is { Attached: false, Status: < 0 } && UnregisterActiveLiveGlassSecondary(c.Hwnd))
                     {
                         ThemeService.Active.SetSecondaryLiveGlassYield(false);
                     }
@@ -540,8 +548,37 @@ internal static class WindowMaterialHelper
     }
 
     /// <summary>
+    /// Non-destructively suspends a reusable secondary window's glass watcher and releases MainWindow's
+    /// live-glass yield when hiding via AppWindow.Hide(). Keeps SystemBackdrop and native rf-glass
+    /// DComp/DXGI targets warm so show/hide reuse cycles do not leak Composition/Mutant/ALPC/Section
+    /// handles (rf-glass automatically skips hidden HWNDs and trims idle capture sessions/pyramids).
+    /// Always call <see cref="Detach"/> on permanent window Closed.
+    /// </summary>
+    internal static void SuspendForHide(Window window)
+    {
+        nint hwnd = 0;
+        if (WindowCaches.TryGetValue(window, out var cache))
+        {
+            hwnd = cache.Hwnd;
+            cache.IsSuspended = true;
+            cache.LiveGlass?.Suspend();
+        }
+
+        if (hwnd == 0)
+        {
+            try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        }
+        if (UnregisterActiveLiveGlassSecondary(hwnd))
+        {
+            try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
+        }
+    }
+
+    /// <summary>
     /// Safely detaches this secondary window's wall_glass.dll DComp target and clears SystemBackdrop.
-    /// Never affects MainWindow or any other attached window.
+    /// Call on permanent window Closed (never on HideForReuse). Never affects MainWindow or any other attached window.
     /// </summary>
     internal static void Detach(Window window, ref SystemBackdrop? backdrop)
     {
@@ -555,6 +592,7 @@ internal static class WindowMaterialHelper
         {
             hwnd = cache.Hwnd;
             cache.IsDetached = true;
+            cache.IsSuspended = true;
             cache.OnLiveGlassStateChanged = null;
             if (cache.LiveGlass is { } glass)
             {
@@ -564,6 +602,8 @@ internal static class WindowMaterialHelper
             }
             cache.LiveGlass = null;
             cache.LiveGlassChangedHandler = null;
+            cache.CachedFrosted = null;
+            cache.CachedUnderlay = null;
             cache.LastSignature = null;
             cache.LastTitleBarForeground = null;
         }
@@ -573,7 +613,7 @@ internal static class WindowMaterialHelper
             try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        if (ReleaseLiveGlassSlot(hwnd))
+        if (UnregisterActiveLiveGlassSecondary(hwnd))
         {
             try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }

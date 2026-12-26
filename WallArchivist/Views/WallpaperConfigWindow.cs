@@ -290,7 +290,7 @@ internal sealed class WallpaperConfigWindow : Window
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
         _attachedPanel?.OnHostWindowHidden();
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         AppWindow.Hide();
         if (_isVisibleForTrim)

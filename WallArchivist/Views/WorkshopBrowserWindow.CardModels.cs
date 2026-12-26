@@ -47,8 +47,11 @@ public sealed partial class WorkshopBrowserWindow
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
 
+        public void MarkDisposed() => Interlocked.Exchange(ref _disposed, 1);
+
         public void StopAndDispose()
         {
+            MarkDisposed();
             SetPlaying(false);
             Dispose();
         }

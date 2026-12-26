@@ -203,7 +203,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ResetSessionResources(forHide: true);
         DisposeCtsSafely(oldSession);
 
-        WindowMaterialHelper.Detach(this, ref _backdrop);
+        WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         try { AppWindow.Hide(); }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
