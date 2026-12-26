@@ -165,13 +165,22 @@ public sealed partial class BilibiliHarvestWindow
             Background = _metaScrimBrush,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(6, 4, 6, 4),
+            VerticalAlignment = VerticalAlignment.Stretch,
             Child = metaGrid
         };
 
-        var stack = new StackPanel { Spacing = 6 };
-        stack.Children.Add(coverHost);
-        stack.Children.Add(metaPlate);
-        stack.Children.Add(actionHost);
+        // 3-row Grid (Auto / * / Auto) keeps actionHost bottom-aligned across sibling cards even when titles wrap to 2 lines.
+        actionHost.VerticalAlignment = VerticalAlignment.Bottom;
+        var cardGrid = new Grid { RowSpacing = 6 };
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(coverHost, 0);
+        Grid.SetRow(metaPlate, 1);
+        Grid.SetRow(actionHost, 2);
+        cardGrid.Children.Add(coverHost);
+        cardGrid.Children.Add(metaPlate);
+        cardGrid.Children.Add(actionHost);
 
         // Fixed 2 DIP border prevents any layout jump on hover/select/pulse (Astra Section 4.3).
         var frame = new Border
@@ -181,9 +190,10 @@ public sealed partial class BilibiliHarvestWindow
             BorderThickness = new Thickness(2),
             Background = _cardBrush,
             BorderBrush = _borderHairlineBrush,
+            VerticalAlignment = VerticalAlignment.Stretch,
             IsTabStop = true,
             UseSystemFocusVisuals = true,
-            Child = stack
+            Child = cardGrid
         };
 
         var view = new CandidateCardView

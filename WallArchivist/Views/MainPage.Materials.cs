@@ -177,6 +177,13 @@ public sealed partial class MainPage
             paneMid = Math.Max(paneMid, lightPaneFloor);
             paneBottom = Math.Max(paneBottom, lightPaneFloor + 8);
         }
+        else if (rail.IsTranslucent && !light && !theme.IsHighContrast && settings.RailFollowWindowMaterial)
+        {
+            // Protective dark-glass glaze prevents bright wallpaper highlights from washing out left-rail nav labels.
+            paneTop = Math.Max(paneTop, liveGlass ? 58 : 48);
+            paneMid = Math.Max(paneMid, liveGlass ? 46 : 40);
+            paneBottom = Math.Max(paneBottom, liveGlass ? 50 : 42);
+        }
         Shell.PaneBackground = !inline || !rail.IsTranslucent
             ? ThemeService.Brush("SideBrush")
             : UpdateGlaze(ref _paneGlazeBrush, side, true, (0, paneTop), (.52, paneMid), (1, paneBottom));

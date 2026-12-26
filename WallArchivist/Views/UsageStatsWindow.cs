@@ -133,6 +133,7 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _dangerSoftBrush = new(Color.FromArgb(44, 248, 113, 113));
     private SolidColorBrush _trackBrush = new(Color.FromArgb(46, 255, 255, 255));
     private SolidColorBrush _segmentTrackBrush = new(Color.FromArgb(44, 8, 13, 22));
+    private readonly SolidColorBrush _sectionHeaderBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _statusBarGlazeBrush = new(Colors.Transparent);
     private SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private SolidColorBrush _goldBrush = new(Color.FromArgb(255, 250, 204, 21));
@@ -412,7 +413,7 @@ internal sealed partial class UsageStatsWindow : Window
         };
         _statusBar = new Border
         {
-            Padding = new Thickness(20, 8, 20, 8),
+            Padding = new Thickness(20, 9, 20, 10),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = _statusText
         };
@@ -579,9 +580,25 @@ internal sealed partial class UsageStatsWindow : Window
         _isLight = palette.IsLight;
         Color accent = GetThemeAccentColor(themes);
 
-        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
-        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        bool darkLiveGlass = !_isLight && palette.IsTranslucent && !themes.IsHighContrast
+            && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
+        if (darkLiveGlass)
+        {
+            byte cardAlpha = Math.Max(palette.Card.A, (byte)0x4A);
+            byte subtleAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x44);
+            byte hoverAlpha = Math.Max(palette.CardHover.A, (byte)0x64);
+            WindowMaterialHelper.SetBrushColor(_cardBrush, Color.FromArgb(cardAlpha, 0x08, 0x0D, 0x16));
+            WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, Color.FromArgb(subtleAlpha, 0x08, 0x0D, 0x16));
+            WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Color.FromArgb(hoverAlpha, 0x0E, 0x16, 0x24));
+            WindowMaterialHelper.SetBrushColor(_sectionHeaderBrush, Color.FromArgb(0x3E, 0x08, 0x0D, 0x16));
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+            WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+            WindowMaterialHelper.SetBrushColor(_sectionHeaderBrush, Colors.Transparent);
+        }
         WindowMaterialHelper.SetBrushColor(_borderBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
@@ -650,10 +667,9 @@ internal sealed partial class UsageStatsWindow : Window
             _bronzeSoftBrush.Color = Color.FromArgb(46, 217, 119, 6);
         }
 
-        bool darkLiveGlass = !_isLight && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
-        if (darkLiveGlass && !themes.IsHighContrast)
+        if (darkLiveGlass)
         {
-            byte glazeAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x34);
+            byte glazeAlpha = Math.Max((byte)0x4A, Math.Max(palette.PanelSubtle.A, (byte)0x34));
             WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Color.FromArgb(glazeAlpha, 0x08, 0x0D, 0x16));
         }
         else

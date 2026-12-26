@@ -34,6 +34,9 @@
                     <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#8CFFFFFF" />
                     <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#0FFFFFFF" />
                     <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxBrush" Color="#CC141C2B" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxBorderBrush" Color="#B8FFFFFF" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxPointerOverBorderBrush" Color="#E6FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="#F7F7F8FB" />
@@ -53,6 +56,9 @@
                     <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#73000000" />
                     <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#0A000000" />
                     <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#14000000" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxBrush" Color="#EBFFFFFF" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxBorderBrush" Color="#B8141B29" />
+                    <SolidColorBrush x:Key="GridViewItemCheckBoxPointerOverBorderBrush" Color="#E6141B29" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="ContentDialogBackground" Color="{ThemeResource SystemColorWindowColor}" />

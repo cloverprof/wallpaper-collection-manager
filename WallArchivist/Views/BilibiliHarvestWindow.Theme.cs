@@ -92,17 +92,21 @@ public sealed partial class BilibiliHarvestWindow
         // Reconfigure image cache budget dynamically when LowMemory flips.
         ApplyImageCacheBudget(theme.Current.LowMemory);
 
+        bool darkLiveGlass = palette.IsTranslucent && !light && !highContrast && signature.Material.LiveGlassAttached;
         WindowMaterialHelper.SetBrushColor(_panelBrush, palette.Panel);
         WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, palette.PanelSubtle);
-        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlass
+            ? new ArgbColor(Math.Max(palette.Card.A, (byte)0x48), 0x08, 0x0D, 0x16)
+            : palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlass
+            ? new ArgbColor(Math.Max(palette.CardHover.A, (byte)0x64), 0x0E, 0x16, 0x24)
+            : palette.CardHover);
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
         WindowMaterialHelper.SetBrushColor(_tabAccentLineBrush, accent);
 
-        bool darkLiveGlass = palette.IsTranslucent && !light && !highContrast && signature.Material.LiveGlassAttached;
         byte railAlpha = highContrast || !palette.IsTranslucent
             ? (byte)255
             : light
@@ -125,7 +129,7 @@ public sealed partial class BilibiliHarvestWindow
             : light
                 ? (byte)0x1E
                 : darkLiveGlass
-                    ? (byte)Math.Round(palette.Panel.A * 0.25)
+                    ? Math.Max((byte)0x38, (byte)Math.Round(palette.Panel.A * 0.25))
                     : (byte)0x20;
         byte dupAlertTintAlpha = highContrast
             ? (byte)0x2A
@@ -175,8 +179,8 @@ public sealed partial class BilibiliHarvestWindow
         }
         else if (darkLiveGlass)
         {
-            byte topAlpha = (byte)Math.Round(palette.Panel.A * 0.45);
-            byte bottomAlpha = (byte)Math.Round(palette.Panel.A * 0.65);
+            byte topAlpha = Math.Max((byte)0x4A, (byte)Math.Round(palette.Panel.A * 0.45));
+            byte bottomAlpha = Math.Max((byte)0x70, (byte)Math.Round(palette.Panel.A * 0.65));
             _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(topAlpha, 0x08, 0x0D, 0x16);
             _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(bottomAlpha, 0x08, 0x0D, 0x16);
         }
