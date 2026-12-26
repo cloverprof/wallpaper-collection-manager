@@ -10,7 +10,14 @@
     <SolidColorBrush x:Key="GlassToolbarHoverBgBrush" Color="#18FFFFFF" />
     <SolidColorBrush x:Key="GlassToolbarPressedBgBrush" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="GlassToolbarActiveBgBrush" Color="#389DC8FF" />
+    <SolidColorBrush x:Key="GlassToolbarActiveHoverBgBrush" Color="#4C9DC8FF" />
+    <SolidColorBrush x:Key="GlassToolbarActivePressedBgBrush" Color="#5E9DC8FF" />
     <SolidColorBrush x:Key="GlassToolbarActiveBorderBrush" Color="#949DC8FF" />
+    <SolidColorBrush x:Key="GlassPrimaryBgBrush" Color="#429DC8FF" />
+    <SolidColorBrush x:Key="GlassPrimaryHoverBgBrush" Color="#5A9DC8FF" />
+    <SolidColorBrush x:Key="GlassPrimaryPressedBgBrush" Color="#709DC8FF" />
+    <SolidColorBrush x:Key="GlassPrimaryBorderBrush" Color="#A89DC8FF" />
+    <SolidColorBrush x:Key="GlassPrimaryFgBrush" Color="#F4F8FF" />
     <SolidColorBrush x:Key="GlassInputBgBrush" Color="#2E080D16" />
     <SolidColorBrush x:Key="GlassInputBorderBrush" Color="#3EFFFFFF" />
     <SolidColorBrush x:Key="GlassSegmentTrackBgBrush" Color="#24080D16" />
@@ -68,6 +75,67 @@
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters>
                                         <Setter Target="ContentPresenter.Opacity" Value="0.4" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter x:Name="ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Padding="{TemplateBinding Padding}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 1b. GlassPrimaryButtonStyle: translucent dark-glass tinted CTA (anti-glare on Dark, solid accent on Light) -->
+    <Style x:Key="GlassPrimaryButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="32" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{StaticResource GlassPrimaryBgBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource GlassPrimaryFgBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="FocusVisualMargin" Value="-2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="RootGrid"
+                          Background="{TemplateBinding Background}"
+                          BorderBrush="{TemplateBinding BorderBrush}"
+                          BorderThickness="{TemplateBinding BorderThickness}"
+                          CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassPrimaryHoverBgBrush}" />
+                                        <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassPrimaryPressedBgBrush}" />
+                                        <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.42" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
@@ -213,14 +281,14 @@
                                 </VisualState>
                                 <VisualState x:Name="CheckedPointerOver">
                                     <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveHoverBgBrush}" />
                                         <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPressed">
                                     <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                        <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActivePressedBgBrush}" />
                                         <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
                                         <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
                                     </VisualState.Setters>
@@ -248,6 +316,16 @@
         </Setter>
     </Style>
 
+    <!-- 3b. GlassPillToggleStyle: subtle glass fill + hairline at rest for toggles over busy wallpaper -->
+    <Style x:Key="GlassPillToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassGhostToggleStyle}">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="{StaticResource GlassInputBgBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+    </Style>
+
     <!-- 4. GlassSplitButtonStyle: unified primary action + chevron dropdown without heavy gray box -->
     <Style x:Key="GlassSplitButtonStyle" TargetType="SplitButton">
         <Setter Property="Height" Value="32" />
@@ -272,17 +350,22 @@
     <!-- Borderless transparent TextBox designed to live inside a GlassAttachedInputStyle container -->
     <Style x:Key="GlassEmbeddedTextBoxStyle" TargetType="TextBox">
         <Setter Property="Height" Value="32" />
-        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="MinHeight" Value="20" />
+        <Setter Property="Padding" Value="10,0,6,0" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+        <Setter Property="PlaceholderForeground" Value="{ThemeResource TextSecondaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Grid>
+                    <Grid Background="Transparent" Control.IsTemplateFocusTarget="True">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -317,15 +400,19 @@
                                       IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
                                       IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
                                       Padding="{TemplateBinding Padding}"
+                                      Margin="0,1,0,0"
                                       Foreground="{TemplateBinding Foreground}"
                                       VerticalAlignment="Center"
+                                      IsTabStop="False"
                                       AutomationProperties.AccessibilityView="Raw"
                                       ZoomMode="Disabled" />
                         <TextBlock x:Name="PlaceholderTextContentPresenter"
                                    Text="{TemplateBinding PlaceholderText}"
-                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                   Foreground="{TemplateBinding PlaceholderForeground}"
                                    Opacity="0.94"
                                    Padding="{TemplateBinding Padding}"
+                                   Margin="0,1,0,0"
+                                   TextAlignment="{TemplateBinding TextAlignment}"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap"
@@ -338,8 +425,88 @@
                                 CornerRadius="6" BorderThickness="0" Background="Transparent"
                                 VerticalAlignment="Center"
                                 AutomationProperties.AccessibilityView="Raw">
-                            <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="{TemplateBinding PlaceholderForeground}" />
                         </Button>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 5b. GlassCompactTextBoxStyle: bordered compact single-line TextBox without WinUI's 32 DIP min-height/upward-shift trap -->
+    <Style x:Key="GlassCompactTextBoxStyle" TargetType="TextBox">
+        <Setter Property="MinHeight" Value="20" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Padding" Value="8,0,8,0" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{StaticResource GlassInputBgBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+        <Setter Property="PlaceholderForeground" Value="{ThemeResource TextSecondaryBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="False" />
+        <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Auto" />
+        <Setter Property="ScrollViewer.VerticalScrollMode" Value="Auto" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.IsDeferredScrollingEnabled" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Grid x:Name="RootGrid"
+                          Background="{TemplateBinding Background}"
+                          BorderBrush="{TemplateBinding BorderBrush}"
+                          BorderThickness="{TemplateBinding BorderThickness}"
+                          CornerRadius="{TemplateBinding CornerRadius}"
+                          Control.IsTemplateFocusTarget="True">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource HoverHairlineBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Focused">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource PrimaryBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Opacity" Value="0.45" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ScrollViewer x:Name="ContentElement"
+                                      HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                      VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
+                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                      IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
+                                      IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
+                                      IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                                      Padding="{TemplateBinding Padding}"
+                                      Margin="0,1,0,0"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      VerticalAlignment="Center"
+                                      IsTabStop="False"
+                                      AutomationProperties.AccessibilityView="Raw"
+                                      ZoomMode="Disabled" />
+                        <TextBlock x:Name="PlaceholderTextContentPresenter"
+                                   Text="{TemplateBinding PlaceholderText}"
+                                   Foreground="{TemplateBinding PlaceholderForeground}"
+                                   Opacity="0.94"
+                                   Padding="{TemplateBinding Padding}"
+                                   Margin="0,1,0,0"
+                                   TextAlignment="{TemplateBinding TextAlignment}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"
+                                   IsHitTestVisible="False" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>
@@ -372,7 +539,7 @@
         <Setter Property="Height" Value="32" />
         <Setter Property="MinWidth" Value="32" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="7" />
+        <Setter Property="CornerRadius" Value="6" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="UseSystemFocusVisuals" Value="True" />

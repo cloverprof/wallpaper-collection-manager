@@ -69,6 +69,9 @@
                     <SolidColorBrush x:Key="ToolTipBackground" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="ToolTipBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="HoverHairlineBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="{ThemeResource SystemColorGrayTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -78,6 +81,8 @@
             <SolidColorBrush x:Key="SideBrush" Color="#151F33" />
             <SolidColorBrush x:Key="PrimaryBrush" Color="#9DC8FF" />
             <SolidColorBrush x:Key="SelectionBrush" Color="#253652" />
+            <SolidColorBrush x:Key="SelectionHoverBrush" Color="#314563" />
+            <SolidColorBrush x:Key="SelectionPressedBrush" Color="#3B5071" />
             <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F0F5FF" />
             <SolidColorBrush x:Key="TextSecondaryBrush" Color="#ABBDDC" />
             <SolidColorBrush x:Key="WallpaperTitleBrush" Color="#F0F5FF" />
@@ -111,7 +116,7 @@
             <StaticResource x:Key="ToggleSwitchKnobFillOnPointerOver" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
             <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
             <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
-            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SelectionBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="SelectionHoverBrush" />
             <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="ToggleSwitchFillOnPressed" ResourceKey="AccentFillColorTertiaryBrush" />
@@ -122,7 +127,7 @@
             <StaticResource x:Key="ToggleSwitchKnobFillOnPressed" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
             <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
             <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="TextOnAccentFillColorPrimaryBrush" />
-            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SelectionBrush" />
+            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="SelectionPressedBrush" />
             <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="PrimaryBrush" />
             <StaticResource x:Key="SliderThumbBackground" ResourceKey="PrimaryBrush" />
