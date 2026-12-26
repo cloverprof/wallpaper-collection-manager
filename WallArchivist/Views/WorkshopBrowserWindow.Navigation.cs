@@ -54,6 +54,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_suppressUiEvents || _isClosed) return;
         UpdateSmartPasteDetection(SearchInput.Text);
+        OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         ScheduleDebouncedSearch();
     }
 
@@ -63,14 +64,22 @@ public sealed partial class WorkshopBrowserWindow
         e.Handled = true;
         CancelDebouncedSearch();
         if (!TryHandleDirectPasteAction())
+        {
+            if (!string.Equals(_aliasResolvedForQuery, ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "").Terms, StringComparison.Ordinal))
+                OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: false);
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+        }
     }
 
     private void SearchSubmitButton_Click(object sender, RoutedEventArgs e)
     {
         CancelDebouncedSearch();
         if (!TryHandleDirectPasteAction())
+        {
+            if (!string.Equals(_aliasResolvedForQuery, ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "").Terms, StringComparison.Ordinal))
+                OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: false);
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+        }
     }
 
     private void UpdateSmartPasteDetection(string raw)
@@ -281,6 +290,8 @@ public sealed partial class WorkshopBrowserWindow
         foreach (var (tag, chip) in _detailTagButtons) PaintTag(chip, tag);
         ResetCoverFailureTracking();
         ClearErrorEmptyState();
+        ClearEmptyStateAliasRescue();
+        RenderSmartAliasStrip();
         SetSearchBusy(true);
         EmptyOpenBrowserButton.Visibility = Visibility.Collapsed;
 
@@ -303,6 +314,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 _lastQuerySignature = querySig;
                 _cursorByPage.Clear();
+                _multiAliasCursorsByPage.Clear();
             }
 
             if (pushHistory && !string.IsNullOrWhiteSpace(query.SearchText))
@@ -331,15 +343,25 @@ public sealed partial class WorkshopBrowserWindow
                 }
             }
 
-            WorkshopBrowsePage page = effectiveQuery.Mode switch
+            _lastMultiAliasPage = null;
+            WorkshopBrowsePage page;
+            if (effectiveQuery.Mode == WorkshopBrowseMode.Items
+                && TryGetActiveMultiAliasTerms(effectiveQuery.SearchText, out var activeMultiTerms))
             {
-                WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, timeoutCts.Token),
-                WorkshopBrowseMode.CollectionChildren when effectiveQuery.CollectionId != 0 =>
-                    await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, timeoutCts.Token),
-                WorkshopBrowseMode.AuthorPublished when effectiveQuery.AuthorSteamId != 0 =>
-                    await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, timeoutCts.Token),
-                _ => await _options.Gateway.BrowseAsync(effectiveQuery, timeoutCts.Token)
-            };
+                page = await ExecuteMultiAliasBrowseAsync(effectiveQuery, activeMultiTerms, timeoutCts.Token);
+            }
+            else
+            {
+                page = effectiveQuery.Mode switch
+                {
+                    WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, timeoutCts.Token),
+                    WorkshopBrowseMode.CollectionChildren when effectiveQuery.CollectionId != 0 =>
+                        await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, timeoutCts.Token),
+                    WorkshopBrowseMode.AuthorPublished when effectiveQuery.AuthorSteamId != 0 =>
+                        await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, timeoutCts.Token),
+                    _ => await _options.Gateway.BrowseAsync(effectiveQuery, timeoutCts.Token)
+                };
+            }
 
             if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch) return;
 
@@ -349,6 +371,7 @@ public sealed partial class WorkshopBrowserWindow
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
             RebuildVisibleItems();
+            ApplyMultiAliasStatusSummary(_lastMultiAliasPage);
             if (query.Mode == WorkshopBrowseMode.CollectionChildren && _currentCollectionTitle is null)
                 _ = ResolveCollectionNameAsync(query.CollectionId, epoch, cts.Token);
 
@@ -374,6 +397,7 @@ public sealed partial class WorkshopBrowserWindow
                 _visibleItems.Clear();
                 bool userCanceled = cts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
+                ClearEmptyStateAliasRescue();
                 ShowErrorEmptyState(diag, () => ExecuteBrowseAsync(query, pushHistory: false));
                 BackendBadgeText.Text = diag.CodeChipText;
                 BackendBadgeBorder.Visibility = Visibility.Visible;
@@ -400,6 +424,7 @@ public sealed partial class WorkshopBrowserWindow
 
         ResetCoverFailureTracking();
         ClearErrorEmptyState();
+        ClearEmptyStateAliasRescue();
         SetSearchBusy(true);
         try
         {
@@ -420,6 +445,7 @@ public sealed partial class WorkshopBrowserWindow
                 _rawPageItems.Clear();
                 _visibleItems.Clear();
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey);
+                ClearEmptyStateAliasRescue();
                 ShowErrorEmptyState(diag, RunWebOnlyRetryAsync);
                 BackendBadgeText.Text = diag.CodeChipText;
                 BackendBadgeBorder.Visibility = Visibility.Visible;
@@ -473,6 +499,7 @@ public sealed partial class WorkshopBrowserWindow
         ApplyQueryStateToUi(entry.Query, preserveStricterRating: true);
         _currentAuthorName = entry.Mode == WorkshopBrowseMode.AuthorPublished ? entry.ContextName : null;
         _currentCollectionTitle = entry.Mode == WorkshopBrowseMode.CollectionChildren ? entry.ContextName : null;
+        OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         UpdateNavButtons();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(entry.Query.NormalizedPage), pushHistory: false, entry.ScrollOffset);
     }
@@ -695,17 +722,22 @@ public sealed partial class WorkshopBrowserWindow
         EmptyStatePanel.Visibility = Visibility.Visible;
         CardsScrollViewer.Visibility = Visibility.Collapsed;
         EmptyOpenBrowserButton.Visibility = showBrowserFallback ? Visibility.Visible : Visibility.Collapsed;
+        UpdateEmptyStateAliasRescue();
     }
 
     private void EmptyResetFiltersButton_Click(object sender, RoutedEventArgs e)
     {
         ResetAllFiltersSafe();
+        OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }
 
-    private static string BuildQuerySignature(WorkshopSearchQuery q) => string.Join("|",
+    private string BuildQuerySignature(WorkshopSearchQuery q) => string.Join("|",
         q.Mode,
         q.SearchText,
+        _multiAliasModeActive && _currentAliasResolution is { CanMultiAliasSearch: true }
+            ? string.Join("+", _currentAliasResolution.MultiSearchTerms)
+            : "",
         string.Join(",", q.ExcludedTerms),
         string.Join(",", q.RequiredTags),
         string.Join(",", q.ExcludedTags),

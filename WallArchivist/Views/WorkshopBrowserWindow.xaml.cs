@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -61,6 +62,7 @@ internal sealed class WorkshopBrowserWindowOptions
     public WorkshopFilterPresetsStore? PresetsStore { get; init; }
     public Func<IReadOnlyList<WorkshopBrowserPresetEntry>>? LoadPresets { get; init; }
     public Action<IReadOnlyList<WorkshopBrowserPresetEntry>>? SavePresets { get; init; }
+    public Func<ClassificationRules?>? GetClassificationRules { get; init; }
     public UIElement? EmbeddedScreenshotView { get; init; }
     public string? InitialSearchText { get; init; }
     public WorkshopBrowserTab InitialTab { get; init; } = WorkshopBrowserTab.Explore;
@@ -201,6 +203,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ConfigureWindowChrome();
         InitializeInteractiveTour();
         InitializeCommandOptions();
+        InitializeSmartAliasExpansion();
         InitializeFiltersPanel();
         SyncRatingCheckboxes();
         InitializeCardsRepeater();
@@ -225,6 +228,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             _suppressUiEvents = true;
             SearchInput.Text = options.InitialSearchText;
             _suppressUiEvents = false;
+            OnSearchTextChangedForAliases(options.InitialSearchText, resetMultiAlias: true);
         }
 
         UpdateModeVisuals();
@@ -375,6 +379,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
         EmptyOpenBrowserButton.Content = UiText.Get("在浏览器打开");
         ApplyDiagnosticLocalizedText();
+        ApplyAliasLocalizedText();
 
         NameAction(PrevPageButton, UiText.Get("上一页"));
         NameAction(NextPageButton, UiText.Get("下一页"));
@@ -600,6 +605,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             DowngradeNoticeBadge.BorderBrush = _borderHairlineBrush;
             DowngradeNoticeText.Foreground = _warnAmberBrush;
             ApplyDiagnosticThemeResources();
+            ApplyAliasThemeResources();
             PasteHintBanner.Background = _infoBlueBgBrush;
             PasteHintBanner.BorderBrush = _borderHairlineBrush;
             PasteHintText.Foreground = _textPrimaryBrush;
@@ -641,6 +647,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         UiFlyouts.RefreshTheme(QueueFlyout);
         UiFlyouts.RefreshTheme(SettingsFlyout);
         UiFlyouts.RefreshTheme(RatingSafetyFlyout);
+        UiFlyouts.RefreshTheme(WorkCharactersOverflowFlyout);
         ApplyWorkshopPresetBarTheme();
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
@@ -1017,6 +1024,8 @@ public sealed partial class WorkshopBrowserWindow : Window
         }
         UpdateDiskSpaceSummary();
         UpdateSelectionSummary();
+        if (!string.IsNullOrWhiteSpace(SearchInput.Text))
+            OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         AppWindow.Show();
         WindowMaterialHelper.BringToFront(this);
         PushAndExecuteInitialBrowse();
@@ -1031,6 +1040,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         StopRateLimitCountdown();
         CancelDebouncedSearch();
         CancelActiveSearch();
+        CleanupAliasesForHide();
         _authorResolver?.CancelPending();
         StopAllHoverGifs();
         CloseDetailDrawer();
@@ -1131,6 +1141,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         StopRateLimitCountdown();
         DisposeDebouncedSearch();
         CancelActiveSearch();
+        DisposeAliasesOnClose();
         StopQueuePolling();
         StopAllHoverGifs();
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
