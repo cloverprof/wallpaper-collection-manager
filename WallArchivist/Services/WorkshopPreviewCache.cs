@@ -359,6 +359,12 @@ internal sealed class WorkshopPreviewCachePolicy
 /// </summary>
 internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResource : class
 {
+    private sealed class InflightEntry
+    {
+        public required Task<TResource?> Task { get; init; }
+        public required CancellationTokenSource Cts { get; init; }
+    }
+
     private readonly WorkshopPreviewCachePolicy _policy;
     private readonly WorkshopPreviewMemoryPressure _pressure;
     private readonly Action<TResource> _disposeResource;
@@ -367,7 +373,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     private readonly object _gate = new();
 
     private readonly Dictionary<ulong, (TResource Resource, long Bytes, bool IsGif)> _resources = new();
-    private readonly Dictionary<ulong, Task<TResource?>> _inflight = new();
+    private readonly Dictionary<ulong, InflightEntry> _inflight = new();
 
     private (ulong Id, TResource Resource, long Bytes)? _detailHero;
     private ulong? _hoveredItemId;
@@ -421,15 +427,20 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
                 return cached.Resource;
             }
 
-            if (!_inflight.TryGetValue(itemId, out shared!))
+            if (!_inflight.TryGetValue(itemId, out var inflight))
             {
                 int gen = _generation;
-                CancellationToken cycleToken = _cycleCts.Token;
-                Task<TResource?> created = null!;
-                created = LoadSingleFlightAsync(itemId, gen, cycleToken, loader, () => created);
-                shared = created;
-                if (!shared.IsCompleted)
-                    _inflight[itemId] = shared;
+                var entryCts = CancellationTokenSource.CreateLinkedTokenSource(_cycleCts.Token);
+                InflightEntry created = null!;
+                var task = LoadSingleFlightAsync(itemId, gen, entryCts, loader, () => created);
+                created = new InflightEntry { Task = task, Cts = entryCts };
+                shared = task;
+                if (!task.IsCompleted)
+                    _inflight[itemId] = created;
+            }
+            else
+            {
+                shared = inflight.Task;
             }
         }
 
@@ -629,16 +640,60 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
         }
     }
 
+    /// <summary>
+    /// Cancels and removes in-flight loads whose item IDs are not in <paramref name="keepIds"/>
+    /// while preserving already-cached entries for instant Back navigation.
+    /// Freed CTS instances are disposed by each loader's <c>finally</c> block after unwinding.
+    /// </summary>
+    public int CancelInFlightExcept(IReadOnlySet<ulong> keepIds)
+    {
+        ArgumentNullException.ThrowIfNull(keepIds);
+        List<CancellationTokenSource>? toCancel = null;
+        lock (_gate)
+        {
+            if (_inflight.Count == 0) return 0;
+            List<ulong>? removeIds = null;
+            foreach (var kv in _inflight)
+            {
+                if (keepIds.Contains(kv.Key)) continue;
+                removeIds ??= [];
+                removeIds.Add(kv.Key);
+                toCancel ??= [];
+                toCancel.Add(kv.Value.Cts);
+            }
+            if (removeIds is not null)
+            {
+                for (int i = 0; i < removeIds.Count; i++)
+                    _inflight.Remove(removeIds[i]);
+            }
+        }
+
+        if (toCancel is null) return 0;
+        for (int i = 0; i < toCancel.Count; i++)
+        {
+            try { toCancel[i].Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        return toCancel.Count;
+    }
+
     public void Clear()
     {
         var detached = new List<(ulong Id, TResource Resource, bool WasGif)>();
         (ulong Id, TResource Resource, long Bytes)? oldHero;
         CancellationTokenSource? canceledCycle;
+        List<CancellationTokenSource>? canceledInflight = null;
 
         lock (_gate)
         {
             _generation++;
-            _inflight.Clear();
+            if (_inflight.Count > 0)
+            {
+                canceledInflight = new List<CancellationTokenSource>(_inflight.Count);
+                foreach (var entry in _inflight.Values)
+                    canceledInflight.Add(entry.Cts);
+                _inflight.Clear();
+            }
             canceledCycle = _cycleCts;
             if (!_disposed)
                 _cycleCts = new CancellationTokenSource();
@@ -651,6 +706,14 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
 
         // Cancel in-flight HTTP downloads & decodes immediately (do not Dispose timer-less CTS here to stay
         // 100% race-free with concurrent loader ct.Register calls; Dispose() cleans up the final _cycleCts).
+        if (canceledInflight is not null)
+        {
+            for (int i = 0; i < canceledInflight.Count; i++)
+            {
+                try { canceledInflight[i].Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
         if (canceledCycle is not null)
         {
             try { canceledCycle.Cancel(); }
@@ -675,13 +738,14 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
     private async Task<TResource?> LoadSingleFlightAsync(
         ulong itemId,
         int generation,
-        CancellationToken disposeToken,
+        CancellationTokenSource entryCts,
         Func<CancellationToken, Task<WorkshopPreviewLoadResult<TResource>?>> loader,
-        Func<Task<TResource?>> selfProvider)
+        Func<InflightEntry> selfProvider)
     {
+        CancellationToken entryToken = entryCts.Token;
         try
         {
-            var loaded = await loader(disposeToken).ConfigureAwait(false);
+            var loaded = await loader(entryToken).ConfigureAwait(false);
             if (loaded is null) return null;
 
             var toDispose = new List<(ulong Id, TResource Resource, bool WasGif)>();
@@ -689,7 +753,7 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
 
             lock (_gate)
             {
-                if (_disposed || generation != _generation || disposeToken.IsCancellationRequested)
+                if (_disposed || generation != _generation || entryToken.IsCancellationRequested)
                 {
                     toDispose.Add((itemId, loaded.Resource, loaded.IsGif));
                     winner = null;
@@ -715,13 +779,20 @@ internal sealed class WorkshopPreviewCache<TResource> : IDisposable where TResou
             ReleaseDetachedResources(toDispose);
             return winner;
         }
+        catch (OperationCanceledException) when (entryToken.IsCancellationRequested)
+        {
+            return null;
+        }
         finally
         {
             lock (_gate)
             {
-                if (_inflight.TryGetValue(itemId, out var current) && ReferenceEquals(current, selfProvider()))
+                var self = selfProvider();
+                if (self is not null && _inflight.TryGetValue(itemId, out var current) && ReferenceEquals(current, self))
                     _inflight.Remove(itemId);
             }
+            try { entryCts.Dispose(); }
+            catch (ObjectDisposedException) { }
         }
     }
 

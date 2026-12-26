@@ -816,7 +816,7 @@
                     <Grid Grid.Row="3">
                         <ScrollViewer x:Name="CardsScrollViewer" VerticalScrollBarVisibility="Visible"
                                       HorizontalScrollBarVisibility="Disabled" Padding="2,2,4,2">
-                            <ItemsRepeater x:Name="CardsRepeater" SizeChanged="CardsRepeater_SizeChanged" VerticalCacheLength="2">
+                            <ItemsRepeater x:Name="CardsRepeater" SizeChanged="CardsRepeater_SizeChanged" VerticalCacheLength="0.5">
                                 <ItemsRepeater.Layout>
                                     <UniformGridLayout x:Name="CardsGridLayout"
                                                        ItemsStretch="Fill"

@@ -344,7 +344,11 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
             if (!first.CanFallbackRetry || ct.IsCancellationRequested || secondClient is null)
                 return first;
 
-            var second = await FetchOnceAsync(secondClient, url, usedFallback: !tryFallbackFirst, totalTimeout, ct).ConfigureAwait(false);
+            TimeSpan fallbackTimeout = first.StatusCode is null
+                && totalTimeout > TimeSpan.FromSeconds(5)
+                ? TimeSpan.FromSeconds(5)
+                : totalTimeout;
+            var second = await FetchOnceAsync(secondClient, url, usedFallback: !tryFallbackFirst, fallbackTimeout, ct).ConfigureAwait(false);
             if (second.Bytes is not null)
             {
                 long nextTicks = !tryFallbackFirst
@@ -656,7 +660,7 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
             UseProxy = useProxy,
             Proxy = useProxy ? HttpClient.DefaultProxy : null,
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(4),
+            ConnectTimeout = TimeSpan.FromSeconds(3),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             MaxConnectionsPerServer = 8

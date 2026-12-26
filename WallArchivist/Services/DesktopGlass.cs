@@ -10,7 +10,9 @@ namespace WallArchivist.Services;
 // the two targets to be composited without capturing the XAML window inside itself.
 internal sealed class GlassUnderlay : SystemBackdrop
 {
-    private Windows.UI.Composition.Compositor? _compositor;
+    [ThreadStatic]
+    private static Windows.UI.Composition.Compositor? s_sharedCompositor;
+    private Windows.UI.Composition.CompositionColorBrush? _brush;
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
@@ -18,15 +20,17 @@ internal sealed class GlassUnderlay : SystemBackdrop
         // A cold start in live mode hasn't created the system queue that Acrylic
         // normally sets up. WinUI's DispatcherQueue owns its lifetime on this thread.
         Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().EnsureSystemDispatcherQueue();
-        _compositor = new Windows.UI.Composition.Compositor();
-        target.SystemBackdrop = _compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
+        var compositor = s_sharedCompositor ??= new Windows.UI.Composition.Compositor();
+        _brush?.Dispose();
+        _brush = compositor.CreateColorBrush(Microsoft.UI.Colors.Transparent);
+        target.SystemBackdrop = _brush;
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
         target.SystemBackdrop = null;
-        _compositor?.Dispose();
-        _compositor = null;
+        _brush?.Dispose();
+        _brush = null;
         base.OnTargetDisconnected(target);
     }
 }

@@ -541,6 +541,11 @@ internal static class WindowMaterialHelper
     /// </summary>
     internal static void Detach(Window window, ref SystemBackdrop? backdrop)
     {
+        // Detach SystemBackdrop BEFORE stopping wall_glass.dll so GlassUnderlay never loses its native target mid-frame.
+        try { window.SystemBackdrop = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        backdrop = null;
+
         nint hwnd = 0;
         if (WindowCaches.TryGetValue(window, out var cache))
         {
@@ -557,7 +562,6 @@ internal static class WindowMaterialHelper
             cache.LiveGlassChangedHandler = null;
             cache.LastSignature = null;
             cache.LastTitleBarForeground = null;
-            WindowCaches.Remove(window);
         }
 
         if (hwnd == 0)
@@ -570,10 +574,6 @@ internal static class WindowMaterialHelper
             try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
         }
-
-        try { window.SystemBackdrop = null; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-        backdrop = null;
     }
 
     internal static SolidColorBrush CreateCardBrush(ThemeService theme, bool subtle = false)
