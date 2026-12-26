@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>WallArchivist v1.2.0 — 开源 Wallpaper Engine 壁纸库管理与桌面滤镜工作台</title>
+  <meta name="description" content="WallArchivist v1.2.0：面向 Windows 的免费开源 Wallpaper Engine 配套工作台。13 维分类、内置三通道创意工坊浏览器、B 站 V3 导入、Studio V2 与原生 D3D11 桌面 GPU 氛围滤镜、高清导出与三层数据保险箱。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ambient-backdrop" aria-hidden="true">
+    <div class="ambient-glow ambient-glow-a"></div>
+    <div class="ambient-glow ambient-glow-b"></div>
+    <div class="ambient-grid"></div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="site-header" id="top">
+    <div class="container nav-shell glass-panel">
+      <a class="brand" href="#top" aria-label="WallArchivist Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2.5" y="3.5" width="19" height="17" rx="4.5" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8.5 4V20" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.6"/>
+            <path d="M11.5 14.5L14.2 11.4L16.3 13.7L17.9 11.8L19.5 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="13.5" cy="8.5" r="1.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-name">WallArchivist</span>
+        <span class="version-pill">v1.2.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#metrics" data-i18n="nav.metrics">实测指标</a>
+        <a href="#showcase" data-i18n="nav.showcase">界面预览</a>
+        <a href="#architecture" data-i18n="nav.architecture">架构与隐私</a>
+        <a href="#download" data-i18n="nav.download">获取下载</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn is-active" data-lang="zh" aria-pressed="true">中文</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a class="btn btn-ghost btn-sm nav-github" href="https://github.com/cloverprof/wallpaper-collection-manager" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.59 2 12.253c0 4.53 2.865 8.373 6.839 9.729.5.095.683-.222.683-.494 0-.244-.009-.89-.014-1.747-2.782.619-3.369-1.375-3.369-1.375-.455-1.182-1.11-1.497-1.11-1.497-.908-.636.069-.623.069-.623 1.003.072 1.531 1.055 1.531 1.055.892 1.566 2.341 1.114 2.91.852.091-.663.35-1.114.636-1.37-2.22-.259-4.555-1.137-4.555-5.061 0-1.118.389-2.032 1.029-2.748-.103-.259-.446-1.303.098-2.716 0 0 .84-.275 2.75 1.049A9.36 9.36 0 0 1 12 6.968c.85.004 1.705.118 2.504.345 1.909-1.324 2.747-1.049 2.747-1.049.546 1.413.202 2.457.1 2.716.64.716 1.028 1.63 1.028 2.748 0 3.934-2.339 4.799-4.566 5.053.359.317.679.942.679 1.899 0 1.371-.012 2.477-.012 2.814 0 .274.18.594.688.493C19.138 20.622 22 16.78 22 12.253 22 6.59 17.523 2 12 2Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm nav-cta" href="#download" data-i18n="nav.getApp">下载 v1.2.0</a>
+        <button type="button" class="menu-toggle" id="menuToggle" aria-label="Toggle Menu" aria-expanded="false" aria-controls="mobileMenu">
+          <span></span>
+          <span></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-menu container" id="mobileMenu" hidden>
+      <div class="glass-panel mobile-menu-inner">
+        <a href="#metrics" data-i18n="nav.metrics">实测指标</a>
+        <a href="#showcase" data-i18n="nav.showcase">界面预览</a>
+        <a href="#architecture" data-i18n="nav.architecture">架构与隐私</a>
+        <a href="#download" data-i18n="nav.download">获取下载</a>
+        <a href="https://github.com/cloverprof/wallpaper-collection-manager" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero container">
+      <div class="hero-copy">
+        <div class="eyebrow-row">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span data-i18n="hero.eyebrow">Windows 10/11 x64 · .NET 10 &amp; WinUI 3 · MIT 开源</span>
+        </div>
+
+        <h1 class="hero-title" data-i18n="hero.title">
+          把庞大的 Wallpaper Engine 壁纸库，整理成顺手的本地工作台。
+        </h1>
+
+        <p class="hero-lead" data-i18n="hero.lead">
+          不移动、不改动任何原始创意工坊文件。以 13 维动态分类、内置三通道工坊浏览器、B 站 V3 并发导入、原生 D3D11 桌面氛围滤镜与四类型高清导出，从容驾驭数百至数千张动态壁纸。
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-lg" href="https://github.com/cloverprof/wallpaper-collection-manager/releases/download/v1.2.0/WallArchivist-Setup-1.2.0-win-x64.exe">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/>
+              <path d="m7 10 5 5 5-5"/>
+              <path d="M4 19h16"/>
+            </svg>
+            <span data-i18n="hero.ctaSetup">下载安装版 Setup (80.94 MB)</span>
+          </a>
+
+          <a class="btn btn-glass btn-lg" href="https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer">
+            <span data-i18n="hero.ctaRelease">GitHub Release v1.2.0</span>
+          </a>
+
+          <a class="btn btn-ghost btn-lg" href="https://pan.quark.cn/s/12e0425b6c56" target="_blank" rel="noopener noreferrer">
+            <span data-i18n="hero.ctaQuark">夸克网盘直链（无提取码）</span>
+          </a>
+        </div>
+
+        <ul class="hero-facts" aria-label="Core guarantees">
+          <li data-i18n="hero.fact1">默认 100% 本地离线</li>
+          <li data-i18n="hero.fact2">安装版免 UAC · 中英双语</li>
+          <li data-i18n="hero.fact3">自包含运行时 · 零额外环境</li>
+          <li>
+            <a class="inline-link" href="https://www.bilibili.com/video/BV1K8C1zaEb5/" target="_blank" rel="noopener noreferrer" data-i18n="hero.fact4">B 站功能演示视频 ↗</a>
+          </li>
+        </ul>
+      </div>
+
+      <figure class="hero-stage glass-panel">
+        <div class="stage-chrome">
+          <div class="window-dots" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
+          <span class="stage-label" data-i18n="hero.stageLabel">WallArchivist v1.2.0 · 实机界面概览</span>
+          <button type="button" class="stage-zoom-btn" id="heroZoomBtn" data-i18n="ui.zoomFull">查看大图</button>
+        </div>
+        <button type="button" class="stage-media-trigger" id="heroImageTrigger" aria-label="Inspect full-resolution preview">
+          <img
+            id="heroPreviewImg"
+            src="../media/v10-hero-concept.png"
+            data-src-zh="../media/v10-hero-concept.png"
+            data-src-en="../media/v10-hero-concept-en.png"
+            alt="WallArchivist v1.2.0 概览界面：1:1 液态玻璃画廊、创意工坊浏览器、B 站 V3 导入与桌面 GPU 氛围滤镜"
+            width="1920"
+            height="1080"
+            decoding="async"
+            fetchpriority="high"
+          />
+        </button>
+      </figure>
+    </section>
+
+    <!-- Honest Telemetry / Facts -->
+    <section class="section container" id="metrics">
+      <div class="section-head">
+        <span class="section-kicker" data-i18n="metrics.kicker">v1.2.0 实测与事实</span>
+        <h2 class="section-title" data-i18n="metrics.title">克制、透明、可复现的桌面工程表现</h2>
+        <p class="section-desc" data-i18n="metrics.desc">
+          不堆砌空洞宣传词。以下数据来自 v1.2.0 实际发布构建与本地纯 CPU 资产规格。
+        </p>
+      </div>
+
+      <div class="metrics-grid">
+        <article class="metric-card glass-panel">
+          <div class="metric-value">1,827</div>
+          <div class="metric-label" data-i18n="metrics.m1Label">内置社区分类库条目</div>
+          <p class="metric-detail" data-i18n="metrics.m1Detail">覆盖 179 部作品、988 位角色与 21 类景色主题，SHA-256 校验，手动编辑始终优先。</p>
+        </article>
+
+        <article class="metric-card glass-panel">
+          <div class="metric-value">36.7 <span class="metric-unit">MB</span></div>
+          <div class="metric-label" data-i18n="metrics.m2Label">3 个纯 CPU 本地 ONNX 模型</div>
+          <p class="metric-detail" data-i18n="metrics.m2Detail">TinyCLIP + 双人脸取景模型与 2 组 FP16 向量库；零 Python，空闲 18 秒自动卸载。</p>
+        </article>
+
+        <article class="metric-card glass-panel">
+          <div class="metric-value">1.77 <span class="metric-unit">s</span></div>
+          <div class="metric-label" data-i18n="metrics.m3Label">多线程壁纸库体检扫描</div>
+          <p class="metric-detail" data-i18n="metrics.m3Detail">快速识别残缺目录、缺失预览图与孤立配置，4 张 KPI 指标卡直观呈现在维护页签。</p>
+        </article>
+
+        <article class="metric-card glass-panel">
+          <div class="metric-value">0.64 <span class="metric-unit">s</span></div>
+          <div class="metric-label" data-i18n="metrics.m4Label">热缓存相似壁纸查重</div>
+          <p class="metric-detail" data-i18n="metrics.m4Detail">原生 WIC + SIMD 亮度 Z-NCC 与多尺度裁切比对，支持保留高画质并退订其余。</p>
+        </article>
+
+        <article class="metric-card glass-panel">
+          <div class="metric-value">~125 <span class="metric-unit">MB</span></div>
+          <div class="metric-label" data-i18n="metrics.m5Label">冷启动内存占用</div>
+          <p class="metric-detail" data-i18n="metrics.m5Detail">7 路并行冷启动、流式 UTF-8 JSON 解析，并内置 MemoryTrimHelper 与低占用模式。</p>
+        </article>
+
+        <article class="metric-card glass-panel">
+          <div class="metric-value">MIT</div>
+          <div class="metric-label" data-i18n="metrics.m6Label">免费开源 · 默认全离线</div>
+          <p class="metric-detail" data-i18n="metrics.m6Detail">零遥测、零账号强绑定；凭据由 Windows DPAPI 本机加密，源码完全公开可审计。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Interactive Feature Showcase -->
+    <section class="section container" id="showcase">
+      <div class="section-head">
+        <span class="section-kicker" data-i18n="showcase.kicker">实机功能预览</span>
+        <h2 class="section-title" data-i18n="showcase.title">九大核心模块，一处统一体验</h2>
+        <p class="section-desc" data-i18n="showcase.desc">
+          全部截图均取自 v1.2.0 实机界面。切换标签查看各工作区细节，点击预览图可全分辨率放大。
+        </p>
+      </div>
+
+      <div class="showcase-layout">
+        <div class="showcase-tabs glass-panel" role="tablist" aria-label="Feature Showcase Tabs" id="showcaseTabs">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="gallery" id="tab-gallery" aria-controls="showcasePanel">
+            <span class="tab-index">01</span>
+            <span class="tab-text" data-i18n="tabs.gallery.short">主画廊与 13 维分类</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="studio" id="tab-studio" aria-controls="showcasePanel">
+            <span class="tab-index">02</span>
+            <span class="tab-text" data-i18n="tabs.studio.short">Studio V2 与桌面滤镜</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="workshop" id="tab-workshop" aria-controls="showcasePanel">
+            <span class="tab-index">03</span>
+            <span class="tab-text" data-i18n="tabs.workshop.short">内置创意工坊浏览器</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="bilibili" id="tab-bilibili" aria-controls="showcasePanel">
+            <span class="tab-index">04</span>
+            <span class="tab-text" data-i18n="tabs.bilibili.short">B 站工作台 V3 导入</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="export" id="tab-export" aria-controls="showcasePanel">
+            <span class="tab-index">05</span>
+            <span class="tab-text" data-i18n="tabs.export.short">高清导出与 PKG 解包</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="light" id="tab-light" aria-controls="showcasePanel">
+            <span class="tab-index">06</span>
+            <span class="tab-text" data-i18n="tabs.light.short">自适应玻璃与主题预设</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="stats" id="tab-stats" aria-controls="showcasePanel">
+            <span class="tab-index">07</span>
+            <span class="tab-text" data-i18n="tabs.stats.short">统计、体检与保险箱</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="random" id="tab-random" aria-controls="showcasePanel">
+            <span class="tab-index">08</span>
+            <span class="tab-text" data-i18n="tabs.random.short">随机选图卡组与 PK</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tour" id="tab-tour" aria-controls="showcasePanel">
+            <span class="tab-index">09</span>
+            <span class="tab-text" data-i18n="tabs.tour.short">9 窗口聚光灯导览</span>
+          </button>
+        </div>
+
+        <div class="showcase-panel glass-panel" role="tabpanel" id="showcasePanel" aria-labelledby="tab-gallery">
+          <div class="panel-topbar">
+            <div class="panel-heading-group">
+              <span class="panel-badge" id="panelBadge">01 / 09</span>
+              <h3 class="panel-title" id="panelTitle">1:1 液态玻璃主画廊、13 维分类与精细整理</h3>
+            </div>
+            <div class="panel-controls">
+              <button type="button" class="icon-btn" id="prevTabBtn" aria-label="Previous feature">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <button type="button" class="icon-btn" id="nextTabBtn" aria-label="Next feature">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+              <button type="button" class="stage-zoom-btn" id="panelZoomBtn" data-i18n="ui.zoomFull">查看大图</button>
+            </div>
+          </div>
+
+          <button type="button" class="panel-media-trigger" id="panelImageTrigger" aria-label="Open full-size screenshot">
+            <img
+              id="panelImage"
+              src="../media/v10-main-gallery.png"
+              alt="WallArchivist v1.2.0 主画廊界面截图"
+              width="1920"
+              height="1080"
+              loading="lazy"
+              decoding="async"
+            />
+          </button>
+
+          <div class="panel-meta">
+            <p class="panel-summary" id="panelSummary">
+              支持 9 项元数据维度与 4 项离线视觉 V2 维度任意组合下钻，默认 1:1 完整封面与 4 种无黑底排布；提供层级独立多置顶、4 级本地分级（Ctrl+Shift+G 一键公共场合模式）、Space 快览与双模式标签整理。
+            </p>
+            <ul class="panel-bullets" id="panelBullets">
+              <li>13 维双栏无滚动条分类选单，单子节点自动展平</li>
+              <li>手动集 + 动态智能壁纸集统一管理，保留 20 步 Ctrl+Z 撤销栈</li>
+              <li>Space 液态玻璃快览与 Ctrl+Shift+B 一键回到上一张壁纸</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Privacy Bento -->
+    <section class="section container" id="architecture">
+      <div class="section-head">
+        <span class="section-kicker" data-i18n="arch.kicker">工程底座</span>
+        <h2 class="section-title" data-i18n="arch.title">不折腾环境，不侵入原始工坊目录</h2>
+        <p class="section-desc" data-i18n="arch.desc">
+          所有关键链路围绕“零文件破坏、低后台占用、可回滚备份”设计，作为 Wallpaper Engine 的纯粹配套工具运行。
+        </p>
+      </div>
+
+      <div class="bento-grid">
+        <article class="bento-card glass-panel">
+          <div class="bento-tag" data-i18n="arch.c1Tag">零破坏只读</div>
+          <h3 data-i18n="arch.c1Title">原始工坊文件零改动</h3>
+          <p data-i18n="arch.c1Body">
+            分类、壁纸集、分级与置顶顺序全部写入 <code>%LOCALAPPDATA%\WallArchivist</code>，采用原子落盘与 <code>.previous</code> 快照，不移动、不改写任何 Steam Workshop 原始目录。
+          </p>
+        </article>
+
+        <article class="bento-card glass-panel">
+          <div class="bento-tag" data-i18n="arch.c2Tag">纯 CPU 本地视觉</div>
+          <h3 data-i18n="arch.c2Title">36.7 MB ONNX，18 秒自动卸载</h3>
+          <p data-i18n="arch.c2Body">
+            基于 <code>OnnxRuntime 1.22.0</code> 纯 CPU 运行，内含 TinyCLIP、二次元与写实双人脸取景模型及 2 组 FP16 向量库；无需安装 Python 或 CUDA，按需加载并在空闲 18 秒后释放会话。
+          </p>
+        </article>
+
+        <article class="bento-card glass-panel">
+          <div class="bento-tag" data-i18n="arch.c3Tag">原生 D3D11 / DComp</div>
+          <h3 data-i18n="arch.c3Title">静态滤镜 0% 常驻 GPU</h3>
+          <p data-i18n="arch.c3Body">
+            桌面氛围滤镜直接通过系统自带 <code>d3d11.dll</code> 与 <code>dcomp.dll</code> 渲染在壁纸与桌面图标之间（兼容 Win11 24H2 <code>Progman</code>）；静态滤镜仅渲染 1 帧，全屏游戏或窗口遮挡自动暂停。
+          </p>
+        </article>
+
+        <article class="bento-card glass-panel">
+          <div class="bento-tag" data-i18n="arch.c4Tag">三层数据防丢</div>
+          <h3 data-i18n="arch.c4Title">38 项数据校验与智能合并</h3>
+          <p data-i18n="arch.c4Body">
+            本地 7 天滚动自动备份 + 单文件 SHA-256 归档 + 云盘目录镜像。覆盖升级与卸载均完整保留标签、主题预设、滤镜配方与双时钟使用统计；敏感凭据仅用 Windows DPAPI 加密且绝不入档。
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Download Section -->
+    <section class="section container" id="download">
+      <div class="download-shell glass-panel">
+        <div class="download-header">
+          <span class="section-kicker" data-i18n="dl.kicker">获取 WallArchivist v1.2.0</span>
+          <h2 class="section-title" data-i18n="dl.title">选择适合你的分发包</h2>
+          <p class="section-desc" data-i18n="dl.desc">
+            运行前提：Windows 10 (1809+) 或 Windows 11 x64，且已通过 Steam 安装 Wallpaper Engine。两个发布包均已自包含 .NET 10 与精简版 Windows App SDK 1.8 运行时，下载即用。
+          </p>
+        </div>
+
+        <div class="download-grid">
+          <article class="dl-card dl-card-featured">
+            <div class="dl-card-top">
+              <div>
+                <span class="dl-badge dl-badge-primary" data-i18n="dl.setupBadge">推荐 · 标准安装版</span>
+                <h3 class="dl-name" data-i18n="dl.setupTitle">Windows 安装程序</h3>
+              </div>
+              <span class="dl-size">80.94 MB</span>
+            </div>
+            <p class="dl-filename">WallArchivist-Setup-1.2.0-win-x64.exe</p>
+            <ul class="dl-points">
+              <li data-i18n="dl.setupP1">Inno Setup 6 中英双语向导，默认安装到当前用户目录，无需 UAC 管理员权限</li>
+              <li data-i18n="dl.setupP2">自动创建开始菜单与可选桌面快捷方式，支持应用内 SHA-256 无损在线更新</li>
+              <li data-i18n="dl.setupP3">覆盖升级或卸载均不触碰个人资料库与自动备份</li>
+            </ul>
+            <a class="btn btn-primary btn-block" href="https://github.com/cloverprof/wallpaper-collection-manager/releases/download/v1.2.0/WallArchivist-Setup-1.2.0-win-x64.exe">
+              <span data-i18n="dl.setupBtn">直接下载 Setup.exe</span>
+            </a>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-card-top">
+              <div>
+                <span class="dl-badge" data-i18n="dl.zipBadge">绿色 · 便携免安装</span>
+                <h3 class="dl-name" data-i18n="dl.zipTitle">便携压缩包 ZIP</h3>
+              </div>
+              <span class="dl-size">103.52 MB</span>
+            </div>
+            <p class="dl-filename">WallArchivist-1.2.0-win-x64.zip</p>
+            <ul class="dl-points">
+              <li data-i18n="dl.zipP1">解压至任意可写目录运行 <code>WallArchivist.exe</code>，零注册表残留</li>
+              <li data-i18n="dl.zipP2">支持 <code>--windowed</code>、<code>--fullscreen</code>、<code>--tray-start</code> 启动参数</li>
+              <li data-i18n="dl.zipP3">支持 <code>--profile "&lt;目录&gt;"</code> 隔离多套独立资料库</li>
+            </ul>
+            <a class="btn btn-glass btn-block" href="https://github.com/cloverprof/wallpaper-collection-manager/releases/download/v1.2.0/WallArchivist-1.2.0-win-x64.zip">
+              <span data-i18n="dl.zipBtn">直接下载便携 ZIP</span>
+            </a>
+          </article>
+        </div>
+
+        <div class="mirror-bar">
+          <div class="mirror-item">
+            <span class="mirror-label" data-i18n="dl.githubLabel">官方发布页 &amp; SHA-256 校验值</span>
+            <a href="https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer" data-i18n="dl.githubLink">
+              GitHub Releases v1.2.0 ↗
+            </a>
+          </div>
+          <div class="mirror-divider" aria-hidden="true"></div>
+          <div class="mirror-item">
+            <span class="mirror-label" data-i18n="dl.quarkLabel">国内高速镜像（免提取码）</span>
+            <a href="https://pan.quark.cn/s/12e0425b6c56" target="_blank" rel="noopener noreferrer" data-i18n="dl.quarkLink">
+              夸克网盘直链 ↗
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer container">
+    <div class="footer-inner">
+      <div class="footer-left">
+        <span class="footer-brand">WallArchivist v1.2.0</span>
+        <span class="footer-note" data-i18n="footer.note">MIT 开源许可 · 面向 Windows 的本地优先 Wallpaper Engine 配套工具</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/cloverprof/wallpaper-collection-manager" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">发布页</a>
+        <a href="https://github.com/cloverprof/wallpaper-collection-manager/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.changelog">更新日志</a>
+        <a href="https://www.bilibili.com/video/BV1K8C1zaEb5/" target="_blank" rel="noopener noreferrer" data-i18n="footer.video">演示视频</a>
+        <a href="https://pan.quark.cn/s/12e0425b6c56" target="_blank" rel="noopener noreferrer" data-i18n="footer.quark">夸克镜像</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-resolution Lightbox -->
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-labelledby="lightboxCaption">
+    <div class="lightbox-backdrop" id="lightboxBackdrop"></div>
+    <div class="lightbox-dialog glass-panel">
+      <div class="lightbox-bar">
+        <span class="lightbox-caption" id="lightboxCaption">WallArchivist v1.2.0</span>
+        <div class="lightbox-actions">
+          <button type="button" class="icon-btn" id="lightboxPrev" aria-label="Previous image">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="lightboxNext" aria-label="Next image">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="lightboxClose" aria-label="Close preview">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="lightbox-stage">
+        <img id="lightboxImg" src="../media/v10-hero-concept.png" alt="WallArchivist preview" />
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
