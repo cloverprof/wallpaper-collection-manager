@@ -1175,9 +1175,19 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Text = card.EditableQuery,
             PlaceholderText = UiText.Get("搜索词或工坊 ID（修改后回车重搜）…"),
+            Height = 30,
+            MinHeight = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
             FontSize = 12,
+            VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = !card.IsSkipped
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactTextBoxStyle", out var queryBoxStyleObj) == true
+            && queryBoxStyleObj is Style queryBoxStyle)
+        {
+            queryBox.Style = queryBoxStyle;
+        }
         queryBox.TextChanged += (_, _) =>
         {
             _screenshotCoordinator?.UpdateEditableQuery(card, queryBox.Text);

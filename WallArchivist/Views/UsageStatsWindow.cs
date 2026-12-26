@@ -324,10 +324,18 @@ internal sealed partial class UsageStatsWindow : Window
         _quickFindBox = new TextBox
         {
             PlaceholderText = UiText.Get("查找当前页内容…"),
+            Height = 32,
+            Padding = new Thickness(10, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
             MinWidth = 200,
-            HorizontalAlignment = HorizontalAlignment.Stretch
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactTextBoxStyle", out var quickFindStyleObj) == true
+            && quickFindStyleObj is Style quickFindStyle)
+        {
+            _quickFindBox.Style = quickFindStyle;
+        }
         _quickFindBox.TextChanged += (_, _) => RunQuickFind(jumpToNext: false);
         _quickFindBox.KeyDown += (_, ke) =>
         {

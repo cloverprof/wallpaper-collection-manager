@@ -18,7 +18,7 @@
 
             <TextBlock x:Name="DialogTitle" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="15" FontWeight="SemiBold" Text="{StaticResource Text_Rename}" Margin="0,0,0,12" />
 
-            <TextBox x:Name="InputBox" CornerRadius="{StaticResource ControlCornerRadius}" Grid.Row="1" Height="34" Margin="0,0,0,6" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" />
+            <TextBox x:Name="InputBox" Style="{StaticResource GlassCompactTextBoxStyle}" CornerRadius="{StaticResource ControlCornerRadius}" Grid.Row="1" Height="34" Padding="10,0,10,0" Margin="0,0,0,6" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" />
 
             <TextBlock x:Name="ErrorText" Grid.Row="2" FontSize="12" Foreground="{ThemeResource ErrorBrush}" MinHeight="18" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
 

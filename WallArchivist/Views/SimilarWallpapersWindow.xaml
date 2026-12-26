@@ -61,7 +61,8 @@
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                     <FontIcon x:Name="TitleIcon" Glyph="&#xE8B9;" FontSize="14" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     <Border x:Name="ProgressPill" Padding="7,2" CornerRadius="4" BorderThickness="1"
                             VerticalAlignment="Center">
                         <TextBlock x:Name="ProgressPillText" FontSize="12" FontWeight="SemiBold" />
@@ -108,18 +109,19 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <Button x:Name="PrevGroupButton" Grid.Column="0" Width="30" Height="28" Padding="0"
+                            <Button x:Name="PrevGroupButton" Grid.Column="0" Width="30" Height="30" Padding="0"
                                     CornerRadius="6" Background="Transparent" BorderThickness="0"
                                     Click="PrevGroupButton_Click">
                                 <FontIcon Glyph="&#xE72B;" FontSize="11.5" />
                             </Button>
 
-                            <ComboBox x:Name="GroupPickerCombo" Grid.Column="1" Height="28" MinHeight="28"
+                            <ComboBox x:Name="GroupPickerCombo" Grid.Column="1" Height="30" MinHeight="30"
+                                      Padding="10,0,8,0" VerticalContentAlignment="Center"
                                       CornerRadius="6" FontSize="12.5" BorderThickness="0" Background="Transparent"
                                       HorizontalAlignment="Stretch" VerticalAlignment="Center"
                                       SelectionChanged="GroupPickerCombo_SelectionChanged" />
 
-                            <Button x:Name="NextGroupButton" Grid.Column="2" Width="30" Height="28" Padding="0"
+                            <Button x:Name="NextGroupButton" Grid.Column="2" Width="30" Height="30" Padding="0"
                                     CornerRadius="6" Background="Transparent" BorderThickness="0"
                                     Click="NextGroupButton_Click">
                                 <FontIcon Glyph="&#xE72A;" FontSize="11.5" />
@@ -150,7 +152,8 @@
                     <TextBlock x:Name="ScanSummaryText" Grid.Column="0" FontSize="12"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="GroupDiffSummaryText" Grid.Column="1" FontSize="12"
-                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                               FontWeight="SemiBold" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 </Grid>
             </Grid>
         </Border>
@@ -176,7 +179,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
                         <Button x:Name="EmptyResetIgnoredButton" Style="{StaticResource SimActionButtonStyle}"
                                 Visibility="Collapsed" Click="ResetIgnoredButton_Click" />
-                        <Button x:Name="EmptyCloseButton" Style="{StaticResource AccentButtonStyle}"
+                        <Button x:Name="EmptyCloseButton" Style="{StaticResource GlassPrimaryButtonStyle}"
                                 Height="32" Padding="16,0" CornerRadius="6" FontSize="12.5"
                                 Click="EmptyCloseButton_Click" />
                     </StackPanel>
@@ -199,7 +202,8 @@
                 <TextBlock x:Name="StatusTextBlock" Grid.Column="1" FontSize="12"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="FooterHintText" Grid.Column="2" FontSize="12"
-                           VerticalAlignment="Center" />
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
             </Grid>
         </Border>
     </Grid>

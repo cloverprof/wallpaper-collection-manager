@@ -33,14 +33,11 @@
                 <Setter Property="Margin" Value="12,16,0,5" />
                 <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
             </Style>
-            <Style x:Key="TargetToggle" TargetType="ToggleButton">
+            <Style x:Key="TargetToggle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="Height" Value="30" />
                 <Setter Property="Padding" Value="12,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="MinWidth" Value="124" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions>
@@ -59,6 +56,7 @@
             </Grid.ColumnDefinitions>
             <FontIcon Glyph="&#xE7A8;" FontSize="16" VerticalAlignment="Center" Foreground="{StaticResource PrimaryBrush}" />
             <TextBlock x:Name="TitleText" Grid.Column="1" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                        Foreground="{StaticResource TextPrimaryBrush}" />
             <TextBlock x:Name="SourceText" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Margin="2,1,0,0"
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
@@ -251,8 +249,10 @@
                                 </Border>
                                 <StackPanel Padding="22,16" Spacing="2" VerticalAlignment="Top">
                                     <TextBlock x:Name="BannerHeading" FontSize="30" FontWeight="SemiBold" Foreground="White"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                                FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" />
-                                    <TextBlock x:Name="BannerCaption" FontSize="13" Foreground="#EFF0F9FF" />
+                                    <TextBlock x:Name="BannerCaption" FontSize="13" Foreground="#EFF0F9FF"
+                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 </StackPanel>
                             </Grid>
                         </Viewbox>
@@ -270,7 +270,7 @@
                     </StackPanel>
                 </Grid>
 
-                <local:CropStageGrid x:Name="Stage" Grid.Row="1" CornerRadius="14" Background="#FF0A0E15"
+                <local:CropStageGrid x:Name="Stage" Grid.Row="1" CornerRadius="12" Background="#FF0A0E15"
                                      IsTabStop="True" UseSystemFocusVisuals="True" BorderThickness="1"
                                      BorderBrush="{StaticResource BorderBrush}">
                     <Canvas x:Name="Surface">
@@ -317,7 +317,7 @@
                             <Path Data="M 20.5,2 L 20.5,20.5 L 2,20.5" Stroke="White" StrokeThickness="3.5" Width="22" Height="22"
                                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-4,-4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Grid>
-                        <Border x:Name="SizeBadge" CornerRadius="7" Padding="8,3" Background="#D9101722" IsHitTestVisible="False">
+                        <Border x:Name="SizeBadge" CornerRadius="6" Padding="8,3" Background="#D9101722" IsHitTestVisible="False">
                             <TextBlock x:Name="SizeBadgeText" FontSize="12" FontWeight="SemiBold" Foreground="White" FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
                         </Border>
                     </Canvas>
@@ -352,8 +352,8 @@
             </Button>
             <Button x:Name="CancelButton" Grid.Column="2" MinWidth="96" CornerRadius="8" Padding="14,7"
                     Content="{StaticResource Text_Cancel}" />
-            <Button x:Name="ApplyButton" Grid.Column="3" MinWidth="132" CornerRadius="8" Padding="16,7"
-                    Style="{StaticResource AccentButtonStyle}">
+            <Button x:Name="ApplyButton" Grid.Column="3" MinWidth="132" Height="34" CornerRadius="8" Padding="16,0"
+                    Style="{StaticResource GlassPrimaryButtonStyle}">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <FontIcon Glyph="&#xE73E;" FontSize="14" />
                     <TextBlock x:Name="ApplyText" />

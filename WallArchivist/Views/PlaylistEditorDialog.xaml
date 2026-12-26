@@ -150,7 +150,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{StaticResource Text_CustomInterval}" VerticalAlignment="Center" />
-                    <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" CornerRadius="6" PlaceholderText="{StaticResource Text_EnterSeconds}" />
+                    <TextBox x:Name="CustomIntervalTextBox" Grid.Column="1" Style="{StaticResource GlassCompactTextBoxStyle}" Height="32" CornerRadius="6" Padding="10,0,8,0" VerticalContentAlignment="Center" PlaceholderText="{StaticResource Text_EnterSeconds}" />
                     <TextBlock Grid.Column="2" Text="{StaticResource Text_S}" VerticalAlignment="Center" />
                 </Grid>
 
@@ -208,7 +208,7 @@
                         Click="WeRefresh_Click" ToolTipService.ToolTip="{StaticResource Text_ReloadTheSavedPlaylistsFromWallpaperEngine}" />
             </Grid>
 
-            <TextBox x:Name="WePlaylistName" Header="{StaticResource Text_PlaylistName}" CornerRadius="6" TextChanged="WePlaylistName_TextChanged" />
+            <TextBox x:Name="WePlaylistName" Header="{StaticResource Text_PlaylistName}" CornerRadius="6" Padding="10,6,6,6" VerticalContentAlignment="Center" TextChanged="WePlaylistName_TextChanged" />
 
             <ListView x:Name="WePlaylistItems" MaxHeight="240" MinHeight="64" SelectionMode="Single"
                       CanDragItems="True" AllowDrop="True" CanReorderItems="True"

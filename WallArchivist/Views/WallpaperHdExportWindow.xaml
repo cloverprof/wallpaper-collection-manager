@@ -9,25 +9,19 @@
 
     <Grid x:Name="Root">
         <Grid.Resources>
-            <Style x:Key="ExportTabToggleStyle" TargetType="ToggleButton">
+            <Style x:Key="ExportTabToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="Height" Value="28" />
                 <Setter Property="Padding" Value="11,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
             </Style>
-            <Style x:Key="CompactPillToggleStyle" TargetType="ToggleButton">
+            <Style x:Key="CompactPillToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="MinWidth" Value="40" />
                 <Setter Property="Height" Value="28" />
                 <Setter Property="Padding" Value="9,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
-                <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Background" Value="Transparent" />
             </Style>
         </Grid.Resources>
 
@@ -58,6 +52,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                     <FontIcon Glyph="&#xE896;" FontSize="14.5" Foreground="{StaticResource PrimaryBrush}" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                     <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="260"
                                TextTrimming="CharacterEllipsis"
@@ -159,12 +154,14 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="CustomWidthBox" Grid.Column="0" InputScope="Number"
-                                         FontSize="12" Height="32" CornerRadius="6" TextChanged="CustomDimensionBox_TextChanged" />
+                                <TextBox x:Name="CustomWidthBox" Grid.Column="0" Style="{StaticResource GlassCompactTextBoxStyle}"
+                                         InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
+                                         TextChanged="CustomDimensionBox_TextChanged" />
                                 <TextBlock Grid.Column="1" Text="×" FontSize="12.5" VerticalAlignment="Center"
                                            Foreground="{StaticResource TextSecondaryBrush}" />
-                                <TextBox x:Name="CustomHeightBox" Grid.Column="2" InputScope="Number"
-                                         FontSize="12" Height="32" CornerRadius="6" TextChanged="CustomDimensionBox_TextChanged" />
+                                <TextBox x:Name="CustomHeightBox" Grid.Column="2" Style="{StaticResource GlassCompactTextBoxStyle}"
+                                         InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
+                                         TextChanged="CustomDimensionBox_TextChanged" />
                             </Grid>
                         </StackPanel>
 
@@ -198,7 +195,9 @@
                                 <TextBlock x:Name="VideoTimeHeadingText" FontSize="12" FontWeight="SemiBold"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-                                    <TextBox x:Name="VideoTimestampBox" Width="74" Height="28" FontSize="12"
+                                    <TextBox x:Name="VideoTimestampBox" Style="{StaticResource GlassCompactTextBoxStyle}"
+                                             Width="74" Height="28" MinHeight="28" Padding="6,0" CornerRadius="6"
+                                             FontSize="12" TextAlignment="Right"
                                              InputScope="Number" VerticalContentAlignment="Center"
                                              KeyDown="VideoTimestampBox_KeyDown"
                                              LostFocus="VideoTimestampBox_LostFocus" />
@@ -221,7 +220,9 @@
                                 <TextBlock x:Name="DelayHeadingText" FontSize="12" FontWeight="SemiBold"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-                                    <TextBox x:Name="DelaySecondsBox" Width="70" Height="28" FontSize="12"
+                                    <TextBox x:Name="DelaySecondsBox" Style="{StaticResource GlassCompactTextBoxStyle}"
+                                             Width="70" Height="28" MinHeight="28" Padding="6,0" CornerRadius="6"
+                                             FontSize="12" TextAlignment="Right"
                                              InputScope="Number" VerticalContentAlignment="Center"
                                              TextChanged="DelaySecondsBox_TextChanged" />
                                     <TextBlock Text="s" FontSize="12" VerticalAlignment="Center"
@@ -341,7 +342,7 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="SaveExportButton" Grid.Column="3" Height="34" Padding="16,0"
-                                CornerRadius="8" Style="{StaticResource AccentButtonStyle}"
+                                CornerRadius="8" Style="{StaticResource GlassPrimaryButtonStyle}"
                                 Click="SaveExportButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE74E;" FontSize="13" />
@@ -422,7 +423,7 @@
                                               MinWidth="24" VerticalAlignment="Center"
                                               Checked="EntryCheckBox_Changed" Unchecked="EntryCheckBox_Changed" />
                                     <Border Grid.Column="1" Width="48" Height="48" CornerRadius="6"
-                                            Background="#18000000" VerticalAlignment="Center">
+                                            Background="{StaticResource GlassInputBgBrush}" VerticalAlignment="Center">
                                         <Grid>
                                             <FontIcon Glyph="{Binding FallbackGlyph}" FontSize="16" Opacity="0.5"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -464,7 +465,7 @@
             </Border>
 
             <!-- Bottom Export Bar -->
-            <Border x:Name="UnpackActionBar" Grid.Row="2" CornerRadius="11" BorderThickness="1" Padding="12,9">
+            <Border x:Name="UnpackActionBar" Grid.Row="2" CornerRadius="10" BorderThickness="1" Padding="12,9">
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -476,6 +477,7 @@
                     <CheckBox x:Name="ConvertTexCheckBox" Grid.Column="0" IsChecked="True" FontSize="12"
                               VerticalAlignment="Center" />
                     <TextBlock x:Name="UnpackSelectionSummaryText" Grid.Column="1" FontSize="12"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackProgressPanel" Grid.Column="2" Spacing="3" VerticalAlignment="Center"
                                 Visibility="Collapsed">
@@ -491,7 +493,7 @@
                         </StackPanel>
                     </Button>
                     <Button x:Name="ExtractSelectedButton" Grid.Column="4" Height="34" Padding="16,0"
-                            CornerRadius="8" Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
+                            CornerRadius="8" Style="{StaticResource GlassPrimaryButtonStyle}" IsEnabled="False"
                             Click="ExtractSelectedButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE8B7;" FontSize="13" />
