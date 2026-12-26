@@ -9,6 +9,7 @@ using WallArchivist.Classification;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
 using Windows.System;
+using Windows.UI;
 using Windows.UI.Core;
 
 namespace WallArchivist.Views;
@@ -17,6 +18,7 @@ public sealed partial class MainPage
 {
     private readonly TagOrganizerState _tagOrganizer = new();
     private Border? _tagOrganizerCard;
+    private Border? _organizerSegmentHost;
     private StackPanel? _organizerDimensionStrip;
     private Button? _organizerDimensionDropdown;
     private TextBlock? _organizerDimensionDropdownLabel;
@@ -45,7 +47,34 @@ public sealed partial class MainPage
     private bool _organizerSelectionHooked;
     private bool _restoringOrganizerSelection;
     private bool _organizerKeyHooked;
+    private bool _organizerThemeHooked;
     private bool _organizerOperationRunning;
+
+    // Theme-reactive glass backing brushes for TagOrganizer so bright wallpapers never wash out text/chips.
+    private readonly SolidColorBrush _organizerCardBgBrush = new();
+    private readonly SolidColorBrush _organizerCardBorderBrush = new();
+    private readonly SolidColorBrush _organizerSegmentTrackBgBrush = new();
+    private readonly SolidColorBrush _organizerDimIdleBgBrush = new();
+    private readonly SolidColorBrush _organizerDimIdleBorderBrush = new();
+    private readonly SolidColorBrush _organizerDimActiveBgBrush = new();
+    private readonly SolidColorBrush _organizerDimActiveBorderBrush = new();
+    private readonly SolidColorBrush _organizerDimIdleFgBrush = new();
+    private readonly SolidColorBrush _organizerPrimaryFgBrush = new();
+    private readonly SolidColorBrush _organizerStatusFgBrush = new();
+    private readonly SolidColorBrush _organizerActionBgBrush = new();
+    private readonly SolidColorBrush _organizerActionBorderBrush = new();
+    private readonly SolidColorBrush _organizerChipBgBrush = new();
+    private readonly SolidColorBrush _organizerChipBorderBrush = new();
+    private readonly SolidColorBrush _organizerChipHoverBgBrush = new();
+    private readonly SolidColorBrush _organizerChipHoverBorderBrush = new();
+    private readonly SolidColorBrush _organizerChipPressedBgBrush = new();
+    private readonly SolidColorBrush _organizerChipDisabledBgBrush = new();
+    private readonly SolidColorBrush _organizerChipDisabledBorderBrush = new();
+    private readonly SolidColorBrush _organizerChipDisabledFgBrush = new();
+    private readonly SolidColorBrush _organizerRestoreBgBrush = new();
+    private readonly SolidColorBrush _organizerRestoreBorderBrush = new();
+    private readonly SolidColorBrush _organizerInputBgBrush = new();
+    private readonly SolidColorBrush _organizerPlaceholderFgBrush = new();
 
     private void InitializeTagOrganizer()
     {
@@ -61,10 +90,20 @@ public sealed partial class MainPage
             _organizerSelectionHooked = true;
             WallpaperList.SelectionChanged += TagOrganizer_SelectionChanged;
         }
+        if (!_organizerThemeHooked)
+        {
+            _organizerThemeHooked = true;
+            ThemeService.Active.ThemeChanged += TagOrganizer_ThemeChanged;
+        }
     }
 
     private void ReleaseTagOrganizer()
     {
+        if (_organizerThemeHooked)
+        {
+            _organizerThemeHooked = false;
+            ThemeService.Active.ThemeChanged -= TagOrganizer_ThemeChanged;
+        }
         if (_organizerKeyHooked)
         {
             _organizerKeyHooked = false;
@@ -74,6 +113,157 @@ public sealed partial class MainPage
         {
             _organizerSelectionHooked = false;
             WallpaperList.SelectionChanged -= TagOrganizer_SelectionChanged;
+        }
+    }
+
+    private void TagOrganizer_ThemeChanged(object? sender, EventArgs e)
+    {
+        if (_tagOrganizerCard is null || App.Current.IsExiting) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => TagOrganizer_ThemeChanged(sender, e));
+            return;
+        }
+        ApplyTagOrganizerTheme();
+        if (_tagOrganizer.IsActive)
+            RefreshTagOrganizerStatusAndTriStates();
+    }
+
+    private void ApplyTagOrganizerTheme()
+    {
+        var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        bool highContrast = theme.IsHighContrast;
+        bool darkTranslucent = !light && !highContrast && theme.Translucent;
+
+        var transparent = Color.FromArgb(0, 0, 0, 0);
+        var textPrimary = ThemeService.Brush("TextPrimaryBrush").Color;
+        var textSecondary = ThemeService.Brush("TextSecondaryBrush").Color;
+        var surfaceColor = ThemeService.Brush("SurfaceBrush").Color;
+        var borderColor = ThemeService.Brush("BorderBrush").Color;
+        var glassInputBg = LookupGlassBrush("GlassInputBgBrush")?.Color ?? surfaceColor;
+        var glassInputBorder = LookupGlassBrush("GlassInputBorderBrush")?.Color ?? borderColor;
+        var glassTrackBg = LookupGlassBrush("GlassSegmentTrackBgBrush")?.Color ?? transparent;
+
+        if (darkTranslucent)
+        {
+            int surface = Math.Clamp(theme.Current.Surface, 0, 100);
+            byte cardAlpha = (byte)Math.Clamp((int)Math.Round(70 + surface * 1.46), 70, 216);
+            byte chipAlpha = (byte)Math.Clamp((int)Math.Round(68 + surface * 1.44), 68, 212);
+            byte chipDisabledAlpha = (byte)Math.Clamp((int)Math.Round(62 + surface * 1.38), 62, 200);
+            byte actionAlpha = (byte)Math.Clamp((int)Math.Round(64 + surface * 1.40), 64, 206);
+            byte restoreAlpha = (byte)Math.Clamp((int)Math.Round(58 + surface * 1.32), 58, 194);
+            byte inputAlpha = (byte)Math.Clamp((int)Math.Round(72 + surface * 1.44), 72, 216);
+            byte trackAlpha = (byte)Math.Clamp((int)Math.Round(66 + surface * 1.36), 66, 204);
+
+            _organizerCardBgBrush.Color = Color.FromArgb(cardAlpha, 0x08, 0x0D, 0x16);
+            _organizerCardBorderBrush.Color = Color.FromArgb(0x54, 0xFF, 0xFF, 0xFF);
+            _organizerSegmentTrackBgBrush.Color = Color.FromArgb(trackAlpha, 0x08, 0x0D, 0x16);
+
+            _organizerDimIdleBgBrush.Color = Color.FromArgb(0x28, 0x08, 0x0D, 0x16);
+            _organizerDimIdleBorderBrush.Color = Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF);
+            _organizerDimActiveBgBrush.Color = Color.FromArgb(0x3E, 0x08, 0x0D, 0x16);
+            _organizerDimActiveBorderBrush.Color = Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF);
+            _organizerDimIdleFgBrush.Color = Color.FromArgb(0xF2, 0xEA, 0xF2, 0xFE);
+
+            _organizerPrimaryFgBrush.Color = Color.FromArgb(0xFF, 0xF8, 0xFB, 0xFF);
+            _organizerStatusFgBrush.Color = Color.FromArgb(0xF2, 0xEA, 0xF2, 0xFE);
+            _organizerActionBgBrush.Color = Color.FromArgb(actionAlpha, 0x08, 0x0D, 0x16);
+            _organizerActionBorderBrush.Color = Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF);
+
+            _organizerChipBgBrush.Color = Color.FromArgb(chipAlpha, 0x08, 0x0D, 0x16);
+            _organizerChipBorderBrush.Color = Color.FromArgb(0x56, 0xFF, 0xFF, 0xFF);
+            _organizerChipHoverBgBrush.Color = Color.FromArgb((byte)Math.Min(232, chipAlpha + 26), 0x0E, 0x17, 0x26);
+            _organizerChipHoverBorderBrush.Color = Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF);
+            _organizerChipPressedBgBrush.Color = Color.FromArgb((byte)Math.Min(240, chipAlpha + 42), 0x06, 0x0B, 0x14);
+            _organizerChipDisabledBgBrush.Color = Color.FromArgb(chipDisabledAlpha, 0x08, 0x0D, 0x16);
+            _organizerChipDisabledBorderBrush.Color = Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF);
+            _organizerChipDisabledFgBrush.Color = Color.FromArgb(0xE6, 0xF0, 0xF6, 0xFF);
+
+            _organizerRestoreBgBrush.Color = Color.FromArgb(restoreAlpha, 0x08, 0x0D, 0x16);
+            _organizerRestoreBorderBrush.Color = Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF);
+            _organizerInputBgBrush.Color = Color.FromArgb(inputAlpha, 0x08, 0x0D, 0x16);
+            _organizerPlaceholderFgBrush.Color = Color.FromArgb(0xD8, 0xDC, 0xE7, 0xF6);
+        }
+        else if (highContrast)
+        {
+            var winBg = ThemeService.Brush("BackgroundBrush").Color;
+            _organizerCardBgBrush.Color = winBg;
+            _organizerCardBorderBrush.Color = textPrimary;
+            _organizerSegmentTrackBgBrush.Color = winBg;
+
+            _organizerDimIdleBgBrush.Color = transparent;
+            _organizerDimIdleBorderBrush.Color = transparent;
+            _organizerDimActiveBgBrush.Color = transparent;
+            _organizerDimActiveBorderBrush.Color = textPrimary;
+            _organizerDimIdleFgBrush.Color = textPrimary;
+
+            _organizerPrimaryFgBrush.Color = textPrimary;
+            _organizerStatusFgBrush.Color = textPrimary;
+            _organizerActionBgBrush.Color = winBg;
+            _organizerActionBorderBrush.Color = textPrimary;
+
+            _organizerChipBgBrush.Color = winBg;
+            _organizerChipBorderBrush.Color = textPrimary;
+            _organizerChipHoverBgBrush.Color = surfaceColor;
+            _organizerChipHoverBorderBrush.Color = textPrimary;
+            _organizerChipPressedBgBrush.Color = surfaceColor;
+            _organizerChipDisabledBgBrush.Color = winBg;
+            _organizerChipDisabledBorderBrush.Color = textSecondary;
+            _organizerChipDisabledFgBrush.Color = textSecondary;
+
+            _organizerRestoreBgBrush.Color = winBg;
+            _organizerRestoreBorderBrush.Color = textPrimary;
+            _organizerInputBgBrush.Color = winBg;
+            _organizerPlaceholderFgBrush.Color = textSecondary;
+        }
+        else
+        {
+            // Light mode and Dark Solid mode: preserve native calm chrome.
+            _organizerCardBgBrush.Color = glassInputBg;
+            _organizerCardBorderBrush.Color = glassInputBorder;
+            _organizerSegmentTrackBgBrush.Color = glassTrackBg;
+
+            _organizerDimIdleBgBrush.Color = transparent;
+            _organizerDimIdleBorderBrush.Color = transparent;
+            _organizerDimActiveBgBrush.Color = transparent;
+            _organizerDimActiveBorderBrush.Color = transparent;
+            _organizerDimIdleFgBrush.Color = textSecondary;
+
+            _organizerPrimaryFgBrush.Color = textPrimary;
+            _organizerStatusFgBrush.Color = textSecondary;
+            _organizerActionBgBrush.Color = transparent;
+            _organizerActionBorderBrush.Color = transparent;
+
+            _organizerChipBgBrush.Color = surfaceColor;
+            _organizerChipBorderBrush.Color = borderColor;
+            _organizerChipHoverBgBrush.Color = LookupGlassBrush("GlassToolbarHoverBgBrush")?.Color ?? surfaceColor;
+            _organizerChipHoverBorderBrush.Color = glassInputBorder;
+            _organizerChipPressedBgBrush.Color = LookupGlassBrush("GlassToolbarPressedBgBrush")?.Color ?? surfaceColor;
+            _organizerChipDisabledBgBrush.Color = surfaceColor;
+            _organizerChipDisabledBorderBrush.Color = borderColor;
+            _organizerChipDisabledFgBrush.Color = textSecondary;
+
+            _organizerRestoreBgBrush.Color = transparent;
+            _organizerRestoreBorderBrush.Color = transparent;
+            _organizerInputBgBrush.Color = glassInputBg;
+            _organizerPlaceholderFgBrush.Color = textSecondary;
+        }
+
+        SyncOrganizerDimensionVisuals();
+    }
+
+    private void SyncOrganizerDimensionVisuals()
+    {
+        foreach (var (dim, (btn, label, underline)) in _organizerDimButtons)
+        {
+            bool active = dim == _tagOrganizer.Dimension;
+            label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            label.Foreground = active ? _organizerPrimaryFgBrush : _organizerDimIdleFgBrush;
+            btn.Background = active ? _organizerDimActiveBgBrush : _organizerDimIdleBgBrush;
+            btn.BorderBrush = active ? _organizerDimActiveBorderBrush : _organizerDimIdleBorderBrush;
+            underline.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(btn, TagOrganizerTaxonomy.DimensionLabel(dim));
         }
     }
 
@@ -316,7 +506,13 @@ public sealed partial class MainPage
 
     private void EnsureTagOrganizerBar()
     {
-        if (_tagOrganizerCard is not null) return;
+        if (_tagOrganizerCard is not null)
+        {
+            ApplyTagOrganizerTheme();
+            return;
+        }
+
+        ApplyTagOrganizerTheme();
 
         // Row 1 (36 DIP): 6 text dimensions (or dropdown <720) + mode toggle + status + undo + refresh + Done.
         var row1 = new Grid { Height = 36, ColumnSpacing = 8 };
@@ -348,21 +544,26 @@ public sealed partial class MainPage
             var btn = new Button
             {
                 Content = stack,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
+                Background = _organizerDimIdleBgBrush,
+                BorderBrush = _organizerDimIdleBorderBrush,
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(8, 3, 8, 2),
                 CornerRadius = new CornerRadius(6),
                 MinHeight = 30
             };
+            btn.Resources["ButtonBackgroundPointerOver"] = _organizerChipHoverBgBrush;
+            btn.Resources["ButtonBorderBrushPointerOver"] = _organizerChipHoverBorderBrush;
+            btn.Resources["ButtonBackgroundPressed"] = _organizerChipPressedBgBrush;
+            btn.Resources["ButtonBorderBrushPressed"] = _organizerChipHoverBorderBrush;
             btn.Click += (_, _) => SetTagOrganizerDimension(captured);
             _organizerDimButtons[dim] = (btn, label, underline);
             _organizerDimensionStrip.Children.Add(btn);
         }
 
-        _organizerDimensionDropdownLabel = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        _organizerDimensionDropdownLabel = new TextBlock { FontSize = 13, Foreground = _organizerPrimaryFgBrush, VerticalAlignment = VerticalAlignment.Center };
         var dropdownContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         dropdownContent.Children.Add(_organizerDimensionDropdownLabel);
-        dropdownContent.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10, VerticalAlignment = VerticalAlignment.Center });
+        dropdownContent.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10, Foreground = _organizerPrimaryFgBrush, VerticalAlignment = VerticalAlignment.Center });
         _organizerDimensionDropdown = new Button
         {
             Content = dropdownContent,
@@ -370,10 +571,12 @@ public sealed partial class MainPage
             Padding = new Thickness(10, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
-            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
-            Background = LookupGlassBrush("GlassInputBgBrush") ?? ThemeService.Brush("SurfaceBrush"),
+            BorderBrush = _organizerChipBorderBrush,
+            Background = _organizerChipBgBrush,
+            Foreground = _organizerPrimaryFgBrush,
             Visibility = Visibility.Collapsed
         };
+        ApplyOrganizerGlassButtonResources(_organizerDimensionDropdown);
         _organizerDimensionDropdown.Click += OrganizerDimensionDropdown_Click;
 
         leftHost.Children.Add(_organizerDimensionStrip);
@@ -381,12 +584,12 @@ public sealed partial class MainPage
         row1.Children.Add(leftHost);
 
         var rightHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var segmentHost = new Border
+        _organizerSegmentHost = new Border
         {
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
-            Background = LookupGlassBrush("GlassSegmentTrackBgBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderBrush = _organizerChipBorderBrush,
+            Background = _organizerSegmentTrackBgBrush,
             Padding = new Thickness(2),
             Height = 30,
             VerticalAlignment = VerticalAlignment.Center
@@ -396,12 +599,12 @@ public sealed partial class MainPage
         _organizerBrushToggle = CreateSegmentToggle(UiText.Get("画笔"), () => SwitchOrganizerMode(TagOrganizerMode.Brush));
         segmentStack.Children.Add(_organizerMultiToggle);
         segmentStack.Children.Add(_organizerBrushToggle);
-        segmentHost.Child = segmentStack;
+        _organizerSegmentHost.Child = segmentStack;
 
         _organizerStatusText = new TextBlock
         {
             FontSize = 12,
-            Foreground = ThemeService.Brush("TextSecondaryBrush"),
+            Foreground = _organizerStatusFgBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(2, 0, 2, 0),
             MaxWidth = 160,
@@ -415,10 +618,13 @@ public sealed partial class MainPage
             Height = 28,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
+            Background = _organizerActionBgBrush,
+            BorderBrush = _organizerActionBorderBrush,
+            BorderThickness = new Thickness(1),
+            Foreground = _organizerPrimaryFgBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
+        ApplyOrganizerGlassButtonResources(_organizerUndoButton);
         ToolTipService.SetToolTip(_organizerUndoButton, UiText.Get("撤销（Ctrl+Z）"));
         AutomationProperties.SetName(_organizerUndoButton, UiText.Get("撤销（Ctrl+Z）"));
         _organizerUndoButton.Click += (_, _) => PerformUndo();
@@ -450,10 +656,13 @@ public sealed partial class MainPage
         };
         if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? doneGhost) && doneGhost is Style doneStyle)
             _organizerDoneButton.Style = doneStyle;
+        _organizerDoneButton.Background = _organizerActionBgBrush;
+        _organizerDoneButton.BorderBrush = _organizerActionBorderBrush;
+        _organizerDoneButton.Foreground = _organizerPrimaryFgBrush;
         ToolTipService.SetToolTip(_organizerDoneButton, UiText.Get("完成并退出标签整理（Esc）"));
         _organizerDoneButton.Click += (_, _) => ExitTagOrganizer(refreshIfPending: true);
 
-        rightHost.Children.Add(segmentHost);
+        rightHost.Children.Add(_organizerSegmentHost);
         rightHost.Children.Add(_organizerStatusText);
         rightHost.Children.Add(_organizerUndoButton);
         rightHost.Children.Add(_organizerRefreshLink);
@@ -488,6 +697,9 @@ public sealed partial class MainPage
         };
         if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? moreGhost) && moreGhost is Style moreStyle)
             _organizerMoreButton.Style = moreStyle;
+        _organizerMoreButton.Background = _organizerActionBgBrush;
+        _organizerMoreButton.BorderBrush = _organizerActionBorderBrush;
+        _organizerMoreButton.Foreground = _organizerPrimaryFgBrush;
         _organizerMoreButton.Click += OrganizerMoreButton_Click;
 
         Grid.SetColumn(_organizerChipsHost, 1);
@@ -506,13 +718,26 @@ public sealed partial class MainPage
             Padding = new Thickness(12, 8, 12, 8),
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Background = LookupGlassBrush("GlassInputBgBrush") ?? ThemeService.Brush("SurfaceBrush"),
-            BorderBrush = LookupGlassBrush("GlassInputBorderBrush") ?? ThemeService.Brush("BorderBrush"),
+            Background = _organizerCardBgBrush,
+            BorderBrush = _organizerCardBorderBrush,
             Child = content
         };
 
         TagOrganizerContainer.Children.Clear();
         TagOrganizerContainer.Children.Add(_tagOrganizerCard);
+    }
+
+    private void ApplyOrganizerGlassButtonResources(Button btn)
+    {
+        btn.Resources["ButtonBackgroundPointerOver"] = _organizerChipHoverBgBrush;
+        btn.Resources["ButtonBorderBrushPointerOver"] = _organizerChipHoverBorderBrush;
+        btn.Resources["ButtonForegroundPointerOver"] = _organizerPrimaryFgBrush;
+        btn.Resources["ButtonBackgroundPressed"] = _organizerChipPressedBgBrush;
+        btn.Resources["ButtonBorderBrushPressed"] = _organizerChipHoverBorderBrush;
+        btn.Resources["ButtonForegroundPressed"] = _organizerPrimaryFgBrush;
+        btn.Resources["ButtonBackgroundDisabled"] = _organizerChipDisabledBgBrush;
+        btn.Resources["ButtonBorderBrushDisabled"] = _organizerChipDisabledBorderBrush;
+        btn.Resources["ButtonForegroundDisabled"] = _organizerChipDisabledFgBrush;
     }
 
     private static ToggleButton CreateSegmentToggle(string text, Action onClick)
@@ -574,16 +799,9 @@ public sealed partial class MainPage
     private void RefreshTagOrganizerBar()
     {
         if (!_tagOrganizer.IsActive || _tagOrganizerCard is null) return;
+        ApplyTagOrganizerTheme();
         SyncOrganizerModeToggles();
 
-        foreach (var (dim, (btn, label, underline)) in _organizerDimButtons)
-        {
-            bool active = dim == _tagOrganizer.Dimension;
-            label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-            label.Foreground = ThemeService.Brush(active ? "TextPrimaryBrush" : "TextSecondaryBrush");
-            underline.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-            AutomationProperties.SetName(btn, TagOrganizerTaxonomy.DimensionLabel(dim));
-        }
         if (_organizerDimensionDropdownLabel is not null)
             _organizerDimensionDropdownLabel.Text = UiText.Format($"维度：{TagOrganizerTaxonomy.DimensionLabel(_tagOrganizer.Dimension)}");
 

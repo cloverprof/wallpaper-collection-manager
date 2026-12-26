@@ -14,7 +14,9 @@ public sealed partial class MainPage
         OpenUsageStatsWindow(UsageStatsTab.Health);
     }
 
-    private Task<LibraryHealthReport> ScanLibraryHealthReportAsync(CancellationToken cancellationToken)
+    private Task<LibraryHealthReport> ScanLibraryHealthReportAsync(
+        IProgress<LibraryHealthScanProgress>? progress,
+        CancellationToken cancellationToken)
     {
         var wallpapers = ViewModel.WallpaperSetLibrary.ToArray();
         var steam = App.Current.Services.GetService(typeof(ISteamLibraryService)) as ISteamLibraryService;
@@ -31,7 +33,7 @@ public sealed partial class MainPage
                 .ToArray();
             return LibraryHealthScanner.Scan(
                 wallpapers, roots, LocalDataPaths.ProfileDirectory,
-                manualOverrides, diskSizes, engineExe, cancellationToken);
+                manualOverrides, diskSizes, engineExe, cancellationToken, progress);
         }, cancellationToken);
     }
 

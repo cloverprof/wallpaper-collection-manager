@@ -1,8 +1,13 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.IO;
+using System.IO.Enumeration;
 using System.Text.Json;
 using WallArchivist.Services;
 
 namespace WallArchivist.Classification;
+
+internal readonly record struct LibraryHealthScanProgress(int Completed, int Total);
 
 internal enum OrphanRecordSource
 {
@@ -59,7 +64,8 @@ internal static class LibraryHealthScanner
         IReadOnlyDictionary<string, WallpaperTagOverrides> manualOverrides,
         IReadOnlyDictionary<string, long> knownDiskSizes,
         string? wallpaperEngineExe,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default,
+        IProgress<LibraryHealthScanProgress>? progress = null)
     {
         var activePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var activeRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -93,9 +99,9 @@ internal static class LibraryHealthScanner
             return WallpaperThemeKey.FromPath(key) is { Length: > 0 } tk && activeThemeKeys.Contains(tk);
         }
 
-        // 1. Scan workshop roots for missing / corrupt project.json (strictly read-only)
-        var corrupt = new List<HealthIssueItem>();
+        // 1. Collect deduplicated workshop subdirectories first so progress has an exact denominator
         var scannedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dirList = new List<string>();
         int validRoots = 0;
         foreach (string root in workshopRoots)
         {
@@ -112,72 +118,123 @@ internal static class LibraryHealthScanner
                 string fullDir;
                 try { fullDir = Path.GetFullPath(dir); }
                 catch { continue; }
-                if (!scannedDirs.Add(fullDir)) continue;
-
-                string folderName = Path.GetFileName(fullDir);
-                string? workshopId = ClassificationReviewQueue.IsWorkshopId(folderName) ? folderName : null;
-                string projectPath = Path.Combine(fullDir, "project.json");
-                if (!File.Exists(projectPath))
-                {
-                    corrupt.Add(new HealthIssueItem(folderName, UiText.Get("缺少 project.json"), fullDir, workshopId));
-                    continue;
-                }
-                try
-                {
-                    var info = new FileInfo(projectPath);
-                    if (info.Length == 0)
-                    {
-                        corrupt.Add(new HealthIssueItem(folderName, UiText.Get("project.json 为空（0 字节）"), projectPath, workshopId));
-                        continue;
-                    }
-                    if (info.Length > MaxProjectJsonBytes)
-                    {
-                        corrupt.Add(new HealthIssueItem(folderName, UiText.Get("project.json 超过 2 MB 上限"), projectPath, workshopId));
-                        continue;
-                    }
-                    using var stream = new FileStream(projectPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var doc = JsonDocument.Parse(stream);
-                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                        corrupt.Add(new HealthIssueItem(folderName, UiText.Get("project.json 根节点不是有效对象"), projectPath, workshopId));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-                {
-                    corrupt.Add(new HealthIssueItem(folderName, UiText.Format($"project.json 无法解析：{ex.Message}"), projectPath, workshopId));
-                }
+                if (scannedDirs.Add(fullDir))
+                    dirList.Add(fullDir);
             }
         }
 
-        // 2. Missing previews & disk size breakdown
+        int totalSteps = dirList.Count + loadedWallpapers.Count;
+        int completedSteps = 0;
+        long lastReportTick = 0;
+        int stepQuantum = Math.Max(1, totalSteps / 40);
+
+        void ReportProgress(bool force = false)
+        {
+            if (progress is null || totalSteps <= 0) return;
+            int done = Math.Min(Volatile.Read(ref completedSteps), totalSteps);
+            if (force)
+            {
+                progress.Report(new LibraryHealthScanProgress(done, totalSteps));
+                return;
+            }
+            if (done % stepQuantum != 0) return;
+            long now = Environment.TickCount64;
+            long prev = Volatile.Read(ref lastReportTick);
+            if (now - prev >= 50 && Interlocked.CompareExchange(ref lastReportTick, now, prev) == prev)
+                progress.Report(new LibraryHealthScanProgress(done, totalSteps));
+        }
+
+        ReportProgress(force: true);
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8),
+            CancellationToken = cancellation
+        };
+
+        // 1b. Validate project.json in parallel (single FileStream open per folder + zero-DOM Utf8JsonReader)
+        var corrupt = new ConcurrentBag<HealthIssueItem>();
+        Parallel.ForEach(dirList, parallelOptions, fullDir =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            string folderName = Path.GetFileName(fullDir);
+            string? workshopId = ClassificationReviewQueue.IsWorkshopId(folderName) ? folderName : null;
+            string projectPath = Path.Combine(fullDir, "project.json");
+            if (TryValidateProjectJson(projectPath, out string? errorDetail, out string? issuePath))
+            {
+                // Valid project.json
+            }
+            else if (errorDetail is not null)
+            {
+                corrupt.Add(new HealthIssueItem(folderName, errorDetail, issuePath ?? fullDir, workshopId));
+            }
+            Interlocked.Increment(ref completedSteps);
+            ReportProgress();
+        });
+
+        // 2. Missing previews & disk size breakdown in parallel (zero-FileInfo FileSystemEnumerable fallback)
         var missingPreviews = new List<HealthIssueItem>();
         var sizedList = new List<LargeWallpaperEntry>(loadedWallpapers.Count);
         var byType = new Dictionary<string, (int Count, long Bytes)>(StringComparer.OrdinalIgnoreCase);
         long totalBytes = 0;
+        object mergeLock = new();
 
-        foreach (var wp in loadedWallpapers)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(wp.PreviewPath) || !File.Exists(wp.PreviewPath))
+        Parallel.ForEach(
+            loadedWallpapers,
+            parallelOptions,
+            () => (
+                Missing: new List<HealthIssueItem>(),
+                Sized: new List<LargeWallpaperEntry>(),
+                ByType: new Dictionary<string, (int Count, long Bytes)>(StringComparer.OrdinalIgnoreCase),
+                Bytes: 0L),
+            (wp, _, local) =>
             {
-                missingPreviews.Add(new HealthIssueItem(
-                    wp.DisplayName,
-                    string.IsNullOrWhiteSpace(wp.PreviewPath) ? UiText.Get("未声明预览图") : UiText.Get("预览图文件不存在"),
-                    wp.ProjectJsonPath,
-                    wp.WorkshopId));
-            }
+                cancellation.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(wp.PreviewPath) || !File.Exists(wp.PreviewPath))
+                {
+                    local.Missing.Add(new HealthIssueItem(
+                        wp.DisplayName,
+                        string.IsNullOrWhiteSpace(wp.PreviewPath) ? UiText.Get("未声明预览图") : UiText.Get("预览图文件不存在"),
+                        wp.ProjectJsonPath,
+                        wp.WorkshopId));
+                }
 
-            long bytes = wp.ProjectJsonPath is { Length: > 0 } p && knownDiskSizes.TryGetValue(p, out var known) && known > 0
-                ? known
-                : wp.CachedDiskBytes;
-            if (bytes <= 0 && wp.ProjectJsonPath is { Length: > 0 } p2)
-                bytes = WallpaperDiskSize.MeasureWallpaperBytes(p2);
-            if (bytes > 0) totalBytes += bytes;
+                long bytes = wp.ProjectJsonPath is { Length: > 0 } p && knownDiskSizes.TryGetValue(p, out var known) && known > 0
+                    ? known
+                    : wp.CachedDiskBytes;
+                if (bytes <= 0 && wp.ProjectJsonPath is { Length: > 0 } p2)
+                    bytes = MeasureWallpaperBytesFast(p2, cancellation);
+                if (bytes > 0) local.Bytes += bytes;
 
-            string type = string.IsNullOrWhiteSpace(wp.WallpaperType) ? "other" : wp.WallpaperType.Trim().ToLowerInvariant();
-            byType[type] = byType.TryGetValue(type, out var acc) ? (acc.Count + 1, acc.Bytes + Math.Max(0, bytes)) : (1, Math.Max(0, bytes));
+                string type = string.IsNullOrWhiteSpace(wp.WallpaperType) ? "other" : wp.WallpaperType.Trim().ToLowerInvariant();
+                local.ByType[type] = local.ByType.TryGetValue(type, out var acc)
+                    ? (acc.Count + 1, acc.Bytes + Math.Max(0, bytes))
+                    : (1, Math.Max(0, bytes));
 
-            if (bytes > 0)
-                sizedList.Add(new LargeWallpaperEntry(wp.DisplayName, type, bytes, wp.ProjectJsonPath, wp.WorkshopId));
-        }
+                if (bytes > 0)
+                    local.Sized.Add(new LargeWallpaperEntry(wp.DisplayName, type, bytes, wp.ProjectJsonPath, wp.WorkshopId));
+
+                Interlocked.Increment(ref completedSteps);
+                ReportProgress();
+                return local;
+            },
+            local =>
+            {
+                lock (mergeLock)
+                {
+                    if (local.Missing.Count > 0) missingPreviews.AddRange(local.Missing);
+                    if (local.Sized.Count > 0) sizedList.AddRange(local.Sized);
+                    totalBytes += local.Bytes;
+                    foreach (var (type, stats) in local.ByType)
+                    {
+                        byType[type] = byType.TryGetValue(type, out var acc)
+                            ? (acc.Count + stats.Count, acc.Bytes + stats.Bytes)
+                            : stats;
+                    }
+                }
+            });
+
+        ReportProgress(force: true);
 
         var largest = sizedList.OrderByDescending(x => x.Bytes).Take(20).ToArray();
         var breakdown = byType
@@ -384,6 +441,117 @@ internal static class LibraryHealthScanner
         }
 
         return removed;
+    }
+
+    private static bool TryValidateProjectJson(string projectPath, out string? errorDetail, out string? issuePath)
+    {
+        errorDetail = null;
+        issuePath = projectPath;
+        byte[]? rented = null;
+        try
+        {
+            using var stream = new FileStream(
+                projectPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                FileOptions.SequentialScan);
+            long length = stream.Length;
+            if (length == 0)
+            {
+                errorDetail = UiText.Get("project.json 为空（0 字节）");
+                return false;
+            }
+            if (length > MaxProjectJsonBytes)
+            {
+                errorDetail = UiText.Get("project.json 超过 2 MB 上限");
+                return false;
+            }
+
+            int expected = (int)length;
+            rented = ArrayPool<byte>.Shared.Rent(expected);
+            int offset = 0;
+            while (offset < expected)
+            {
+                int read = stream.Read(rented, offset, expected - offset);
+                if (read == 0) break;
+                offset += read;
+            }
+            if (offset == 0)
+            {
+                errorDetail = UiText.Get("project.json 为空（0 字节）");
+                return false;
+            }
+
+            ReadOnlySpan<byte> span = rented.AsSpan(0, offset);
+            if (span.Length >= 3 && span[0] == 0xEF && span[1] == 0xBB && span[2] == 0xBF)
+                span = span[3..];
+
+            var reader = new Utf8JsonReader(span);
+            if (!reader.Read())
+                throw new JsonException("Empty JSON");
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                errorDetail = UiText.Get("project.json 根节点不是有效对象");
+                return false;
+            }
+            while (reader.Read()) { }
+            return true;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            issuePath = Path.GetDirectoryName(projectPath);
+            errorDetail = UiText.Get("缺少 project.json");
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            errorDetail = UiText.Format($"project.json 无法解析：{ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static long MeasureWallpaperBytesFast(string projectJsonPath, CancellationToken cancellation)
+    {
+        if (string.IsNullOrWhiteSpace(projectJsonPath) || !File.Exists(projectJsonPath)) return 0;
+        string? directory = Path.GetDirectoryName(projectJsonPath);
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return 0;
+
+        try
+        {
+            long total = 0;
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+            var entries = new FileSystemEnumerable<long>(
+                directory,
+                (ref FileSystemEntry entry) => entry.Length,
+                options)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory
+            };
+            int seen = 0;
+            foreach (long len in entries)
+            {
+                if ((++seen & 0xFF) == 0)
+                    cancellation.ThrowIfCancellationRequested();
+                if (len > 0) total += len;
+            }
+            return total;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
     }
 
     private static T? DeserializeFile<T>(string path, JsonSerializerOptions? options = null)

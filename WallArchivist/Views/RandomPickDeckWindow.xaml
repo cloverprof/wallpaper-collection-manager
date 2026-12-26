@@ -306,7 +306,7 @@
         </Grid>
 
         <!-- Bottom Shortcut & Status Strip -->
-        <Border Grid.Row="4" Padding="20,7,20,10" Background="Transparent">
+        <Border x:Name="FooterStatusBar" Grid.Row="4" Padding="20,7,20,10" Background="Transparent">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

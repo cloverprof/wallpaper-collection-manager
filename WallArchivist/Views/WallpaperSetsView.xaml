@@ -20,6 +20,222 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
+        <Style x:Key="SetGlassToolbarButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="9,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{StaticResource GlassToolbarBgBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid x:Name="RootGrid"
+                              Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}"
+                              CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarHoverBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarPressedBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.72" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter x:Name="ContentPresenter"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SetGlassToolbarDropDownStyle" TargetType="DropDownButton">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="9,0,8,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{StaticResource GlassToolbarBgBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DropDownButton">
+                        <Grid x:Name="RootGrid"
+                              Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}"
+                              CornerRadius="{TemplateBinding CornerRadius}"
+                              Padding="{TemplateBinding Padding}"
+                              ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarHoverBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarPressedBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.72" />
+                                            <Setter Target="DropDownGlyph.Opacity" Value="0.62" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter x:Name="ContentPresenter"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                            <FontIcon x:Name="DropDownGlyph"
+                                      Grid.Column="1"
+                                      Glyph="&#xE70D;"
+                                      FontSize="10"
+                                      Opacity="0.88"
+                                      Foreground="{TemplateBinding Foreground}"
+                                      VerticalAlignment="Center"
+                                      IsHitTestVisible="False" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SetGlassToolbarToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Padding" Value="9,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{StaticResource GlassToolbarBgBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="UseSystemFocusVisuals" Value="True" />
+            <Setter Property="FocusVisualMargin" Value="-2" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid x:Name="RootGrid"
+                              Background="{TemplateBinding Background}"
+                              BorderBrush="{TemplateBinding BorderBrush}"
+                              BorderThickness="{TemplateBinding BorderThickness}"
+                              CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarHoverBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarPressedBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.72" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Checked">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedPressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                            <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="CheckedDisabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.72" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter x:Name="ContentPresenter"
+                                              Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="SetSectionHeaderTemplate" x:DataType="views:WallpaperSetRow">
             <TextBlock Text="{x:Bind Title}" FontSize="11.5" Loaded="SectionHeaderText_Loaded"
                        Margin="0,0,0,0" TextTrimming="CharacterEllipsis" />
@@ -124,7 +340,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="SetBackButton" Style="{StaticResource GlassGhostButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
+            <Button x:Name="SetBackButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
                     Click="Back_Click" AutomationProperties.Name="{StaticResource Text_UpOneLevel2}" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentFolderOrPrevious}">
                 <SymbolIcon Symbol="Back" />
             </Button>
@@ -158,15 +374,15 @@
                     <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" MinHeight="34" CornerRadius="8"
                             Style="{ThemeResource AccentButtonStyle}" Click="PickWallpapers_Click"
                             ToolTipService.ToolTip="{StaticResource Text_ChooseOneOrMoreWallpapersToAdd}" />
-                    <Button x:Name="ChooseImportButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_ImportCategory}" Height="32" CornerRadius="6"
+                    <Button x:Name="ChooseImportButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_ImportCategory}" Height="32" CornerRadius="6"
                             Click="ChooseImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseACategoryAndAddItsWallpapers}" />
-                    <Button x:Name="NewSetFolderButton" Style="{StaticResource GlassGhostButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
+                    <Button x:Name="NewSetFolderButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
                             Click="NewFolder_Click" AutomationProperties.Name="{StaticResource Text_NewFolder}"
                             ToolTipService.ToolTip="{StaticResource Text_CreateASubfolderHere}">
                         <SymbolIcon Symbol="NewFolder" />
                     </Button>
                 </StackPanel>
-                <ToggleButton x:Name="SelectSetRowsButton" Style="{StaticResource GlassGhostToggleStyle}" Grid.Column="1" Content="{StaticResource Text_MultiSelect2}" Height="32" CornerRadius="6"
+                <ToggleButton x:Name="SelectSetRowsButton" Style="{StaticResource SetGlassToolbarToggleStyle}" Grid.Column="1" Content="{StaticResource Text_MultiSelect2}" Height="32" CornerRadius="6"
                               Click="SelectSetRows_Click" ToolTipService.ToolTip="{StaticResource Text_SelectWallpapersFoldersOrSetsToAdd}" />
             </Grid>
             <Grid x:Name="SetFilterBar" Grid.Row="1" ColumnSpacing="6">
@@ -176,16 +392,23 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="SetDirectorySearch" Height="34" MinWidth="0" CornerRadius="8" VerticalContentAlignment="Center"
-                         Background="{StaticResource GlassInputBgBrush}" BorderBrush="{StaticResource GlassInputBorderBrush}"
-                         PlaceholderText="{StaticResource Text_SearchCurrentWallpaperSet}" TextChanged="SetDirectorySearch_TextChanged"
-                         AutomationProperties.Name="{StaticResource Text_SearchCurrentWallpaperSet}" />
+                <Border x:Name="SetDirectorySearchBorder" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
+                    <Grid>
+                        <TextBox x:Name="SetDirectorySearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                                 PlaceholderText="{StaticResource Text_SearchCurrentWallpaperSet}" TextChanged="SetDirectorySearch_TextChanged"
+                                 GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
+                                 AutomationProperties.Name="{StaticResource Text_SearchCurrentWallpaperSet}" />
+                        <FontIcon x:Name="SetDirectorySearchIcon" Glyph="&#xE721;" FontSize="13" Margin="10,0,0,0"
+                                  Foreground="{ThemeResource TextSecondaryBrush}"
+                                  IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                    </Grid>
+                </Border>
                 <ComboBox x:Name="SetSortMode" Grid.Column="1" Height="34" MinWidth="96" CornerRadius="8"
                           Background="{StaticResource GlassInputBgBrush}" BorderBrush="{StaticResource GlassInputBorderBrush}"
                           SelectionChanged="SetSortMode_SelectionChanged"
                           AutomationProperties.Name="{StaticResource Text_SortWallpaperSet}"
                           ToolTipService.ToolTip="{StaticResource Text_SortWallpaperSet}" />
-                <DropDownButton x:Name="SetRatingButton" Style="{StaticResource GlassGhostDropDownStyle}" Grid.Column="2" Content="{StaticResource Text_Filters}" Height="32" Padding="8,0" CornerRadius="6"
+                <DropDownButton x:Name="SetRatingButton" Style="{StaticResource SetGlassToolbarDropDownStyle}" Grid.Column="2" Content="{StaticResource Text_Filters}" Height="32" Padding="8,0" CornerRadius="6"
                                 AutomationProperties.Name="{StaticResource Text_WallpaperSetAgeFilter}"
                                 ToolTipService.ToolTip="{StaticResource Text_WallpaperSetAgeFilter}">
                     <DropDownButton.Flyout>
@@ -203,7 +426,7 @@
                         </Flyout>
                     </DropDownButton.Flyout>
                 </DropDownButton>
-                <Button x:Name="SetRandomButton" Style="{StaticResource GlassGhostButtonStyle}" Grid.Column="3" Width="32" Height="32" Padding="0" CornerRadius="6"
+                <Button x:Name="SetRandomButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Grid.Column="3" Width="32" Height="32" Padding="0" CornerRadius="6"
                         Click="SetRandomButton_Click" ContextRequested="SetRandomButton_ContextRequested"
                         AutomationProperties.Name="{StaticResource Text_WallpaperSetRandomPlayTip}"
                         ToolTipService.ToolTip="{StaticResource Text_WallpaperSetRandomPlayTip}">
@@ -212,22 +435,22 @@
             </Grid>
             <StackPanel x:Name="SetPlaylistActions" Grid.Row="2" Spacing="5" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="SelectAllSetRowsButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_SelectAll}" Height="32" CornerRadius="6"
+                    <Button x:Name="SelectAllSetRowsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_SelectAll}" Height="32" CornerRadius="6"
                             Click="SelectAllSetRows_Click" />
-                    <Button x:Name="FreezeSelectedSmartSetsButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_CopyAsManualSet}" Height="32" CornerRadius="6"
+                    <Button x:Name="FreezeSelectedSmartSetsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_CopyAsManualSet}" Height="32" CornerRadius="6"
                             Click="FreezeSelectedSmartSets_Click" Visibility="Collapsed" IsEnabled="False" />
                     <Button x:Name="AddSelectedToPlaylistButton" Content="{StaticResource Text_AddToPlaylist}" Height="32" CornerRadius="6"
                             Style="{ThemeResource AccentButtonStyle}" Click="AddSelectedToPlaylist_Click" IsEnabled="False" />
                 </StackPanel>
                 <StackPanel x:Name="ManualSetMultiActionsRow" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
-                    <Button x:Name="MoveSelectedSetRowsButton" Style="{StaticResource GlassGhostButtonStyle}" Height="32" CornerRadius="6"
+                    <Button x:Name="MoveSelectedSetRowsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Height="32" CornerRadius="6"
                             Click="MoveSelectedSetRows_Click" IsEnabled="False">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <TextBlock Text="{StaticResource Text_MoveTo}" VerticalAlignment="Center" />
                             <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="RemoveSelectedFromSetButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_RemoveFromThisSet}" Height="32" CornerRadius="6"
+                    <Button x:Name="RemoveSelectedFromSetButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_RemoveFromThisSet}" Height="32" CornerRadius="6"
                             Click="RemoveSelectedFromSet_Click" IsEnabled="False" />
                 </StackPanel>
                 <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -259,15 +482,24 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBox x:Name="SetPickerSearch" PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}" TextChanged="PickerSearch_TextChanged"
-                     AutomationProperties.Name="{StaticResource Text_SearchAvailableWallpapers}" />
+            <Border x:Name="SetPickerSearchBorder" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
+                <Grid>
+                    <TextBox x:Name="SetPickerSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                             PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}" TextChanged="PickerSearch_TextChanged"
+                             GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
+                             AutomationProperties.Name="{StaticResource Text_SearchAvailableWallpapers}" />
+                    <FontIcon x:Name="SetPickerSearchIcon" Glyph="&#xE721;" FontSize="13" Margin="10,0,0,0"
+                              Foreground="{ThemeResource TextSecondaryBrush}"
+                              IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                </Grid>
+            </Border>
             <Grid Grid.Row="1" ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="PickedCount" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
-                <Button x:Name="SelectPickerResultsButton" Style="{StaticResource GlassGhostButtonStyle}" Grid.Column="1" Content="{StaticResource Text_SelectResults}" Click="SelectPickerResults_Click"
+                <Button x:Name="SelectPickerResultsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Grid.Column="1" Content="{StaticResource Text_SelectResults}" Click="SelectPickerResults_Click"
                         ToolTipService.ToolTip="{StaticResource Text_SelectAllWallpapersInTheCurrentResults}" />
             </Grid>
             <ListView x:Name="SetWallpaperPicker" Grid.Row="2" SelectionMode="Multiple"
@@ -291,8 +523,17 @@
             <TextBlock x:Name="ImportSourceLocation" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
             <ComboBox x:Name="SetSourceKind" Grid.Row="1" Header="{StaticResource Text_GroupBy2}" MinWidth="0" HorizontalAlignment="Stretch"
                       SelectionChanged="SourceKind_SelectionChanged" AutomationProperties.Name="{StaticResource Text_CategorySourceType}" />
-            <TextBox x:Name="SetSourceSearch" Grid.Row="2" PlaceholderText="{StaticResource Text_SearchFoldersAtThisLevel}"
-                     TextChanged="SourceSearch_TextChanged" AutomationProperties.Name="{StaticResource Text_SearchCategoryFolders}" />
+            <Border x:Name="SetSourceSearchBorder" Grid.Row="2" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
+                <Grid>
+                    <TextBox x:Name="SetSourceSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                             PlaceholderText="{StaticResource Text_SearchFoldersAtThisLevel}" TextChanged="SourceSearch_TextChanged"
+                             GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
+                             AutomationProperties.Name="{StaticResource Text_SearchCategoryFolders}" />
+                    <FontIcon x:Name="SetSourceSearchIcon" Glyph="&#xE721;" FontSize="13" Margin="10,0,0,0"
+                              Foreground="{ThemeResource TextSecondaryBrush}"
+                              IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                </Grid>
+            </Border>
             <ListView x:Name="SetSourceList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
                       ItemClick="SourceList_ItemClick" ItemContainerStyle="{StaticResource SetListItemStyle}"
                       AutomationProperties.Name="{StaticResource Text_ImportSourceFolders}">

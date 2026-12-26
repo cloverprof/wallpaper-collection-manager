@@ -3477,6 +3477,7 @@
     "正在取消工坊订阅（0 / {0:N0}）…": "Unsubscribing from Workshop (0 / {0:N0})…",
     "正在取消工坊订阅（{0:N0} / {1:N0}）…": "Unsubscribing from Workshop ({0:N0} / {1:N0})…",
     "正在只读扫描 {0:N0} 张壁纸与本地配置…": "Scanning {0:N0} wallpapers and local profile (read-only)…",
+    "正在只读扫描壁纸库与本地配置 ({0:N0} / {1:N0})…": "Read-only scanning library and local config ({0:N0} / {1:N0})…",
     "正在只读扫描壁纸库与本地配置…": "Running read-only scan of library and local config...",
     "正在向 Steam 查询工坊作者…": "Looking up Workshop authors on Steam…",
     "正在向 Steam 订阅 {0:N0} 张缺失壁纸…": "Subscribing to {0:N0} missing wallpapers via Steam…",

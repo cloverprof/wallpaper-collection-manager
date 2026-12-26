@@ -94,6 +94,7 @@ public sealed partial class WallpaperSetsView : UserControl
             UiText.Get("订阅时间最新")
         };
         SetSortMode.SelectedIndex = 0;
+        ApplySetsChromeTheme();
         EnsureTourInitialized();
         Loaded += WallpaperSetsView_Loaded;
         Unloaded += WallpaperSetsView_Unloaded;
@@ -181,7 +182,7 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void OnTourThemeChanged(object? sender, EventArgs e)
     {
-        if (_isDisposed || _isUnloaded || App.Current.IsExiting || _tourChrome is null) return;
+        if (_isDisposed || _isUnloaded || App.Current.IsExiting) return;
         if (DispatcherQueue is { HasThreadAccess: false } queue)
         {
             queue.TryEnqueue(() => OnTourThemeChanged(sender, e));

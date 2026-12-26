@@ -142,10 +142,18 @@ public sealed partial class WorkshopBrowserWindow
             var badgeBorder = new Border
             {
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(5, 1, 5, 1),
-                Background = _infoBlueBgBrush,
+                Padding = new Thickness(6, 1, 6, 1),
+                Background = _localFilterBadgeBgBrush,
+                BorderBrush = _localFilterBadgeBorderBrush,
+                BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = badge, FontSize = 10, Foreground = _infoBlueBrush }
+                Child = new TextBlock
+                {
+                    Text = badge,
+                    FontSize = 10,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                    Foreground = _localFilterBadgeFgBrush
+                }
             };
             Grid.SetColumn(badgeBorder, 2);
             headerGrid.Children.Add(badgeBorder);

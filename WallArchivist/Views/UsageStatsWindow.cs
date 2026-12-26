@@ -50,7 +50,7 @@ internal sealed record UsageStatsWindowOptions(
     PersonalDataVaultService? DataVault,
     Window? OwnerWindow,
     Action<string, string>? NotifyToast = null,
-    Func<CancellationToken, Task<LibraryHealthReport>>? ScanLibraryHealthAsync = null,
+    Func<IProgress<LibraryHealthScanProgress>?, CancellationToken, Task<LibraryHealthReport>>? ScanLibraryHealthAsync = null,
     Func<Task>? ReloadAfterHealthCleanupAsync = null);
 
 internal sealed partial class UsageStatsWindow : Window
@@ -129,6 +129,7 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _dangerSoftBrush = new(Color.FromArgb(44, 248, 113, 113));
     private SolidColorBrush _trackBrush = new(Color.FromArgb(46, 255, 255, 255));
     private SolidColorBrush _segmentTrackBrush = new(Color.FromArgb(44, 8, 13, 22));
+    private readonly SolidColorBrush _statusBarGlazeBrush = new(Colors.Transparent);
     private SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private SolidColorBrush _goldBrush = new(Color.FromArgb(255, 250, 204, 21));
     private SolidColorBrush _goldSoftBrush = new(Color.FromArgb(46, 250, 204, 21));
@@ -497,7 +498,7 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
+            if (_isClosed || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
             RefreshAndRender(keepScroll: true);
         });
     }
@@ -592,6 +593,17 @@ internal sealed partial class UsageStatsWindow : Window
             _bronzeSoftBrush.Color = Color.FromArgb(46, 217, 119, 6);
         }
 
+        bool darkLiveGlass = !_isLight && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
+        if (darkLiveGlass && !themes.IsHighContrast)
+        {
+            byte glazeAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x34);
+            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Color.FromArgb(glazeAlpha, 0x08, 0x0D, 0x16));
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, palette.PanelSubtle);
+        }
+
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;
         _segmentTrackBrush.Color = themes.IsHighContrast
@@ -602,7 +614,7 @@ internal sealed partial class UsageStatsWindow : Window
         _tabSegmentTrack.Background = _segmentTrackBrush;
         _tabSegmentTrack.BorderBrush = _borderBrush;
         _tabBarBorder.BorderBrush = _borderBrush;
-        _statusBar.Background = _cardSubtleBrush;
+        _statusBar.Background = _statusBarGlazeBrush;
         _statusBar.BorderBrush = _borderBrush;
         _statusText.Foreground = _textSecondaryBrush;
         _quickFindBar.Background = _cardSubtleBrush;
@@ -741,9 +753,11 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         double savedOffset = keepScroll ? _contentScroll.VerticalOffset : 0;
 
-        CancelHealthScan();
+        if (_activeTab != UsageStatsTab.Health)
+            CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
+        _healthLoadingText = null;
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
@@ -788,6 +802,11 @@ internal sealed partial class UsageStatsWindow : Window
         if (_isClosed) return;
         if (_activeTab == UsageStatsTab.Health)
         {
+            if (_healthScanning)
+            {
+                _statusText.Text = FormatHealthScanStatus();
+                return;
+            }
             _statusText.Text = _healthReport is { } hr
                 ? UiText.Format($"共扫描 {hr.TotalWallpapers:N0} 张壁纸 · 残缺 {hr.CorruptProjects.Length:N0} · 缺失预览 {hr.MissingPreviews.Length:N0} · 孤立配置 {hr.OrphanedRecords.Length:N0}")
                 : UiText.Get("只读扫描壁纸库健康状况，清理孤立配置时自动保留 .previous 备份。");
@@ -1051,7 +1070,7 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void OnLiveRefreshTimerTick(object? sender, object e)
     {
-        if (_isClosed || _activeTab == UsageStatsTab.Vault) return;
+        if (_isClosed || _activeTab is UsageStatsTab.Vault or UsageStatsTab.Health) return;
         RefreshAndRender(keepScroll: true);
     }
 

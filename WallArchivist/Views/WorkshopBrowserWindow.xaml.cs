@@ -169,6 +169,9 @@ public sealed partial class WorkshopBrowserWindow : Window
     private readonly SolidColorBrush _dangerRedBgBrush = new();
     private readonly SolidColorBrush _infoBlueBrush = new();
     private readonly SolidColorBrush _infoBlueBgBrush = new();
+    private readonly SolidColorBrush _localFilterBadgeBgBrush = new();
+    private readonly SolidColorBrush _localFilterBadgeFgBrush = new();
+    private readonly SolidColorBrush _localFilterBadgeBorderBrush = new(Colors.Transparent);
 
     private string? _lastDetectedPasteTarget;
     private ulong _lastDetectedPasteId;
@@ -476,6 +479,9 @@ public sealed partial class WorkshopBrowserWindow : Window
             WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, palette.PanelSubtle);
             WindowMaterialHelper.SetBrushColor(_infoBlueBrush, palette.TextPrimary);
             WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, palette.TextPrimary);
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, palette.BorderHairline);
         }
         else
         {
@@ -487,6 +493,18 @@ public sealed partial class WorkshopBrowserWindow : Window
             WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, light ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(44, 239, 68, 68));
             WindowMaterialHelper.SetBrushColor(_infoBlueBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
             WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
+            if (darkLiveGlass)
+            {
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, Color.FromArgb(0x3C, 0x08, 0x0E, 0x1A));
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, Color.FromArgb(0xFF, 0xD8, 0xEC, 0xFF));
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, Color.FromArgb(0x4A, 0xBF, 0xDB, 0xFE));
+            }
+            else
+            {
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, Colors.Transparent);
+            }
         }
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(

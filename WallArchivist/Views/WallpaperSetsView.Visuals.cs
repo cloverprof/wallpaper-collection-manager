@@ -305,6 +305,20 @@ internal static class ReviewSetVisuals
 
 public sealed partial class WallpaperSetsView
 {
+    private readonly SolidColorBrush _setInputBgBrush = new();
+    private readonly SolidColorBrush _setInputBorderBrush = new();
+    private readonly SolidColorBrush _setControlBgBrush = new();
+    private readonly SolidColorBrush _setControlBorderBrush = new();
+    private readonly SolidColorBrush _setControlHoverBgBrush = new();
+    private readonly SolidColorBrush _setControlHoverBorderBrush = new();
+    private readonly SolidColorBrush _setControlPressedBgBrush = new();
+    private readonly SolidColorBrush _setControlFgBrush = new();
+    private readonly SolidColorBrush _setPlaceholderFgBrush = new();
+    private readonly SolidColorBrush _setToolbarBtnBgBrush = new();
+    private readonly SolidColorBrush _setToolbarBtnBorderBrush = new();
+    private bool _setChromeWired;
+    private Border? _focusedSearchBorder;
+
     private string[] ResolveFolderCollagePaths(Guid folderId)
     {
         var paths = new List<string>(4);
@@ -328,6 +342,174 @@ public sealed partial class WallpaperSetsView
         DirectoryEmptyCard.Background = ReviewSetVisuals.ResolveCardBrush();
         DirectoryEmptyCard.CornerRadius = ReviewSetVisuals.ResolveCardCornerRadius();
         DirectoryEmptyIcon.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+        ApplySetsChromeTheme();
+    }
+
+    private void ApplySetsChromeTheme()
+    {
+        var theme = ThemeService.Active;
+        bool light = theme.Mode == ElementTheme.Light;
+        bool highContrast = theme.IsHighContrast;
+        bool darkTranslucent = !light && !highContrast && theme.Translucent;
+
+        var transparent = Color.FromArgb(0, 0, 0, 0);
+        var textPrimary = ThemeService.Brush("TextPrimaryBrush").Color;
+        var textSecondary = ThemeService.Brush("TextSecondaryBrush").Color;
+        var surfaceColor = ThemeService.Brush("SurfaceBrush").Color;
+        var borderColor = ThemeService.Brush("BorderBrush").Color;
+
+        if (darkTranslucent)
+        {
+            int surface = Math.Clamp(theme.Current.Surface, 0, 100);
+            byte inputAlpha = (byte)Math.Clamp((int)Math.Round(72 + surface * 1.44), 72, 216);
+            byte toolbarAlpha = (byte)Math.Clamp((int)Math.Round(68 + surface * 1.42), 68, 210);
+
+            _setInputBgBrush.Color = Color.FromArgb(inputAlpha, 0x08, 0x0D, 0x16);
+            _setInputBorderBrush.Color = Color.FromArgb(0x56, 0xFF, 0xFF, 0xFF);
+            _setControlBgBrush.Color = Color.FromArgb(inputAlpha, 0x08, 0x0D, 0x16);
+            _setControlBorderBrush.Color = Color.FromArgb(0x56, 0xFF, 0xFF, 0xFF);
+            _setControlHoverBgBrush.Color = Color.FromArgb((byte)Math.Min(232, inputAlpha + 24), 0x0E, 0x17, 0x26);
+            _setControlHoverBorderBrush.Color = Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF);
+            _setControlPressedBgBrush.Color = Color.FromArgb((byte)Math.Min(240, inputAlpha + 40), 0x06, 0x0B, 0x14);
+            _setToolbarBtnBgBrush.Color = Color.FromArgb(toolbarAlpha, 0x08, 0x0D, 0x16);
+            _setToolbarBtnBorderBrush.Color = Color.FromArgb(0x54, 0xFF, 0xFF, 0xFF);
+            _setControlFgBrush.Color = Color.FromArgb(0xFF, 0xF5, 0xF9, 0xFF);
+            _setPlaceholderFgBrush.Color = Color.FromArgb(0xDC, 0xDE, 0xE8, 0xF7);
+        }
+        else if (highContrast)
+        {
+            var winBg = ThemeService.Brush("BackgroundBrush").Color;
+            _setInputBgBrush.Color = winBg;
+            _setInputBorderBrush.Color = textPrimary;
+            _setControlBgBrush.Color = winBg;
+            _setControlBorderBrush.Color = textPrimary;
+            _setControlHoverBgBrush.Color = surfaceColor;
+            _setControlHoverBorderBrush.Color = textPrimary;
+            _setControlPressedBgBrush.Color = surfaceColor;
+            _setToolbarBtnBgBrush.Color = winBg;
+            _setToolbarBtnBorderBrush.Color = textPrimary;
+            _setControlFgBrush.Color = textPrimary;
+            _setPlaceholderFgBrush.Color = textSecondary;
+        }
+        else if (light)
+        {
+            _setInputBgBrush.Color = theme.Translucent ? Color.FromArgb(0xC2, 0xFF, 0xFF, 0xFF) : surfaceColor;
+            _setInputBorderBrush.Color = Color.FromArgb(0x26, 0x00, 0x00, 0x00);
+            _setControlBgBrush.Color = _setInputBgBrush.Color;
+            _setControlBorderBrush.Color = _setInputBorderBrush.Color;
+            _setControlHoverBgBrush.Color = Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF);
+            _setControlHoverBorderBrush.Color = Color.FromArgb(0x3A, 0x00, 0x00, 0x00);
+            _setControlPressedBgBrush.Color = Color.FromArgb(0xE8, 0xF4, 0xF6, 0xFA);
+            _setToolbarBtnBgBrush.Color = theme.Translucent ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : transparent;
+            _setToolbarBtnBorderBrush.Color = theme.Translucent ? Color.FromArgb(0x22, 0x00, 0x00, 0x00) : transparent;
+            _setControlFgBrush.Color = textPrimary;
+            _setPlaceholderFgBrush.Color = textSecondary;
+        }
+        else
+        {
+            // Dark solid mode: native crisp surfaces without translucent glass chrome.
+            _setInputBgBrush.Color = surfaceColor;
+            _setInputBorderBrush.Color = borderColor;
+            _setControlBgBrush.Color = surfaceColor;
+            _setControlBorderBrush.Color = borderColor;
+            _setControlHoverBgBrush.Color = Color.FromArgb(0xFF, (byte)Math.Min(255, surfaceColor.R + 12), (byte)Math.Min(255, surfaceColor.G + 12), (byte)Math.Min(255, surfaceColor.B + 12));
+            _setControlHoverBorderBrush.Color = borderColor;
+            _setControlPressedBgBrush.Color = surfaceColor;
+            _setToolbarBtnBgBrush.Color = transparent;
+            _setToolbarBtnBorderBrush.Color = transparent;
+            _setControlFgBrush.Color = textPrimary;
+            _setPlaceholderFgBrush.Color = textSecondary;
+        }
+
+        if (!_setChromeWired)
+        {
+            _setChromeWired = true;
+            WireSetSearchChrome(SetDirectorySearchBorder, SetDirectorySearch, SetDirectorySearchIcon);
+            WireSetSearchChrome(SetPickerSearchBorder, SetPickerSearch, SetPickerSearchIcon);
+            WireSetSearchChrome(SetSourceSearchBorder, SetSourceSearch, SetSourceSearchIcon);
+            WireSetComboChrome(SetSortMode);
+            WireSetComboChrome(SetSourceKind);
+            WireSetToolbarControl(SetBackButton);
+            WireSetToolbarControl(ChooseImportButton);
+            WireSetToolbarControl(NewSetFolderButton);
+            WireSetToolbarControl(SelectSetRowsButton);
+            WireSetToolbarControl(SetRatingButton);
+            WireSetToolbarControl(SetRandomButton);
+            WireSetToolbarControl(SelectAllSetRowsButton);
+            WireSetToolbarControl(FreezeSelectedSmartSetsButton);
+            WireSetToolbarControl(MoveSelectedSetRowsButton);
+            WireSetToolbarControl(RemoveSelectedFromSetButton);
+            WireSetToolbarControl(SelectPickerResultsButton);
+        }
+
+        if (_focusedSearchBorder is not null)
+            _focusedSearchBorder.BorderBrush = ThemeService.Brush("PrimaryBrush");
+    }
+
+    private void WireSetSearchChrome(Border host, TextBox box, FontIcon icon)
+    {
+        host.Background = _setInputBgBrush;
+        host.BorderBrush = _setInputBorderBrush;
+        icon.Foreground = _setPlaceholderFgBrush;
+        box.Foreground = _setControlFgBrush;
+        box.Resources["TextSecondaryBrush"] = _setPlaceholderFgBrush;
+    }
+
+    private void WireSetComboChrome(ComboBox combo)
+    {
+        combo.Background = _setControlBgBrush;
+        combo.BorderBrush = _setControlBorderBrush;
+        combo.Foreground = _setControlFgBrush;
+        combo.Resources["ComboBoxBackground"] = _setControlBgBrush;
+        combo.Resources["ComboBoxBackgroundPointerOver"] = _setControlHoverBgBrush;
+        combo.Resources["ComboBoxBackgroundPressed"] = _setControlPressedBgBrush;
+        combo.Resources["ComboBoxBackgroundDisabled"] = _setControlBgBrush;
+        combo.Resources["ComboBoxBorderBrush"] = _setControlBorderBrush;
+        combo.Resources["ComboBoxBorderBrushPointerOver"] = _setControlHoverBorderBrush;
+        combo.Resources["ComboBoxBorderBrushPressed"] = _setControlHoverBorderBrush;
+        combo.Resources["ComboBoxBorderBrushDisabled"] = _setControlBorderBrush;
+        combo.Resources["ComboBoxForeground"] = _setControlFgBrush;
+        combo.Resources["ComboBoxForegroundPointerOver"] = _setControlFgBrush;
+        combo.Resources["ComboBoxForegroundPressed"] = _setControlFgBrush;
+        combo.Resources["ComboBoxForegroundDisabled"] = _setPlaceholderFgBrush;
+        combo.Resources["ComboBoxDropDownGlyphForeground"] = _setControlFgBrush;
+        combo.Resources["ComboBoxDropDownGlyphForegroundPointerOver"] = _setControlFgBrush;
+        combo.Resources["ComboBoxDropDownGlyphForegroundPressed"] = _setControlFgBrush;
+        combo.Resources["ComboBoxDropDownGlyphForegroundDisabled"] = _setPlaceholderFgBrush;
+    }
+
+    private void WireSetToolbarControl(Control control)
+    {
+        control.Background = _setToolbarBtnBgBrush;
+        control.BorderBrush = _setToolbarBtnBorderBrush;
+        control.Foreground = _setControlFgBrush;
+    }
+
+    private Border? SearchBorderFor(object sender) => sender switch
+    {
+        var s when ReferenceEquals(s, SetDirectorySearch) => SetDirectorySearchBorder,
+        var s when ReferenceEquals(s, SetPickerSearch) => SetPickerSearchBorder,
+        var s when ReferenceEquals(s, SetSourceSearch) => SetSourceSearchBorder,
+        _ => null
+    };
+
+    private void SetSearchBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (SearchBorderFor(sender) is { } host)
+        {
+            _focusedSearchBorder = host;
+            host.BorderBrush = ThemeService.Brush("PrimaryBrush");
+        }
+    }
+
+    private void SetSearchBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (SearchBorderFor(sender) is { } host)
+        {
+            if (ReferenceEquals(_focusedSearchBorder, host))
+                _focusedSearchBorder = null;
+            host.BorderBrush = _setInputBorderBrush;
+        }
     }
 
     private void SetDetail_Loaded(object sender, RoutedEventArgs e)

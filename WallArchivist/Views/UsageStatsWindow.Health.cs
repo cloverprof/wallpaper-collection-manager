@@ -21,12 +21,23 @@ internal sealed partial class UsageStatsWindow
     private string? _healthError;
     private int _healthSectionIndex = -1;
     private CancellationTokenSource? _healthCts;
+    private LibraryHealthScanProgress? _healthScanProgress;
+    private TextBlock? _healthLoadingText;
+
+    private string FormatHealthScanStatus() =>
+        _healthScanProgress is { Total: > 0 } p
+            ? UiText.Format($"正在只读扫描壁纸库与本地配置 ({p.Completed:N0} / {p.Total:N0})…")
+            : UiText.Get("正在只读扫描壁纸库与本地配置…");
 
     private void CancelHealthScan()
     {
-        try { _healthCts?.Cancel(); } catch { }
-        try { _healthCts?.Dispose(); } catch { }
+        var cts = _healthCts;
         _healthCts = null;
+        _healthScanning = false;
+        _healthScanProgress = null;
+        _healthLoadingText = null;
+        try { cts?.Cancel(); } catch { }
+        try { cts?.Dispose(); } catch { }
     }
 
     private void StartHealthScan(bool force)
@@ -38,28 +49,45 @@ internal sealed partial class UsageStatsWindow
         CancelHealthScan();
         _healthScanning = true;
         _healthError = null;
+        _healthScanProgress = null;
         var cts = new CancellationTokenSource();
         _healthCts = cts;
-        var token = cts.Token;
 
         if (_activeTab == UsageStatsTab.Health)
             RenderActiveTab(keepScroll: false);
 
-        _ = RunHealthScanAsync(token);
+        _ = RunHealthScanAsync(cts);
     }
 
-    private async Task RunHealthScanAsync(CancellationToken token)
+    private async Task RunHealthScanAsync(CancellationTokenSource cts)
     {
+        var token = cts.Token;
         try
         {
             if (_options.ScanLibraryHealthAsync is null) return;
-            var report = await _options.ScanLibraryHealthAsync(token);
+            var progress = new Progress<LibraryHealthScanProgress>(update =>
+            {
+                if (_isClosed || token.IsCancellationRequested || !ReferenceEquals(_healthCts, cts)) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || token.IsCancellationRequested || !ReferenceEquals(_healthCts, cts)) return;
+                    _healthScanProgress = update;
+                    string status = FormatHealthScanStatus();
+                    if (_healthLoadingText is not null)
+                        _healthLoadingText.Text = status;
+                    if (_activeTab == UsageStatsTab.Health)
+                        _statusText.Text = status;
+                });
+            });
+
+            var report = await _options.ScanLibraryHealthAsync(progress, token);
             if (token.IsCancellationRequested || _isClosed) return;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosed || token.IsCancellationRequested) return;
+                if (_isClosed || token.IsCancellationRequested || !ReferenceEquals(_healthCts, cts)) return;
                 _healthReport = report;
                 _healthScanning = false;
+                _healthScanProgress = null;
                 _healthError = null;
                 if (_healthSectionIndex < 0)
                 {
@@ -72,14 +100,26 @@ internal sealed partial class UsageStatsWindow
                     RenderActiveTab(keepScroll: false);
             });
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            if (!_isClosed && ReferenceEquals(_healthCts, cts))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || !ReferenceEquals(_healthCts, cts)) return;
+                    _healthScanning = false;
+                    _healthScanProgress = null;
+                });
+            }
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (_isClosed) return;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosed) return;
+                if (_isClosed || !ReferenceEquals(_healthCts, cts)) return;
                 _healthScanning = false;
+                _healthScanProgress = null;
                 _healthError = ex.Message;
                 if (_activeTab == UsageStatsTab.Health)
                     RenderActiveTab(keepScroll: false);
@@ -98,6 +138,13 @@ internal sealed partial class UsageStatsWindow
 
         if (_healthScanning && _healthReport is null)
         {
+            _healthLoadingText = new TextBlock
+            {
+                Text = FormatHealthScanStatus(),
+                FontSize = 13.5,
+                Foreground = _textPrimaryBrush,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
             var loadingStack = new StackPanel
             {
                 Spacing = 12,
@@ -106,13 +153,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     new ProgressRing { IsActive = true, Width = 34, Height = 34, Foreground = _accentBrush },
-                    new TextBlock
-                    {
-                        Text = UiText.Get("正在只读扫描壁纸库与本地配置…"),
-                        FontSize = 13.5,
-                        Foreground = _textPrimaryBrush,
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    }
+                    _healthLoadingText
                 }
             };
             _contentHost.Children.Add(CreateCard(loadingStack, new Thickness(24)));

@@ -12,8 +12,6 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private SolidColorBrush? _organizerTransparentBrush;
-
     private void RebuildOrganizerValueRow()
     {
         if (_organizerLeadingInputHost is null || _organizerChipsHost is null || _organizerMoreButton is null) return;
@@ -42,13 +40,16 @@ public sealed partial class MainPage
                 {
                     Content = restoreVal.Label,
                     Height = 28,
-                    Padding = new Thickness(8, 0, 8, 0),
+                    Padding = new Thickness(9, 0, 9, 0),
                     CornerRadius = new CornerRadius(6),
-                    BorderThickness = new Thickness(0),
-                    Background = _organizerTransparentBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                    Foreground = ThemeService.Brush("TextSecondaryBrush"),
-                    FontSize = 12
+                    BorderThickness = new Thickness(1),
+                    Background = _organizerRestoreBgBrush,
+                    BorderBrush = _organizerRestoreBorderBrush,
+                    Foreground = _organizerStatusFgBrush,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
+                ApplyOrganizerGlassButtonResources(restoreBtn);
                 restoreBtn.Click += async (_, _) => await HandleOrganizerQuickValueClickAsync(restoreVal);
                 _organizerChipsHost.Children.Add(restoreBtn);
                 _organizerMoreButton.Visibility = Visibility.Collapsed;
@@ -65,10 +66,15 @@ public sealed partial class MainPage
                     MinHeight = 28,
                     FontSize = 12,
                     Padding = new Thickness(8, 3, 8, 3),
+                    CornerRadius = new CornerRadius(6),
+                    Background = _organizerInputBgBrush,
+                    BorderBrush = _organizerChipBorderBrush,
+                    Foreground = _organizerPrimaryFgBrush,
                     PlaceholderText = dim == TagOrganizerDimension.Style ? UiText.Get("筛选画风…") : UiText.Get("筛选景色…"),
                     Text = _organizerEnumQuery,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                ApplyOrganizerGlassInputResources(_organizerEnumSearchBox);
                 _organizerEnumSearchBox.TextChanged += (_, _) =>
                 {
                     _organizerEnumQuery = _organizerEnumSearchBox.Text ?? "";
@@ -145,6 +151,21 @@ public sealed partial class MainPage
         UpdateTagOrganizerLayout(_lastTagOrganizerWidth > 0 ? _lastTagOrganizerWidth : Workspace.ActualWidth);
     }
 
+    private void ApplyOrganizerGlassInputResources(FrameworkElement input)
+    {
+        input.Resources["TextControlBackground"] = _organizerInputBgBrush;
+        input.Resources["TextControlBackgroundPointerOver"] = _organizerChipHoverBgBrush;
+        input.Resources["TextControlBackgroundFocused"] = _organizerInputBgBrush;
+        input.Resources["TextControlBorderBrush"] = _organizerChipBorderBrush;
+        input.Resources["TextControlBorderBrushPointerOver"] = _organizerChipHoverBorderBrush;
+        input.Resources["TextControlForeground"] = _organizerPrimaryFgBrush;
+        input.Resources["TextControlForegroundPointerOver"] = _organizerPrimaryFgBrush;
+        input.Resources["TextControlForegroundFocused"] = _organizerPrimaryFgBrush;
+        input.Resources["TextControlPlaceholderForeground"] = _organizerPlaceholderFgBrush;
+        input.Resources["TextControlPlaceholderForegroundPointerOver"] = _organizerPlaceholderFgBrush;
+        input.Resources["TextControlPlaceholderForegroundFocused"] = _organizerPlaceholderFgBrush;
+    }
+
     private AutoSuggestBox CreateOrganizerSuggestBox(double width, string placeholder)
     {
         var box = new AutoSuggestBox
@@ -153,9 +174,14 @@ public sealed partial class MainPage
             Height = 28,
             MinHeight = 28,
             FontSize = 12,
+            CornerRadius = new CornerRadius(6),
+            Background = _organizerInputBgBrush,
+            BorderBrush = _organizerChipBorderBrush,
+            Foreground = _organizerPrimaryFgBrush,
             PlaceholderText = placeholder,
             VerticalAlignment = VerticalAlignment.Center
         };
+        ApplyOrganizerGlassInputResources(box);
         box.TextChanged += (sender, args) =>
         {
             if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
@@ -238,16 +264,17 @@ public sealed partial class MainPage
         {
             Content = $"{shortcutDigit} {value.Label}",
             Height = 28,
-            Padding = new Thickness(8, 0, 8, 0),
+            Padding = new Thickness(9, 0, 9, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             FontSize = 12,
-            Background = ThemeService.Brush("SurfaceBrush"),
-            BorderBrush = ThemeService.Brush("BorderBrush"),
-            Foreground = ThemeService.Brush("TextPrimaryBrush"),
+            Background = _organizerChipBgBrush,
+            BorderBrush = _organizerChipBorderBrush,
+            Foreground = _organizerPrimaryFgBrush,
             Tag = shortcutDigit,
             VerticalAlignment = VerticalAlignment.Center
         };
+        ApplyOrganizerGlassButtonResources(btn);
         if (isNeutralRating)
             ToolTipService.SetToolTip(btn, UiText.Format($"按 {shortcutDigit} 设为「{value.Label}」"));
         else
@@ -348,11 +375,13 @@ public sealed partial class MainPage
             {
                 btn.Background = ThemeService.Brush("SelectionBrush");
                 btn.BorderBrush = ThemeService.Brush("PrimaryBrush");
+                btn.Foreground = _organizerPrimaryFgBrush;
             }
             else
             {
-                btn.Background = ThemeService.Brush("SurfaceBrush");
-                btn.BorderBrush = ThemeService.Brush("BorderBrush");
+                btn.Background = _organizerChipBgBrush;
+                btn.BorderBrush = _organizerChipBorderBrush;
+                btn.Foreground = _organizerPrimaryFgBrush;
             }
         }
         if (anyContentChanged)

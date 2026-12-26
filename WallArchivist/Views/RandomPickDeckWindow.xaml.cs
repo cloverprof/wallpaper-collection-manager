@@ -86,6 +86,7 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(230, 210, 218, 232));
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _footerScrimBrush;
+    private readonly SolidColorBrush _footerGlazeBrush = new(Colors.Transparent);
     private CancellationTokenSource? _decodeCts;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -477,9 +478,20 @@ public sealed partial class RandomPickDeckWindow : Window
         FooterHintText.Foreground = _textSecondaryBrush;
         FooterStatsText.Foreground = _textSecondaryBrush;
 
-        var footerBar = FooterHintText.Parent is Grid g && g.Parent is Border b ? b : null;
-        if (footerBar is not null)
-            footerBar.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush;
+        bool darkLiveGlass = !palette.IsLight && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
+        if (darkLiveGlass && !theme.IsHighContrast)
+        {
+            WindowMaterialHelper.SetBrushColor(_footerGlazeBrush, Color.FromArgb(0x32, 0x08, 0x0D, 0x16));
+            FooterStatusBar.Background = _footerGlazeBrush;
+            FooterStatusBar.BorderThickness = new Thickness(0, 1, 0, 0);
+            FooterStatusBar.BorderBrush = _cardBorderBrush;
+        }
+        else
+        {
+            FooterStatusBar.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush;
+            FooterStatusBar.BorderThickness = new Thickness(0);
+            FooterStatusBar.BorderBrush = _transparentBrush;
+        }
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(
