@@ -24,7 +24,6 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private const float Tier2EarlyStopVisualThreshold = 0.75f;
     private const float Tier3SkipVisualThreshold = 0.72f;
     private const float Tier4OcrTriggerMaxVisual = 0.50f;
-    private const float PlausibleCandidateVisualThreshold = 0.45f;
     private const float ContextualBareIdPromotionThreshold = 0.45f;
 
     private readonly record struct PreclassifiedVideo(

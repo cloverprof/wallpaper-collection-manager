@@ -1249,7 +1249,8 @@ public sealed partial class WallpaperSetsView : UserControl
         var dialog = new ContentDialog
         {
             Title = title, Content = content, XamlRoot = XamlRoot, PrimaryButtonText = primary,
-            CloseButtonText = UiText.Get("取消"), DefaultButton = defaultButton
+            CloseButtonText = UiText.Get("取消"), DefaultButton = defaultButton,
+            RequestedTheme = ThemeService.Active.Mode
         };
         if (XamlRoot is { } root && root.Size.Width < 360)
         {

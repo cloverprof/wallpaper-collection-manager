@@ -1309,55 +1309,34 @@ internal static class BilibiliWave1OverhaulChecks
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
-    private sealed class Wave1MockBilibili : IBilibiliApiClient
+    private sealed class Wave1MockBilibili : StubBilibiliApiClient
     {
         public long FailOnceWatchLaterAid { get; set; }
         public List<long> WatchLaterRemoveCalls { get; } = [];
         private int _failedOnce;
-        public bool IsLoggedIn => true;
-        public bool HasSavedSession => true;
-        public bool IsReplyRateLimited => false;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new NotImplementedException();
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new NotImplementedException();
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Task.FromResult(new BilibiliAccountInfo(10001, "Test", "", true));
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliVideoItem>>([]);
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => Task.FromResult<IReadOnlyList<BilibiliFavoriteFolder>>([]);
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => Task.FromResult(new BilibiliFavoritePage([], false, 0, 0));
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) => Task.FromResult<BilibiliVideoDetail?>(null);
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) => Task.FromResult<string?>(null);
-        public Task<string?> GetPinnedCommentTextAsync(long aid, long ownerMid, CancellationToken ct) => Task.FromResult<string?>(null);
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
+        public override bool IsLoggedIn => true;
+        public override bool HasSavedSession => true;
+        public override Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => Task.FromResult(new BilibiliAccountInfo(10001, "Test", "", true));
+        public override Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct)
         {
             WatchLaterRemoveCalls.Add(aid);
             if (FailOnceWatchLaterAid == aid && Interlocked.Exchange(ref _failedOnce, 1) == 0)
                 return Task.FromResult(new BilibiliCleanupResult(false, -412, "rate limited"));
             return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
         }
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
-        public void Logout() { }
     }
 
-    private sealed class Wave1MockGateway : IWorkshopSearchGateway
+    private sealed class Wave1MockGateway : StubWorkshopSearchGateway
     {
         public Func<string, CancellationToken, Task<IReadOnlyList<WorkshopRemoteItem>>>? SearchHandler { get; set; }
 
-        public async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
+        public override async Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct)
         {
             var items = SearchHandler is not null ? await SearchHandler(query, ct) : [];
             return new WorkshopSearchPage(items, (uint)items.Count, page);
         }
 
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
-
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
+        public override Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(ids), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
-
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

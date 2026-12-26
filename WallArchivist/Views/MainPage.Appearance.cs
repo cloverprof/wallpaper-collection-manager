@@ -708,8 +708,10 @@ public sealed partial class MainPage
                 SyncPersonal();
                 SyncMaterials();
                 SyncUiSounds();
-                _accent.Background = new SolidColorBrush(themes.AccentColor);
-                _background.Background = new SolidColorBrush(themes.CanvasColor);
+                if (_accent.Background is SolidColorBrush accentBg) accentBg.Color = themes.AccentColor;
+                else _accent.Background = new SolidColorBrush(themes.AccentColor);
+                if (_background.Background is SolidColorBrush canvasBg) canvasBg.Color = themes.CanvasColor;
+                else _background.Background = new SolidColorBrush(themes.CanvasColor);
                 _follow.IsOn = Current.FollowWallpaper;
                 _limited.IsOn = Current.LowMemory;
                 bool rotationEnvEnabled = !Current.LowMemory && themes.Animations;

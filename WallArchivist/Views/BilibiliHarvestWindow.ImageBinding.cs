@@ -82,7 +82,6 @@ public sealed partial class BilibiliHarvestWindow
     }
 
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _prefetchTimer;
-    private readonly List<Action> _deferredDecodes = [];
     private readonly HashSet<ImageSlot> _trackedImageSlots = [];
 
     private ImageSlot CreateImageSlot(
@@ -175,7 +174,6 @@ public sealed partial class BilibiliHarvestWindow
     private void StopImageTimersForHide()
     {
         _prefetchTimer?.Stop();
-        _deferredDecodes.Clear();
     }
 
     private void DisposeImageTimers()
@@ -186,7 +184,6 @@ public sealed partial class BilibiliHarvestWindow
             _prefetchTimer.Tick -= OnPrefetchTimerTick;
             _prefetchTimer = null;
         }
-        _deferredDecodes.Clear();
     }
 
     private void BindImageSlot(
@@ -698,20 +695,6 @@ public sealed partial class BilibiliHarvestWindow
         if (target.UsesFullResolutionAsset) return ImageFetchPriority.P0;
         if (isBiliCover && target.PixelWidth >= 640) return ImageFetchPriority.P0;
         return ImageFetchPriority.P1;
-    }
-
-    private byte[]? LookupCachedSlotBytes(bool isBiliCover, string? url, DecodeTarget target, ulong? cacheWorkshopId)
-    {
-        if (isBiliCover)
-            return _coordinator.TryGetExactDisplayCoverBytes(url, target.UsesFullResolutionAsset ? 4096 : target.PixelWidth, out var b) ? b : null;
-        if (cacheWorkshopId is { } id and > 0)
-        {
-            if (_coordinator.TryGetCardPreview(id, out var cardBytes) && cardBytes is { Length: > 0 })
-                return cardBytes;
-            if (_coordinator.TryGetCachedPreviewBytes(id, out var cached) && cached is { Length: > 0 })
-                return cached;
-        }
-        return null;
     }
 
     private void ScheduleAdjacentPrefetch(int selectedIndex)

@@ -35,9 +35,6 @@ internal sealed record RatingPatchPlan(
     PendingRatingChange[] PendingManualConflicts,
     int SkippedUnchanged)
 {
-    public bool HasActionableChanges =>
-        ApplyDirect.Length > 0 || PendingDowngrades.Length > 0 || PendingManualConflicts.Length > 0;
-
     public int TotalPendingCount => PendingDowngrades.Length + PendingManualConflicts.Length;
 }
 

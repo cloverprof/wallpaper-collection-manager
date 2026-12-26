@@ -361,8 +361,8 @@ public sealed partial class WallpaperSetsView
         if (darkTranslucent)
         {
             int surface = Math.Clamp(theme.Current.Surface, 0, 100);
-            byte inputAlpha = (byte)Math.Clamp((int)Math.Round(72 + surface * 1.44), 72, 216);
-            byte toolbarAlpha = (byte)Math.Clamp((int)Math.Round(68 + surface * 1.42), 68, 210);
+            byte inputAlpha = (byte)Math.Clamp((int)Math.Round(surface * 2.16), 0, 216);
+            byte toolbarAlpha = (byte)Math.Clamp((int)Math.Round(surface * 2.10), 0, 210);
 
             _setInputBgBrush.Color = Color.FromArgb(inputAlpha, 0x08, 0x0D, 0x16);
             _setInputBorderBrush.Color = Color.FromArgb(0x56, 0xFF, 0xFF, 0xFF);

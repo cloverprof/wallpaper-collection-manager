@@ -19,6 +19,8 @@ internal sealed class SceneBackdrop : Grid
     private const int FogMaxHeight = 240;
 
     private readonly Canvas _viewport = new();
+    private readonly RectangleGeometry _viewportClip = new();
+    private readonly RectangleGeometry _inkTilesClip = new();
     private readonly Image _art = new() { Stretch = Stretch.Fill };
     private readonly Image _ink = new() { Stretch = Stretch.Fill };
     private readonly Canvas _inkTiles = new() { UseLayoutRounding = false };
@@ -270,8 +272,14 @@ internal sealed class SceneBackdrop : Grid
     {
         if (_suspended || App.Current.IsExiting || _theme?.Atlas is null || ActualWidth < 1 || ActualHeight < 1) return;
         double w = ActualWidth, h = ActualHeight;
-        _viewport.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
-        if (!_swatch) _inkTiles.Clip = new RectangleGeometry { Rect = new Rect(0, 0, w, h) };
+        var bounds = new Rect(0, 0, w, h);
+        _viewportClip.Rect = bounds;
+        if (!ReferenceEquals(_viewport.Clip, _viewportClip)) _viewport.Clip = _viewportClip;
+        if (!_swatch)
+        {
+            _inkTilesClip.Rect = bounds;
+            if (!ReferenceEquals(_inkTiles.Clip, _inkTilesClip)) _inkTiles.Clip = _inkTilesClip;
+        }
         if (_panels.Count > 0)
         {
             foreach (var layer in _panels)

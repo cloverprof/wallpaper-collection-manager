@@ -428,35 +428,7 @@ internal static class BilibiliWave2OverhaulChecks
     private static WorkshopRemoteItem MakeWs(ulong id, string title, string type, long size) =>
         new(id, title, "", 0, 0, 0, size, 10, 0, 0.9f, 500, 0, [type, "3840 x 2160"], "", WallpaperContentRating.Everyone, type, "3840 x 2160", null, false, false);
 
-    private sealed class StubBiliApi : IBilibiliApiClient
-    {
-        public bool HasSavedSession => false;
-        public bool IsLoggedIn => false;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) => throw new InvalidOperationException();
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) => throw new InvalidOperationException();
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) => throw new InvalidOperationException();
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) => throw new InvalidOperationException();
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) => throw new InvalidOperationException();
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) => throw new InvalidOperationException();
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) => throw new InvalidOperationException();
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) => throw new InvalidOperationException();
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) => Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
-        public void Logout() { }
-    }
+    private sealed class StubBiliApi : StubBilibiliApiClient;
 
-    private sealed class StubGateway : IWorkshopSearchGateway
-    {
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSearchPage([], 0, page));
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            throw new InvalidOperationException();
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
-    }
+    private sealed class StubGateway : StubWorkshopSearchGateway;
 }

@@ -89,7 +89,7 @@ public sealed partial class MainPage
                     PrimaryButtonText = UiText.Get("移除收藏"), CloseButtonText = UiText.Get("返回"), DefaultButton = ContentDialogButton.Close
                 };
                 FitBatchDialog(confirm);
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await TryShowContentDialogAsync(confirm) != ContentDialogResult.Primary) return;
             }
 
             string? executable = WallpaperEngineExecutable();

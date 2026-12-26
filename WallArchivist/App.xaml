@@ -5,7 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:WallArchivist"
-    xmlns:converters="using:WallArchivist.Converters"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
     <Application.Resources>
@@ -147,38 +146,8 @@
             <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
             <CornerRadius x:Key="BadgeCornerRadius">4</CornerRadius>
 
-            <x:Double x:Key="AppFontSize">14</x:Double>
-
-            <!-- 转换器 -->
-            <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
-            <converters:StringEqualsConverter x:Key="StringEqualsConverter" />
-            <converters:CountToVisibilityConverter x:Key="CountToVisibilityConverter" />
-
             <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
                 <Setter Property="MaxWidth" Value="300" />
-            </Style>
-
-            <Style x:Key="MyLabel" TargetType="TextBlock">
-                <Setter Property="Foreground"
-                        Value="{ThemeResource TextPrimaryBrush}" />
-            </Style>
-
-            <Style x:Key="Action" TargetType="Button">
-                <Setter Property="FontSize"
-                        Value="{StaticResource AppFontSize}" />
-                <Setter Property="Padding"
-                        Value="14,10" />
-            </Style>
-
-            <Style x:Key="PrimaryAction"
-                   TargetType="Button"
-                   BasedOn="{StaticResource Action}">
-                <Setter Property="Background"
-                        Value="{ThemeResource PrimaryBrush}" />
-                <Setter Property="CornerRadius"
-                        Value="8" />
-                <Setter Property="Foreground"
-                        Value="{ThemeResource PrimaryActionForegroundBrush}" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

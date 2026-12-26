@@ -30,7 +30,6 @@ internal sealed class PresetBar : Grid
     private Brush _borderBrush;
     private Brush _textPrimaryBrush;
     private Brush _textSecondaryBrush;
-    private Brush _accentBrush;
 
     public event Action<PresetBarItem>? PresetSelected;
     public event Action<PresetBarItem>? SaveRequested;
@@ -52,7 +51,6 @@ internal sealed class PresetBar : Grid
         _borderBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
         _textPrimaryBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _textSecondaryBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.TextSecondary));
-        _accentBrush = ThemeService.Brush("PrimaryBrush") ?? new SolidColorBrush(Colors.DeepSkyBlue);
 
         _selectorLabel = new TextBlock
         {
@@ -127,8 +125,6 @@ internal sealed class PresetBar : Grid
         RefreshLabel();
     }
 
-    public PresetBarState State => _state;
-
     public void UpdateState(IReadOnlyList<PresetBarItem> items, string? activePresetId, bool isDirty)
     {
         _state.Update(items, activePresetId, isDirty);
@@ -152,7 +148,7 @@ internal sealed class PresetBar : Grid
         _borderBrush = border;
         _textPrimaryBrush = textPrimary;
         _textSecondaryBrush = textSecondary;
-        _accentBrush = accent;
+        _ = accent;
 
         _selectorButton.Background = surface;
         _selectorButton.BorderBrush = border;

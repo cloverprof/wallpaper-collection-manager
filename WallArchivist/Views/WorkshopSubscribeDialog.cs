@@ -178,7 +178,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private bool _isSearchPagination;
     private string _lastSearchText = "";
     private uint _currentPage = 1;
+    private uint _searchPageSize = 50u;
     private uint _totalMatching;
+    private bool HasNextSearchPage => _isSearchPagination && _currentItems.Count > 0 && (_currentPage * Math.Max(1u, _searchPageSize) < _totalMatching);
     private bool _isBusy;
     private bool _dialogClosed;
     private bool _suppressSelectionEvents;
@@ -897,7 +899,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _openSharePackButton.IsEnabled = !busy;
         _clearLinksButton.IsEnabled = !busy;
         _prevPageButton.IsEnabled = !busy && _isSearchPagination && _currentPage > 1;
-        _nextPageButton.IsEnabled = !busy && _isSearchPagination && (_currentPage * 50u < _totalMatching);
+        _nextPageButton.IsEnabled = !busy && HasNextSearchPage;
         foreach (var binding in _cardBindings.Values)
         {
             if (binding.DownloadButton is not null)
@@ -1088,6 +1090,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
 
                 _currentPage = result.Page;
                 _totalMatching = result.TotalMatching;
+                if (result.Page == 1)
+                    _searchPageSize = (result.Items.Count > 0 && result.Items.Count < 50 && (uint)result.Items.Count < result.TotalMatching)
+                        ? (uint)result.Items.Count
+                        : 50u;
                 _isSearchPagination = true;
                 _currentItems = result.Items.ToList();
                 _selectedIds.Clear();
@@ -1589,7 +1595,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         uint total = _totalMatching;
         _pageInfoText.Text = UiText.Format($"第 {pageNum:N0} 页 · 共 {total:N0} 条匹配");
         _prevPageButton.IsEnabled = !_isBusy && _currentPage > 1;
-        _nextPageButton.IsEnabled = !_isBusy && (_currentPage * 50u < _totalMatching);
+        _nextPageButton.IsEnabled = !_isBusy && HasNextSearchPage;
     }
 
     private void RenderEmptyState(string text)

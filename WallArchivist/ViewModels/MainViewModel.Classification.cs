@@ -44,7 +44,6 @@ public partial class MainViewModel
 
     public string? ClassificationNotice { get; private set; }
     public int LibraryCount => _wallpapers.Count;
-    public string ClassificationRulesJson => _classificationRules.ToJson();
     public string PersonalClassificationRulesJson => _personalRules.ToJson();
     internal ClassificationRules CurrentClassificationRules => _classificationRules;
     internal IReadOnlyList<HiddenClassificationFolder> HiddenClassificationFolders => _directorySettings.HiddenFolders;
@@ -59,7 +58,6 @@ public partial class MainViewModel
     private GallerySortRule[]? _activeViewSortOverride;
     internal IReadOnlyList<GallerySortRule> GallerySortRules => _activeViewSortOverride ?? _directorySettings.SortRules;
     internal bool HasActiveViewSortOverride => _activeViewSortOverride is not null;
-    internal bool SortsBySubscriptionTime => GallerySortRules.Any(rule => rule.Field == GallerySortField.SubscriptionTime);
     internal bool NeedsWorkshopSortStats => GallerySortRules.Any(rule => rule.Field is
         GallerySortField.SubscriptionTime or GallerySortField.CreationTime or GallerySortField.UpdateTime
         or GallerySortField.WorkshopSubscribers or GallerySortField.WorkshopFavorites
@@ -68,8 +66,6 @@ public partial class MainViewModel
     internal bool HasUnmeasuredDiskSizes => SortsByDiskSize
         && _wallpapers.Any(wallpaper => wallpaper.ProjectJsonPath is { Length: > 0 } path && !_diskSizes.ContainsKey(path));
     internal IReadOnlyList<SavedGalleryView> SavedGalleryViews => _directorySettings.SavedViews;
-    internal SavedGalleryView[] OrderedSavedGalleryViews() =>
-        SavedGalleryViews.OrderByDescending(v => v.Pinned).ToArray();
     internal SceneryShortcut? GeneralSceneryShortcut => _directorySettings.SceneryShortcut;
     internal IReadOnlyDictionary<string, WallpaperTagOverrides> ManualOverridesSnapshot() =>
         new Dictionary<string, WallpaperTagOverrides>(_wallpaperTagOverrides, StringComparer.OrdinalIgnoreCase);
@@ -146,56 +142,6 @@ public partial class MainViewModel
             SaveDirectorySettings(_directorySettings with { SceneryShortcut = shortcut });
     }
 
-    internal void SaveGalleryView(SavedGalleryView view)
-    {
-        if (SavedGalleryViews.Any(item => string.Equals(item.Name, view.Name, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException(UiText.Get("已有这个名称的视图。"));
-        SaveDirectorySettings(_directorySettings with { SavedViews = [.. SavedGalleryViews, view] });
-    }
-
-    internal void UpdateGalleryView(string existingName, SavedGalleryView updated)
-    {
-        var list = SavedGalleryViews.ToArray();
-        int idx = Array.FindIndex(list, item => string.Equals(item.Name, existingName, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0)
-        {
-            SaveGalleryView(updated);
-            return;
-        }
-        list[idx] = updated with { Name = list[idx].Name, Pinned = list[idx].Pinned };
-        SaveDirectorySettings(_directorySettings with { SavedViews = list });
-    }
-
-    internal void RenameGalleryView(string oldName, string newName)
-    {
-        string trimmed = (newName ?? "").Trim();
-        if (trimmed.Length == 0 || trimmed.Length > 60)
-            throw new InvalidOperationException(UiText.Get("名称最多 60 个字符。"));
-        var list = SavedGalleryViews.ToArray();
-        int idx = Array.FindIndex(list, item => string.Equals(item.Name, oldName, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0) return;
-        if (list.Where((_, i) => i != idx).Any(item => string.Equals(item.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException(UiText.Get("已有这个名称的视图。"));
-        list[idx] = list[idx] with { Name = trimmed };
-        SaveDirectorySettings(_directorySettings with { SavedViews = list });
-    }
-
-    internal bool TogglePinGalleryView(string name)
-    {
-        var list = SavedGalleryViews.ToArray();
-        int idx = Array.FindIndex(list, item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0) return false;
-        bool next = !list[idx].Pinned;
-        list[idx] = list[idx] with { Pinned = next };
-        SaveDirectorySettings(_directorySettings with { SavedViews = list });
-        return next;
-    }
-
-    internal void RemoveGalleryView(string name) => SaveDirectorySettings(_directorySettings with
-    {
-        SavedViews = SavedGalleryViews.Where(view => !string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray()
-    });
-
     internal bool MissingCharacterOnly
     {
         get => _missingCharacterOnly;
@@ -229,9 +175,6 @@ public partial class MainViewModel
         }
     }
 
-    internal bool HasThemeCache(WallpaperInfo wallpaper) => _themeCacheStore.ContainsWallpaper(wallpaper);
-    internal bool HasThemeOverride(WallpaperInfo wallpaper) => _themeOverrideStore.ContainsWallpaper(wallpaper);
-
     internal void SetActiveViewSortOverride(GallerySortRule[]? rules, bool rerollRandom = true)
     {
         _activeViewSortOverride = rules is null ? null : GallerySortRule.Normalize(rules);
@@ -245,8 +188,6 @@ public partial class MainViewModel
         if (!_directorySettings.SortRules.SequenceEqual(rules))
             SaveDirectorySettings(_directorySettings with { SortRules = rules });
     }
-
-    internal void SetSubscriptionTimes(IReadOnlyDictionary<ulong, uint> times) => _subscriptionTimes = times;
 
     internal void SetWorkshopStats(IReadOnlyDictionary<ulong, WorkshopSubscribedStats> stats)
     {
@@ -1040,8 +981,6 @@ public partial class MainViewModel
         UndoManager.Push(UiText.Format($"下移置顶「{label}」"), () => _pinnedItems.RestoreScope(scope, before), UndoEffects.GridStructure);
         return true;
     }
-
-    internal void ReloadPinnedItems() => _pinnedItems.Reload();
 
     internal bool SetClassificationFolderCover(FacetKey[] path, string? wallpaperIdentity,
         string? folderName = null, bool recordUndo = true)

@@ -52,6 +52,11 @@ public sealed partial class MainPage
     private bool _railInkOverridden;
     private bool _compactFilterButton, _overflowSearchHelpers, _overflowSecondaryActions;
     private LinearGradientBrush? _railBottomFadeBrush;
+    private LinearGradientBrush? _horizonFadeBrush;
+    private static readonly SolidColorBrush s_transparentShellBrush = new(Microsoft.UI.Colors.Transparent);
+    private static readonly FontFamily s_heroGiltHeadingFont = new("Georgia, SimSun");
+    private static readonly FontFamily s_heroDefaultHeadingFont = new("Segoe UI Variable Display, Microsoft YaHei UI");
+    private static readonly FontFamily s_heroCityCaptionFont = new("Cascadia Mono, Microsoft YaHei UI");
 
     private void Shell_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -918,10 +923,10 @@ public sealed partial class MainPage
         AgeRatingButton.Foreground = ThemeService.Brush(scenery || filtered ? "PrimaryBrush" : "TextPrimaryBrush");
         AgeRatingButton.Background = scenery || filtered
             ? (LookupGlassBrush("GlassToolbarActiveBgBrush") ?? ThemeService.Brush("SelectionBrush"))
-            : (LookupGlassBrush("GlassToolbarBgBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent));
+            : (LookupGlassBrush("GlassToolbarBgBrush") ?? s_transparentShellBrush);
         AgeRatingButton.BorderBrush = scenery || filtered
             ? (LookupGlassBrush("GlassToolbarActiveBorderBrush") ?? ThemeService.Brush("PrimaryBrush"))
-            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            : s_transparentShellBrush;
         bool browsing = !sets && !_showingPendingReviews && !scenery;
         ClassificationToggle.IsChecked = browsing && folders;
         AllWallpapersTab.IsChecked = browsing && !folders;
@@ -1707,11 +1712,23 @@ public sealed partial class MainPage
         bool showArt = scene && !themes.SuppressFollowArtwork;
         var personal = showArt && prefs.Personal && prefs.ArtworkId is { } id ? themes.Artwork(id) : null;
         _scene.Show(showArt ? prefs.Theme : null, prefs.Texture, personal, personal is null ? null : prefs);
-        var bg = themes.CanvasColor;
-        var fade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
-        foreach (var (position, opacity) in new[] { (0d, 0), (.42, 126), (.64, 222), (1d, 255) })
-            fade.GradientStops.Add(new GradientStop { Offset = position, Color = Color.FromArgb((byte)opacity, bg.R, bg.G, bg.B) });
-        Horizon.Background = fade;
+        if (!themes.Translucent)
+        {
+            var bg = themes.CanvasColor;
+            if (_horizonFadeBrush is null)
+            {
+                _horizonFadeBrush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(0, 1) };
+                _horizonFadeBrush.GradientStops.Add(new GradientStop { Offset = 0d });
+                _horizonFadeBrush.GradientStops.Add(new GradientStop { Offset = .42 });
+                _horizonFadeBrush.GradientStops.Add(new GradientStop { Offset = .64 });
+                _horizonFadeBrush.GradientStops.Add(new GradientStop { Offset = 1d });
+            }
+            _horizonFadeBrush.GradientStops[0].Color = Color.FromArgb(0, bg.R, bg.G, bg.B);
+            _horizonFadeBrush.GradientStops[1].Color = Color.FromArgb(126, bg.R, bg.G, bg.B);
+            _horizonFadeBrush.GradientStops[2].Color = Color.FromArgb(222, bg.R, bg.G, bg.B);
+            _horizonFadeBrush.GradientStops[3].Color = Color.FromArgb(255, bg.R, bg.G, bg.B);
+            Horizon.Background = _horizonFadeBrush;
+        }
         Horizon.Opacity = showArt ? 1d : 0d;
         WashTail.Opacity = showArt ? 1d : 0d;
         PaintWindow(themes);
@@ -1738,8 +1755,8 @@ public sealed partial class MainPage
         ThemeName.Text = UiText.Get("主题外观");
         // Expanded hero keeps the theme's character fonts; ApplyHeaderTypography swaps in the
         // functional UI font and resolved brushes while the sticky header is collapsed.
-        _heroHeadingFont = new FontFamily(prefs.Scene == "gilt" ? "Georgia, SimSun" : "Segoe UI Variable Display, Microsoft YaHei UI");
-        _heroCaptionFont = prefs.Scene == "city" ? new FontFamily("Cascadia Mono, Microsoft YaHei UI") : FunctionalHeaderFont;
+        _heroHeadingFont = prefs.Scene == "gilt" ? s_heroGiltHeadingFont : s_heroDefaultHeadingFont;
+        _heroCaptionFont = prefs.Scene == "city" ? s_heroCityCaptionFont : FunctionalHeaderFont;
         ApplyTextReadability();
         if (!themes.Animations) StopHeaderMotion();
         var cache = (IImageCacheService)App.Current.Services.GetService(typeof(IImageCacheService))!;

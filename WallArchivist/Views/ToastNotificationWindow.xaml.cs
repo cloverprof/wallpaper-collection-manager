@@ -198,7 +198,14 @@ public sealed partial class ToastNotificationWindow : Window
     private void MicrophonePrivacyLink_Click(object sender, RoutedEventArgs e) => OpenSettings("ms-settings:privacy-microphone");
     private void OpenSettings(string uri)
     {
-        Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Debug.WriteLine($"ToastNotificationWindow.OpenSettings failed: {ex.Message}");
+        }
         Dismiss();
     }
 }

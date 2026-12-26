@@ -65,7 +65,7 @@ internal static partial class WorkshopSubscriptions
             foreach (var batch in ids.Chunk(8))
             {
                 if (cancellation.IsCancellationRequested) break;
-                RunItemCalls(batch, id => send(_ugc, AppId, id), ConfirmFavorite, succeeded, unconfirmed);
+                RunItemCalls(batch, id => send(_ugc, AppId, id), ConfirmFavorite, succeeded, unconfirmed, cancellation);
                 attempted += batch.Length;
                 progress?.Report(attempted);
                 if (batch.All(unconfirmed.Contains)) break;

@@ -479,6 +479,8 @@ public sealed partial class BilibiliHarvestWindow : Window
             RebuildCurrentBucketList(preserveSelection: true);
         else if (_account is not { IsLoggedIn: true })
             _ = InitializeSessionOrQrAsync();
+        if (_account is { IsLoggedIn: true } acc && AccountAvatarImage.Source is null && !string.IsNullOrWhiteSpace(acc.AvatarUrl))
+            _ = LoadAccountAvatarAsync(acc.AvatarUrl);
         AppWindow.Show();
         WindowMaterialHelper.BringToFront(this);
     }

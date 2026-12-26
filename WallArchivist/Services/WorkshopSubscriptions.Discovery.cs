@@ -250,12 +250,14 @@ internal static partial class WorkshopSubscriptions
         text = text.Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">").Replace("&quot;", "\"");
 
         var lines = text.Split(['\r', '\n'])
-            .Select(line => Regex.Replace(line.Trim(), @"\s{2,}", " "))
+            .Select(line => MultiWhitespacePattern.Replace(line.Trim(), " "))
             .Where(line => line.Length > 0);
         string joined = string.Join("\n", lines);
         if (joined.Length <= maxLength) return joined;
         return joined[..Math.Max(1, maxLength - 1)].TrimEnd() + "…";
     }
+
+    private static readonly Regex MultiWhitespacePattern = new(@"\s{2,}", RegexOptions.Compiled);
 
     public static (string? Type, string? Resolution) ExtractTypeAndResolution(IEnumerable<string> tags)
     {
@@ -2495,78 +2497,6 @@ internal static partial class WorkshopSubscriptions
                 HasVoteCounts = true
             };
             return true;
-        }
-
-        public Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> BatchSearchGrouped(
-            IReadOnlyList<string> queries,
-            int maxPerQuery,
-            WorkshopSearchSort sort,
-            string? requiredTypeTag,
-            WallpaperRatingFilter ratingFilter,
-            IProgress<string>? progress,
-            CancellationToken cancellation)
-        {
-            var results = new Dictionary<string, IReadOnlyList<WorkshopRemoteItem>>(StringComparer.OrdinalIgnoreCase);
-            var distinct = queries
-                .Select(q => (q ?? "").Trim())
-                .Where(q => q.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            int limit = Math.Clamp(maxPerQuery, 1, 25);
-
-            for (int i = 0; i < distinct.Length; i++)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                string term = distinct[i];
-                int step = i + 1;
-                int total = distinct.Length;
-                progress?.Report(UiText.Format($"正在搜索 {step:N0} / {total:N0}：{term}"));
-                try
-                {
-                    var page = SearchWorkshop(term, sort, requiredTypeTag, ratingFilter, page: 1, cancellation);
-                    results[term] = page.Items.Take(limit).ToArray();
-                }
-                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
-                catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or OperationCanceledException)
-                {
-                    // Single term failure must not abort the rest of the batch
-                    results[term] = [];
-                    System.Diagnostics.Debug.WriteLine($"Grouped search term failed (#{step}): {ex.GetType().Name}");
-                }
-            }
-            return results;
-        }
-
-        public List<WorkshopRemoteItem> BatchSearchByNames(
-            IReadOnlyList<string> queries,
-            int candidatesPerQuery,
-            WorkshopSearchSort sort,
-            string? requiredTypeTag,
-            WallpaperRatingFilter ratingFilter,
-            IProgress<string>? progress,
-            CancellationToken cancellation)
-        {
-            var results = new List<WorkshopRemoteItem>();
-            var seen = new HashSet<ulong>();
-            int limit = Math.Clamp(candidatesPerQuery, 1, 10);
-
-            for (int i = 0; i < queries.Count; i++)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                string term = queries[i];
-                int step = i + 1;
-                int total = queries.Count;
-                progress?.Report(UiText.Format($"正在搜索 {step:N0} / {total:N0}：{term}"));
-                var page = SearchWorkshop(term, sort, requiredTypeTag, ratingFilter, page: 1, cancellation);
-                int added = 0;
-                foreach (var item in page.Items)
-                {
-                    if (!seen.Add(item.Id)) continue;
-                    results.Add(item with { SourceHint = term });
-                    if (++added >= limit) break;
-                }
-            }
-            return results;
         }
 
         public Dictionary<ulong, WorkshopDownloadStatus> GetDownloadStatuses(IReadOnlyList<ulong> ids)

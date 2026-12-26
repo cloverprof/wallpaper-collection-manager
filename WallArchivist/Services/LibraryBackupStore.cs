@@ -195,10 +195,9 @@ internal sealed class LibraryBackupStore(string profile)
             validatedArtwork = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (rel, b64) in backup.PresetArtworkBase64)
             {
-                if (!ThemePresetStore.IsPresetArtworkRelativePath(rel) || string.IsNullOrWhiteSpace(b64))
+                if (!ThemePresetStore.IsPresetArtworkRelativePath(rel) || string.IsNullOrWhiteSpace(b64)
+                    || !System.Buffers.Text.Base64.IsValid(b64))
                     throw new InvalidDataException(UiText.Get("备份项目的格式不正确。"));
-                try { _ = Convert.FromBase64String(b64); }
-                catch (FormatException) { throw new InvalidDataException(UiText.Get("备份项目的格式不正确。")); }
                 validatedArtwork[rel] = b64;
             }
         }

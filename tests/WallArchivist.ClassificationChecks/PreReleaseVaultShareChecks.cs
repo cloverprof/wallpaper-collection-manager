@@ -34,13 +34,7 @@ internal static class PreReleaseVaultShareChecks
         }
     }
 
-    private static string LocateRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-            dir = dir.Parent;
-        return dir?.FullName ?? throw new DirectoryNotFoundException("Could not locate repo root.");
-    }
+    private static string LocateRepoRoot() => CheckTestHelpers.RequireRepoRoot();
 
     private static void ClearReadOnlyRecursive(DirectoryInfo dir)
     {

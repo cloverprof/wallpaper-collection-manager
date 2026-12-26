@@ -143,7 +143,11 @@ internal static class CommunityCli
                     File.ReadAllText(manifestPath, Encoding.UTF8), ClassificationRules.JsonOptions);
                 if (prev is not null) revision = prev.Revision + 1;
             }
-            catch { }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Failed to read existing manifest.json at '{manifestPath}': {ex.Message}");
+                return 1;
+            }
         }
 
         var report = CommunityClassification.BuildCommunityPack(communityDir, version, revision);

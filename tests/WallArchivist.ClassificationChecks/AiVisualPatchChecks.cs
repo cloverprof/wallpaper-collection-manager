@@ -506,19 +506,6 @@ internal static class AiVisualPatchChecks
             "SmartSetQuery preserves standard customTags chips and filters accurately");
     }
 
-    private static bool ThrowsInvalidData(Action action)
-    {
-        try { action(); return false; }
-        catch (InvalidDataException) { return true; }
-    }
-
-    private static byte[] MakeSolid(int w, int h, byte r, byte g, byte b)
-    {
-        byte[] bgra = new byte[w * h * 4];
-        for (int i = 0; i < bgra.Length; i += 4)
-        {
-            bgra[i] = b; bgra[i + 1] = g; bgra[i + 2] = r; bgra[i + 3] = 255;
-        }
-        return bgra;
-    }
+    private static bool ThrowsInvalidData(Action action) => CheckTestHelpers.ThrowsInvalidData(action);
+    private static byte[] MakeSolid(int w, int h, byte r, byte g, byte b) => CheckTestHelpers.MakeSolid(w, h, r, g, b);
 }

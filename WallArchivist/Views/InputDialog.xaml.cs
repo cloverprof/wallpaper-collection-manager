@@ -13,6 +13,7 @@ public sealed partial class InputDialog : Window
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private SystemBackdrop? _backdrop;
     private LinearGradientBrush? _glassRimBrush;
+    private SecondaryThemeSignature? _lastThemeSignature;
     private bool _shown;
     private bool _closed;
 
@@ -34,22 +35,24 @@ public sealed partial class InputDialog : Window
         InputBox.TextChanged += OnInputTextChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += OnClosed;
-        ApplyMaterial();
     }
 
     private void ApplyMaterial()
     {
         if (_closed) return;
         var theme = ThemeService.Active;
-        WindowMaterialHelper.Sync(this, RootGrid, ref _backdrop, ApplyMaterial, enableLiveGlass: true);
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        if (_lastThemeSignature == signature)
+            return;
+        WindowMaterialHelper.Sync(this, RootGrid, ref _backdrop, ApplyMaterial, enableLiveGlass: false);
+        signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
+        _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         RootGrid.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush,
             palette.IsTranslucent,
             palette.IsLight,
             ThemeService.Brush("BorderBrush"));
-        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)

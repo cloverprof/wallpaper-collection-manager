@@ -347,15 +347,5 @@ internal static class W6PerformanceAndUxChecks
             "W6: Every non-Application local Resources[\"...\"] lookup exists in its paired XAML (" + string.Join("; ", missing) + ")");
     }
 
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
-    }
+    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

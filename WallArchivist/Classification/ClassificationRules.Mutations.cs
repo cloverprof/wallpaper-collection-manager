@@ -5,6 +5,14 @@ namespace WallArchivist.Classification;
 
 public sealed partial record ClassificationRules
 {
+    private static ClassificationRules ValidateInMemory(ClassificationRules rules)
+    {
+        if (rules.Version != CurrentVersion)
+            throw new InvalidDataException(UiText.Get("规则文件的 version 必须为 1。"));
+        rules.Validate();
+        return rules;
+    }
+
     public static bool CanEditCategory(FacetKey key) =>
         key.Id.Length > 0 && key.Kind is FacetKind.Work or FacetKind.Character or FacetKind.Scenery
         && !key.Id.StartsWith("local:", StringComparison.OrdinalIgnoreCase)
@@ -37,7 +45,7 @@ public sealed partial record ClassificationRules
                         ? [current.Name] : [],
                     trimmed);
                 works[index] = current with { Name = trimmed, Aliases = aliases };
-                return Parse((this with { Works = works }).ToJson());
+                return ValidateInMemory(this with { Works = works });
             }
             case FacetKind.Character:
             {
@@ -57,7 +65,7 @@ public sealed partial record ClassificationRules
                     trimmed);
                 characters[charIndex] = current with { Name = trimmed, Aliases = aliases };
                 works[workIndex] = works[workIndex] with { Characters = characters };
-                return Parse((this with { Works = works }).ToJson());
+                return ValidateInMemory(this with { Works = works });
             }
             case FacetKind.Scenery:
             {
@@ -72,7 +80,7 @@ public sealed partial record ClassificationRules
                         ? [current.Name] : [],
                     trimmed);
                 scenery[index] = current with { Name = trimmed, Aliases = aliases };
-                return Parse((this with { Scenery = scenery }).ToJson());
+                return ValidateInMemory(this with { Scenery = scenery });
             }
             default:
                 throw new InvalidOperationException(UiText.Get("此分类类型不支持重命名。"));
@@ -129,7 +137,7 @@ public sealed partial record ClassificationRules
                         items[itemId] = labels with { Characters = rewritten };
                     }
                 }
-                return Parse((this with { Works = works.ToArray(), Items = items }).ToJson());
+                return ValidateInMemory(this with { Works = works.ToArray(), Items = items });
             }
             case FacetKind.Work:
             {
@@ -209,7 +217,7 @@ public sealed partial record ClassificationRules
                             items[itemId] = labels with { WorkIds = workIds, WorkEvidence = workEv, Characters = chars };
                     }
                 }
-                return Parse((this with { Works = works.ToArray(), Items = items }).ToJson());
+                return ValidateInMemory(this with { Works = works.ToArray(), Items = items });
             }
             case FacetKind.Scenery:
             {
@@ -234,7 +242,7 @@ public sealed partial record ClassificationRules
                         items[itemId] = labels with { SceneryIds = rewritten };
                     }
                 }
-                return Parse((this with { Scenery = scenery.ToArray(), Items = items }).ToJson());
+                return ValidateInMemory(this with { Scenery = scenery.ToArray(), Items = items });
             }
             default:
                 throw new InvalidOperationException(UiText.Get("此分类类型不支持合并。"));

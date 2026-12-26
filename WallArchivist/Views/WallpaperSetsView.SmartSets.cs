@@ -74,7 +74,6 @@ public sealed class WallpaperSetRow
     internal WallpaperInfo? Wallpaper { get; }
     internal string[] CollagePaths { get; }
     public bool IsSmartSet => Folder?.Kind == WallpaperSetKind.SmartFilter;
-    public bool HasSetGlyph => Folder is not null;
     public string SetGlyph => IsSmartSet ? "\uE71C" : "\uE8B7";
     public Visibility SetGlyphVisibility => Folder is not null ? Visibility.Visible : Visibility.Collapsed;
     public string FallbackGlyph => Folder is null ? "\uEB9F" : (IsSmartSet ? "\uE71C" : "\uE8B7");

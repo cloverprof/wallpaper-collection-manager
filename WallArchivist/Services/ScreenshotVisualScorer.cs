@@ -506,12 +506,12 @@ internal static class ScreenshotVisualScorer
                 if (isShowcaseOrTruncated)
                 {
                     conf = ScreenshotMatchConfidence.Review;
-                    reviewNote = cleanedTitle.SuitabilityReason ?? "疑似合集或展示类视频，留空待确认";
+                    reviewNote = cleanedTitle.SuitabilityReason ?? UiText.Get("疑似合集或展示类视频，留空待确认");
                 }
                 else if (c.HasTitleConflict)
                 {
                     conf = ScreenshotMatchConfidence.Review;
-                    reviewNote = "OCR 提取的编号与截图标题差异较大，请人工核对封面";
+                    reviewNote = UiText.Get("OCR 提取的编号与截图标题差异较大，请人工核对封面");
                 }
                 else if (c.IsExactIdMatch && cleanedTitle.IdSource is ScreenshotIdSourceKind.ExplicitWorkshopUrl or ScreenshotIdSourceKind.ExplicitLabeledId)
                 {
@@ -524,7 +524,7 @@ internal static class ScreenshotVisualScorer
                 else if (!hasSourceCover || !c.VisualScore.HasValue)
                 {
                     conf = ScreenshotMatchConfidence.Review;
-                    reviewNote = "缺少封面视觉比对，留空待确认";
+                    reviewNote = UiText.Get("缺少封面视觉比对，留空待确认");
                 }
                 else
                 {
@@ -547,17 +547,17 @@ internal static class ScreenshotVisualScorer
                     else if (!evidenceAllowsHighConf)
                     {
                         conf = ScreenshotMatchConfidence.Review;
-                        reviewNote = "封面结构或原始亮度相关性不足，留空待人工核对";
+                        reviewNote = UiText.Get("封面结构或原始亮度相关性不足，留空待人工核对");
                     }
                     else if (!clearMargin)
                     {
                         conf = ScreenshotMatchConfidence.Review;
-                        reviewNote = "前两名候选封面或评分接近，请放大核对后手动选择";
+                        reviewNote = UiText.Get("前两名候选封面或评分接近，请放大核对后手动选择");
                     }
                     else
                     {
                         conf = ScreenshotMatchConfidence.Review;
-                        reviewNote = "封面或标题匹配置信度偏低，请人工核对";
+                        reviewNote = UiText.Get("封面或标题匹配置信度偏低，请人工核对");
                     }
                 }
             }
@@ -581,25 +581,25 @@ internal static class ScreenshotVisualScorer
     {
         var parts = new List<string>();
         if (c.IsExactIdMatch)
-            parts.Add(c.HasTitleConflict ? "ID 命中（标题冲突）" : "工坊 ID 精确命中");
+            parts.Add(c.HasTitleConflict ? UiText.Get("ID 命中（标题冲突）") : UiText.Get("工坊 ID 精确命中"));
         if (c.IsCreatorMatched)
-            parts.Add("作者核验");
+            parts.Add(UiText.Get("作者核验"));
         if (c.VisualScore.HasValue)
         {
             int pct = Math.Clamp((int)MathF.Round(c.VisualScore.Value * 100f), 0, 100);
-            parts.Add($"封面 {pct}%");
+            parts.Add(UiText.Format($"封面 {pct}%"));
         }
         else
         {
-            parts.Add("无封面比对");
+            parts.Add(UiText.Get("无封面比对"));
         }
 
-        if (c.TitleScore >= 0.75f) parts.Add("标题强匹配");
-        else if (c.TitleScore >= 0.45f) parts.Add("标题相关");
-        else if (c.TitleScore > 0f) parts.Add("标题弱匹配");
+        if (c.TitleScore >= 0.75f) parts.Add(UiText.Get("标题强匹配"));
+        else if (c.TitleScore >= 0.45f) parts.Add(UiText.Get("标题相关"));
+        else if (c.TitleScore > 0f) parts.Add(UiText.Get("标题弱匹配"));
 
-        if (conf == ScreenshotMatchConfidence.High) parts.Add("高可信");
-        else if (closeRunnerUp) parts.Add("候选接近");
+        if (conf == ScreenshotMatchConfidence.High) parts.Add(UiText.Get("高可信"));
+        else if (closeRunnerUp) parts.Add(UiText.Get("候选接近"));
 
         return string.Join(" · ", parts);
     }

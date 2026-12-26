@@ -341,15 +341,7 @@ internal static class WallpaperSetChecks
                   && diskCheck.Get(smart.Id).SmartQuery?.UnclassifiedOnly == true,
                 "Wave E: shared WallpaperSetStore keeps added sets/wallpapers intact after smart set update");
 
-            // 2. Subdirectory preservation contract on reload: existing Manual subdir survives, deleted/smart falls back to null.
-            Guid? ResolveReload(WallpaperSetStore s, Guid? prev) =>
-                prev is { } id && s.Find(id) is { Kind: WallpaperSetKind.Manual } ? id : null;
-            check(ResolveReload(diskCheck, subFolder) == subFolder
-                  && ResolveReload(diskCheck, smart.Id) is null
-                  && ResolveReload(diskCheck, Guid.NewGuid()) is null,
-                "Wave E: reload retains existing Manual subdirectory and falls back to root for missing/smart IDs");
-
-            // 3. Ctrl+1..9 shortcut mapping: pinned entries only (< 9 must never spill into unpinned manual/smart sets).
+            // 2. Ctrl+1..9 shortcut mapping: pinned entries only (< 9 must never spill into unpinned manual/smart sets).
             var ordered = diskCheck.OrderedUnifiedEntries();
             var pinnedOnly = ordered.Where(entry => entry.Pinned).ToArray();
             check(pinnedOnly.Length == 1
@@ -358,7 +350,7 @@ internal static class WallpaperSetChecks
                   && ordered.Length > pinnedOnly.Length,
                 "Wave E: PinnedEntries strictly matches pinned prefix of OrderedUnifiedEntries (no unpinned spill)");
 
-            // 4. Static source guards across Wave E fixed files.
+            // 3. Static source guard: zero bypass 'new WallpaperSetStore(' outside MainViewModel.WallpaperSets.cs.
             string appDir = WallArchivist.ClassificationChecks.NativeImageStreamGuardChecks.FindProductionSourceRoot();
             var extraStoreNews = Directory.EnumerateFiles(appDir, "*.cs", SearchOption.AllDirectories)
                 .Select(path => (Rel: Path.GetRelativePath(appDir, path).Replace('\\', '/'), Text: File.ReadAllText(path)))
@@ -373,28 +365,6 @@ internal static class WallpaperSetChecks
                 extraStoreNews.Length == 0
                     ? "Wave E: zero bypass 'new WallpaperSetStore(' calls outside MainViewModel.WallpaperSets.cs"
                     : "Wave E bypass WallpaperSetStore allocations found: " + string.Join(", ", extraStoreNews));
-
-            string savedViewsCs = File.ReadAllText(Path.Combine(appDir, "Views", "MainPage.SavedViews.cs"));
-            int shortcutIdx = savedViewsCs.IndexOf("ApplySavedViewByShortcutIndexAsync", StringComparison.Ordinal);
-            string shortcutBody = shortcutIdx >= 0 ? savedViewsCs.Substring(shortcutIdx, Math.Min(420, savedViewsCs.Length - shortcutIdx)) : "";
-            int menuIdx = savedViewsCs.IndexOf("BuildUnifiedSetContextMenu", StringComparison.Ordinal);
-            string menuBody = menuIdx >= 0 ? savedViewsCs.Substring(menuIdx, Math.Min(300, savedViewsCs.Length - menuIdx)) : "";
-            check(shortcutBody.Contains(".Where(entry => entry.Pinned)", StringComparison.Ordinal)
-                  && !menuBody.Contains("var store = ViewModel.GetWallpaperSetsStore()", StringComparison.Ordinal),
-                "Wave E: Ctrl+1..9 filters Pinned only and BuildUnifiedSetContextMenu does not capture stale store");
-
-            string setsViewCs = File.ReadAllText(Path.Combine(appDir, "Views", "WallpaperSetsView.xaml.cs"));
-            int reloadIdx = setsViewCs.IndexOf("internal void ReloadFromDisk()", StringComparison.Ordinal);
-            string reloadBody = reloadIdx >= 0 ? setsViewCs.Substring(reloadIdx, Math.Min(900, setsViewCs.Length - reloadIdx)) : "";
-            check(reloadBody.Contains("previousFolderId", StringComparison.Ordinal)
-                  && reloadBody.Contains("_store.Find(id) is { Kind: WallpaperSetKind.Manual }", StringComparison.Ordinal)
-                  && !reloadBody.Contains("_folderId = null;", StringComparison.Ordinal),
-                "Wave E: WallpaperSetsView.ReloadFromDisk preserves existing Manual subdirectory");
-
-            string backupCs = File.ReadAllText(Path.Combine(appDir, "ViewModels", "MainViewModel.Backup.cs"));
-            int reloadCalls = System.Text.RegularExpressions.Regex.Matches(backupCs, @"ThemeService\.Active\.PresetStore\.Reload\(\)").Count;
-            check(reloadCalls == 2,
-                $"Wave E: MainViewModel.Backup.cs reloads PresetStore in both restore paths (actual={reloadCalls})");
         }
         finally
         {

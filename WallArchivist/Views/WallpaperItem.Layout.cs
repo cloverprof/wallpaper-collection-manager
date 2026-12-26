@@ -388,7 +388,7 @@ public sealed partial class WallpaperItem
         }
         else
         {
-            ClearGlyphShadows();
+            ClearTextGlyphShadows();
         }
     }
 

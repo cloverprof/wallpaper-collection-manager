@@ -284,8 +284,8 @@ internal static class BilibiliCoverMatcherChecks
         // Encode a 24-bit uncompressed BMP in memory (zero System.Drawing dependency!) and verify WIC CompareImageBytes.
         byte[] src = RenderDetailedAnimeScene(160, 90, seed: 123);
         byte[] crop = CropBgra(src, 160, 90, 70, 0, 90, 90);
-        byte[] srcBmp = EncodeBmp24(src, 160, 90);
-        byte[] cropBmp = EncodeBmp24(crop, 90, 90);
+        byte[] srcBmp = CheckTestHelpers.EncodeBmp24(src, 160, 90);
+        byte[] cropBmp = CheckTestHelpers.EncodeBmp24(crop, 90, 90);
 
         var ev = BilibiliCoverMatcher.CompareImageBytes(srcBmp, cropBmp);
         check(ev.VisualScore >= 0.90f && ev.IsHighConfidenceEligible,
@@ -598,37 +598,6 @@ internal static class BilibiliCoverMatcherChecks
             dst[o + 3] = src[o + 3];
         }
         return dst;
-    }
-
-    private static byte[] EncodeBmp24(byte[] bgra, int w, int h)
-    {
-        int rowStride = ((w * 3 + 3) / 4) * 4;
-        int pixelBytes = rowStride * h;
-        var bmp = new byte[54 + pixelBytes];
-        bmp[0] = (byte)'B';
-        bmp[1] = (byte)'M';
-        BitConverter.TryWriteBytes(bmp.AsSpan(2, 4), bmp.Length);
-        BitConverter.TryWriteBytes(bmp.AsSpan(10, 4), 54);
-        BitConverter.TryWriteBytes(bmp.AsSpan(14, 4), 40);
-        BitConverter.TryWriteBytes(bmp.AsSpan(18, 4), w);
-        BitConverter.TryWriteBytes(bmp.AsSpan(22, 4), h);
-        BitConverter.TryWriteBytes(bmp.AsSpan(26, 2), (ushort)1);
-        BitConverter.TryWriteBytes(bmp.AsSpan(28, 2), (ushort)24);
-        BitConverter.TryWriteBytes(bmp.AsSpan(34, 4), pixelBytes);
-        for (int y = 0; y < h; y++)
-        {
-            int srcY = h - 1 - y;
-            int dstRow = 54 + y * rowStride;
-            for (int x = 0; x < w; x++)
-            {
-                int so = (srcY * w + x) * 4;
-                int doff = dstRow + x * 3;
-                bmp[doff] = bgra[so];
-                bmp[doff + 1] = bgra[so + 1];
-                bmp[doff + 2] = bgra[so + 2];
-            }
-        }
-        return bmp;
     }
 
     private static WorkshopRemoteItem MakeItem(ulong id, string title, ulong subs) =>

@@ -190,7 +190,7 @@ public sealed partial class MainPage
         try
         {
             DismissFirstRunWelcomeBanner();
-            await ShowOnboardingGuideAsync(isFirstRun: false, initialModuleIndex: 0);
+            await ShowOnboardingGuideAsync(initialModuleIndex: 0);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -205,7 +205,7 @@ public sealed partial class MainPage
     {
         try
         {
-            await ShowOnboardingGuideAsync(isFirstRun: false, initialModuleIndex: 0);
+            await ShowOnboardingGuideAsync(initialModuleIndex: 0);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -213,7 +213,7 @@ public sealed partial class MainPage
         }
     }
 
-    internal Task ShowOnboardingGuideAsync(bool isFirstRun, int initialModuleIndex = 0)
+    internal Task ShowOnboardingGuideAsync(int initialModuleIndex = 0)
     {
         if (_onboardingDialogOpen || _mainTourController?.IsActive == true || XamlRoot is null || !IsLoaded)
             return Task.CompletedTask;

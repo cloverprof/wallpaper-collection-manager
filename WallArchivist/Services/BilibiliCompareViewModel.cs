@@ -1,23 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
 internal readonly record struct BilibiliCoverSize(double Width, double Height);
-
-internal enum BilibiliMatchBasisKind
-{
-    ExactId,
-    TitleConflict,
-    VisualScore,
-    Pending
-}
-
-internal readonly record struct BilibiliMatchBasis(
-    BilibiliMatchBasisKind Kind,
-    int? Percent,
-    string LabelKey);
 
 internal enum BilibiliCardTemplateKind
 {
@@ -25,36 +11,6 @@ internal enum BilibiliCardTemplateKind
     Compilation,
     SourceOnly,
     Ignored
-}
-
-internal enum ComparisonSelectionMode
-{
-    Single,
-    Multiple,
-    ReadOnly
-}
-
-internal enum CandidateAvailability
-{
-    Available,
-    Owned,
-    Subscribed,
-    FilteredOut,
-    Busy
-}
-
-[Flags]
-internal enum WorkshopTrait
-{
-    None = 0,
-    Customizable = 1 << 0,
-    AudioResponsive = 1 << 1,
-    Approved = 1 << 2,
-    MediaIntegration = 1 << 3,
-    Hdr = 1 << 4,
-    PuppetWarp = 1 << 5,
-    CorsairICue = 1 << 6,
-    RazerChroma = 1 << 7
 }
 
 internal readonly record struct WorkshopVoteSummary(
@@ -130,36 +86,6 @@ internal static class BilibiliCompareViewModel
         @"(?<!\d)(\d{3,5})\s*[xX×]\s*(\d{3,5})(?!\d)",
         RegexOptions.Compiled);
 
-    private static readonly Regex MultiSpacePattern = new(
-        @"\s{2,}|\t",
-        RegexOptions.Compiled);
-
-    /// <summary>
-    /// Responsive equal 16:9 cover frame dimensions based on Root.ActualWidth DIP breakpoints:
-    ///   &lt; 1080      → 128 × 72
-    ///   1080–1159   → 144 × 81
-    ///   ≥ 1160      → 160 × 90
-    /// </summary>
-    public static BilibiliCoverSize ResolveCoverSize(double rootWidthDip)
-    {
-        if (rootWidthDip < 1080)
-            return new BilibiliCoverSize(128, 72);
-        if (rootWidthDip < 1160)
-            return new BilibiliCoverSize(144, 81);
-        return new BilibiliCoverSize(160, 90);
-    }
-
-    // Allow for the source controls, column gutters and 152 DIP of data per candidate.
-    public static (bool Top, int Columns, int CoverHeight) ComparisonLayout(double innerWidth, int count)
-    {
-        int columns = Math.Clamp(count, 1, 6);
-        bool top = innerWidth < 216 + columns * 180;
-        if (top && innerWidth < columns * 164 - 8)
-            columns = (columns + 1) / 2;
-        double cell = (innerWidth - (top ? 0 : 216) + 8) / columns - 8;
-        return (top, columns, (int)Math.Clamp((cell - 12) * 9 / 16, 78, 126));
-    }
-
     public static string LocalizeWallpaperType(string? rawType) => (rawType ?? "").Trim().ToLowerInvariant() switch
     {
         "scene" => UiText.Get("场景"),
@@ -223,17 +149,6 @@ internal static class BilibiliCompareViewModel
         return raw.Length <= 12 ? raw : raw[..11] + "…";
     }
 
-    /// <summary>
-    /// Matches WorkshopSubscribeDialog.cs:1826-1840 rating labels (G / PG-13 / R-18 / 未知).
-    /// </summary>
-    public static string FormatContentRating(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => "G",
-        WallpaperContentRating.Questionable => "PG-13",
-        WallpaperContentRating.Mature => "R-18",
-        _ => UiText.Get("未知")
-    };
-
     public static string FormatFileSize(long bytes) => bytes <= 0 ? "—" : FormatFileSize((ulong)bytes);
 
     public static string FormatFileSize(ulong bytes)
@@ -247,34 +162,7 @@ internal static class BilibiliCompareViewModel
     }
 
     /// <summary>
-    /// Determines the match basis for the currently previewed candidate (strict precedence per Astra Section 2.5):
-    ///   1. IsExactIdMatch &amp;&amp; !HasTitleConflict → ● 工坊 ID
-    ///   2. HasTitleConflict                     → ● 标题不符
-    ///   3. VisualScore has value                → ● 封面 {pct}%
-    ///   4. otherwise                            → ● 待确认
-    /// </summary>
-    public static BilibiliMatchBasis ResolveMatchBasis(RankedCandidateResult? ranked)
-    {
-        if (ranked is null)
-            return new BilibiliMatchBasis(BilibiliMatchBasisKind.Pending, null, "待确认");
-
-        if (ranked.IsExactIdMatch && !ranked.HasTitleConflict)
-            return new BilibiliMatchBasis(BilibiliMatchBasisKind.ExactId, null, "工坊 ID");
-
-        if (ranked.HasTitleConflict)
-            return new BilibiliMatchBasis(BilibiliMatchBasisKind.TitleConflict, null, "标题不符");
-
-        if (ranked.VisualScore is { } vs)
-        {
-            int pct = Math.Clamp((int)MathF.Round(vs * 100f), 0, 100);
-            return new BilibiliMatchBasis(BilibiliMatchBasisKind.VisualScore, pct, "封面 {0}%");
-        }
-
-        return new BilibiliMatchBasis(BilibiliMatchBasisKind.Pending, null, "待确认");
-    }
-
-    /// <summary>
-    /// Selects the card template according to Astra Section 3B:
+    /// Selects the card template:
     /// - IgnoredNonWallpaper → slim 36px single-line row (zero image decoding)
     /// - 2+ resolved direct Workshop IDs (even when bucketed as HighConfidence / AlreadyOwned) → Compilation card
     /// - SuspectedFakeCloudOnly / Unmatched / zero-candidate items / 0-1 candidate SuspectedCompilation → SourceOnly card
@@ -322,23 +210,6 @@ internal static class BilibiliCompareViewModel
     }
 
     /// <summary>
-    /// Returns the 0-based candidate index currently selected for single-selection subscription,
-    /// or -1 if nothing is selected or multiple Workshop IDs are selected.
-    /// </summary>
-    public static int FindSingleSelectedCandidateIndex(BilibiliHarvestItem item)
-    {
-        if (!item.ShouldSubscribe || item.SelectedWorkshopIds.Count != 1)
-            return -1;
-        ulong targetId = item.SelectedWorkshopIds[0];
-        for (int i = 0; i < item.Candidates.Count; i++)
-        {
-            if (item.Candidates[i].Item.Id == targetId)
-                return i;
-        }
-        return -1;
-    }
-
-    /// <summary>
     /// Returns whether the previewed candidate matches the item's active subscription selection.
     /// For multi-ID compilations, checks membership in SelectedWorkshopIds.
     /// </summary>
@@ -369,39 +240,6 @@ internal static class BilibiliCompareViewModel
         string first = parts[0].Length > 12 ? parts[0][..11] + "…" : parts[0];
         string sep = UiText.IsEnglish ? ", " : "、";
         return ($"{first} + {parts.Count - 1}", string.Join(sep, parts));
-    }
-
-    /// <summary>
-    /// Formats the cleanup checkbox label dynamically from the video's actual source.
-    /// </summary>
-    public static string GetCleanupLabelKey(BilibiliSourceKind sourceKind) =>
-        sourceKind == BilibiliSourceKind.WatchLater ? "移出稍后再看" : "移出收藏夹";
-
-    /// <summary>
-    /// Extracts the whitelisted functional Wallpaper Engine traits from raw Workshop tags,
-    /// dropping generic genre tags (Anime, Girl, 2D, etc.) so Astra's V2 multi-candidate UI
-    /// highlights Customizable / Audio Responsive cleanly without tag soup.
-    /// </summary>
-    public static WorkshopTrait ResolveFunctionalTraits(IEnumerable<string>? tags)
-    {
-        if (tags is null) return WorkshopTrait.None;
-        WorkshopTrait result = WorkshopTrait.None;
-        foreach (string raw in tags)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            string norm = raw.Trim();
-            if (norm.IndexOf("  ", StringComparison.Ordinal) >= 0 || norm.IndexOf('\t') >= 0)
-                norm = MultiSpacePattern.Replace(norm, " ");
-            if (norm.Equals("Customizable", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Customizable;
-            else if (norm.Equals("Audio Responsive", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.AudioResponsive;
-            else if (norm.Equals("Approved", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Approved;
-            else if (norm.Equals("Media Integration", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.MediaIntegration;
-            else if (norm.Equals("HDR", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.Hdr;
-            else if (norm.Equals("Puppet Warp", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.PuppetWarp;
-            else if (norm.Equals("Corsair iCUE", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.CorsairICue;
-            else if (norm.Equals("Razer Chroma", StringComparison.OrdinalIgnoreCase)) result |= WorkshopTrait.RazerChroma;
-        }
-        return result;
     }
 
     /// <summary>
@@ -463,70 +301,7 @@ internal static class BilibiliCompareViewModel
     }
 
     /// <summary>
-    /// Fixed-slot responsive pagination count per Astra Section 4.1:
-    /// 3 visible candidate slots when available candidate width >= 3 * 248 + 16 (760 DIP), else 2.
-    /// </summary>
-    public static int ResolveResponsiveCandidateSlots(double availableCandidateWidthDip) =>
-        availableCandidateWidthDip >= 3 * 248 + 16 ? 3 : 2;
-
-    /// <summary>
-    /// Formats a candidate's visual similarity percentage near the active threshold with 1 decimal place
-    /// (e.g. 59.6% vs 60% gate) so rounding never confuses the user.
-    /// </summary>
-    public static string FormatVisualScoreNearThreshold(float? visualScore, int minVisualPercent)
-    {
-        if (!visualScore.HasValue)
-            return UiText.Get("未比对封面 · 可点上方“重比封面”或按 Space 核对");
-        return BilibiliCandidateRanker.FormatVisualPercentForGate(visualScore.Value, minVisualPercent);
-    }
-
-    /// <summary>
-    /// Formats a concise tooltip explaining why the top-ranked candidate won.
-    /// </summary>
-    public static string FormatRankReasonsTooltip(CandidateEvaluation? evaluation)
-    {
-        if (evaluation is null || evaluation.Reasons.Length == 0)
-            return "";
-        string sep = UiText.IsEnglish ? "; " : "；";
-        return string.Join(sep, evaluation.Reasons.Select(r => r.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
-    }
-
-    /// <summary>
-    /// Formats a 1-based candidate rank badge (e.g., "#1" / "第 1 项") and page range label (e.g., "1–3 / 10").
-    /// </summary>
-    public static string FormatCandidatePageRange(int pageStartIndex, int visibleCount, int totalCount)
-    {
-        if (totalCount <= 0 || visibleCount <= 0)
-            return "0 / 0";
-        int start = Math.Clamp(pageStartIndex, 0, totalCount - 1) + 1;
-        int end = Math.Min(totalCount, start + visibleCount - 1);
-        return start == end ? $"{start} / {totalCount}" : $"{start}–{end} / {totalCount}";
-    }
-
-    public static string FormatSelectionStatusLabel(BilibiliHarvestItem item, int? displayedOneBasedRank = null)
-    {
-        ArgumentNullException.ThrowIfNull(item);
-        if (item.SelectionIntent == CandidateSelectionIntent.ManualNone)
-            return UiText.Get("已取消选择");
-        if (item.SelectionIntent == CandidateSelectionIntent.ManualPick)
-        {
-            if (item.IsManualPickFilteredOut)
-                return UiText.Get("手选项不符合当前筛选");
-            if (displayedOneBasedRank is { } rank and > 0)
-                return UiText.Format($"手选 · 第 {rank} 项");
-            return UiText.Get("手动指定");
-        }
-        if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
-        {
-            if (displayedOneBasedRank is { } rank and > 0)
-                return UiText.Format($"自动 · 第 {rank} 项");
-            return UiText.Get("自动选择");
-        }
-        return UiText.Get("未选择");
-    }
-
-    /// <summary>
-    /// Resolves the V3 cleanup checkbox text mode without duplicating state-machine logic in Views (Astra Section 06.3).
+    /// Resolves the V3 cleanup checkbox text mode without duplicating state-machine logic in Views.
     /// </summary>
     public static V3CleanupLabelMode ResolveV3CleanupLabelMode(BilibiliHarvestItem item)
     {

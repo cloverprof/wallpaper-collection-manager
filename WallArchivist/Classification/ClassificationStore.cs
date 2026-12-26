@@ -106,12 +106,14 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         try { return ReadTagOverridesFile(_manualTagsPath); }
         catch (Exception error) when (IsRuleReadFailure(error))
         {
-            try { return ReadTagOverridesFile(_manualTagsPath + ".previous"); }
-            catch (Exception backupError) when (error is FileNotFoundException or DirectoryNotFoundException
-                && backupError is FileNotFoundException or DirectoryNotFoundException)
+            string previousPath = _manualTagsPath + ".previous";
+            if (!File.Exists(previousPath))
             {
-                return new(StringComparer.OrdinalIgnoreCase);
+                if (error is FileNotFoundException or DirectoryNotFoundException)
+                    return new(StringComparer.OrdinalIgnoreCase);
+                throw;
             }
+            return ReadTagOverridesFile(previousPath);
         }
     }
 

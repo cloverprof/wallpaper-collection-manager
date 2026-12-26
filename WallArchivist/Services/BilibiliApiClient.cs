@@ -1121,15 +1121,16 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         string suffix = beforeQuery[(atIdx + 1)..];
         // Strip standard Bilibili CDN transform suffixes (e.g. @320w_180h.webp, @640w_360h_1c.jpg, @100q.avif)
         // while preserving any query signature parameters!
-        if (System.Text.RegularExpressions.Regex.IsMatch(
-            suffix,
-            @"^[\dA-Za-z_.\-]+(?:\.(?:webp|jpe?g|png|avif))$",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        if (BiliCdnSuffixPattern.IsMatch(suffix))
         {
             return beforeQuery[..atIdx] + queryPart;
         }
         return url;
     }
+
+    private static readonly System.Text.RegularExpressions.Regex BiliCdnSuffixPattern = new(
+        @"^[\dA-Za-z_.\-]+(?:\.(?:webp|jpe?g|png|avif))$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private async Task<byte[]?> DownloadCoverBytesCoreAsync(string coverUrl, CancellationToken ct, bool compact, int targetWidth, int targetHeight)
     {

@@ -191,10 +191,10 @@ internal static class BilibiliAiBridge
     public static BilibiliAiImportResult ImportAiHarvestJson(string? rawJsonOrClipboard)
     {
         if (string.IsNullOrWhiteSpace(rawJsonOrClipboard))
-            throw new InvalidDataException("导入内容为空，请粘贴 AI 生成的 JSON 结果。");
+            throw new InvalidDataException(UiText.Get("导入内容为空，请粘贴 AI 生成的 JSON 结果。"));
 
         if (Encoding.UTF8.GetByteCount(rawJsonOrClipboard) > MaxImportPayloadBytes)
-            throw new InvalidDataException("导入 JSON 体积超过 8 MB 安全上限。");
+            throw new InvalidDataException(UiText.Get("导入 JSON 体积超过 8 MB 安全上限。"));
 
         string extracted = ExtractJsonPayload(rawJsonOrClipboard);
         JsonDocument doc;
@@ -208,7 +208,7 @@ internal static class BilibiliAiBridge
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException($"JSON 格式无效，无法解析：{ex.Message}", ex);
+            throw new InvalidDataException(UiText.Format($"JSON 格式无效，无法解析：{ex.Message}"), ex);
         }
 
         using (doc)
@@ -228,7 +228,7 @@ internal static class BilibiliAiBridge
                         && !fmt.Equals(HarvestImportFormat, StringComparison.OrdinalIgnoreCase)
                         && !fmt.Equals(PendingExportFormat, StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new InvalidDataException($"不支持的导入格式：{SanitizeSingleLine(fmt, 80)}");
+                        throw new InvalidDataException(UiText.Format($"不支持的导入格式：{SanitizeSingleLine(fmt, 80)}"));
                     }
                 }
 
@@ -237,11 +237,11 @@ internal static class BilibiliAiBridge
                 else if (root.TryGetProperty("videos", out var v) && v.ValueKind == JsonValueKind.Array)
                     entriesEl = v;
                 else
-                    throw new InvalidDataException("JSON 缺少 entries 数组字段。");
+                    throw new InvalidDataException(UiText.Get("JSON 缺少 entries 数组字段。"));
             }
             else
             {
-                throw new InvalidDataException("JSON 根节点必须是对象或数组。");
+                throw new InvalidDataException(UiText.Get("JSON 根节点必须是对象或数组。"));
             }
 
             var byKey = new Dictionary<string, BilibiliAiHarvestEntry>(StringComparer.OrdinalIgnoreCase);

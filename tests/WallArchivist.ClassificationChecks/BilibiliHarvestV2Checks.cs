@@ -1257,30 +1257,11 @@ internal static class BilibiliHarvestV2Checks
             && pair.SelectedWorkshopIds.SequenceEqual([second, first]) && coord.TryToggleCandidate(pair, second)
             && pair.SelectedWorkshopIds.SequenceEqual([first]) && pair.ShouldSubscribe,
             "Collection choices toggle independently, including after returning to one selection");
-        foreach (int width in new[] { 920, 959, 1080, 1131, 1180, 1280, 1440, 1600 })
-        {
-            for (int n = 2; n <= 6; n++)
-            {
-                var (top, columns, height) = BilibiliCompareViewModel.ComparisonLayout(width - 72, n);
-                double cellWidth = (width - 72 - (top ? 0 : 216) + 8) / columns - 8;
-                check(cellWidth >= 156 && (n == 6 || columns == n) && height is >= 78 and <= 126
-                    && (width != 920 || n < 4 || top) && (width < 1280 || n > 5 || !top),
-                    $"Comparison fits {n} candidates at {width} DIP");
-            }
-        }
     }
 
     private static void RunV2RichMetadataAndCheckpointChecks(Action<bool, string> check)
     {
-        // 1. BilibiliCompareViewModel pure trait/count/vote helpers (honest rating, no fake stars!)
-        var traits = BilibiliCompareViewModel.ResolveFunctionalTraits(["Anime", "Customizable", "audio  responsive", "Approved", "HDR", "Girl"]);
-        check(traits.HasFlag(WorkshopTrait.Customizable)
-            && traits.HasFlag(WorkshopTrait.AudioResponsive)
-            && traits.HasFlag(WorkshopTrait.Approved)
-            && traits.HasFlag(WorkshopTrait.Hdr)
-            && !traits.HasFlag(WorkshopTrait.PuppetWarp),
-            "V2 ResolveFunctionalTraits extracts whitelisted traits and ignores generic genre tags");
-
+        // 1. BilibiliCompareViewModel pure count/vote helpers (honest rating, no fake stars!)
         check(BilibiliCompareViewModel.FormatCompactCount(0, hasCount: false, englishOverride: false) == "—"
             && BilibiliCompareViewModel.FormatCompactCount(0, hasCount: null, englishOverride: false) == "—"
             && BilibiliCompareViewModel.FormatCompactCount(0, hasCount: true, englishOverride: false) == "0"

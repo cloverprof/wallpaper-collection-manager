@@ -37,6 +37,7 @@ public sealed partial class WorkshopBrowserWindow
     private readonly Dictionary<string, CheckBox> _typeChecks = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _tagButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ToggleButton> _resChipButtons = new(StringComparer.OrdinalIgnoreCase);
+    private ToggleButton? _primaryMonitorMatchBtn;
     private ComboBox? _sizePresetCombo;
     private TextBox? _customMinMbBox;
     private TextBox? _customMaxMbBox;
@@ -276,9 +277,15 @@ public sealed partial class WorkshopBrowserWindow
                     ApplyResolutionFacetOption(pOpt, on);
                 else
                     ToggleResTag(_primaryMonitorTag, on);
+                if (_resChipButtons.TryGetValue(_primaryMonitorTag, out var pairedTb))
+                {
+                    _suppressUiEvents = true;
+                    pairedTb.IsChecked = on;
+                    _suppressUiEvents = false;
+                }
                 _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
             };
-            _resChipButtons[_primaryMonitorTag] = matchBtn;
+            _primaryMonitorMatchBtn = matchBtn;
             stack.Children.Add(matchBtn);
         }
 
@@ -311,7 +318,15 @@ public sealed partial class WorkshopBrowserWindow
             tb.Click += (_, _) =>
             {
                 if (_suppressUiEvents) return;
-                ApplyResolutionFacetOption(opt, tb.IsChecked == true);
+                bool on = tb.IsChecked == true;
+                ApplyResolutionFacetOption(opt, on);
+                if (_primaryMonitorMatchBtn is not null
+                    && string.Equals(opt.Tag, _primaryMonitorTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    _suppressUiEvents = true;
+                    _primaryMonitorMatchBtn.IsChecked = on;
+                    _suppressUiEvents = false;
+                }
                 _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
             };
             _resChipButtons[opt.Tag] = tb;
@@ -789,7 +804,16 @@ public sealed partial class WorkshopBrowserWindow
         foreach (string tag in _excludedTags.ToArray())
             AddChip($"− {WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish)}", () => { _excludedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
         foreach (string res in _selectedResolutionTags.ToArray())
-            AddChip(WorkshopFacetCatalog.GetDisplayName(res, !UiText.IsEnglish), () => { _selectedResolutionTags.Remove(res); if (_resChipButtons.TryGetValue(res, out var tb)) { _suppressUiEvents = true; tb.IsChecked = false; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
+            AddChip(WorkshopFacetCatalog.GetDisplayName(res, !UiText.IsEnglish), () =>
+            {
+                _selectedResolutionTags.Remove(res);
+                _suppressUiEvents = true;
+                if (_resChipButtons.TryGetValue(res, out var tb)) tb.IsChecked = false;
+                if (_primaryMonitorMatchBtn is not null && string.Equals(res, _primaryMonitorTag, StringComparison.OrdinalIgnoreCase))
+                    _primaryMonitorMatchBtn.IsChecked = false;
+                _suppressUiEvents = false;
+                _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+            });
         if (_maxSizeBytes is > 0)
             AddChip($"≤ {Math.Round(_maxSizeBytes.Value / (1024.0 * 1024.0))} MB", () => { _maxSizeBytes = null; if (_sizePresetCombo is not null) { _suppressUiEvents = true; _sizePresetCombo.SelectedIndex = 0; _suppressUiEvents = false; } RebuildVisibleItems(); });
         if (_selectedDateWindowDays > 0)
@@ -849,6 +873,12 @@ public sealed partial class WorkshopBrowserWindow
                     tb.IsChecked = _selectedResolutionTags.Contains(key);
                 }
             }
+            if (_primaryMonitorMatchBtn is not null && !string.IsNullOrEmpty(_primaryMonitorTag))
+            {
+                _primaryMonitorMatchBtn.IsChecked = _resChipButtons.TryGetValue(_primaryMonitorTag, out var matchedChip)
+                    ? matchedChip.IsChecked
+                    : _selectedResolutionTags.Contains(_primaryMonitorTag);
+            }
 
             _minSizeBytes = q.FileSize?.MinBytes;
             _maxSizeBytes = q.FileSize?.MaxBytes;
@@ -907,6 +937,7 @@ public sealed partial class WorkshopBrowserWindow
             _includeMultiMonitor = false;
             _includePortrait = false;
             foreach (var tb in _resChipButtons.Values) tb.IsChecked = false;
+            if (_primaryMonitorMatchBtn is not null) _primaryMonitorMatchBtn.IsChecked = false;
             _minSizeBytes = null;
             _maxSizeBytes = null;
             if (_sizePresetCombo is not null) _sizePresetCombo.SelectedIndex = 0;

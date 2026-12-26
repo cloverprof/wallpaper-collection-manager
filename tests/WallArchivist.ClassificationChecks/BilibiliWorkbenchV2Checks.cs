@@ -14,8 +14,7 @@ internal static class BilibiliWorkbenchV2Checks
         RunCandidateDecisionAndOverrideChecks(check);
         RunComparisonPlanChecks(check);
         RunComparisonLayoutAndDecodeChecks(check);
-        RunPreviewSchedulerAndVoteBudgetChecks(check);
-        RunCheckpointV3AndSupplementChecks(check);
+        RunCheckpointV3Checks(check);
         BilibiliV3UiChecks.Run(check);
     }
 
@@ -176,62 +175,6 @@ internal static class BilibiliWorkbenchV2Checks
 
     private static void RunComparisonLayoutAndDecodeChecks(Action<bool, string> check)
     {
-        var l1280 = BilibiliComparisonLayout.ComputeRowLayout(1280, 1216, candidateCount: 10);
-        check(l1280.SourceWidth == 336 && l1280.SourceHeight == 189
-            && l1280.VisibleSlots == 3
-            && l1280.SquareSide >= 168 && l1280.SquareSide <= 240
-            && l1280.MetricWidth == 96,
-            $"1280x780 layout: src={l1280.SourceWidth}x{l1280.SourceHeight}, slots={l1280.VisibleSlots}, sq={l1280.SquareSide}");
-
-        var l1600 = BilibiliComparisonLayout.ComputeRowLayout(1600, 1532, candidateCount: 10);
-        check(l1600.VisibleSlots == 3 && l1600.SquareSide >= 224,
-            $"1600x900 layout defaults to 3 large squares (slots={l1600.VisibleSlots}, sq={l1600.SquareSide})");
-
-        var l1920Four = BilibiliComparisonLayout.ComputeRowLayout(1920, 1660, candidateCount: 4);
-        var l1920Three = BilibiliComparisonLayout.ComputeRowLayout(1920, 1660, candidateCount: 3);
-        check(l1920Four.VisibleSlots == 4 && l1920Four.SquareSide >= 184 && l1920Three.VisibleSlots == 3,
-            $"1920x1080 shows 4 cols only when candidateCount>=4 and square>=184 (4->{l1920Four.VisibleSlots}@{l1920Four.SquareSide}, 3->{l1920Three.VisibleSlots})");
-
-        var l920 = BilibiliComparisonLayout.ComputeRowLayout(920, 856, candidateCount: 3);
-        check(l920.VisibleSlots == 1 && l920.SquareSide >= 168,
-            $"920x620 drops column count instead of cramming <168 squares (slots={l920.VisibleSlots}, sq={l920.SquareSide})");
-
-        // Hard mathematical invariant across 320..3840 widths and 0..10 candidates:
-        // total rendered row width (including cell padding, metric column, cover-metric gap,
-        // source-to-candidates gap, and inter-column gaps) MUST NEVER exceed inner available width.
-        int[] extraWidths = [320, 480, 579, 580, 640, 768, 920, 1024, 1040, 1080, 1200, 1280, 1366, 1440, 1552, 1600, 1680, 1920, 2560, 3840];
-        var sweepWidths = Enumerable.Range(0, (3840 - 320) / 8 + 1)
-            .Select(i => 320 + i * 8)
-            .Concat(extraWidths)
-            .Distinct()
-            .OrderBy(w => w)
-            .ToArray();
-        string? firstViolation = null;
-        foreach (int rootW in sweepWidths)
-        {
-            double maxRow = BilibiliComparisonLayout.ResolveRowMaxWidth(rootW);
-            double defaultInner = Math.Max(0.0, Math.Min(maxRow, Math.Max(0.0, rootW - 44.0)) - 26.0);
-            double[] innerCandidates = [defaultInner, Math.Min(maxRow, rootW)];
-            foreach (double inner in innerCandidates)
-            {
-                for (int candCount = 0; candCount <= 10; candCount++)
-                {
-                    var layout = BilibiliComparisonLayout.ComputeRowLayout(rootW, inner, candCount);
-                    double total = BilibiliComparisonLayout.ComputeTotalRowWidth(layout);
-                    bool valid = layout.VisibleSlots is >= 1 and <= 4
-                        && layout.SourceWidth >= 0 && layout.SourceHeight >= 0
-                        && layout.SquareSide >= 0 && layout.MetricWidth >= 0
-                        && total <= inner + 0.0001;
-                    if (!valid && firstViolation is null)
-                        firstViolation = $"root={rootW}, inner={inner:0.#}, cands={candCount}, slots={layout.VisibleSlots}, src={layout.SourceWidth}, sq={layout.SquareSide}, metric={layout.MetricWidth}, total={total:0.#}";
-                }
-            }
-        }
-        check(firstViolation is null,
-            firstViolation is null
-                ? $"ComparisonLayout invariant holds across {sweepWidths.Length} widths (320..3840) x 0..10 candidates: totalWidth <= availableWidth"
-                : $"ComparisonLayout invariant VIOLATED: {firstViolation}");
-
         // Static anti-regression guards against LayoutCycleException feedback loops (V3 Master-Detail)
         var repoDir = new DirectoryInfo(AppContext.BaseDirectory);
         while (repoDir is not null && !File.Exists(Path.Combine(repoDir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs")))
@@ -270,32 +213,7 @@ internal static class BilibiliWorkbenchV2Checks
             "BilibiliApiClient keeps @320w_180h.webp for scan and adds @640w_360h.webp for list display");
     }
 
-    private static void RunPreviewSchedulerAndVoteBudgetChecks(Action<bool, string> check)
-    {
-        check(BilibiliPreviewScheduler.ClassifyPriority(true, true, 2) == PreviewPriority.VisibleEligible
-            && BilibiliPreviewScheduler.ClassifyPriority(true, false, 2) == PreviewPriority.VisibleExcluded
-            && BilibiliPreviewScheduler.ClassifyPriority(true, false, 0) == PreviewPriority.VisibleEligible
-            && BilibiliPreviewScheduler.ClassifyPriority(false, true, 2) == PreviewPriority.Prefetch,
-            "3-tier preview scheduler promotes all-excluded rows immediately and delays mixed excluded items");
-
-        var budget = new BilibiliVoteHydrationBudget(batchLimit: 20, sessionLimit: 100);
-        var ids1 = Enumerable.Range(1, 30).Select(i => (ulong)i).ToArray();
-        var b1 = budget.DequeueBatch(ids1);
-        check(b1.Length == 20 && budget.RemainingBudget == 80, "VoteHydrationBudget caps batch to 20");
-        // Duplicate IDs skipped
-        var bDup = budget.DequeueBatch(ids1.Take(20));
-        check(bDup.Length == 0 && budget.RemainingBudget == 80, "VoteHydrationBudget deduplicates already-attempted IDs");
-        for (int k = 0; k < 5; k++)
-            _ = budget.DequeueBatch(Enumerable.Range(100 + k * 25, 25).Select(i => (ulong)i));
-        check(budget.AttemptedCount == 100 && budget.RemainingBudget == 0
-            && budget.DequeueBatch([9999UL]).Length == 0,
-            "VoteHydrationBudget caps session lifetime to 100 IDs");
-        budget.Reset();
-        budget.MarkSteamUnavailable();
-        check(budget.DequeueBatch([1UL, 2UL]).Length == 0, "VoteHydrationBudget halts immediately when Steam is unavailable");
-    }
-
-    private static void RunCheckpointV3AndSupplementChecks(Action<bool, string> check)
+    private static void RunCheckpointV3Checks(Action<bool, string> check)
     {
         var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-cpv3-");
         try
@@ -333,31 +251,6 @@ internal static class BilibiliWorkbenchV2Checks
                 && restored.ManualSoftOverrides.TryGetValue(3, out var ov)
                 && ov.SequenceEqual([CandidateExclusionReasonKind.BelowMinVisual]),
                 "Checkpoint V3 round-trips CandidatePoolLimitAtScan and ManualSoftOverrides");
-
-            // SupplementCandidatesAsync expands 3 -> up to 10 with ZERO Bilibili calls while preserving manual pick & cleanup intent!
-            var extraResults = Enumerable.Range(10, 8)
-                .Select(i => MakeWs((ulong)i, "scene", 10_000_000 + i * 1000L, subs: 500) with { Title = "Test Wallpaper " + i })
-                .ToArray();
-            var biliStub = new ZeroCallBilibiliStub();
-            var gwStub = new SupplementGatewayStub(extraResults);
-            using var coord = new BilibiliHarvestCoordinator(biliStub, gwStub);
-            coord.RestoreFromCheckpoint(loaded);
-            var target = coord.Items[0];
-            target.CleanedInSession = false;
-            target.CleanupUserTouched = true;
-            target.CleanupIntent = CleanupIntent.ExplicitRemoval;
-            target.ShouldCleanup = true;
-            target.CleanedInSession = false;
-            target.CleanedInSession = false;
-            var (updated, added) = coord.SupplementCandidatesAsync(new BilibiliHarvestOptions(IsDryRun: true), null, null, CancellationToken.None).GetAwaiter().GetResult();
-            check(updated == 1 && added == 7 && target.Candidates.Count == 10
-                && biliStub.CallCount == 0
-                && target.SelectionIntent == CandidateSelectionIntent.ManualPick
-                && target.ManualWorkshopId == 3
-                && target.ManualSoftOverrides.ContainsKey(3)
-                && target.CleanupIntent == CleanupIntent.ExplicitRemoval
-                && target.ShouldCleanup,
-                $"SupplementCandidatesAsync expands 3->10 (added={added}) with 0 Bilibili API calls and preserves manual pick/override/cleanup");
         }
         finally
         {
@@ -419,12 +312,8 @@ internal static class BilibiliWorkbenchV2Checks
             Candidates = cands
         };
 
-    private static BilibiliHarvestCoordinator CreateMockCoordinator(IReadOnlyList<BilibiliHarvestItem> items)
-    {
-        var bili = new ZeroCallBilibiliStub();
-        var gw = new SupplementGatewayStub([]);
-        return ReferencePreservingCoordinator(bili, gw, items);
-    }
+    private static BilibiliHarvestCoordinator CreateMockCoordinator(IReadOnlyList<BilibiliHarvestItem> items) =>
+        ReferencePreservingCoordinator(new StubBilibiliApiClient(), new StubWorkshopSearchGateway(), items);
 
     private static BilibiliHarvestCoordinator ReferencePreservingCoordinator(
         IBilibiliApiClient bili,
@@ -436,38 +325,5 @@ internal static class BilibiliWorkbenchV2Checks
         var list = (List<BilibiliHarvestItem>)field.GetValue(c)!;
         list.AddRange(items);
         return c;
-    }
-
-    private sealed class ZeroCallBilibiliStub : IBilibiliApiClient
-    {
-        public int CallCount;
-        public bool HasSavedSession => false;
-        public bool IsLoggedIn => false;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct) { CallCount++; return Task.FromResult<byte[]?>(null); }
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) { CallCount++; throw new InvalidOperationException(); }
-        public void Logout() { }
-    }
-
-    private sealed class SupplementGatewayStub(WorkshopRemoteItem[] searchHits) : IWorkshopSearchGateway
-    {
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
-            Task.FromResult(new WorkshopSearchPage(searchHits, (uint)searchHits.Length, page));
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], [], 0));
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct) => Task.FromResult<byte[]?>(null);
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct) => Task.FromResult<DecodedImageBuffer?>(null);
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            throw new InvalidOperationException();
     }
 }

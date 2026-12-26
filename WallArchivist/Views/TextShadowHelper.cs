@@ -64,8 +64,6 @@ internal sealed class TextShadowHelper : IDisposable
         _scrollViewer = scrollViewer;
     }
 
-    internal bool IsActive => _active;
-
     /// <summary>
     /// Creates or retrieves a non-hit-testable shadow host inserted strictly behind the target
     /// children inside a <see cref="Grid"/> without altering layout sizing.

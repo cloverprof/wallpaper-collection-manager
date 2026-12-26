@@ -414,12 +414,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
         bool darkLiveGlass = darkTranslucent && (signature.Material.LiveGlassAttached || palette.Card.A == 0);
         _darkLiveGlassActive = darkLiveGlass;
 
-        var cardColor = darkLiveGlass
-            ? Color.FromArgb(Math.Max(palette.Card.A, (byte)0x58), 0x08, 0x0D, 0x16)
-            : WindowMaterialHelper.ToWinUiColor(palette.Card);
-        var subtleColor = darkLiveGlass
-            ? Color.FromArgb(Math.Max(palette.PanelSubtle.A, (byte)0x56), 0x08, 0x0D, 0x16)
-            : WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+        var cardColor = WindowMaterialHelper.ToWinUiColor(palette.Card);
+        var subtleColor = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
         var borderColor = darkLiveGlass
             ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)
             : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
@@ -508,13 +504,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _tourChrome?.UpdateTheme(titleFg, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateUnpackFilterStyles();
-    }
-
-    private void UpdateTitleBarCaptionColors()
-    {
-        var palette = WindowMaterialHelper.ComputeSurfacePalette(
-            WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active, this));
-        WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)

@@ -159,7 +159,6 @@ public sealed partial class WorkshopBrowserWindow : Window
     private readonly SolidColorBrush _panelSubtleBrush = new();
     private readonly SolidColorBrush _cardBrush = new();
     private readonly SolidColorBrush _cardHoverBrush = new();
-    private readonly SolidColorBrush _specStripBrush = new();
     private readonly SolidColorBrush _coverFallbackBrush = new();
     private readonly SolidColorBrush _coverLoadingBrush = new();
     private readonly SolidColorBrush _textPrimaryBrush = new();
@@ -456,23 +455,15 @@ public sealed partial class WorkshopBrowserWindow : Window
         bool darkLiveGlass = !light && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
 
         WindowMaterialHelper.SetBrushColor(_panelBrush, Surface(palette.Panel, 130, 214, darkLiveGlass));
-        if (darkLiveGlass && !theme.IsHighContrast)
-        {
-            byte chipAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x30);
-            byte rimAlpha = Math.Max(palette.BorderHairline.A, (byte)0x48);
-            WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Color.FromArgb(chipAlpha, 0x0B, 0x11, 0x1C));
-            WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, Color.FromArgb(rimAlpha, 0xFF, 0xFF, 0xFF));
-            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Color.FromArgb(0x32, 0x08, 0x0D, 0x16));
-        }
-        else
-        {
-            WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92, darkLiveGlass));
-            WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
-            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Colors.Transparent);
-        }
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, Surface(palette.PanelSubtle, 20, 92, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, darkLiveGlass && !theme.IsHighContrast
+            ? Color.FromArgb(Math.Max(palette.BorderHairline.A, (byte)0x48), 0xFF, 0xFF, 0xFF)
+            : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+        WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, darkLiveGlass && !theme.IsHighContrast
+            ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle)
+            : Colors.Transparent);
         WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226, darkLiveGlass));
-        WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(
             _coverLoadingBrush,
@@ -514,7 +505,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
             if (darkLiveGlass)
             {
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, Color.FromArgb(0x3C, 0x08, 0x0E, 0x1A));
+                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, palette.PanelSubtle);
                 WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, Color.FromArgb(0xFF, 0xD8, 0xEC, 0xFF));
                 WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, Color.FromArgb(0x4A, 0xBF, 0xDB, 0xFE));
             }

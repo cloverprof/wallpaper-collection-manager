@@ -154,9 +154,6 @@ internal sealed class DesktopWorkerWHost : IDisposable
 
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
-    private const uint SWP_NOSIZE = 0x0001;
-    private const uint SWP_NOMOVE = 0x0002;
-    private const uint SWP_NOZORDER = 0x0004;
 
     private static readonly nint HWND_TOP = 0;
     private static readonly nint HWND_BOTTOM = 1;

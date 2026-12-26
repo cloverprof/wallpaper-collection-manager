@@ -97,6 +97,29 @@ internal sealed class InteractiveTourController : IDisposable
     private Image? _peekingMascot;
     private FrameworkElement? _currentTarget;
 
+    // Owned brushes mutated in place on ThemeChanged (0 per-tick allocations).
+    private readonly SolidColorBrush _scrimBrush = new();
+    private readonly SolidColorBrush _spotlightRingBrush = new();
+    private readonly SolidColorBrush _spotlightGlowBrush = new();
+    private readonly SolidColorBrush _cardFillBrush = new();
+    private readonly SolidColorBrush _cardStrokeBrush = new();
+    private readonly SolidColorBrush _topHighlightBrush = new();
+    private readonly SolidColorBrush _stepPillBgBrush = new();
+    private readonly SolidColorBrush _titleBrush = new();
+    private readonly SolidColorBrush _bodyBrush = new();
+    private readonly RadialGradientBrush _cardTintBrush = new()
+    {
+        Center = new Point(0.08, 0.02),
+        GradientOrigin = new Point(0.08, 0.02),
+        RadiusX = 0.65,
+        RadiusY = 0.72,
+        GradientStops =
+        {
+            new GradientStop { Offset = 0.0 },
+            new GradientStop { Offset = 1.0 }
+        }
+    };
+
     private static BitmapImage? s_sharedMascotImage;
     private static string? s_sharedMascotPath;
 
@@ -116,9 +139,6 @@ internal sealed class InteractiveTourController : IDisposable
     }
 
     public bool IsActive => _stateMachine?.IsActive == true && _overlayRoot is not null;
-    public int CurrentStepIndex => _stateMachine?.CurrentIndex ?? -1;
-
-    public event EventHandler<TourEndReason>? TourEnded;
 
     public bool Start(
         IReadOnlyList<InteractiveTourStep> steps,
@@ -133,7 +153,7 @@ internal sealed class InteractiveTourController : IDisposable
             return false;
 
         if (IsActive)
-            StopInternal(TourEndReason.Skipped, invokeEndedEvent: false);
+            StopInternal(TourEndReason.Skipped);
 
         _isDockMode = isDockMode ?? _options.IsDockMode;
         _steps = steps;
@@ -176,7 +196,6 @@ internal sealed class InteractiveTourController : IDisposable
 
     public bool Next() => IsActive && _stateMachine!.Next();
     public bool Previous() => IsActive && _stateMachine!.Previous();
-    public bool JumpTo(int index) => IsActive && _stateMachine!.JumpTo(index);
 
     public void Skip()
     {
@@ -184,18 +203,12 @@ internal sealed class InteractiveTourController : IDisposable
         _stateMachine!.Skip();
     }
 
-    public void Finish()
-    {
-        if (!IsActive) return;
-        _stateMachine!.Finish();
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         if (IsActive)
-            StopInternal(TourEndReason.Skipped, invokeEndedEvent: false);
+            StopInternal(TourEndReason.Skipped);
         else
             CleanupVisualsAndState(markSeen: false);
     }
@@ -285,9 +298,9 @@ internal sealed class InteractiveTourController : IDisposable
     }
 
     private void StateMachine_Ended(object? sender, TourEndReason reason) =>
-        StopInternal(reason, invokeEndedEvent: true);
+        StopInternal(reason);
 
-    private void StopInternal(TourEndReason reason, bool invokeEndedEvent)
+    private void StopInternal(TourEndReason reason)
     {
         if (_ending) return;
         _ending = true;
@@ -298,8 +311,6 @@ internal sealed class InteractiveTourController : IDisposable
             var afterEnd = _onAfterEnd;
             CleanupVisualsAndState(markSeen: shouldMarkSeen);
             afterEnd?.Invoke();
-            if (invokeEndedEvent)
-                TourEnded?.Invoke(this, reason);
         }
         finally
         {
@@ -635,33 +646,39 @@ internal sealed class InteractiveTourController : IDisposable
         var accentInkBrush = ThemeService.Brush("PrimaryActionForegroundBrush");
 
         if (_scrimPath is not null)
-            _scrimPath.Fill = new SolidColorBrush(scrimColor);
+        {
+            _scrimBrush.Color = scrimColor;
+            _scrimPath.Fill = _scrimBrush;
+        }
 
         if (_spotlightRing is not null)
         {
-            _spotlightRing.BorderBrush = highContrast
-                ? accentBrush
-                : new SolidColorBrush(Color.FromArgb(dark ? (byte)0xCC : (byte)0xD8, accentColor.R, accentColor.G, accentColor.B));
+            _spotlightRingBrush.Color = Color.FromArgb(dark ? (byte)0xCC : (byte)0xD8, accentColor.R, accentColor.G, accentColor.B);
+            _spotlightRing.BorderBrush = highContrast ? accentBrush : _spotlightRingBrush;
             _spotlightRing.BorderThickness = new Thickness(highContrast ? 3 : 1.5);
         }
 
         if (_spotlightGlow is not null)
         {
-            _spotlightGlow.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, accentColor.R, accentColor.G, accentColor.B));
+            _spotlightGlowBrush.Color = Color.FromArgb(0x88, accentColor.R, accentColor.G, accentColor.B);
+            _spotlightGlow.BorderBrush = _spotlightGlowBrush;
             if (highContrast || lowMemory)
                 _spotlightGlow.Visibility = Visibility.Collapsed;
         }
 
         if (_bubblePath is not null)
         {
-            _bubblePath.Fill = new SolidColorBrush(cardFill);
-            _bubblePath.Stroke = new SolidColorBrush(cardStroke);
+            _cardFillBrush.Color = cardFill;
+            _cardStrokeBrush.Color = cardStroke;
+            _bubblePath.Fill = _cardFillBrush;
+            _bubblePath.Stroke = _cardStrokeBrush;
             _bubblePath.StrokeThickness = highContrast ? 2 : 1;
         }
 
         if (_cardTintLayer is not null)
         {
-            _cardTintLayer.BorderBrush = new SolidColorBrush(topHighlight);
+            _topHighlightBrush.Color = topHighlight;
+            _cardTintLayer.BorderBrush = _topHighlightBrush;
             if (highContrast || lowMemory)
             {
                 _cardTintLayer.Background = null;
@@ -669,41 +686,35 @@ internal sealed class InteractiveTourController : IDisposable
             else
             {
                 // Subtle 7% theme tint radial wash at top-left
-                _cardTintLayer.Background = new RadialGradientBrush
-                {
-                    Center = new Point(0.08, 0.02),
-                    GradientOrigin = new Point(0.08, 0.02),
-                    RadiusX = 0.65,
-                    RadiusY = 0.72,
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(0x12, accentColor.R, accentColor.G, accentColor.B), Offset = 0.0 },
-                        new GradientStop { Color = Color.FromArgb(0x00, accentColor.R, accentColor.G, accentColor.B), Offset = 1.0 }
-                    }
-                };
+                _cardTintBrush.GradientStops[0].Color = Color.FromArgb(0x12, accentColor.R, accentColor.G, accentColor.B);
+                _cardTintBrush.GradientStops[1].Color = Color.FromArgb(0x00, accentColor.R, accentColor.G, accentColor.B);
+                _cardTintLayer.Background = _cardTintBrush;
             }
         }
 
         if (_stepPill is not null)
         {
-            _stepPill.Background = highContrast
-                ? new SolidColorBrush(Color.FromArgb(0, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(0x1F, accentColor.R, accentColor.G, accentColor.B)); // ~12% accent fill
+            _stepPillBgBrush.Color = highContrast
+                ? Color.FromArgb(0, 0, 0, 0)
+                : Color.FromArgb(0x1F, accentColor.R, accentColor.G, accentColor.B);
+            _stepPill.Background = _stepPillBgBrush;
             _stepPill.BorderBrush = highContrast ? accentBrush : null;
             _stepPill.BorderThickness = new Thickness(highContrast ? 1 : 0);
         }
 
+        _titleBrush.Color = titleColor;
+        _bodyBrush.Color = bodyColor;
         if (_stepPillText is not null) _stepPillText.Foreground = accentBrush;
-        if (_titleText is not null) _titleText.Foreground = new SolidColorBrush(titleColor);
-        if (_bodyText is not null) _bodyText.Foreground = new SolidColorBrush(bodyColor);
-        if (_closeButton is not null) _closeButton.Foreground = new SolidColorBrush(bodyColor);
-        if (_backButton is not null) _backButton.Foreground = new SolidColorBrush(bodyColor);
+        if (_titleText is not null) _titleText.Foreground = _titleBrush;
+        if (_bodyText is not null) _bodyText.Foreground = _bodyBrush;
+        if (_closeButton is not null) _closeButton.Foreground = _bodyBrush;
+        if (_backButton is not null) _backButton.Foreground = _bodyBrush;
 
         if (_nextButton is not null)
         {
             _nextButton.Background = accentBrush;
             _nextButton.Foreground = accentInkBrush;
-            _nextButton.BorderBrush = highContrast ? new SolidColorBrush(titleColor) : null;
+            _nextButton.BorderBrush = highContrast ? _titleBrush : null;
             _nextButton.BorderThickness = new Thickness(highContrast ? 1 : 0);
         }
 
@@ -1492,7 +1503,7 @@ internal sealed class InteractiveTourController : IDisposable
     private void HostPanel_Unloaded(object sender, RoutedEventArgs e)
     {
         if (IsActive)
-            StopInternal(TourEndReason.Skipped, invokeEndedEvent: false);
+            StopInternal(TourEndReason.Skipped);
         else
             CleanupVisualsAndState(markSeen: false);
     }
@@ -1599,6 +1610,9 @@ internal sealed class TourEntryChrome : IDisposable
     private readonly Button _hintTextButton;
     private readonly Button _hintDismissButton;
     private readonly TextBlock _hintLabel;
+    private readonly SolidColorBrush _fgBrush = new();
+    private readonly SolidColorBrush _hintPillBgBrush = new();
+    private readonly SolidColorBrush _hintDismissFgBrush = new();
 
     private DispatcherTimer? _delayTimer;
     private DispatcherTimer? _autoHideTimer;
@@ -1784,23 +1798,27 @@ internal sealed class TourEntryChrome : IDisposable
 
     public void UpdateTheme(Color foregroundColor, Brush accentBrush)
     {
+        var activeTheme = ThemeService.Active;
+        _root.RequestedTheme = activeTheme.Mode;
         Color accentColor = accentBrush is SolidColorBrush scb ? scb.Color : ThemeService.Brush("PrimaryBrush").Color;
-        _helpButton.Foreground = new SolidColorBrush(foregroundColor);
-        _helpIcon.Foreground = new SolidColorBrush(foregroundColor);
+        _fgBrush.Color = foregroundColor;
+        _helpButton.Foreground = _fgBrush;
+        _helpIcon.Foreground = _fgBrush;
         _unseenDot.Fill = accentBrush;
 
-        var activeTheme = ThemeService.Active;
         bool highContrast = activeTheme.IsHighContrast;
         bool darkLiveGlass = !highContrast
             && activeTheme.Mode != ElementTheme.Light
             && activeTheme.Current.Finish != WindowFinish.Solid
             && activeTheme.Current.Surface < 25;
         byte hintFillAlpha = highContrast || darkLiveGlass ? (byte)0 : (byte)0x1A;
-        _hintPill.Background = new SolidColorBrush(Color.FromArgb(hintFillAlpha, accentColor.R, accentColor.G, accentColor.B));
+        _hintPillBgBrush.Color = Color.FromArgb(hintFillAlpha, accentColor.R, accentColor.G, accentColor.B);
+        _hintPill.Background = _hintPillBgBrush;
         _hintPill.BorderBrush = highContrast || darkLiveGlass ? accentBrush : null;
         _hintPill.BorderThickness = new Thickness(highContrast || darkLiveGlass ? 1 : 0);
         _hintLabel.Foreground = accentBrush;
-        _hintDismissButton.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, foregroundColor.R, foregroundColor.G, foregroundColor.B));
+        _hintDismissFgBrush.Color = Color.FromArgb(0xB8, foregroundColor.R, foregroundColor.G, foregroundColor.B);
+        _hintDismissButton.Foreground = _hintDismissFgBrush;
     }
 
     public void Dispose()

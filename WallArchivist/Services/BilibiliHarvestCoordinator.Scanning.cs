@@ -6,56 +6,6 @@ namespace WallArchivist.Services;
 
 internal sealed partial class BilibiliHarvestCoordinator
 {
-    public async Task<BilibiliHarvestAnalysisSummary> ScanWatchLaterAsync(
-        BilibiliHarvestOptions options,
-        IProgress<string>? progress,
-        Action<BilibiliHarvestItem>? onItemUpdated,
-        CancellationToken ct)
-    {
-        progress?.Report(UiText.Get("正在读取稍后再看…"));
-        var videos = await _biliClient.GetWatchLaterAsync(ct);
-        int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
-        return await AnalyzeVideosAsync(limit == int.MaxValue ? videos.ToArray() : videos.Take(limit).ToArray(), options, progress, onItemUpdated, ct);
-    }
-
-    public async Task<BilibiliHarvestAnalysisSummary> ScanFavoriteFolderAsync(
-        long mediaId,
-        string? folderName,
-        BilibiliHarvestOptions options,
-        IProgress<string>? progress,
-        Action<BilibiliHarvestItem>? onItemUpdated,
-        CancellationToken ct)
-    {
-        int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
-        var collected = new List<BilibiliVideoItem>();
-        int page = 1;
-
-        int emptyPagesWithoutRaw = 0;
-        while (collected.Count < limit)
-        {
-            ct.ThrowIfCancellationRequested();
-            string folderLabel = folderName ?? mediaId.ToString(CultureInfo.InvariantCulture);
-            progress?.Report(UiText.Format($"正在读取收藏夹「{folderLabel}」第 {page} 页…"));
-            var batch = await _biliClient.GetFavoriteFolderItemsAsync(mediaId, page, pageSize: 20, ct);
-
-            foreach (var v in batch.Items)
-            {
-                var normalized = string.IsNullOrWhiteSpace(folderName)
-                    ? v
-                    : v with { SourceName = folderName, FavoriteMediaId = mediaId };
-                collected.Add(normalized);
-                if (collected.Count >= limit) break;
-            }
-
-            if (!batch.HasMore || batch.RawCount == 0) break;
-            if (batch.RawCount < 0 && batch.Items.Count == 0 && ++emptyPagesWithoutRaw >= 50) break;
-            if (batch.Items.Count > 0) emptyPagesWithoutRaw = 0;
-            page++;
-        }
-
-        return await AnalyzeVideosAsync(collected, options, progress, onItemUpdated, ct);
-    }
-
     public async Task<BilibiliHarvestAnalysisSummary> ScanSelectedSourcesAsync(
         bool includeWatchLater,
         IReadOnlyList<BilibiliFavoriteFolder>? favoriteFolders,

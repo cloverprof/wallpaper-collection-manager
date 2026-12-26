@@ -1656,9 +1656,12 @@ public sealed class PersonalDataVaultService : IDisposable
         return DateTimeOffset.MinValue;
     }
 
-    private sealed record CollectedPayloadFile(string RelativePath, byte[] Bytes, DateTimeOffset LastWriteUtc);
+    private sealed record CollectedPayloadFile(string RelativePath, byte[] Bytes, DateTimeOffset LastWriteUtc, long PayloadBytes = -1)
+    {
+        public long ByteLength => PayloadBytes >= 0 ? PayloadBytes : Bytes.Length;
+    }
 
-    private static List<CollectedPayloadFile> CollectCuratedFiles(string profileRoot)
+    private static List<CollectedPayloadFile> CollectCuratedFiles(string profileRoot, bool includeBinaryArtworkBytes = true)
     {
         var list = new List<CollectedPayloadFile>();
         if (!Directory.Exists(profileRoot)) return list;
@@ -1676,7 +1679,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 byte[] bytes = ReadBoundedBytes(fullPath, MaxSinglePayloadFileBytes);
                 if (bytes.Length == 0) continue;
                 var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
-                list.Add(new CollectedPayloadFile(rel, bytes, mtime));
+                list.Add(new CollectedPayloadFile(rel, bytes, mtime, bytes.Length));
                 if (StringComparer.OrdinalIgnoreCase.Equals(rel, ThemePresetStore.FileName))
                     themePresetsBytes = bytes;
                 else if (StringComparer.OrdinalIgnoreCase.Equals(rel, AppearanceSettings.FileName))
@@ -1687,7 +1690,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 Debug.WriteLine($"Skipping unreadable curated file {fullPath}: {ex.Message}");
             }
         }
-        CollectReferencedPresetArtwork(profileRoot, themePresetsBytes, appearanceBytes, list);
+        CollectReferencedPresetArtwork(profileRoot, themePresetsBytes, appearanceBytes, list, includeBinaryArtworkBytes);
         return list;
     }
 
@@ -1695,13 +1698,14 @@ public sealed class PersonalDataVaultService : IDisposable
         string profileRoot,
         byte[]? themePresetsBytes,
         byte[]? appearanceBytes,
-        List<CollectedPayloadFile> target)
+        List<CollectedPayloadFile> target,
+        bool includeBinaryArtworkBytes = true)
     {
         var referencedIds = ThemePresetStore.CollectReferencedArtworkIds(themePresetsBytes);
         CollectAppearanceArtworkId(appearanceBytes, referencedIds);
         if (referencedIds.Count == 0) return;
 
-        long runningTotal = target.Sum(c => (long)c.Bytes.Length);
+        long runningTotal = target.Sum(c => c.ByteLength);
         foreach (string id in referencedIds.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
             string rel = $"{ThemePresetStore.ArtworkPathPrefix}{id}.png";
@@ -1718,12 +1722,18 @@ public sealed class PersonalDataVaultService : IDisposable
             if (!info.Exists || info.Length == 0 || info.Length > MaxSinglePresetArtworkBytes) continue;
             if (runningTotal + info.Length > MaxTotalUncompressedBytes) break;
             if (target.Count >= MaxZipEntries - 1) break;
+            var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
+            if (!includeBinaryArtworkBytes)
+            {
+                target.Add(new CollectedPayloadFile(rel, [], mtime, info.Length));
+                runningTotal += info.Length;
+                continue;
+            }
             try
             {
                 byte[] bytes = ReadBoundedBytes(fullPath, MaxSinglePresetArtworkBytes);
                 if (bytes.Length == 0) continue;
-                var mtime = new DateTimeOffset(DateTime.SpecifyKind(info.LastWriteTimeUtc, DateTimeKind.Utc));
-                target.Add(new CollectedPayloadFile(rel, bytes, mtime));
+                target.Add(new CollectedPayloadFile(rel, bytes, mtime, bytes.Length));
                 runningTotal += bytes.Length;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -1772,8 +1782,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static VaultItemCounts ComputeCountsFromDirectory(string profileRoot)
     {
-        var collected = CollectCuratedFiles(profileRoot);
-        long total = collected.Sum(c => (long)c.Bytes.Length);
+        var collected = CollectCuratedFiles(profileRoot, includeBinaryArtworkBytes: false);
+        long total = collected.Sum(c => c.ByteLength);
         return ComputeCountsFromPayload(collected, total);
     }
 

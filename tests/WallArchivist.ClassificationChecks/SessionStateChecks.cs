@@ -224,7 +224,7 @@ internal static class SessionStateChecks
         var savedFullscreen = new SessionState { WindowMode = SessionWindowMode.Fullscreen };
 
         // Start Menu shortcut passes `--windowed --profile "..."`: MUST honor saved Dock / Windowed / Fullscreen!
-        string[] shortcutArgs = ["WallArchivist.exe", "--windowed", "--profile", @"D:\AAA_Ddesk\games\WallArchivist\Library"];
+        string[] shortcutArgs = ["WallArchivist.exe", "--windowed", "--profile", @"C:\WallArchivist\TestProfile"];
         check(SessionStateStore.ResolveLaunchWindowMode(shortcutArgs, savedDock) == SessionWindowMode.Dock,
             "Start Menu --windowed shortcut honors persisted Dock mode");
         check(SessionStateStore.ResolveLaunchWindowMode(shortcutArgs, savedWindowed) == SessionWindowMode.Windowed,

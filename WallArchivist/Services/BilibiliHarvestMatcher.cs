@@ -813,9 +813,13 @@ internal static partial class BilibiliHarvestMatcher
         if (hasCloudBait)
         {
             var parts = new List<string>();
-            if (links.Count > 0) parts.Add($"检测到 {links.Count} 个网盘链接");
-            if (keywords.Count > 0) parts.Add($"命中引流词：{string.Join("、", keywords.Take(3))}");
-            reason = string.Join("；", parts);
+            if (links.Count > 0) parts.Add(UiText.Format($"检测到 {links.Count} 个网盘链接"));
+            if (keywords.Count > 0)
+            {
+                string kwSep = UiText.IsEnglish ? ", " : "、";
+                parts.Add(UiText.Format($"命中引流词：{string.Join(kwSep, keywords.Take(3))}"));
+            }
+            reason = string.Join(UiText.IsEnglish ? "; " : "；", parts);
         }
 
         return new BilibiliFakeShareAssessment(

@@ -387,18 +387,6 @@ namespace WallArchivist.Views
             }
         }
 
-        private void AllButton_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.SelectedCategory = "All";
-            UpdateUI();
-        }
-
-        private void FavoritesButton_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.SelectedCategory = "Favorites";
-            UpdateUI();
-        }
-
         private void UpdateUI(bool resetScroll = false)
         {
             _galleryRefreshQueued = false;

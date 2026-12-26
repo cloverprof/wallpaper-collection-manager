@@ -54,13 +54,13 @@ internal static class ContactSheetExporter
         indexLines.AppendLine("# Format: Sheet | Slot | WorkshopId | Title | Type | Author");
         indexLines.AppendLine();
         var promptEntries = new List<(string SheetName, int Slot, string WorkshopId, string Title, string[]? MatchedWorks)>(items.Length);
+        var canvas = new byte[SheetWidth * SheetHeight * 4];
 
         for (int sheetIndex = 0; sheetIndex < totalSheets; sheetIndex++)
         {
             cancellation.ThrowIfCancellationRequested();
             progress?.Report(UiText.Format($"正在生成预览拼图 {sheetIndex + 1:N0} / {totalSheets:N0}"));
 
-            var canvas = new byte[SheetWidth * SheetHeight * 4];
             FillRect(canvas, 0, 0, SheetWidth, SheetHeight, r: 16, g: 18, b: 22);
 
             int start = sheetIndex * perSheet;

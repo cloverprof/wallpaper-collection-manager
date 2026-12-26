@@ -80,11 +80,5 @@ internal static class DockAndStudioSidebarChecks
         Console.WriteLine("Dock and Studio sidebar checks passed.");
     }
 
-    private static string? LocateRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.xaml")))
-            dir = dir.Parent;
-        return dir?.FullName;
-    }
+    private static string? LocateRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

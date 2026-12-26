@@ -139,46 +139,19 @@ internal static class W30HealthAndGlassChecks
     private static void CheckHealthScanLifecycleAndDarkGlassGuards(Action<bool, string> check)
     {
         string? repoRoot = FindRepoRoot();
-        check(repoRoot is not null, "W30: Located repository root for static lifecycle & dark-glass guards");
+        check(repoRoot is not null, "W30: Located repository root for static lifecycle guards");
         if (repoRoot is null) return;
 
         string usageCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "UsageStatsWindow.cs"));
         check(usageCs.Contains("if (_activeTab != UsageStatsTab.Health)", StringComparison.Ordinal)
-            && usageCs.Contains("_statusBarGlazeBrush", StringComparison.Ordinal)
-            && usageCs.Contains("0x34", StringComparison.Ordinal),
-            "W30 UsageStats: RenderActiveTab guards CancelHealthScan on Health tab and applies 0x34 dark-glass footer glaze");
+            && usageCs.Contains("WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, palette.PanelSubtle);", StringComparison.Ordinal),
+            "W30 UsageStats: RenderActiveTab guards CancelHealthScan on Health tab and respects ComputeSurfacePalette for dark live-glass");
 
         string usageHealthCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "UsageStatsWindow.Health.cs"));
         check(usageHealthCs.Contains("_healthScanning = false;", StringComparison.Ordinal)
-            && usageHealthCs.Contains("LibraryHealthScanProgress", StringComparison.Ordinal)
-            && usageHealthCs.Contains("正在只读扫描壁纸库与本地配置 ({p.Completed:N0} / {p.Total:N0})…", StringComparison.Ordinal),
-            "W30 UsageStats.Health: CancelHealthScan resets scanning flag and wires live progress text");
-
-        string wsCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WorkshopBrowserWindow.xaml.cs"));
-        string wsFiltersCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WorkshopBrowserWindow.Filters.cs"));
-        check(wsCs.Contains("_localFilterBadgeBgBrush", StringComparison.Ordinal)
-            && wsCs.Contains("0x3C", StringComparison.Ordinal)
-            && wsFiltersCs.Contains("_localFilterBadgeBgBrush", StringComparison.Ordinal)
-            && wsFiltersCs.Contains("_localFilterBadgeFgBrush", StringComparison.Ordinal),
-            "W30 Workshop: Local filter badge uses 0x3C dark-glass glaze + high-contrast foreground in dark live-glass");
-
-        string deckXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "RandomPickDeckWindow.xaml"));
-        string deckCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "RandomPickDeckWindow.xaml.cs"));
-        check(deckXaml.Contains("x:Name=\"FooterStatusBar\"", StringComparison.Ordinal)
-            && deckCs.Contains("_footerGlazeBrush", StringComparison.Ordinal)
-            && deckCs.Contains("0x32", StringComparison.Ordinal),
-            "W30 RandomPickDeck: Bottom footer strip applies 0x32 dark-glass glaze in dark live-glass");
+            && usageHealthCs.Contains("LibraryHealthScanProgress", StringComparison.Ordinal),
+            "W30 UsageStats.Health: CancelHealthScan resets scanning flag and wires live progress");
     }
 
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
-    }
+    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

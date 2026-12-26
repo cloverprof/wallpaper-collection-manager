@@ -119,7 +119,7 @@ internal static partial class ScreenshotTitleCleaner
                 [],
                 ScreenshotIdSourceKind.None,
                 isTruncated ? ScreenshotCardSuitability.TruncatedOrIncomplete : ScreenshotCardSuitability.ImageOnlyNoTitle,
-                isTruncated ? "底部残缺且未识别到标题" : "仅检测到封面，未识别到标题，可手动补词或比对本地预览");
+                isTruncated ? UiText.Get("底部残缺且未识别到标题") : UiText.Get("仅检测到封面，未识别到标题，可手动补词或比对本地预览"));
         }
 
         // 1. Workshop ID extraction (reusing WorkshopSubscriptions.ParseWorkshopIds, strictly blocking Bilibili/noise IDs)
@@ -145,17 +145,17 @@ internal static partial class ScreenshotTitleCleaner
         if (detectedIds.Length > 0 && idSource is ScreenshotIdSourceKind.ExplicitWorkshopUrl or ScreenshotIdSourceKind.ExplicitLabeledId)
         {
             suitability = ScreenshotCardSuitability.ExactWorkshopId;
-            reason = idSource == ScreenshotIdSourceKind.ExplicitWorkshopUrl ? "检测到明确工坊链接" : "检测到明确标注的工坊 ID";
+            reason = idSource == ScreenshotIdSourceKind.ExplicitWorkshopUrl ? UiText.Get("检测到明确工坊链接") : UiText.Get("检测到明确标注的工坊 ID");
         }
         else if (isShowcase)
         {
             suitability = ScreenshotCardSuitability.ReviewShowcaseOrCollection;
-            reason = "疑似作品集、合集、教程、提示词或非壁纸类视频，默认不自动选择工坊条目";
+            reason = UiText.Get("疑似作品集、合集、教程、提示词或非壁纸类视频，默认不自动选择工坊条目");
         }
         else if (isTruncated)
         {
             suitability = ScreenshotCardSuitability.TruncatedOrIncomplete;
-            reason = "卡片靠近截图底部或内容残缺，请核对后决定是否搜索";
+            reason = UiText.Get("卡片靠近截图底部或内容残缺，请核对后决定是否搜索");
         }
         else
         {

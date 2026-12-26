@@ -7,33 +7,15 @@ internal static class BilibiliCompareUiChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        TestCoverSizeBreakpoints(check);
         TestTypeLocalization(check);
         TestResolutionNormalization(check);
-        TestRatingAndFileSize(check);
-        TestMatchBasisPrecedence(check);
+        TestFileSize(check);
         TestTemplateDispatch(check);
         TestPreviewVsSelectedPreservation(check);
-        TestSourceSummaryAndCleanupLabel(check);
+        TestSourceSummary(check);
         TestTabCountsFromSummary(check);
         TestSettingsColorModeAndInlineCleanupBarContracts(check);
         TestR5BScrollStabilityAndStage3CompilationUiContracts(check);
-    }
-
-    private static void TestCoverSizeBreakpoints(Action<bool, string> check)
-    {
-        check(BilibiliCompareViewModel.ResolveCoverSize(920) == new BilibiliCoverSize(128, 72),
-            "Cover size below 1080 DIP is 128x72");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1079) == new BilibiliCoverSize(128, 72),
-            "Cover size at 1079 DIP is 128x72");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1080) == new BilibiliCoverSize(144, 81),
-            "Cover size at 1080 DIP is 144x81");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1159) == new BilibiliCoverSize(144, 81),
-            "Cover size at 1159 DIP is 144x81");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1160) == new BilibiliCoverSize(160, 90),
-            "Cover size at 1160 DIP is 160x90");
-        check(BilibiliCompareViewModel.ResolveCoverSize(1440) == new BilibiliCoverSize(160, 90),
-            "Cover size at 1440 DIP stays capped at 160x90");
     }
 
     private static void TestTypeLocalization(Action<bool, string> check)
@@ -64,46 +46,12 @@ internal static class BilibiliCompareUiChecks
         check(BilibiliCompareViewModel.NormalizeResolution("Dynamic resolution") == "动态", "Dynamic normalizes to 动态");
     }
 
-    private static void TestRatingAndFileSize(Action<bool, string> check)
+    private static void TestFileSize(Action<bool, string> check)
     {
-        check(BilibiliCompareViewModel.FormatContentRating(WallpaperContentRating.Everyone) == "G", "Everyone -> G");
-        check(BilibiliCompareViewModel.FormatContentRating(WallpaperContentRating.Questionable) == "PG-13", "Questionable -> PG-13");
-        check(BilibiliCompareViewModel.FormatContentRating(WallpaperContentRating.Mature) == "R-18", "Mature -> R-18");
-        check(BilibiliCompareViewModel.FormatContentRating(WallpaperContentRating.Unknown) == "未知", "Unknown -> 未知");
-
         check(BilibiliCompareViewModel.FormatFileSize(0L) == "—", "0 bytes -> —");
         check(BilibiliCompareViewModel.FormatFileSize(512L) == "1 KB", "512 bytes rounds up to 1 KB");
         check(BilibiliCompareViewModel.FormatFileSize(28L * 1024 * 1024) == "28.0 MB", "28 MiB -> 28.0 MB");
         check(BilibiliCompareViewModel.FormatFileSize((long)(1.5 * 1024 * 1024 * 1024)) == "1.5 GB", "1.5 GiB -> 1.5 GB");
-    }
-
-    private static void TestMatchBasisPrecedence(Action<bool, string> check)
-    {
-        var item = MakeWorkshopItem(1001);
-
-        var nullBasis = BilibiliCompareViewModel.ResolveMatchBasis(null);
-        check(nullBasis.Kind == BilibiliMatchBasisKind.Pending && nullBasis.LabelKey == "待确认",
-            "Null candidate resolves to Pending");
-
-        var exact = new RankedCandidateResult(item, 1.0f, 0.9f, 0.95f, IsExactIdMatch: true, HasTitleConflict: false, true, ScreenshotMatchConfidence.High, "");
-        var exactBasis = BilibiliCompareViewModel.ResolveMatchBasis(exact);
-        check(exactBasis.Kind == BilibiliMatchBasisKind.ExactId && exactBasis.LabelKey == "工坊 ID",
-            "Exact ID without title conflict resolves to ExactId");
-
-        var conflict = new RankedCandidateResult(item, 0.9f, 0.1f, 0.88f, IsExactIdMatch: true, HasTitleConflict: true, false, ScreenshotMatchConfidence.Review, "");
-        var conflictBasis = BilibiliCompareViewModel.ResolveMatchBasis(conflict);
-        check(conflictBasis.Kind == BilibiliMatchBasisKind.TitleConflict && conflictBasis.LabelKey == "标题不符",
-            "Title conflict takes precedence over Exact ID and visual score");
-
-        var visual = new RankedCandidateResult(item, 0.82f, 0.5f, 0.923f, IsExactIdMatch: false, HasTitleConflict: false, true, ScreenshotMatchConfidence.High, "");
-        var visualBasis = BilibiliCompareViewModel.ResolveMatchBasis(visual);
-        check(visualBasis.Kind == BilibiliMatchBasisKind.VisualScore && visualBasis.Percent == 92,
-            "Visual score resolves to rounded percentage (92%)");
-
-        var pending = new RankedCandidateResult(item, 0.4f, 0.4f, null, IsExactIdMatch: false, HasTitleConflict: false, false, ScreenshotMatchConfidence.Review, "");
-        var pendingBasis = BilibiliCompareViewModel.ResolveMatchBasis(pending);
-        check(pendingBasis.Kind == BilibiliMatchBasisKind.Pending && pendingBasis.LabelKey == "待确认",
-            "No exact ID, no conflict, and no visual score resolves to Pending");
     }
 
     private static void TestTemplateDispatch(Action<bool, string> check)
@@ -172,22 +120,17 @@ internal static class BilibiliCompareUiChecks
         item.SelectedWorkshopIds.Add(11);
         item.ShouldSubscribe = true;
 
-        check(BilibiliCompareViewModel.FindSingleSelectedCandidateIndex(item) == 0,
-            "Single selected candidate index points to candidate 0");
         check(BilibiliCompareViewModel.IsCandidateSelected(item, 11),
             "Selected candidate 11 reports selected");
         check(!BilibiliCompareViewModel.IsCandidateSelected(item, 22),
             "Previewed candidate 22 does NOT appear selected");
 
-        // Multi-select compilation must return -1 for single selected index
         item.SelectedWorkshopIds.Add(22);
-        check(BilibiliCompareViewModel.FindSingleSelectedCandidateIndex(item) == -1,
-            "Multi-selected item returns -1 for single selected index");
         check(BilibiliCompareViewModel.IsCandidateSelected(item, 11) && BilibiliCompareViewModel.IsCandidateSelected(item, 22),
             "Multi-selected item preserves both selected IDs");
     }
 
-    private static void TestSourceSummaryAndCleanupLabel(Action<bool, string> check)
+    private static void TestSourceSummary(Action<bool, string> check)
     {
         var (emptySum, _) = BilibiliCompareViewModel.FormatSourceSummary(false, []);
         check(emptySum == "未选择来源", "Empty source summary renders 未选择来源");
@@ -198,11 +141,6 @@ internal static class BilibiliCompareUiChecks
         var (multiSum, multiTip) = BilibiliCompareViewModel.FormatSourceSummary(true, ["壁纸", "动态", "精选"]);
         check(multiSum == "稍后再看 + 3" && multiTip == "稍后再看、壁纸、动态、精选",
             "Multi source summary collapses cleanly with full tooltip");
-
-        check(BilibiliCompareViewModel.GetCleanupLabelKey(BilibiliSourceKind.WatchLater) == "移出稍后再看",
-            "WatchLater cleanup label key");
-        check(BilibiliCompareViewModel.GetCleanupLabelKey(BilibiliSourceKind.FavoriteFolder) == "移出收藏夹",
-            "FavoriteFolder cleanup label key");
     }
 
     private static void TestTabCountsFromSummary(Action<bool, string> check)

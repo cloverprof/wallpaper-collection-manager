@@ -615,15 +615,7 @@ internal static class VisualMoodChecks
         return v;
     }
 
-    private static byte[] MakeSolid(int w, int h, byte r, byte g, byte b)
-    {
-        byte[] bgra = new byte[w * h * 4];
-        for (int i = 0; i < bgra.Length; i += 4)
-        {
-            bgra[i] = b; bgra[i + 1] = g; bgra[i + 2] = r; bgra[i + 3] = 255;
-        }
-        return bgra;
-    }
+    private static byte[] MakeSolid(int w, int h, byte r, byte g, byte b) => CheckTestHelpers.MakeSolid(w, h, r, g, b);
 
     private static byte[] MakeGrayscaleGradient(int w, int h, byte minVal, byte maxVal)
     {

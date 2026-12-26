@@ -86,7 +86,6 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(230, 210, 218, 232));
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _footerScrimBrush;
-    private readonly SolidColorBrush _footerGlazeBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _cardIconBtnBgBrush = new(Colors.Transparent);
     private CancellationTokenSource? _decodeCts;
     private InteractiveTourController? _tourController;
@@ -468,20 +467,10 @@ public sealed partial class RandomPickDeckWindow : Window
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
-        bool darkLiveGlass = !palette.IsLight && palette.IsTranslucent && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
-        bool darkLiveGlassGlaze = darkLiveGlass && !theme.IsHighContrast;
-        WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlassGlaze
-            ? new ArgbColor(Math.Max(palette.Card.A, (byte)0x4E), 0x08, 0x0D, 0x16)
-            : palette.Card);
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlassGlaze
-            ? new ArgbColor(Math.Max(palette.CardHover.A, (byte)0x66), 0x0E, 0x16, 0x24)
-            : palette.CardHover);
-        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, darkLiveGlassGlaze
-            ? new ArgbColor(Math.Max(palette.PanelSubtle.A, (byte)0x44), 0x08, 0x0D, 0x16)
-            : palette.PanelSubtle);
-        WindowMaterialHelper.SetBrushColor(_cardIconBtnBgBrush, darkLiveGlassGlaze
-            ? Color.FromArgb(0x3C, 0x08, 0x0D, 0x16)
-            : Colors.Transparent);
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardIconBtnBgBrush, Colors.Transparent);
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, palette.CoverFallback);
         WindowMaterialHelper.SetBrushColor(_cardBorderBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_hoverBorderBrush, palette.IsLight ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
@@ -537,19 +526,9 @@ public sealed partial class RandomPickDeckWindow : Window
         FooterHintText.Foreground = _textSecondaryBrush;
         FooterStatsText.Foreground = _textSecondaryBrush;
 
-        if (darkLiveGlassGlaze)
-        {
-            WindowMaterialHelper.SetBrushColor(_footerGlazeBrush, Color.FromArgb(Math.Max((byte)0x46, (byte)0x32), 0x08, 0x0D, 0x16));
-            FooterStatusBar.Background = _footerGlazeBrush;
-            FooterStatusBar.BorderThickness = new Thickness(0, 1, 0, 0);
-            FooterStatusBar.BorderBrush = _cardBorderBrush;
-        }
-        else
-        {
-            FooterStatusBar.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush;
-            FooterStatusBar.BorderThickness = new Thickness(0);
-            FooterStatusBar.BorderBrush = _transparentBrush;
-        }
+        FooterStatusBar.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush;
+        FooterStatusBar.BorderThickness = new Thickness(0);
+        FooterStatusBar.BorderBrush = _transparentBrush;
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(

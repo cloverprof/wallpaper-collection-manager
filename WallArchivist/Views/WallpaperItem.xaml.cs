@@ -222,8 +222,6 @@ public sealed partial class WallpaperItem : UserControl
             ClearLayer(LayerElement(standbySlot), zIndex: 1);
     }
 
-    private void CancelPreviewLoad() => CancelPendingPreview();
-
     internal void SetHovered(bool hovered)
     {
         if (_hovered == hovered) return;

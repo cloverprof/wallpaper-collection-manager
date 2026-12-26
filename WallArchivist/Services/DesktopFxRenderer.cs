@@ -404,6 +404,8 @@ float4 PSMain(VSOut input) : SV_Target
     private nint _constantBuffer;
 
     private readonly float[] _cbScratch = new float[48]; // 12 float4s = 192 bytes
+    private string? _cachedStaticFogHex, _cachedDynamicFogHex, _cachedDustHex;
+    private (float R, float G, float B) _cachedStaticFogRgb, _cachedDynamicFogRgb, _cachedDustRgb;
     private readonly Dictionary<nint, SurfaceSlot> _surfaces = new();
     private HotPathDelegates? _hotPath;
     private bool _deviceLost;
@@ -1049,9 +1051,24 @@ float4 PSMain(VSOut input) : SV_Target
         float h = Math.Max(1, surfaceHeight);
         float monW = Math.Max(1, monitorWidth);
         float monH = Math.Max(1, monitorHeight);
-        var (sfR, sfG, sfB) = WallpaperFxProfile.ParseColorFloat3(p.StaticFogColorHex, WallpaperFxProfile.DefaultStaticFogColorHex);
-        var (dfR, dfG, dfB) = WallpaperFxProfile.ParseColorFloat3(p.DynamicFogColorHex, WallpaperFxProfile.DefaultDynamicFogColorHex);
-        var (duR, duG, duB) = WallpaperFxProfile.ParseColorFloat3(p.DustColorHex, WallpaperFxProfile.DefaultDustColorHex);
+        if (!string.Equals(_cachedStaticFogHex, p.StaticFogColorHex, StringComparison.Ordinal))
+        {
+            _cachedStaticFogHex = p.StaticFogColorHex;
+            _cachedStaticFogRgb = WallpaperFxProfile.ParseColorFloat3(p.StaticFogColorHex, WallpaperFxProfile.DefaultStaticFogColorHex);
+        }
+        if (!string.Equals(_cachedDynamicFogHex, p.DynamicFogColorHex, StringComparison.Ordinal))
+        {
+            _cachedDynamicFogHex = p.DynamicFogColorHex;
+            _cachedDynamicFogRgb = WallpaperFxProfile.ParseColorFloat3(p.DynamicFogColorHex, WallpaperFxProfile.DefaultDynamicFogColorHex);
+        }
+        if (!string.Equals(_cachedDustHex, p.DustColorHex, StringComparison.Ordinal))
+        {
+            _cachedDustHex = p.DustColorHex;
+            _cachedDustRgb = WallpaperFxProfile.ParseColorFloat3(p.DustColorHex, WallpaperFxProfile.DefaultDustColorHex);
+        }
+        var (sfR, sfG, sfB) = _cachedStaticFogRgb;
+        var (dfR, dfG, dfB) = _cachedDynamicFogRgb;
+        var (duR, duG, duB) = _cachedDustRgb;
 
         // uViewport (0..3) — keep exact monitor aspect ratio even when rendering soft FX at 0.5x surface resolution
         _cbScratch[0] = w;

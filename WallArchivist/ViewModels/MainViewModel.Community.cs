@@ -183,14 +183,6 @@ public partial class MainViewModel
         return await ApplyCommunityCatalogRulesAsync(rules, mergeIntoExisting: false, $"rollback-{DateTime.Now:yyyyMMdd-HHmm}", "rollback");
     }
 
-    internal async Task<(CommunitySanitizeResult Report, CommunityCatalogStatus Status, bool Merged)> ImportCommunityCatalogFileAsync(string filePath)
-    {
-        string raw = await Task.Run(() => CommunityClassification.ReadCommunityFileText(filePath));
-        var (sanitized, merge) = await Task.Run(() => CommunityClassification.InspectImport(raw, _communityRules));
-        var status = await ApplyCommunityCatalogRulesAsync(sanitized.Rules, merge, Path.GetFileName(filePath), "file");
-        return (sanitized, status, merge);
-    }
-
     internal async Task<CommunityClipboardInspection> InspectCommunityClipboardAsync(
         string rawText,
         bool forceDirect,

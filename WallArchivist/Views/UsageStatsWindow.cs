@@ -589,25 +589,10 @@ internal sealed partial class UsageStatsWindow : Window
         _lastHighContrast = themes.IsHighContrast;
         Color accent = GetThemeAccentColor(themes);
 
-        bool darkLiveGlass = !_isLight && palette.IsTranslucent && !themes.IsHighContrast
-            && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
-        if (darkLiveGlass)
-        {
-            byte cardAlpha = Math.Max(palette.Card.A, (byte)0x4A);
-            byte subtleAlpha = Math.Max(palette.PanelSubtle.A, (byte)0x44);
-            byte hoverAlpha = Math.Max(palette.CardHover.A, (byte)0x64);
-            WindowMaterialHelper.SetBrushColor(_cardBrush, Color.FromArgb(cardAlpha, 0x08, 0x0D, 0x16));
-            WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, Color.FromArgb(subtleAlpha, 0x08, 0x0D, 0x16));
-            WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Color.FromArgb(hoverAlpha, 0x0E, 0x16, 0x24));
-            WindowMaterialHelper.SetBrushColor(_sectionHeaderBrush, Color.FromArgb(0x3E, 0x08, 0x0D, 0x16));
-        }
-        else
-        {
-            WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
-            WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
-            WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
-            WindowMaterialHelper.SetBrushColor(_sectionHeaderBrush, Colors.Transparent);
-        }
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, palette.CardHover);
+        WindowMaterialHelper.SetBrushColor(_sectionHeaderBrush, Colors.Transparent);
         WindowMaterialHelper.SetBrushColor(_borderBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
@@ -676,15 +661,7 @@ internal sealed partial class UsageStatsWindow : Window
             _bronzeSoftBrush.Color = Color.FromArgb(46, 217, 119, 6);
         }
 
-        if (darkLiveGlass)
-        {
-            byte glazeAlpha = Math.Max((byte)0x4A, Math.Max(palette.PanelSubtle.A, (byte)0x34));
-            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, Color.FromArgb(glazeAlpha, 0x08, 0x0D, 0x16));
-        }
-        else
-        {
-            WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, palette.PanelSubtle);
-        }
+        WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, palette.PanelSubtle);
 
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;

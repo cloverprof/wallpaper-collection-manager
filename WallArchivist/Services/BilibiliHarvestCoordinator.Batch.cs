@@ -228,14 +228,11 @@ internal sealed partial class BilibiliHarvestCoordinator
                     {
                         RankedCandidateResult[] existingSnapshot;
                         HashSet<ulong> existingIds;
-                        HashSet<ulong> pinnedIds;
                         var mergedRaw = new List<WorkshopRemoteItem>();
                         lock (_itemsSync)
                         {
                             existingSnapshot = item.Candidates.ToArray();
                             existingIds = new HashSet<ulong>(existingSnapshot.Select(c => c.Item.Id));
-                            pinnedIds = new HashSet<ulong>(item.SelectedWorkshopIds);
-                            if (item.ManualWorkshopId is { } mid and > 0) pinnedIds.Add(mid);
                             mergedRaw.AddRange(existingSnapshot.Select(c => c.Item));
                         }
                         var newHits = new List<WorkshopRemoteItem>();

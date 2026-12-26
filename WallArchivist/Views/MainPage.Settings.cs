@@ -512,7 +512,4 @@ public sealed partial class MainPage
             }
         }
     }
-
-    private Task ShowAboutDialogAsync() =>
-        ShowUpdateAndAboutDialogAsync(autoCheckImmediately: false);
 }

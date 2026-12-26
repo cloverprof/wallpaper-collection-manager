@@ -70,64 +70,6 @@ internal sealed record QrCodeMatrix(int Version, int Size, bool[] Modules)
 
         return pixels;
     }
-
-    /// <summary>
-    /// Encodes the QR matrix into an uncompressed 24-bit Windows BMP byte array (zero external dependencies,
-    /// directly loadable by WinUI BitmapImage or saved to disk).
-    /// </summary>
-    public byte[] RenderBmpBytes(int modulePixelSize = 6, int quietZoneModules = 4)
-    {
-        int scale = Math.Clamp(modulePixelSize, 1, 32);
-        int quiet = Math.Clamp(quietZoneModules, 0, 16);
-        int totalModules = Size + quiet * 2;
-        int width = totalModules * scale;
-        int height = totalModules * scale;
-        int stride = ((width * 3) + 3) & ~3;
-        int pixelDataSize = stride * height;
-        int fileSize = 54 + pixelDataSize;
-
-        var bmp = new byte[fileSize];
-        // BITMAPFILEHEADER (14 bytes)
-        bmp[0] = (byte)'B';
-        bmp[1] = (byte)'M';
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(2, 4), fileSize);
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(10, 4), 54);
-        // BITMAPINFOHEADER (40 bytes)
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(14, 4), 40);
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(18, 4), width);
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(22, 4), -height); // top-down DIB
-        BinaryPrimitives.WriteInt16LittleEndian(bmp.AsSpan(26, 2), 1);
-        BinaryPrimitives.WriteInt16LittleEndian(bmp.AsSpan(28, 2), 24);
-        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(34, 4), pixelDataSize);
-
-        for (int my = 0; my < totalModules; my++)
-        {
-            int qy = my - quiet;
-            for (int mx = 0; mx < totalModules; mx++)
-            {
-                int qx = mx - quiet;
-                byte color = ((uint)qx < (uint)Size && (uint)qy < (uint)Size && Modules[qy * Size + qx])
-                    ? (byte)0x11
-                    : (byte)0xFF;
-
-                int startY = my * scale;
-                int startX = mx * scale;
-                for (int dy = 0; dy < scale; dy++)
-                {
-                    int rowStart = 54 + (startY + dy) * stride + startX * 3;
-                    for (int dx = 0; dx < scale; dx++)
-                    {
-                        int o = rowStart + dx * 3;
-                        bmp[o] = color;
-                        bmp[o + 1] = color;
-                        bmp[o + 2] = color;
-                    }
-                }
-            }
-        }
-
-        return bmp;
-    }
 }
 
 /// <summary>
@@ -224,7 +166,6 @@ internal static class QrCodeEncoder
         DrawCodewords(baseModules, isFunction, size, finalCodewords);
 
         // 4. Evaluate masks 0..7 and select lowest penalty per ISO/IEC 18004
-        int bestMask = 0;
         int bestPenalty = int.MaxValue;
         bool[]? bestModules = null;
 
@@ -240,7 +181,6 @@ internal static class QrCodeEncoder
             if (penalty < bestPenalty)
             {
                 bestPenalty = penalty;
-                bestMask = mask;
                 bestModules = candidate;
             }
         }

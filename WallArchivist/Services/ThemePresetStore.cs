@@ -604,13 +604,6 @@ public sealed class ThemePresetStore
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    internal static int CountArtworkReferencesInProfile(string profileDirectory, string? artworkId)
-    {
-        if (!AppearanceSettings.ValidId(artworkId)) return 0;
-        var presets = ReadFileOrEmpty(profileDirectory);
-        return presets.Count(p => string.Equals(p.Settings.ArtworkId, artworkId, StringComparison.OrdinalIgnoreCase));
-    }
-
     /// <summary>
     /// Returns true if any saved preset in <paramref name="profileDirectory"/> references <paramref name="artworkId"/>.
     /// Fails safe returning true if <c>theme-presets.json</c> exists but cannot be parsed, preventing accidental deletion.

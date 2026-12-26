@@ -10,15 +10,7 @@ namespace WallArchivist.Services
         void Show();
         void Hide();
         void RefreshIcon();
-        void UpdateStatus(TrayIconStatus status);
         void Dispose();
-    }
-
-    public enum TrayIconStatus
-    {
-        Normal,
-        Background,
-        Notification
     }
 
     public class TrayIconService : ITrayIconService, IDisposable
@@ -257,26 +249,6 @@ namespace WallArchivist.Services
                 Shell_NotifyIcon(NIM_DELETE, ref _notifyIconData);
                 _visible = false;
             }
-        }
-
-        public void UpdateStatus(TrayIconStatus status)
-        {
-            if (!_visible) return;
-
-            // Update icon based on status
-            switch (status)
-            {
-                case TrayIconStatus.Normal:
-                    break;
-                case TrayIconStatus.Background:
-                    // TODO: Add background status icon
-                    break;
-                case TrayIconStatus.Notification:
-                    // TODO: Add notification status icon
-                    break;
-            }
-
-            Shell_NotifyIcon(NIM_MODIFY, ref _notifyIconData);
         }
 
         public void Dispose()

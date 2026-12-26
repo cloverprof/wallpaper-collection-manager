@@ -300,11 +300,12 @@ internal sealed partial class WallpaperConfigPanel
         var (r0, g0, b0) = WallpaperColorMath.ParseRgbString(rgbStr);
         Color currentColor = Color.FromArgb(255, r0, g0, b0);
 
+        var swatchBrush = new SolidColorBrush(currentColor);
         var swatchRect = new Border
         {
             Width = 22, Height = 16, CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1), BorderBrush = SwatchBorderBrush,
-            Background = new SolidColorBrush(currentColor)
+            Background = swatchBrush
         };
         var hexLabel = new TextBlock { Text = WallpaperColorMath.ToHex(r0, g0, b0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         var swatchContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -327,7 +328,7 @@ internal sealed partial class WallpaperConfigPanel
                 {
                     if (_suppressEvents) return;
                     currentColor = e.NewColor;
-                    swatchRect.Background = new SolidColorBrush(currentColor);
+                    swatchBrush.Color = currentColor;
                     hexLabel.Text = WallpaperColorMath.ToHex(currentColor.R, currentColor.G, currentColor.B);
                     OnPropertyEdited(def, JsonValue.Create(WallpaperColorMath.ToRgbString(currentColor.R, currentColor.G, currentColor.B)), immediate: false);
                 };
@@ -353,7 +354,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             var (r, g, b) = WallpaperColorMath.ParseRgbString(ReadString(node, ReadString(def.DefaultValue, "0 0 0")));
             currentColor = Color.FromArgb(255, r, g, b);
-            swatchRect.Background = new SolidColorBrush(currentColor);
+            swatchBrush.Color = currentColor;
             hexLabel.Text = WallpaperColorMath.ToHex(r, g, b);
             if (lazyPicker is not null) lazyPicker.Color = currentColor;
             UpdateResetButtonVisibility(resetBtn, def, node);

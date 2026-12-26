@@ -93,19 +93,8 @@ internal sealed record WallpaperSharePack(
         !string.IsNullOrWhiteSpace(rawText)
         && rawText.Contains(CurrentFormat, StringComparison.OrdinalIgnoreCase);
 
-    public static WallpaperContentRating ParseRating(string? code) =>
-        WallpaperContentRatings.Parse(code);
-
     public static ArchiveRating ParseArchiveRating(string? code) =>
         WallpaperContentRatings.ParseArchiveRatingAlias(code) ?? ArchiveRating.Unknown;
-
-    public static string RatingToCode(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => "Everyone",
-        WallpaperContentRating.Questionable => "Questionable",
-        WallpaperContentRating.Mature => "Mature",
-        _ => "Unknown"
-    };
 
     public static string RatingToCode(ArchiveRating rating) => rating switch
     {

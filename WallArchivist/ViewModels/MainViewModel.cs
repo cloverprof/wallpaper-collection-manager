@@ -283,7 +283,12 @@ namespace WallArchivist.ViewModels
 
                 foreach (var wallpaper in allWallpapers)
                 {
-                    string path = wallpaper.ProjectJsonPath!;
+                    if (wallpaper.ProjectJsonPath is not { Length: > 0 } path)
+                    {
+                        wallpaper.IsFavorite = false;
+                        wallpaper.Category = "All";
+                        continue;
+                    }
                     string reference = WorkshopWallpaperReference.ForWallpaper(wallpaper);
                     wallpaper.IsFavorite = favoritesSet.Contains(path) || favoritesSet.Contains(reference);
                     wallpaper.Category = categoryMap.GetValueOrDefault(path) ?? categoryMap.GetValueOrDefault(reference) ?? "All";
@@ -384,13 +389,6 @@ namespace WallArchivist.ViewModels
         private WallpaperRatingFilter _ageRatings = WallpaperRatingFilter.All;
         private bool _generalSceneryOnly;
 
-        public enum R18FilterMode
-        {
-            All,        // 显示全部（包括R18）
-            Hide,       // 不显示R18
-            Only        // 只显示R18
-        }
-
         // 播放列表相关
         private List<string> _playlists = new List<string>();
         private Dictionary<string, List<WallpaperInfo>> _playlistContents = new Dictionary<string, List<WallpaperInfo>>();
@@ -405,7 +403,6 @@ namespace WallArchivist.ViewModels
         private List<WallpaperInfo>? _temporarySlideshowItems;
         private readonly Classification.FilteredShuffleBag _quickRandomBag = new();
         private readonly Classification.FilteredShuffleBag _slideshowShuffleBag = new();
-        private string? _lastPlayedPath;
         private readonly string _playlistsFilePath;
         private readonly string _playlistContentsFilePath;
         private readonly string _playbackConfigFilePath;
@@ -422,8 +419,6 @@ namespace WallArchivist.ViewModels
             get => _isPlaying;
             set => SetProperty(ref _isPlaying, value);
         }
-
-        internal bool IsTemporarySlideshow => _isTemporarySlideshow;
 
         public string? CurrentPlayingPlaylist
         {
@@ -465,19 +460,6 @@ namespace WallArchivist.ViewModels
             {
                 if (SetProperty(ref _generalSceneryOnly, value)) FilterWallpapers();
             }
-        }
-
-        public R18FilterMode R18Mode
-        {
-            get => AgeRatings == WallpaperRatingFilter.Mature ? R18FilterMode.Only
-                : (AgeRatings & (WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature)) != 0 ? R18FilterMode.All : R18FilterMode.Hide;
-            set => AgeRatings = WallpaperContentRatings.FromLegacyFilter((int)value);
-        }
-
-        public bool ShowR18
-        {
-            get => (AgeRatings & (WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature)) != 0;
-            set => R18Mode = value ? R18FilterMode.All : R18FilterMode.Hide;
         }
 
         public void LoadGroups()
@@ -555,15 +537,6 @@ namespace WallArchivist.ViewModels
                     wallpaper.IsFavorite = true;
                     _favoritesService.AddFavorite(wallpaper.ProjectJsonPath);
                 }
-            }
-        }
-
-        public void SetCategory(WallpaperInfo wallpaper, string category)
-        {
-            if (wallpaper != null && !string.IsNullOrEmpty(wallpaper.ProjectJsonPath))
-            {
-                wallpaper.Category = category;
-                _favoritesService.SetCategory(wallpaper.ProjectJsonPath, category);
             }
         }
 
@@ -721,23 +694,6 @@ namespace WallArchivist.ViewModels
             return new List<WallpaperInfo>();
         }
 
-        public void AddWallpaperToPlaylist(WallpaperInfo wallpaper, string playlistName)
-        {
-            if (wallpaper != null && !string.IsNullOrWhiteSpace(playlistName))
-            {
-                if (!_playlistContents.ContainsKey(playlistName))
-                {
-                    _playlistContents[playlistName] = new List<WallpaperInfo>();
-                }
-                
-                if (!_playlistContents[playlistName].Contains(wallpaper))
-                {
-                    _playlistContents[playlistName].Add(wallpaper);
-                    SavePlaylistContents();
-                }
-            }
-        }
-
         internal (int Added, int AlreadyPresent) AddWallpapersToPlaylist(string playlistName,
             IReadOnlyList<WallpaperInfo> wallpapers, bool create)
         {
@@ -867,7 +823,6 @@ namespace WallArchivist.ViewModels
             _playInterval = Math.Max(5, intervalSeconds);
             _playOrder = string.Equals(playOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
             _currentPlaylistIndex = 0;
-            _lastPlayedPath = null;
             _isPlaying = true;
             _pendingResumePlayback = false;
 
@@ -907,7 +862,6 @@ namespace WallArchivist.ViewModels
             _playOrder = string.Equals(playOrder, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Sequential";
             SelectedMonitorIndex = targetMonitorIndex >= 0 ? targetMonitorIndex : -1;
             _currentPlaylistIndex = 0;
-            _lastPlayedPath = null;
             _isPlaying = true;
             _pendingResumePlayback = false;
 
@@ -949,7 +903,6 @@ namespace WallArchivist.ViewModels
                 _playlistTimer = null;
             }
             _currentPlayingPlaylist = null;
-            _lastPlayedPath = null;
             _isPlaying = false;
 
             // 通知 UI 更新
@@ -1028,7 +981,6 @@ namespace WallArchivist.ViewModels
 
             if (chosen?.ProjectJsonPath is { Length: > 0 } path)
             {
-                _lastPlayedPath = path;
                 _wallpaperService.SwitchWallpaper(path, SelectedMonitorIndex);
                 return true;
             }

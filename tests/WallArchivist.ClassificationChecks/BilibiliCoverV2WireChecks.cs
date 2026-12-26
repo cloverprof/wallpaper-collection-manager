@@ -105,8 +105,8 @@ internal static class BilibiliCoverV2WireChecks
         const int w = 240, h = 135;
         byte[] artA = MakeTexturedArtwork(w, h, mode: 0);
         byte[] artB = MakeTexturedArtwork(w, h, mode: 1);
-        byte[] bmpA = EncodeBmp24(artA, w, h);
-        byte[] bmpB = EncodeBmp24(artB, w, h);
+        byte[] bmpA = CheckTestHelpers.EncodeBmp24(artA, w, h);
+        byte[] bmpB = CheckTestHelpers.EncodeBmp24(artB, w, h);
 
         var wsMatch = MakeWorkshopItem(3910000001UL, "星海苍穹", "https://steam.invalid/match.bmp", subs: 1200);
         var wsOther = MakeWorkshopItem(3910000002UL, "星海苍穹", "https://steam.invalid/other.bmp", subs: 9900);
@@ -160,9 +160,9 @@ internal static class BilibiliCoverV2WireChecks
         byte[] artA = MakeTexturedArtwork(w, h, mode: 0);
         byte[] artB = MakeTexturedArtwork(w, h, mode: 1);
         byte[] artC = MakeTexturedArtwork(w, h, mode: 2);
-        byte[] bmpA = EncodeBmp24(artA, w, h);
-        byte[] bmpB = EncodeBmp24(artB, w, h);
-        byte[] bmpC = EncodeBmp24(artC, w, h);
+        byte[] bmpA = CheckTestHelpers.EncodeBmp24(artA, w, h);
+        byte[] bmpB = CheckTestHelpers.EncodeBmp24(artB, w, h);
+        byte[] bmpC = CheckTestHelpers.EncodeBmp24(artC, w, h);
 
         var wsMatchA = MakeWorkshopItem(3920000001UL, "月下剑影", "https://steam.invalid/a.bmp");
         var wsWrongB = MakeWorkshopItem(3920000002UL, "月下剑影", "https://steam.invalid/b.bmp");
@@ -485,90 +485,48 @@ internal static class BilibiliCoverV2WireChecks
         return buf;
     }
 
-    private static byte[] EncodeBmp24(byte[] bgra, int w, int h)
-    {
-        int rowStride = ((w * 3 + 3) / 4) * 4;
-        int pixelBytes = rowStride * h;
-        var bmp = new byte[54 + pixelBytes];
-        bmp[0] = (byte)'B';
-        bmp[1] = (byte)'M';
-        BitConverter.TryWriteBytes(bmp.AsSpan(2, 4), bmp.Length);
-        BitConverter.TryWriteBytes(bmp.AsSpan(10, 4), 54);
-        BitConverter.TryWriteBytes(bmp.AsSpan(14, 4), 40);
-        BitConverter.TryWriteBytes(bmp.AsSpan(18, 4), w);
-        BitConverter.TryWriteBytes(bmp.AsSpan(22, 4), h);
-        BitConverter.TryWriteBytes(bmp.AsSpan(26, 2), (ushort)1);
-        BitConverter.TryWriteBytes(bmp.AsSpan(28, 2), (ushort)24);
-        BitConverter.TryWriteBytes(bmp.AsSpan(34, 4), pixelBytes);
-        for (int y = 0; y < h; y++)
-        {
-            int srcY = h - 1 - y;
-            int dstRow = 54 + y * rowStride;
-            for (int x = 0; x < w; x++)
-            {
-                int so = (srcY * w + x) * 4;
-                int doff = dstRow + x * 3;
-                bmp[doff] = bgra[so];
-                bmp[doff + 1] = bgra[so + 1];
-                bmp[doff + 2] = bgra[so + 2];
-            }
-        }
-        return bmp;
-    }
-
-    private sealed class MockBilibili(Dictionary<string, byte[]> coverBytes) : IBilibiliApiClient
+    private sealed class MockBilibili(Dictionary<string, byte[]> coverBytes) : StubBilibiliApiClient
     {
         public int NonCoverApiCallCount;
         public List<string> DownloadedCoverUrls { get; } = [];
-        public bool HasSavedSession => false;
-        public bool IsLoggedIn => false;
-        public Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
+        public override Task<BilibiliQrGenerateResult> GenerateQrCodeAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<BilibiliQrPollResult> PollQrCodeAsync(string qrcodeKey, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<BilibiliAccountInfo> GetAccountInfoAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<IReadOnlyList<BilibiliFavoriteFolder>> GetFavoriteFoldersAsync(long mid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<IReadOnlyList<BilibiliVideoItem>> GetWatchLaterAsync(CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<BilibiliFavoritePage> GetFavoriteFolderItemsAsync(long mediaId, int page, int pageSize, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<BilibiliVideoDetail?> GetVideoDetailAsync(string bvid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
         {
             lock (DownloadedCoverUrls) DownloadedCoverUrls.Add(coverUrl);
             return Task.FromResult(coverBytes.TryGetValue(coverUrl, out var b) ? b : null);
         }
-        public Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
-        public void Logout() { }
+        public override Task<BilibiliCleanupResult> RemoveFromWatchLaterAsync(long aid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
+        public override Task<BilibiliCleanupResult> RemoveFromFavoriteFolderAsync(long aid, long mediaId, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
     }
 
     private sealed class MockGateway(
         Dictionary<string, IReadOnlyList<WorkshopRemoteItem>> searchResults,
-        Dictionary<string, byte[]> previewBytes) : IWorkshopSearchGateway
+        Dictionary<string, byte[]> previewBytes) : StubWorkshopSearchGateway
     {
         public int FallbackDecodeCalls;
         public ConcurrentDictionary<string, int> FailOnceWithTimeout { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
+        public override Task<WorkshopSearchPage> SearchAsync(string query, WorkshopSearchSort sort, string? requiredTypeTag, WallpaperRatingFilter ratingFilter, uint page, CancellationToken ct) =>
             Task.FromResult(new WorkshopSearchPage(searchResults.TryGetValue(query, out var items) ? items : [], 0, page));
 
-        public Task<WorkshopDetailsLookupResult> QueryByIdsAsync(IReadOnlyList<ulong> ids, bool expandCollections, IProgress<string>? progress, CancellationToken ct) =>
-            Task.FromResult(new WorkshopDetailsLookupResult([], ids.ToArray(), 0));
-
-        public Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
+        public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
         {
             if (FailOnceWithTimeout.TryRemove(previewUrl, out _))
                 throw new TimeoutException("Simulated preview download timeout");
             return Task.FromResult(previewBytes.TryGetValue(previewUrl, out var b) ? b : null);
         }
 
-        public Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
+        public override Task<DecodedImageBuffer?> DecodeImageBytesAsync(byte[] encodedBytes, CancellationToken ct)
         {
             Interlocked.Increment(ref FallbackDecodeCalls);
             return Task.FromResult<DecodedImageBuffer?>(null);
         }
-
-        public Task<WorkshopSubscribeResult> SubscribeAsync(IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
-            throw new InvalidOperationException();
-        public bool IsLocallyInstalled(ulong workshopId) => false;
-        public string? GetCachedAuthorName(ulong ownerSteamId) => null;
     }
 }

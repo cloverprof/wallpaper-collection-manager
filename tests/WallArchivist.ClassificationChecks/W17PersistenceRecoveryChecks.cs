@@ -254,15 +254,5 @@ internal static class W17PersistenceRecoveryChecks
             "W17 P2: ClassificationStore.WriteAtomic guards temp cleanup in finally");
     }
 
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
-    }
+    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

@@ -122,19 +122,6 @@ public static class PkgTexUnpacker
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
-    /// <summary>
-    /// Locates the primary .pkg or .mpkg package inside a wallpaper's local directory.
-    /// </summary>
-    public static string? FindPrimaryPackagePath(WallpaperInfo? wallpaper)
-    {
-        if (wallpaper?.ProjectJsonPath is not { Length: > 0 } projectPath)
-            return null;
-        string? dir = Path.GetDirectoryName(projectPath);
-        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
-            return null;
-        return FindPrimaryPackageInDirectory(dir);
-    }
-
     public static string? FindPrimaryPackageInDirectory(string directory)
     {
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
@@ -502,19 +489,6 @@ public static class PkgTexUnpacker
 
     private static FileStream OpenReadShared(string path) =>
         new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-    private static BgraFrame DownscaleBgraIfNeeded(byte[] bgra, int width, int height, int maxEdge)
-    {
-        int longest = Math.Max(width, height);
-        if (longest <= maxEdge)
-            return new BgraFrame(width, height, bgra);
-
-        double scale = (double)maxEdge / longest;
-        int outW = Math.Max(1, (int)Math.Round(width * scale));
-        int outH = Math.Max(1, (int)Math.Round(height * scale));
-        byte[] scaled = WicImageCodec.ScaleBgraFant(bgra, width, height, outW, outH);
-        return new BgraFrame(outW, outH, scaled);
-    }
 
     internal static string SanitizeOutputBaseName(string? rawName)
     {

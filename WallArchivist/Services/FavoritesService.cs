@@ -34,7 +34,6 @@ namespace WallArchivist.Services
         void AddGroupToWallpapers(IEnumerable<string> projectJsonPaths, string groupName);
         void RemoveGroupFromWallpaper(string projectJsonPath, string groupName);
         void RemoveGroupFromWallpapers(IEnumerable<string> projectJsonPaths, string groupName);
-        void ClearGroupsFromWallpaper(string projectJsonPath);
         List<string> GetAllGroups();
         void AddGroup(string groupName);
         void RemoveGroup(string groupName);
@@ -410,25 +409,6 @@ namespace WallArchivist.Services
             catch (Exception ex) when (IsReadFailure(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"FavoritesService.RemoveGroupFromWallpapers failed: {ex.Message}");
-            }
-        }
-
-        public void ClearGroupsFromWallpaper(string projectJsonPath)
-        {
-            try
-            {
-                if (UpdateMetadata(dict =>
-                {
-                    var key = WorkshopWallpaperReference.ExistingKey(dict, projectJsonPath);
-                    if (!dict.TryGetValue(key, out var existing)) return false;
-                    dict[key] = existing with { Groups = null };
-                    return true;
-                }, keepBackup: true) is not null)
-                    OnDataChanged("metadata");
-            }
-            catch (Exception ex) when (IsReadFailure(ex))
-            {
-                System.Diagnostics.Debug.WriteLine($"FavoritesService.ClearGroupsFromWallpaper failed: {ex.Message}");
             }
         }
 

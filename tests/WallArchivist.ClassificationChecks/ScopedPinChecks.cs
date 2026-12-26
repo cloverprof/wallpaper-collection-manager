@@ -317,7 +317,7 @@ internal static class ScopedPinChecks
         storeB.Pin("all", ["workshop:2", "workshop:3", "workshop:4"]);
         storeB.Pin("facet:StyleScale", ["folder:StyleScale:anime-fresh"]);
 
-        var vault = new PersonalDataVaultService(pcA, Path.Combine(root, "auto"));
+        using var vault = new PersonalDataVaultService(pcA, Path.Combine(root, "auto"));
         string zipA = Path.Combine(root, "pcA" + PersonalDataVaultService.BackupExtension);
         string zipB = Path.Combine(root, "pcB" + PersonalDataVaultService.BackupExtension);
         _ = vault.ExportBackupPackage(pcA, zipA);

@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -379,30 +378,6 @@ public static class WallpaperHdExporter
                 return new ExportResult(fullOut, frame.Width, frame.Height, ExportImageFormat.Png, new FileInfo(fullOut).Length);
             }
 
-            return EncodeBgraInternal(frame.Pixels, frame.Width, frame.Height, outW, outH, format, outputPath);
-        }, cancellationToken);
-    }
-
-    public static Task<ExportResult> SaveEncodedImageBytesAsync(
-        byte[] imageBytes,
-        ExportResolutionPreset preset,
-        int customW,
-        int customH,
-        ExportImageFormat format,
-        string outputPath,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(imageBytes);
-        if (imageBytes.Length == 0)
-            throw new InvalidDataException("Image bytes are empty.");
-
-        return Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!WicImageCodec.TryDecodeImageBytesToBgra(imageBytes, maxEdgeOrNull: null, out var frame))
-                throw new InvalidDataException("Failed to decode image bytes.");
-
-            var (outW, outH) = ComputeOutputDimensions(frame.Width, frame.Height, preset, customW, customH);
             return EncodeBgraInternal(frame.Pixels, frame.Width, frame.Height, outW, outH, format, outputPath);
         }, cancellationToken);
     }
@@ -791,28 +766,6 @@ public static class WallpaperHdExporter
                     _ = CloseLateScenePreviewWindowAsync(uniqueTitle, beforeHwnds);
             }
         }, cancellationToken).ConfigureAwait(false);
-    }
-
-    public static async Task<ExportResult> ExportSceneCompositeAsync(
-        WallpaperInfo wallpaper,
-        ExportResolutionPreset preset,
-        int customW,
-        int customH,
-        double introDelaySeconds,
-        ExportImageFormat format,
-        string outputPath,
-        string? wallpaperEnginePath = null,
-        IProgress<SceneRenderProgress>? progress = null,
-        CancellationToken cancellationToken = default)
-    {
-        var (renderW, renderH) = ComputeRenderViewportDimensions(preset, customW, customH, 2560, 1440);
-        var frame = await RenderSceneCompositeAsync(
-            wallpaper, renderW, renderH, introDelaySeconds, wallpaperEnginePath, progress, cancellationToken)
-            .ConfigureAwait(false);
-
-        return await SaveBgraAsImageAsync(
-            frame.Pixels, frame.Width, frame.Height, frame.Width, frame.Height, format, outputPath, cancellationToken)
-            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1490,6 +1443,16 @@ internal static class WicImageCodec
         }
     }
 
+    internal static bool TryDecodeImageBytesToBgra(byte[]? imageBytes, int? maxEdgeOrNull, out BgraFrame frame)
+    {
+        if (imageBytes is null || imageBytes.Length == 0)
+        {
+            frame = new BgraFrame(0, 0, []);
+            return false;
+        }
+        return TryDecodeImageBytesToBgra(imageBytes, imageBytes.Length, maxEdgeOrNull, out frame);
+    }
+
     internal static bool TryDecodeImageBytesToBgra(ReadOnlySpan<byte> imageBytes, int? maxEdgeOrNull, out BgraFrame frame)
     {
         if (imageBytes.IsEmpty)
@@ -1497,8 +1460,16 @@ internal static class WicImageCodec
             frame = new BgraFrame(0, 0, []);
             return false;
         }
-        byte[] copy = imageBytes.ToArray();
-        return TryDecodeImageBytesToBgra(copy, copy.Length, maxEdgeOrNull, out frame);
+        byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(imageBytes.Length);
+        try
+        {
+            imageBytes.CopyTo(rented);
+            return TryDecodeImageBytesToBgra(rented, imageBytes.Length, maxEdgeOrNull, out frame);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     internal static bool TryDecodeImageBytesToBgra(byte[] imageBytes, int length, int? maxEdgeOrNull, out BgraFrame frame)

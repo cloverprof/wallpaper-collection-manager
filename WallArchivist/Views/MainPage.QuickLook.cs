@@ -47,6 +47,10 @@ public sealed partial class MainPage
     private Grid? _quickLookInfoInner;
     private Border? _quickLookInfoPane;
     private LinearGradientBrush? _quickLookRimBrush;
+    private SolidColorBrush? _quickLookBackdropBrush;
+    private SolidColorBrush? _quickLookCardBrush;
+    private SolidColorBrush? _quickLookMediaBrush;
+    private SolidColorBrush? _quickLookHairlineBrush;
     private TextShadowHelper? _quickLookTextShadow;
     private bool _quickLookThemeSubscribed;
     private bool _quickLookSizeSubscribed;
@@ -288,28 +292,40 @@ public sealed partial class MainPage
         else if (darkLiveGlass)
         {
             byte scrimAlpha = (byte)Math.Round(palette.Panel.A * 0.65);
-            backdropBg = new SolidColorBrush(Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
-            cardBg = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card));
-            mediaBg = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
-            var hairlineFallback = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
-            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, translucent: true, light: false, hairlineFallback);
+            _quickLookBackdropBrush ??= new SolidColorBrush();
+            _quickLookCardBrush ??= new SolidColorBrush();
+            _quickLookMediaBrush ??= new SolidColorBrush();
+            _quickLookHairlineBrush ??= new SolidColorBrush();
+            _quickLookBackdropBrush.Color = Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B);
+            _quickLookCardBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.Card);
+            _quickLookMediaBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+            _quickLookHairlineBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+            backdropBg = _quickLookBackdropBrush;
+            cardBg = _quickLookCardBrush;
+            mediaBg = _quickLookMediaBrush;
+            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, translucent: true, light: false, _quickLookHairlineBrush);
         }
         else
         {
             byte scrimAlpha = light ? (byte)0x96 : (byte)Math.Max((int)palette.Panel.A, 0xB4);
-            backdropBg = new SolidColorBrush(light
+            _quickLookBackdropBrush ??= new SolidColorBrush();
+            _quickLookCardBrush ??= new SolidColorBrush();
+            _quickLookMediaBrush ??= new SolidColorBrush();
+            _quickLookHairlineBrush ??= new SolidColorBrush();
+            _quickLookBackdropBrush.Color = light
                 ? Color.FromArgb(scrimAlpha, 0xEE, 0xF2, 0xF8)
-                : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
-            cardBg = new SolidColorBrush(light
-                ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF)
-                : WindowMaterialHelper.ToWinUiColor(palette.Card));
-            mediaBg = new SolidColorBrush(light
+                : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B);
+            _quickLookCardBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.Card);
+            _quickLookMediaBrush.Color = light
                 ? Color.FromArgb(0x16, 0x0F, 0x17, 0x2A)
-                : WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
-            var hairlineFallback = new SolidColorBrush(light
+                : WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+            _quickLookHairlineBrush.Color = light
                 ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A)
-                : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
-            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, palette.IsTranslucent, light, hairlineFallback);
+                : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+            backdropBg = _quickLookBackdropBrush;
+            cardBg = _quickLookCardBrush;
+            mediaBg = _quickLookMediaBrush;
+            borderBrush = WindowMaterialHelper.UpdateGlassRimBrush(ref _quickLookRimBrush, palette.IsTranslucent, light, _quickLookHairlineBrush);
         }
 
         var primaryText = ThemeService.Brush("TextPrimaryBrush");

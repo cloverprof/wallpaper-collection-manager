@@ -38,14 +38,20 @@ public sealed partial class MainPage
     {
         if (_imageDropOverlay is null)
         {
-            bool light = ThemeService.Active.Mode == ElementTheme.Light;
+            var theme = ThemeService.Active;
+            var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
+            var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+            bool light = palette.IsLight;
+            byte scrimAlpha = palette.IsTranslucent && !light && !theme.IsHighContrast
+                ? (byte)Math.Round(palette.Panel.A * 0.65)
+                : (light ? (byte)0x66 : (byte)0x88);
             var card = new Border
             {
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(28, 20, 28, 20),
                 BorderThickness = new Thickness(1.5),
                 BorderBrush = ThemeService.Brush("PrimaryBrush"),
-                Background = new SolidColorBrush(light ? Color.FromArgb(0xEC, 0xFA, 0xFC, 0xFF) : Color.FromArgb(0xE6, 0x0E, 0x14, 0x20)),
+                Background = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new StackPanel
@@ -67,7 +73,10 @@ public sealed partial class MainPage
             };
             _imageDropOverlay = new Grid
             {
-                Background = new SolidColorBrush(light ? Color.FromArgb(0x66, 0xEE, 0xF2, 0xF8) : Color.FromArgb(0x88, 0x07, 0x0B, 0x12)),
+                RequestedTheme = theme.Mode,
+                Background = new SolidColorBrush(light
+                    ? Color.FromArgb(scrimAlpha, 0xEE, 0xF2, 0xF8)
+                    : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B)),
                 IsHitTestVisible = false,
                 Children = { card }
             };

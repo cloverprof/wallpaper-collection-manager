@@ -622,16 +622,5 @@ internal static class HdExportChecks
         return true;
     }
 
-    private static bool ThrowsInvalidData(Action action)
-    {
-        try
-        {
-            action();
-            return false;
-        }
-        catch (InvalidDataException)
-        {
-            return true;
-        }
-    }
+    private static bool ThrowsInvalidData(Action action) => CheckTestHelpers.ThrowsInvalidData(action);
 }

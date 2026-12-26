@@ -13,11 +13,6 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private sealed record FacetChoice(FacetKind Kind)
-    {
-        public override string ToString() => UiText.Format($"按{FacetName(Kind)}");
-    }
-
     private sealed record DirectoryView(WallpaperGalleryEntry[] Entries, int FolderCount)
     {
         public int DirectWallpaperCount => Entries.Length - FolderCount;
@@ -29,11 +24,6 @@ public sealed partial class MainPage
     private bool _navigatingHistory;
     private bool _canNavigateFolderBack => _folderHistoryIndex > 0;
     private bool _canNavigateFolderForward => _folderHistoryIndex >= 0 && _folderHistoryIndex + 1 < _folderHistory.Count;
-    private readonly FacetChoice[] _folderGroupings =
-        ClassificationFolderPath.RegularDimensions
-            .Concat(ClassificationFolderPath.VisualDimensions)
-            .Select(kind => new FacetChoice(kind))
-            .ToArray();
     private CancellationTokenSource? _workshopLookup;
     private bool _editingClassification;
     private bool _showFolderWallpapers;
@@ -466,7 +456,9 @@ public sealed partial class MainPage
         bool canNavigate = !ViewModel.IsLoading && !_isBatchMode;
         ClassificationUp.IsEnabled = canNavigate && _folderPath.Depth > 0;
         ClassificationBreadcrumb.IsEnabled = canNavigate;
-        ClassificationKind.IsEnabled = canNavigate && _folderGroupings.Any(choice => _folderPath.CanGroupBy(choice.Kind));
+        ClassificationKind.IsEnabled = canNavigate
+            && (ClassificationFolderPath.RegularDimensions.Any(_folderPath.CanGroupBy)
+                || ClassificationFolderPath.VisualDimensions.Any(_folderPath.CanGroupBy));
         ClassificationFolderSearch.Visibility = directory is not null ? Visibility.Visible : Visibility.Collapsed;
         ClassificationAttachedDivider.Visibility = ClassificationFolderSearch.Visibility;
         UpdateFolderLayout(ClassificationToolbar.ActualWidth);

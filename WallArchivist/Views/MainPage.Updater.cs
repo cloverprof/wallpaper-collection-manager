@@ -649,7 +649,7 @@ public sealed partial class MainPage
 
             try
             {
-                await dialog.ShowAsync();
+                await TryShowContentDialogAsync(dialog);
             }
             catch (COMException ex)
             {
