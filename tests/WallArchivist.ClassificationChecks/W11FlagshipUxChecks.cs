@@ -165,6 +165,26 @@ internal static class W11FlagshipUxChecks
         check(replayHist.Current?.DisplayName == "A"
             && replayHist.PeekPrevious(_ => true)?.DisplayName == "B",
             "W12.1 P1-3: Legitimate switch to A after cancelled replay records B in history");
+
+        // W18.1 P1: Public Mode / General Scenery candidate filter locks playlists & Random Pick Deck
+        var safeWp = new WallpaperInfo { Title = "Safe", ProjectRating = WallpaperContentRating.Everyone };
+        var mildWp = new WallpaperInfo { Title = "Mild", ProjectRating = WallpaperContentRating.Questionable };
+        var adultWp = new WallpaperInfo { Title = "Adult", ProjectRating = WallpaperContentRating.Mature };
+        var unknownWp = new WallpaperInfo { Title = "Unknown", ProjectRating = WallpaperContentRating.Unknown };
+        WallpaperInfo[] mix = [safeWp, mildWp, adultWp, unknownWp];
+
+        var unrestricted = WallpaperSwitchHistory.FilterAllowedWallpapers(mix, publicSafeOnly: false);
+        check(unrestricted.Length == 4,
+            "W18.1: FilterAllowedWallpapers preserves all entries when Public Mode is off");
+
+        var publicOnly = WallpaperSwitchHistory.FilterAllowedWallpapers(mix, publicSafeOnly: true);
+        check(publicOnly.Length == 1 && ReferenceEquals(publicOnly[0], safeWp),
+            "W18.1: FilterAllowedWallpapers strictly retains only Safe (Everyone) wallpapers in Public Mode");
+
+        var sceneryOnly = WallpaperSwitchHistory.FilterAllowedWallpapers(mix, publicSafeOnly: true,
+            sceneryPredicate: wp => ReferenceEquals(wp, safeWp));
+        check(sceneryOnly.Length == 1 && ReferenceEquals(sceneryOnly[0], safeWp),
+            "W18.1: FilterAllowedWallpapers applies scenery predicate when GeneralSceneryOnly is active");
     }
 
     private static void CheckW11SourceGuards(Action<bool, string> check)
@@ -310,6 +330,29 @@ internal static class W11FlagshipUxChecks
             && onboarding.Contains("Ctrl+V", StringComparison.Ordinal)
             && mainClass.Contains("RequestedTheme = ThemeService.Active.Mode,", StringComparison.Ordinal),
             "W15.1 OOBE-3: Onboarding highlights W11 shortcuts and AI export dialog sets RequestedTheme");
+
+        // W18.1 Public Mode full-chain lockdown + AI-Developer-Guide sync guards
+        check(mainVm.Contains("WallpaperSwitchHistory.FilterAllowedWallpapers(", StringComparison.Ordinal),
+            "W18.1 P1-1: MainViewModel.PlayNextWallpaper filters timed playlist/slideshow by Public/Scenery mode");
+
+        string ratingsSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.RatingFilters.cs"));
+        string randomDeckSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.RandomDeck.cs"));
+        check(ratingsSrc.Contains("_workshopBrowserWindow?.ResetToSafeEveryoneOnly();", StringComparison.Ordinal)
+            && ratingsSrc.Contains("SyncOpenRandomDeckPool();", StringComparison.Ordinal)
+            && randomDeckSrc.Contains("GetEntireLibrary = GetSafeAwareEntireLibraryForDeck,", StringComparison.Ordinal)
+            && randomDeckSrc.Contains("WallpaperSwitchHistory.FilterAllowedWallpapers(", StringComparison.Ordinal),
+            "W18.1 P1-2: ApplyPublicMode/Scenery locks WorkshopBrowserWindow and RandomPickDeckWindow");
+
+        string devGuide = File.ReadAllText(Path.Combine(repoRoot, "docs", "AI-Developer-Guide.md"));
+        check(devGuide.Contains("DownloadTracker", StringComparison.Ordinal)
+            && devGuide.Contains("GlassControls.xaml", StringComparison.Ordinal)
+            && devGuide.Contains("MainPage.QuickLook.cs", StringComparison.Ordinal)
+            && devGuide.Contains("WallpaperSwitchHistory.cs", StringComparison.Ordinal)
+            && devGuide.Contains("ShellOpenHelper.cs", StringComparison.Ordinal)
+            && devGuide.Contains("MemoryTrimHelper.cs", StringComparison.Ordinal)
+            && devGuide.Contains("ShortcutHelpDialog.cs", StringComparison.Ordinal)
+            && devGuide.Contains("UsageStatsWindow.Health.cs", StringComparison.Ordinal),
+            "W18.1 P1-3: docs/AI-Developer-Guide.md synced with W4-W17 modules & shortcuts");
 
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)

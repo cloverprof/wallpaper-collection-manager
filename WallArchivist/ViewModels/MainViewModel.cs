@@ -619,7 +619,7 @@ namespace WallArchivist.ViewModels
             return (safe, mild, nsfw, adult, unknown, refined);
         }
 
-        private bool MatchesGeneralScenery(WallpaperInfo wallpaper) =>
+        internal bool MatchesGeneralScenery(WallpaperInfo wallpaper) =>
             wallpaper.EffectiveArchiveRating == ArchiveRating.Safe && wallpaper.ProjectJsonPath is { } path
             && _classificationIndex?.GetTags(path).Any(tag => tag.Key.Kind == Classification.FacetKind.Scenery) == true;
 
@@ -988,19 +988,36 @@ namespace WallArchivist.ViewModels
                 return false;
             }
 
+            bool publicSafeOnly = GeneralSceneryOnly || AgeRatings == WallpaperRatingFilter.Everyone;
+            IReadOnlyList<WallpaperInfo> eligible = publicSafeOnly
+                ? WallpaperSwitchHistory.FilterAllowedWallpapers(
+                    playlist,
+                    publicSafeOnly: true,
+                    sceneryPredicate: GeneralSceneryOnly ? MatchesGeneralScenery : null)
+                : playlist;
+
+            if (eligible.Count == 0)
+            {
+                // Public / Scenery mode active and no Safe wallpapers remain in this playlist:
+                // skip this tick cleanly without switching to non-Safe art or wiping saved playback state.
+                if (!publicSafeOnly)
+                    StopPlaylistPlayback();
+                return false;
+            }
+
             WallpaperInfo? chosen = null;
             if (_playOrder == "Random")
             {
-                chosen = _slideshowShuffleBag.PickNext(playlist);
+                chosen = _slideshowShuffleBag.PickNext(eligible);
             }
             else
             {
-                int count = playlist.Count;
+                int count = eligible.Count;
                 for (int attempt = 0; attempt < count; attempt++)
                 {
                     int idx = ((_currentPlaylistIndex % count) + count) % count;
                     _currentPlaylistIndex = (idx + 1) % count;
-                    var candidate = playlist[idx];
+                    var candidate = eligible[idx];
                     if (candidate?.ProjectJsonPath is { Length: > 0 } p && Path.IsPathFullyQualified(p) && File.Exists(p))
                     {
                         chosen = candidate;
@@ -1015,7 +1032,8 @@ namespace WallArchivist.ViewModels
                 _wallpaperService.SwitchWallpaper(path, SelectedMonitorIndex);
                 return true;
             }
-            StopPlaylistPlayback();
+            if (!publicSafeOnly)
+                StopPlaylistPlayback();
             return false;
         }
 

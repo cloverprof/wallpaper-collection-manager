@@ -125,6 +125,7 @@ public sealed partial class MainPage
                 _ratingsBeforePublicMode = ViewModel.AgeRatings;
             ViewModel.AgeRatings = WallpaperRatingFilter.Everyone;
             CloseQuickLookIfDisallowedByPublicMode();
+            _workshopBrowserWindow?.ResetToSafeEveryoneOnly();
         }
         else
         {
@@ -135,6 +136,7 @@ public sealed partial class MainPage
         }
         RefreshAgeRatingFilters();
         UpdateUI(resetScroll: true);
+        SyncOpenRandomDeckPool();
     }
 
     private void RefinedRatingsLink_Click(object sender, RoutedEventArgs e)
@@ -163,6 +165,7 @@ public sealed partial class MainPage
         {
             _searchBeforeSceneryMode = _searchChips.EffectiveQuery;
             CloseQuickLookIfDisallowedByPublicMode();
+            _workshopBrowserWindow?.ResetToSafeEveryoneOnly();
             SetBatchMode(false);
             if (_tagOrganizer.IsActive) ExitTagOrganizer(refreshIfPending: true);
             if (WallpaperSetsToggle.IsChecked == true) SetWallpaperSetsOpen(false);
@@ -179,6 +182,7 @@ public sealed partial class MainPage
         RefreshAgeRatingFilters();
         UpdateToolbarLayout();
         UpdateUI(resetScroll: true);
+        SyncOpenRandomDeckPool();
     }
 
     private async void SceneryShortcutButton_Click(object sender, RoutedEventArgs e) => await EditSceneryShortcutAsync();

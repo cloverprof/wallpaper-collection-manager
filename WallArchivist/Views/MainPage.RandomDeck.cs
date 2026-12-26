@@ -79,7 +79,7 @@ public sealed partial class MainPage
         var options = new RandomPickDeckOptions
         {
             MainFilterPool = scope,
-            GetEntireLibrary = () => ViewModel.AllWallpapersSnapshot,
+            GetEntireLibrary = GetSafeAwareEntireLibraryForDeck,
             GetClassificationIndex = () => ViewModel.CurrentClassificationIndex,
             GetVisualStyles = () => ViewModel.HasVisualStyleIndex ? ViewModel.VisualStyleSnapshot() : null,
             GetWallpaperSets = LoadWallpaperSetMembersForDeck,
@@ -125,6 +125,28 @@ public sealed partial class MainPage
         };
         _randomDeckWindow = win;
         win.Activate();
+    }
+
+    private IReadOnlyList<WallpaperInfo> GetSafeAwareEntireLibraryForDeck()
+    {
+        bool publicSafeOnly = ViewModel.GeneralSceneryOnly || ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
+        return WallpaperSwitchHistory.FilterAllowedWallpapers(
+            ViewModel.AllWallpapersSnapshot,
+            publicSafeOnly: publicSafeOnly,
+            sceneryPredicate: ViewModel.GeneralSceneryOnly ? ViewModel.MatchesGeneralScenery : null);
+    }
+
+    private void SyncOpenRandomDeckPool()
+    {
+        if (_randomDeckWindow is not { } existing || ViewModel.IsLoading) return;
+        var scope = CurrentFilteredPlaybackScope();
+        bool isFiltered = scope.Length < ViewModel.LibraryCount
+            || HasActiveSearchQuery
+            || ViewModel.GeneralSceneryOnly
+            || _showingPendingReviews
+            || _folderPath.Depth > 0;
+        string scopeLabel = LibraryHeading.Text is { Length: > 0 } heading ? heading : UiText.Get("全部壁纸");
+        existing.UpdatePool(scope, scopeLabel, isFiltered);
     }
 
     private void LocateWallpaperInMainList(WallpaperInfo target)

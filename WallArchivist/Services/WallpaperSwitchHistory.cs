@@ -185,4 +185,35 @@ public sealed class WallpaperSwitchHistory
         if (!string.IsNullOrWhiteSpace(displayName)) return displayName.Trim();
         return System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path) ?? path);
     }
+
+    /// <summary>
+    /// Filters wallpaper candidates for Public Mode (Everyone / Safe only) and optional General Scenery mode,
+    /// ensuring timed playlists, slideshows, and Random Pick Deck never surface non-Safe entries while locked.
+    /// </summary>
+    internal static WallpaperInfo[] FilterAllowedWallpapers(
+        IReadOnlyList<WallpaperInfo> source,
+        bool publicSafeOnly,
+        Func<WallpaperInfo, bool>? sceneryPredicate = null)
+    {
+        if (source is null || source.Count == 0) return [];
+        if (!publicSafeOnly && sceneryPredicate is null)
+            return source is WallpaperInfo[] arr ? arr : [.. source];
+
+        var filtered = new List<WallpaperInfo>(source.Count);
+        for (int i = 0; i < source.Count; i++)
+        {
+            var wp = source[i];
+            if (wp is null) continue;
+            if (sceneryPredicate is not null)
+            {
+                if (!sceneryPredicate(wp)) continue;
+            }
+            else if (publicSafeOnly && wp.EffectiveArchiveRating != ArchiveRating.Safe)
+            {
+                continue;
+            }
+            filtered.Add(wp);
+        }
+        return filtered.ToArray();
+    }
 }
