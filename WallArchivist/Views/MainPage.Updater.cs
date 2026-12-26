@@ -172,7 +172,7 @@ public sealed partial class MainPage
                 Child = new TextBlock
                 {
                     Text = modeLabel,
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = ThemeService.Brush("PrimaryBrush")
                 }
             });
@@ -180,7 +180,7 @@ public sealed partial class MainPage
             infoStack.Children.Add(new TextBlock
             {
                 Text = UiText.Get("Wallpaper Engine 壁纸整理与桌面视觉工具。"),
-                FontSize = 12.5,
+                FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextPrimaryBrush")
             });

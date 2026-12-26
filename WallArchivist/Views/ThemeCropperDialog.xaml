@@ -263,8 +263,8 @@
                         <Border x:Name="AutoChip" HorizontalAlignment="Left" CornerRadius="6" Padding="8,3"
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon x:Name="AutoChipGlyph" Glyph="&#xE945;" FontSize="11.5" Foreground="{StaticResource PrimaryBrush}" />
-                                <TextBlock x:Name="AutoChipText" FontSize="11.5" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <FontIcon x:Name="AutoChipGlyph" Glyph="&#xE945;" FontSize="12" Foreground="{StaticResource PrimaryBrush}" />
+                                <TextBlock x:Name="AutoChipText" FontSize="12" Foreground="{StaticResource TextPrimaryBrush}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

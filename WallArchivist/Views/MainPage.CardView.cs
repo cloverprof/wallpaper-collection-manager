@@ -108,7 +108,7 @@ internal sealed class CardCustomizationPanel
         var fillText = new TextBlock
         {
             Text = fillLabel,
-            FontSize = 12.5,
+            FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap
         };
@@ -122,7 +122,7 @@ internal sealed class CardCustomizationPanel
             Root.Children.Add(new TextBlock
             {
                 Text = UiText.Get("1:1 封面在 1:1 画框内默认零裁切；关闭铺满后，罕见横图与竖图也会完整显示。"),
-                FontSize = 11.5,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
@@ -150,7 +150,7 @@ internal sealed class CardCustomizationPanel
 
     private void SetupBadgeCheck(CheckBox box, string label, Func<bool, Func<AppearanceSettings, AppearanceSettings>> updater)
     {
-        box.Content = new TextBlock { Text = label, FontSize = 12.5 };
+        box.Content = new TextBlock { Text = label, FontSize = 13 };
         AutomationProperties.SetName(box, label);
         box.Click += (_, _) =>
         {

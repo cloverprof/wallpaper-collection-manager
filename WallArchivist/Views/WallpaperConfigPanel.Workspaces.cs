@@ -74,7 +74,7 @@ internal sealed partial class WallpaperConfigPanel
             var button = new ToggleButton
             {
                 Content = name,
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(2, 0, 2, 0),

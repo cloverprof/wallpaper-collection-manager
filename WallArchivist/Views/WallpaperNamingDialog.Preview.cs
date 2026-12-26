@@ -231,7 +231,7 @@ internal sealed partial class WallpaperNamingDialog
         bool hasChange = !string.Equals(before, after, StringComparison.Ordinal);
         var tb = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = _primaryBrush,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,

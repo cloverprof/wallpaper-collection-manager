@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 using Windows.Storage.Pickers;
@@ -86,7 +87,7 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uEA18", FontSize = 15, Foreground = prefs.AutoBackupEnabled ? _successBrush : _warningBrush },
-                        new TextBlock { Text = UiText.Get("自动备份"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush },
+                        new TextBlock { Text = UiText.Get("自动备份"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush },
                         new Border
                         {
                             CornerRadius = new CornerRadius(4),
@@ -98,7 +99,7 @@ internal sealed partial class UsageStatsWindow
                             Child = new TextBlock
                             {
                                 Text = prefs.AutoBackupEnabled ? UiText.Get("已开启") : UiText.Get("已关闭"),
-                                FontSize = 11.5,
+                                FontSize = 12,
                                 FontWeight = FontWeights.Medium,
                                 Foreground = _textSecondaryBrush
                             }
@@ -109,6 +110,7 @@ internal sealed partial class UsageStatsWindow
                 {
                     Text = UiText.Get("将统计、规则、标签、壁纸集、视图与主题设置保存为本地 JSON 快照。"),
                     FontSize = 12,
+                    LineHeight = 18,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -140,6 +142,15 @@ internal sealed partial class UsageStatsWindow
         string latestInfo = latest is not null
             ? UiText.Format($"最新快照：{latest.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {UsageStatsFormatters.FormatBytes(latest.SizeBytes)} · 保留 {snapshots.Count} 份快照")
             : UiText.Get("尚未生成自动快照，点击「立即备份」即可创建。");
+        var latestInfoBlock = new TextBlock
+        {
+            Text = latestInfo,
+            FontSize = 12,
+            LineHeight = 18,
+            Foreground = _textPrimaryBrush,
+            TextWrapping = TextWrapping.Wrap
+        };
+        Typography.SetNumeralAlignment(latestInfoBlock, FontNumeralAlignment.Tabular);
         body.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8),
@@ -150,7 +161,7 @@ internal sealed partial class UsageStatsWindow
                 Spacing = 2,
                 Children =
                 {
-                    new TextBlock { Text = latestInfo, FontSize = 12, Foreground = _textPrimaryBrush, TextWrapping = TextWrapping.Wrap },
+                    latestInfoBlock,
                     new TextBlock { Text = vault.AutoBackupDirectory, FontSize = 12, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
                 }
             }
@@ -191,13 +202,14 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uE8B8", FontSize = 15, Foreground = _accentBrush },
-                        new TextBlock { Text = UiText.Get("导出与导入备份包"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
+                        new TextBlock { Text = UiText.Get("导出与导入备份包"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
                     }
                 },
                 new TextBlock
                 {
                     Text = UiText.Get("导出为带校验清单的 .wallarchivist-backup.zip 文件，可用于跨设备迁移。"),
                     FontSize = 12,
+                    LineHeight = 18,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -233,13 +245,16 @@ internal sealed partial class UsageStatsWindow
             }
         });
 
-        body.Children.Add(new TextBlock
+        var headlineBlock = new TextBlock
         {
             Text = $"{Path.GetFileName(inspection.ZipPath)}  ·  {UsageStatsFormatters.FormatManifestHeadline(manifest)}",
             FontSize = 12,
+            LineHeight = 18,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap
-        });
+        };
+        Typography.SetNumeralAlignment(headlineBlock, FontNumeralAlignment.Tabular);
+        body.Children.Add(headlineBlock);
 
         // 4-column metrics grid
         var metrics = UsageStatsFormatters.BuildManifestMetrics(manifest);
@@ -250,6 +265,15 @@ internal sealed partial class UsageStatsWindow
         {
             int r = i / 4;
             if (i % 4 == 0) metricsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var metricValBlock = new TextBlock
+            {
+                Text = metrics[i].Value,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _textPrimaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Typography.SetNumeralAlignment(metricValBlock, FontNumeralAlignment.Tabular);
             var cell = new Border
             {
                 CornerRadius = new CornerRadius(8),
@@ -261,7 +285,7 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new TextBlock { Text = metrics[i].Label, FontSize = 12, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis },
-                        new TextBlock { Text = metrics[i].Value, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
+                        metricValBlock
                     }
                 }
             };
@@ -333,13 +357,14 @@ internal sealed partial class UsageStatsWindow
                     Children =
                     {
                         new FontIcon { Glyph = "\uE753", FontSize = 15, Foreground = hasFolder ? _successBrush : _textSecondaryBrush },
-                        new TextBlock { Text = UiText.Get("外部同步目录"), FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
+                        new TextBlock { Text = UiText.Get("外部同步目录"), FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
                     }
                 },
                 new TextBlock
                 {
                     Text = UiText.Get("指定 OneDrive 等本地同步文件夹，自动复制最新备份包。"),
                     FontSize = 12,
+                    LineHeight = 18,
                     Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap
                 }
@@ -397,7 +422,7 @@ internal sealed partial class UsageStatsWindow
         body.Children.Add(new TextBlock
         {
             Text = UiText.Format($"导入前自动回滚快照（{rollbacks.Count} 份）"),
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush
         });
@@ -411,12 +436,20 @@ internal sealed partial class UsageStatsWindow
             var nameBlock = new TextBlock
             {
                 Text = snap.FileName,
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textPrimaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             ToolTipService.SetToolTip(nameBlock, snap.FileName);
+            var snapMeta = new TextBlock
+            {
+                Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}",
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Typography.SetNumeralAlignment(snapMeta, FontNumeralAlignment.Tabular);
             var infoStack = new StackPanel
             {
                 Spacing = 2,
@@ -424,13 +457,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     nameBlock,
-                    new TextBlock
-                    {
-                        Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}",
-                        FontSize = 11.5,
-                        Foreground = _textSecondaryBrush,
-                        TextTrimming = TextTrimming.CharacterEllipsis
-                    }
+                    snapMeta
                 }
             };
             row.Children.Add(infoStack);
@@ -476,7 +503,7 @@ internal sealed partial class UsageStatsWindow
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                    new FontIcon { Glyph = glyph, FontSize = 13 },
                     new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center }
                 }
             }

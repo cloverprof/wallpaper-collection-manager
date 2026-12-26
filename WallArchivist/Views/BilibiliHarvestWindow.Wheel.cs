@@ -115,7 +115,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var stateGlyph = new TextBlock
         {
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
@@ -225,7 +225,7 @@ public sealed partial class BilibiliHarvestWindow
 
         double coverW = _currentMetrics.WheelCoverWidth;
         double coverH = Math.Min(_currentMetrics.WheelCoverHeight, Math.Max(40, _wheelPitch - 12));
-        double fontSize = _currentMetrics.AvailableWidth < 1400 ? 12.5 : (_currentMetrics.AvailableWidth >= 1850 ? 13.5 : 13);
+        double fontSize = _currentMetrics.AvailableWidth < 1400 ? 12 : (_currentMetrics.AvailableWidth >= 1850 ? 14 : 13);
         double lineH = Math.Ceiling(fontSize + 3.0);
 
         for (int i = 0; i < _wheelSlots.Count; i++)

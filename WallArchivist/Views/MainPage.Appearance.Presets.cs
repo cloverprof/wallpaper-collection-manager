@@ -129,7 +129,7 @@ public sealed partial class MainPage
             list.Children.Add(new TextBlock
             {
                 Text = UiText.Get("我的预设"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = ThemeService.Brush("TextSecondaryBrush"),
                 Margin = new Thickness(10, 0, 10, 2)
             });

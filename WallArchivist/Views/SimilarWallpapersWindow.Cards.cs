@@ -71,7 +71,7 @@ public sealed partial class SimilarWallpapersWindow
         var titleText = new TextBlock
         {
             Text = snapshot.DisplayName,
-            FontSize = 14.5,
+            FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -162,7 +162,7 @@ public sealed partial class SimilarWallpapersWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 34,
             CornerRadius = new CornerRadius(6),
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             IsEnabled = metrics.OtherUnsubscribableCount > 0 && !_isBusy
         };
@@ -328,7 +328,7 @@ public sealed partial class SimilarWallpapersWindow
         var valueText = new TextBlock
         {
             Text = value,
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = isDiff ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = _textPrimaryBrush,
             IsTextSelectionEnabled = isSelectable,
@@ -391,7 +391,7 @@ public sealed partial class SimilarWallpapersWindow
                 Height = 32,
                 Padding = new Thickness(10, 0, 8, 0),
                 CornerRadius = new CornerRadius(6),
-                FontSize = 12.5,
+                FontSize = 13,
                 Background = _panelSubtleBrush,
                 BorderBrush = _borderHairlineBrush,
                 BorderThickness = new Thickness(1),
@@ -426,7 +426,7 @@ public sealed partial class SimilarWallpapersWindow
         Height = 32,
         Padding = new Thickness(10, 0, 10, 0),
         CornerRadius = new CornerRadius(6),
-        FontSize = 12.5,
+        FontSize = 13,
         Background = _panelSubtleBrush,
         BorderBrush = _borderHairlineBrush,
         BorderThickness = new Thickness(1),

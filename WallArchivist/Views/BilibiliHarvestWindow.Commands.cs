@@ -78,7 +78,7 @@ public sealed partial class BilibiliHarvestWindow
         var ct = _batchLookupCts.Token;
         UpdateBatchButtonLabels();
 
-        var statusText = new TextBlock { FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
         var cancelBtn = new Button
         {
             Content = UiText.Get("取消"),
@@ -123,7 +123,7 @@ public sealed partial class BilibiliHarvestWindow
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 12.5, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+                var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
                 var retryBtn = new Button
                 {
                     Content = UiText.Get("重试失败项"),

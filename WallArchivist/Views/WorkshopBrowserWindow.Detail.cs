@@ -73,7 +73,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         var closeBtn = new Button
         {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11.5 },
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
             Width = 28,
             Height = 28,
             Padding = new Thickness(0),
@@ -237,7 +237,7 @@ public sealed partial class WorkshopBrowserWindow
                         new TextBlock
                         {
                             Text = UiText.Get("标签（点击加入筛选，右键排除）"),
-                            FontSize = 11.5,
+                            FontSize = 12,
                             FontWeight = FontWeights.SemiBold,
                             Foreground = _textSecondaryBrush
                         },
@@ -557,7 +557,7 @@ public sealed partial class WorkshopBrowserWindow
                     Height = 28,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     CornerRadius = new CornerRadius(6),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Content = count > 0 ? UiText.Format($"浏览全部 {count} 个子项") : UiText.Get("展开合集子项")
                 };
                 openCollectionBtn.Click += (_, _) => OpenCollectionView(detail.Id, item.Title);

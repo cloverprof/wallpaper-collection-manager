@@ -227,7 +227,7 @@ public sealed partial class MainPage
             : ThemeService.Brush("TextSecondaryBrush");
         var errorText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = errorBrush,
             TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed
@@ -381,7 +381,7 @@ public sealed partial class MainPage
             var title = new TextBlock
             {
                 Text = entry.Name,
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,

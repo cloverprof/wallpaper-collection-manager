@@ -500,7 +500,7 @@ public sealed partial class WorkshopBrowserWindow
             var text = new TextBlock
             {
                 Text = aliasText,
-                FontSize = 11.5,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _accentBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -518,7 +518,7 @@ public sealed partial class WorkshopBrowserWindow
             content = new TextBlock
             {
                 Text = aliasText,
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textPrimaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };

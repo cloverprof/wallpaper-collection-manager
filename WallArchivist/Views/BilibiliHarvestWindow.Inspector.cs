@@ -132,7 +132,7 @@ public sealed partial class BilibiliHarvestWindow
             var titleRow = new Grid { ColumnSpacing = 8 };
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var head = new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+            var head = new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
             var dim = new TextBlock
             {
                 FontSize = 12,
@@ -158,7 +158,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             var cap = new TextBlock
             {
-                FontSize = 12.5,
+                FontSize = 13,
                 Foreground = _textSecondaryBrush,
                 TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis

@@ -711,14 +711,14 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         if (IsPrefixTab)
         {
             panel.Children.Add(new TextBlock { Text = UiText.Get("前缀管理说明"), FontSize = 14, FontWeight = FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock { Text = UiText.Get("切换层级下拉框只是在编辑对应的那一层，4 层规则会同时保存并各自生效。"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("切换层级下拉框只是在编辑对应的那一层，4 层规则会同时保存并各自生效。"), FontSize = 13, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = UiText.Get("• 根层单张壁纸：绯色回响 · 夜莺 · 圣约奏章\n• 作品文件夹内单张：夜莺 · 圣约奏章\n• 角色文件夹内：圣约奏章\n• 平铺视图：夜莺 · 圣约奏章"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
             panel.Children.Add(new TextBlock { Text = UiText.Get("前缀只影响画廊显示名，不修改本地 project.json 文件。"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
         }
         else
         {
             panel.Children.Add(new TextBlock { Text = UiText.Get("批量改名说明"), FontSize = 14, FontWeight = FontWeights.SemiBold });
-            panel.Children.Add(new TextBlock { Text = UiText.Get("直接把组合后的标题写入本地壁纸的 project.json 文件，Wallpaper Engine 内也会同步看到新标题。"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = UiText.Get("直接把组合后的标题写入本地壁纸的 project.json 文件，Wallpaper Engine 内也会同步看到新标题。"), FontSize = 13, TextWrapping = TextWrapping.Wrap });
             panel.Children.Add(new TextBlock { Text = UiText.Get("随时可将「命名方式」切为「恢复原名」还原改动；若只想在画廊里动态显示标签，建议使用「前缀管理」。"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = _secondaryBrush });
         }
         flyout.Content = panel;

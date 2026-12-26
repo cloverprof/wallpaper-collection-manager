@@ -53,7 +53,7 @@ public sealed partial class BilibiliHarvestWindow
             Height = height,
             Padding = new Thickness(padH, 0, padH, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = 12.5,
+            FontSize = 13,
             VerticalContentAlignment = VerticalAlignment.Center
         };
         if (content is not null) btn.Content = content;
@@ -81,7 +81,7 @@ public sealed partial class BilibiliHarvestWindow
 
         _tbResultCount = new TextBlock
         {
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
@@ -164,7 +164,7 @@ public sealed partial class BilibiliHarvestWindow
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _compSummaryText = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        _compSummaryText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
         _compSelectAllBtn = CreateGlassGhostButton(padH: 12);
         ToolTipService.SetToolTip(_compSelectAllBtn, UiText.Get("为当前合集中尚未选定的条目自动选择推荐版本。"));
         _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = SelectAllCompilationEntriesAsync(c); };
@@ -190,7 +190,7 @@ public sealed partial class BilibiliHarvestWindow
     private (Button Button, Border Line) CreateDensityToggle(string label, Action onClick)
     {
         var line = new Border { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(1), Visibility = Visibility.Collapsed };
-        var text = new TextBlock { Text = label, FontSize = 12.5, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 3) };
+        var text = new TextBlock { Text = label, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 3) };
         var g = new Grid();
         g.Children.Add(text);
         g.Children.Add(line);
@@ -372,7 +372,7 @@ public sealed partial class BilibiliHarvestWindow
         visRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         visRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         visRow.Children.Add(new TextBlock { Text = UiText.Get("最低封面相似度"), FontSize = 13, Foreground = _textSecondaryBrush });
-        var pctText = new TextBlock { FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush };
+        var pctText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush };
         Grid.SetColumn(pctText, 1);
         visRow.Children.Add(pctText);
         panel.Children.Add(visRow);

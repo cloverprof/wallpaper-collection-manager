@@ -151,7 +151,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var msg = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };

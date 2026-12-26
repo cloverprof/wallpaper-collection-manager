@@ -117,7 +117,7 @@ public sealed partial class WorkshopBrowserWindow
         var chevron = new FontIcon
         {
             Glyph = expanded ? "\uE70D" : "\uE76C",
-            FontSize = 9.5,
+            FontSize = 10,
             Opacity = 0.72,
             Foreground = _textSecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -130,7 +130,7 @@ public sealed partial class WorkshopBrowserWindow
         var titleBlock = new TextBlock
         {
             Text = title,
-            FontSize = 12.5,
+            FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
@@ -207,7 +207,7 @@ public sealed partial class WorkshopBrowserWindow
         stack.Children.Add(_railRatingQuestionable);
         stack.Children.Add(_railRatingMature);
         stack.Children.Add(_railRatingUnknown);
-        stack.Children.Add(new TextBlock { Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」按 R-18 映射；取消勾选立刻移出视图。"), FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
+        stack.Children.Add(new TextBlock { Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」按 R-18 映射；取消勾选立刻移出视图。"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
         return BuildFilterSection(UiText.Get("工坊分级（官方 3 档）"), stack);
     }
 
@@ -261,7 +261,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 Content = UiText.Format($"适配主屏（{primaryCompact}）"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                FontSize = 11.5,
+                FontSize = 12,
                 Height = 28,
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
@@ -404,8 +404,8 @@ public sealed partial class WorkshopBrowserWindow
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _customMinMbBox = new TextBox { PlaceholderText = UiText.Get("最小 MB"), FontSize = 11.5, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
-        _customMaxMbBox = new TextBox { PlaceholderText = UiText.Get("最大 MB"), FontSize = 11.5, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
+        _customMinMbBox = new TextBox { PlaceholderText = UiText.Get("最小 MB"), FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
+        _customMaxMbBox = new TextBox { PlaceholderText = UiText.Get("最大 MB"), FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
         _customMinMbBox.KeyDown += CustomSizeBox_KeyDown;
         _customMaxMbBox.KeyDown += CustomSizeBox_KeyDown;
 
@@ -493,8 +493,8 @@ public sealed partial class WorkshopBrowserWindow
         };
         stack.Children.Add(_dateWindowCombo);
 
-        _createdAfterPicker = new DatePicker { Header = UiText.Get("起始日期"), FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Stretch };
-        _createdBeforePicker = new DatePicker { Header = UiText.Get("截止日期"), FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _createdAfterPicker = new DatePicker { Header = UiText.Get("起始日期"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _createdBeforePicker = new DatePicker { Header = UiText.Get("截止日期"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         _createdAfterPicker.SelectedDate = null;
         _createdBeforePicker.SelectedDate = null;
         _createdAfterPicker.DateChanged += (_, _) =>
@@ -519,7 +519,7 @@ public sealed partial class WorkshopBrowserWindow
         var hint = new TextBlock
         {
             Text = UiText.Get("单击包含 +，再次点击或右键排除 −"),
-            FontSize = 10.5,
+            FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
             Foreground = _textSecondaryBrush
         };

@@ -79,7 +79,7 @@ public sealed partial class BilibiliHarvestWindow
         _wsOpenVideoBtn = new HyperlinkButton
         {
             Content = UiText.Get("打开视频") + " ↗",
-            FontSize = 12.5,
+            FontSize = 13,
             Padding = new Thickness(4, 2, 4, 2),
             VerticalAlignment = VerticalAlignment.Top
         };
@@ -91,7 +91,7 @@ public sealed partial class BilibiliHarvestWindow
 
         _wsSourceCreator = new TextBlock
         {
-            FontSize = 13.5,
+            FontSize = 14,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -105,7 +105,7 @@ public sealed partial class BilibiliHarvestWindow
 
         _wsStatusNote = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -123,7 +123,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         _wsDupAlertText = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
@@ -392,7 +392,7 @@ public sealed partial class BilibiliHarvestWindow
             var openBtn = new HyperlinkButton
             {
                 Content = domain + " ↗",
-                FontSize = 12.5,
+                FontSize = 13,
                 Padding = new Thickness(2, 0, 2, 0),
                 NavigateUri = uri,
                 VerticalAlignment = VerticalAlignment.Center
@@ -404,7 +404,7 @@ public sealed partial class BilibiliHarvestWindow
                 Content = UiText.Get("复制链接"),
                 Height = 24,
                 Padding = new Thickness(8, 0, 8, 0),
-                FontSize = 11.5,
+                FontSize = 12,
                 CornerRadius = new CornerRadius(6),
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -496,7 +496,7 @@ public sealed partial class BilibiliHarvestWindow
             stack.Children.Add(new TextBlock
             {
                 Text = UiText.Get("暂无移出历史"),
-                FontSize = 13.5,
+                FontSize = 14,
                 Foreground = _textSecondaryBrush,
                 Margin = new Thickness(4, 24, 0, 0)
             });
@@ -527,7 +527,7 @@ public sealed partial class BilibiliHarvestWindow
                 Content = new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(entry.Title) ? entry.Bvid : entry.Title,
-                    FontSize = 13.5,
+                    FontSize = 14,
                     Foreground = _textPrimaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 },
@@ -537,7 +537,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             BindExternalOpenButton(title, entry.VideoUrl);
 
-            var src = new TextBlock { Text = entry.SourceName, FontSize = 12.5, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var src = new TextBlock { Text = entry.SourceName, FontSize = 13, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             var ids = new TextBlock
             {
                 Text = entry.SubscribedWorkshopIds.Length == 0 ? "—" : entry.SubscribedWorkshopIds.Length == 1

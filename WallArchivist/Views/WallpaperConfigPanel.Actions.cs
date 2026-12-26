@@ -133,7 +133,7 @@ internal sealed partial class WallpaperConfigPanel
         };
         var errorText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 248, 113, 113)),
             Visibility = Visibility.Collapsed

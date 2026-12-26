@@ -237,7 +237,7 @@
             </Setter>
         </Style>
         <DataTemplate x:Key="SetSectionHeaderTemplate" x:DataType="views:WallpaperSetRow">
-            <TextBlock Text="{x:Bind Title}" FontSize="11.5" Loaded="SectionHeaderText_Loaded"
+            <TextBlock Text="{x:Bind Title}" FontSize="12" Loaded="SectionHeaderText_Loaded"
                        Margin="0,0,0,0" TextTrimming="CharacterEllipsis" />
         </DataTemplate>
         <DataTemplate x:Key="SetPreviewTemplate" x:DataType="views:WallpaperSetRow">
@@ -301,7 +301,7 @@
                               Foreground="{ThemeResource TextSecondaryBrush}"
                               Visibility="{x:Bind PinGlyphVisibility}" />
                     <TextBlock Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
-                               FontSize="10.5" VerticalAlignment="Center"
+                               FontSize="11" VerticalAlignment="Center"
                                Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Grid>

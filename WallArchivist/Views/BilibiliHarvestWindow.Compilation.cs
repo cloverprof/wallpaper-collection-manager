@@ -188,7 +188,7 @@ public sealed partial class BilibiliHarvestWindow
         var meta = new TextBlock
         {
             Text = metaStr,
-            FontSize = compact ? 12 : 12.5,
+            FontSize = compact ? 12 : 13,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -217,7 +217,7 @@ public sealed partial class BilibiliHarvestWindow
             Height = compact ? 30 : 34,
             Padding = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = compact ? 11.5 : 12,
+            FontSize = compact ? 11 : 12,
             VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = entry.LookupState != AlternativeLookupState.LookingUp && !_isScanning && !_isExecuting
         };
@@ -230,7 +230,7 @@ public sealed partial class BilibiliHarvestWindow
             rightActionControl = new TextBlock
             {
                 Text = UiText.Get("已在库中"),
-                FontSize = compact ? 12 : 12.5,
+                FontSize = compact ? 12 : 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _dotExactBrush,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -245,7 +245,7 @@ public sealed partial class BilibiliHarvestWindow
                 Height = compact ? 30 : 34,
                 Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(6),
-                FontSize = compact ? 12 : 12.5,
+                FontSize = compact ? 12 : 13,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Style = (Style)Application.Current.Resources[isSelected ? "AccentButtonStyle" : "DefaultButtonStyle"],
                 IsEnabled = active is not null && !_isScanning && !_isExecuting
@@ -314,7 +314,7 @@ public sealed partial class BilibiliHarvestWindow
         host.Children.Add(new TextBlock
         {
             Text = $"{entry.RawTitle} · {UiText.Get("选择版本")}",
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -343,7 +343,7 @@ public sealed partial class BilibiliHarvestWindow
                     Text = currentEntry.LookupState == AlternativeLookupState.LookingUp
                         ? UiText.Get("正在查找…")
                         : UiText.Get("没找到其他版本"),
-                    FontSize = 12.5,
+                    FontSize = 13,
                     Foreground = _textSecondaryBrush
                 });
                 return;
@@ -374,7 +374,7 @@ public sealed partial class BilibiliHarvestWindow
                 var tTitle = new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(ws.Title) ? $"#{ws.Id}" : ws.Title,
-                    FontSize = 12.5,
+                    FontSize = 13,
                     FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = _textPrimaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
@@ -389,7 +389,7 @@ public sealed partial class BilibiliHarvestWindow
                     var tOwned = new TextBlock
                     {
                         Text = UiText.Get("已在库中"),
-                        FontSize = 11.5,
+                        FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = _dotExactBrush,
                         VerticalAlignment = VerticalAlignment.Center
@@ -404,7 +404,7 @@ public sealed partial class BilibiliHarvestWindow
                 var tMeta = new TextBlock
                 {
                     Text = $"{type} · {res} · {sz}",
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
@@ -412,7 +412,7 @@ public sealed partial class BilibiliHarvestWindow
                 var tSubs = new TextBlock
                 {
                     Text = subs == "—" ? "—" : $"{subs} {UiText.Get("订阅")}",
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center

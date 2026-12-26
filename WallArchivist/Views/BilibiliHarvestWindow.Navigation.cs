@@ -63,7 +63,7 @@ public sealed partial class BilibiliHarvestWindow
             };
             var label = new TextBlock
             {
-                FontSize = 12.5,
+                FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis

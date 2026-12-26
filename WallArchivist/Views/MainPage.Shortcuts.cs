@@ -27,7 +27,7 @@ public sealed partial class MainPage
         header.Children.Add(new TextBlock
         {
             Text = UiText.Get("搜索与筛选小贴士"),
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeService.Brush("TextPrimaryBrush")
         });
@@ -261,7 +261,7 @@ public sealed partial class MainPage
                 group.Children.Add(new TextBlock
                 {
                     Text = UiText.Get(title),
-                    FontSize = 12.5,
+                    FontSize = 13,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeService.Brush("PrimaryBrush")
                 });
@@ -293,7 +293,7 @@ public sealed partial class MainPage
                         Child = new TextBlock
                         {
                             Text = keys,
-                            FontSize = 11.5,
+                            FontSize = 12,
                             FontWeight = FontWeights.SemiBold,
                             FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
                             Foreground = ThemeService.Brush("TextPrimaryBrush")
@@ -302,7 +302,7 @@ public sealed partial class MainPage
                     var descText = new TextBlock
                     {
                         Text = UiText.Get(desc),
-                        FontSize = 12.5,
+                        FontSize = 13,
                         Foreground = ThemeService.Brush("TextPrimaryBrush"),
                         TextWrapping = TextWrapping.Wrap,
                         VerticalAlignment = VerticalAlignment.Center

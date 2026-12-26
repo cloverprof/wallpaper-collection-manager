@@ -12,6 +12,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 using Windows.Graphics.Imaging;
@@ -24,6 +25,8 @@ namespace WallArchivist.Views;
 internal sealed partial class WallpaperConfigPanel
 {
     // Cached static JSON options and preset profiles to avoid repeated allocations on 60fps slider/color drags
+    private static readonly FontFamily StudioMonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
+
     private static readonly System.Text.Json.JsonSerializerOptions CompactJsonOptions = new()
     {
         WriteIndented = false,
@@ -353,10 +356,12 @@ internal sealed partial class WallpaperConfigPanel
         _framingMonitorBadgeText = new TextBlock
         {
             FontSize = 12,
+            LineHeight = 18,
             Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_framingMonitorBadgeText, FontNumeralAlignment.Tabular);
         infoRow.Children.Add(_framingMonitorBadgeText);
 
         _framingWallpaperBadgeText = new TextBlock
@@ -366,6 +371,7 @@ internal sealed partial class WallpaperConfigPanel
             Foreground = _studioMutedFgBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_framingWallpaperBadgeText, FontNumeralAlignment.Tabular);
         var wpBadge = new Border
         {
             Background = _studioTagBgBrush,
@@ -428,9 +434,11 @@ internal sealed partial class WallpaperConfigPanel
 
         _framingReadoutText = new TextBlock
         {
-            FontSize = 13, FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            LineHeight = 18,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
         };
+        Typography.SetNumeralAlignment(_framingReadoutText, FontNumeralAlignment.Tabular);
         zoomHeader.Children.Add(_framingReadoutText);
 
         _framingFlipToggle = new ToggleButton
@@ -917,6 +925,7 @@ internal sealed partial class WallpaperConfigPanel
             Foreground = _studioMutedFgBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_shadowMoodValueText, FontNumeralAlignment.Tabular);
         SetColumn(_shadowMoodValueText, 1);
         moodTop.Children.Add(_shadowMoodValueText);
         moodStack.Children.Add(moodTop);
@@ -1040,7 +1049,7 @@ internal sealed partial class WallpaperConfigPanel
         };
         _activeLutTagsHost = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = _studioMutedFgBrush,
             TextWrapping = TextWrapping.Wrap
         };
@@ -1246,7 +1255,7 @@ internal sealed partial class WallpaperConfigPanel
                 head.Children.Add(new TextBlock
                 {
                     Text = string.Join(" · ", cardTags),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _studioMutedFgBrush,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1561,7 +1570,7 @@ internal sealed partial class WallpaperConfigPanel
             IsReadOnly = true,
             Height = 140,
             MinWidth = 340,
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = StudioMonoFont,
             FontSize = 12
         };
         var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed };
@@ -1610,7 +1619,7 @@ internal sealed partial class WallpaperConfigPanel
             TextWrapping = TextWrapping.Wrap,
             Height = 140,
             MinWidth = 340,
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = StudioMonoFont,
             FontSize = 12
         };
         var dialog = new ContentDialog
@@ -1736,6 +1745,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = UiText.Get("桌面滤镜已从托盘暂停，当前调整会保存但暂不会显示在桌面上。"),
             FontSize = 12,
+            LineHeight = 18,
             Opacity = 0.88,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
@@ -1802,7 +1812,7 @@ internal sealed partial class WallpaperConfigPanel
             });
             var label = new TextBlock
             {
-                Text = preset.GetDisplayName(), FontSize = 12.5,
+                Text = preset.GetDisplayName(), FontSize = 13,
                 FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -2079,7 +2089,7 @@ internal sealed partial class WallpaperConfigPanel
         var headerText = new TextBlock
         {
             Text = title,
-            FontSize = 13.5, TextWrapping = TextWrapping.Wrap,
+            FontSize = 14, TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeights.SemiBold
         };
         var exp = new Expander

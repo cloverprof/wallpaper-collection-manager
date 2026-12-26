@@ -418,7 +418,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="LibraryHeading" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" FontSize="29" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="White" />
+                                <TextBlock x:Name="LibraryHeading" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" FontSize="28" FontWeight="SemiBold" LineHeight="34" CharacterSpacing="-20" TextTrimming="CharacterEllipsis" Foreground="White" />
                                 <TextBlock x:Name="LibraryCaption" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,5,0,0" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="#EEF6FBFF" AutomationProperties.LiveSetting="Polite" />
                             </Grid>
                             <StackPanel x:Name="WindowActions" Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal" Spacing="6"
@@ -437,6 +437,7 @@
                                         <TextBlock x:Name="CompactContextText" Grid.Column="1" Margin="6,0,0,0" FontSize="12" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" Visibility="Collapsed" />
                                         <TextBlock x:Name="CompactContextCount" Grid.Column="2" Margin="6,0,0,0" FontSize="12" FontWeight="SemiBold"
+                                                   Typography.NumeralAlignment="Tabular"
                                                    VerticalAlignment="Center" TextWrapping="NoWrap" Visibility="Collapsed" />
                                     </Grid>
                                 </Button>
@@ -488,7 +489,7 @@
                                              SizeChanged="SearchBox_SizeChanged"
                                              GotFocus="SearchBox_GotFocus" LostFocus="SearchBox_LostFocus"
                                              AutomationProperties.Name="{StaticResource Text_SearchWallpapersOrCategories}" />
-                                    <FontIcon Glyph="&#xE721;" FontSize="13.5" Margin="11,0,0,0" Foreground="{StaticResource TextSecondaryBrush}"
+                                    <FontIcon Glyph="&#xE721;" FontSize="14" Margin="11,0,0,0" Foreground="{StaticResource TextSecondaryBrush}"
                                               IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left" />
                                     <StackPanel x:Name="SearchInlineActions" Grid.Column="1" Orientation="Horizontal" Spacing="2"
                                                 VerticalAlignment="Center" Margin="0,0,4,0">
@@ -534,7 +535,7 @@
                                                     <CheckBox x:Name="UnknownRating" Content="{StaticResource Text_UnknownRating}" MinWidth="0"
                                                               ToolTipService.ToolTip="{StaticResource Text_ShowWallpapersWithoutAKnownRating}" />
                                                 </StackPanel>
-                                                <HyperlinkButton x:Name="RefinedRatingsLink" Padding="0,2,0,0" FontSize="11.5"
+                                                <HyperlinkButton x:Name="RefinedRatingsLink" Padding="0,2,0,0" FontSize="12"
                                                                  Visibility="Collapsed" Click="RefinedRatingsLink_Click" />
                                                 <Border Height="1" Background="{ThemeResource BorderBrush}" />
                                                 <ToggleButton x:Name="MissingCharacterToggle" Content="{StaticResource Text_MissingCharacterTags}"
@@ -701,7 +702,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap"
+                                    <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="20"
                                                Foreground="{ThemeResource TextPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <Button x:Name="CommunityUpdateBannerApplyButton" Style="{StaticResource GlassPrimaryButtonStyle}" Content="{StaticResource Text_OneClickUpdate}"
@@ -822,7 +823,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" VerticalAlignment="Center"
+                                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" LineHeight="20" VerticalAlignment="Center"
                                                    Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                         <HyperlinkButton x:Name="ClassificationNoticeUndoButton" Grid.Column="1"
                                                          Visibility="Collapsed" Padding="4,0" MinHeight="0" MinWidth="0"
@@ -845,16 +846,16 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap"
+                                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="20"
                                                    VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
                                         <Button x:Name="ConfirmAllVisiblePendingButton" Grid.Column="1" Content="{StaticResource Text_ConfirmAllVisiblePending}"
                                                 Padding="10,4" CornerRadius="6" Visibility="Collapsed"
                                                 Click="ConfirmAllVisiblePendingButton_Click"
                                                 ToolTipService.ToolTip="{StaticResource Text_ConfirmAllVisiblePendingTip}" />
                                     </Grid>
-                                    <TextBlock x:Name="PendingReviewInstructions" Text="{StaticResource Text_SelectAWallpaperToReviewEditOr}" TextWrapping="Wrap"
+                                    <TextBlock x:Name="PendingReviewInstructions" Text="{StaticResource Text_SelectAWallpaperToReviewEditOr}" TextWrapping="Wrap" LineHeight="20"
                                                Foreground="{ThemeResource TextSecondaryBrush}" />
-                                    <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" Visibility="Collapsed"
+                                    <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" LineHeight="20" Visibility="Collapsed"
                                                Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                 </StackPanel>
                             </Border>
@@ -941,9 +942,9 @@
                                             <Ellipse Canvas.Left="16.5" Canvas.Top="7.5" Width="2.4" Height="2.4" Fill="{ThemeResource TextSecondaryBrush}"/>
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="GalleryEmptyTitle" Text="{StaticResource Text_NoWallpapersFound}" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock x:Name="GalleryEmptyTitle" Text="{StaticResource Text_NoWallpapersFound}" FontSize="16" FontWeight="SemiBold" LineHeight="22"
                                                Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="GalleryEmptyHint" Text="{StaticResource Text_CheckTheSteamWorkshopPathOrChange}" FontSize="12"
+                                    <TextBlock x:Name="GalleryEmptyHint" Text="{StaticResource Text_CheckTheSteamWorkshopPathOrChange}" FontSize="12" LineHeight="18"
                                                TextWrapping="Wrap" TextAlignment="Center"
                                                Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
@@ -984,7 +985,7 @@
                     <StackPanel Spacing="3">
                         <TextBlock x:Name="RailHintTitle" FontSize="13" FontWeight="SemiBold"
                                    Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="RailHintDescription" FontSize="12"
+                        <TextBlock x:Name="RailHintDescription" FontSize="12" LineHeight="18"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                     </StackPanel>

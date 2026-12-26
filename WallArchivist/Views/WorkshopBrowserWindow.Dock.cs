@@ -61,7 +61,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         public readonly TextBlock State = new()
         {
-            FontSize = 10.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis

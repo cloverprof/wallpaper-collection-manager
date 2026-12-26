@@ -855,7 +855,7 @@ public sealed partial class WallpaperItem : UserControl
             contentPanel.Children.Add(new TextBlock
             {
                 Text = originNote,
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = ThemeService.Brush("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap
             });

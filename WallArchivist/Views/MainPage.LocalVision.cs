@@ -407,7 +407,7 @@ public sealed partial class MainPage
             {
                 Text = UiText.Format($"全库可扫描 {totalWithPreview:N0} 张 · 已最新 {alreadyIndexed:N0} 张 · 待增量扫描 {pendingCount:N0} 张"),
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12.5
+                FontSize = 13
             });
             if (alreadyIndexed > 0)
                 body.Children.Add(forceCheck);

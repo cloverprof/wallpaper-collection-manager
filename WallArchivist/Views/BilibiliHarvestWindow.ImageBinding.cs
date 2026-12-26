@@ -110,7 +110,7 @@ public sealed partial class BilibiliHarvestWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(10, 4, 10, 4),
                 CornerRadius = new CornerRadius(6),
-                FontSize = 11.5,
+                FontSize = 12,
                 Background = _panelBrush,
                 Foreground = _textSecondaryBrush,
                 BorderThickness = new Thickness(1),

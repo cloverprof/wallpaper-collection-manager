@@ -103,7 +103,7 @@
                                         Opacity="0.55" VerticalAlignment="Center"
                                         ToolTipService.ToolTip="{StaticResource Text_Delete}"
                                         Click="RemoveFromPlaylistButton_Click" Tag="{x:Bind Wallpaper}">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="12.5" />
+                                    <FontIcon Glyph="&#xE74D;" FontSize="13" />
                                 </Button>
                             </Grid>
                         </DataTemplate>
@@ -185,8 +185,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock Text="{StaticResource Text_Status}" FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                    <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{StaticResource Text_Status}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                     <Button x:Name="StopPlaybackButton" CornerRadius="6" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
@@ -247,7 +247,7 @@
                                     Opacity="0.55" VerticalAlignment="Center"
                                     ToolTipService.ToolTip="{StaticResource Text_Remove}"
                                     Click="WeRemoveRowButton_Click" Tag="{x:Bind}">
-                                <FontIcon Glyph="&#xE74D;" FontSize="12.5" />
+                                <FontIcon Glyph="&#xE74D;" FontSize="13" />
                             </Button>
                         </Grid>
                     </DataTemplate>

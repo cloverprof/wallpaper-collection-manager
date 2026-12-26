@@ -122,7 +122,7 @@ internal sealed partial class WorkshopSubscribeDialog
         VerticalAlignment = VerticalAlignment.Center,
         Children =
         {
-            new FontIcon { Glyph = glyph, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center },
+            new FontIcon { Glyph = glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
             new TextBlock
             {
                 Text = label,
@@ -975,7 +975,7 @@ internal sealed partial class WorkshopSubscribeDialog
         var heading = new TextBlock
         {
             Text = UiText.Get("按 Ctrl+V 粘贴截图，或拖拽图片到此处"),
-            FontSize = 14.5,
+            FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,

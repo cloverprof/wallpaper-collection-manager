@@ -12,6 +12,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -109,6 +110,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
         InspectSourceForCurrentWallpaper();
 
         InitializeComponent();
+        Typography.SetNumeralAlignment(VideoTimestampBox, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(DelaySecondsBox, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(CustomWidthBox, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(CustomHeightBox, FontNumeralAlignment.Tabular);
         ConfigureWindowChrome();
         InitializeSpotlightTour();
         ApplyLocalizedText();
@@ -1000,6 +1005,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
             {
                 if (ct.IsCancellationRequested || _isClosed) return;
                 var img = new Image { Width = 84, Height = 48, Stretch = Stretch.Uniform };
+                var timestampLabel = new TextBlock
+                {
+                    Text = $"{t:0.#}s",
+                    FontSize = 12,
+                    Foreground = _filmstripTextFgBrush
+                };
+                Typography.SetNumeralAlignment(timestampLabel, FontNumeralAlignment.Tabular);
                 var overlay = new Border
                 {
                     Background = _filmstripOverlayBgBrush,
@@ -1008,12 +1020,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Margin = new Thickness(0, 0, 3, 3),
-                    Child = new TextBlock
-                    {
-                        Text = $"{t:0.#}s",
-                        FontSize = 11.5,
-                        Foreground = _filmstripTextFgBrush
-                    }
+                    Child = timestampLabel
                 };
 
                 var grid = new Grid { Width = 84, Height = 48 };

@@ -98,7 +98,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var metaText = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -124,7 +124,7 @@ public sealed partial class BilibiliHarvestWindow
 
         var filterHint = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = _dotPendingBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -140,7 +140,7 @@ public sealed partial class BilibiliHarvestWindow
         };
         var hardStatus = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -312,7 +312,7 @@ public sealed partial class BilibiliHarvestWindow
                 ? UiText.Get("还没比较封面")
                 : $"{UiText.Get("封面")} {coverMetric.ValueNumber}{coverMetric.ValueUnit}";
 
-        card.MetaText.FontSize = compact ? 12 : 12.5;
+        card.MetaText.FontSize = compact ? 12 : 13;
         card.CoverMetric.FontSize = compact ? 12 : 13;
         card.SubsMetric.FontSize = compact ? 12 : 13;
         card.SizeMetric.FontSize = compact ? 12 : 13;

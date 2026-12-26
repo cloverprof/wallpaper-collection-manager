@@ -617,7 +617,7 @@ public sealed partial class RandomPickDeckWindow
                 Spacing = 6,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE946", FontSize = 12.5, Foreground = ThemeService.Brush("PrimaryBrush") },
+                    new FontIcon { Glyph = "\uE946", FontSize = 13, Foreground = ThemeService.Brush("PrimaryBrush") },
                     new TextBlock
                     {
                         Text = UiText.Get("尚未建立视觉色调与画风索引：请先在主界面「规则与数据 → 扫描色调与画风…」执行一次扫描。"),
@@ -731,7 +731,7 @@ public sealed partial class RandomPickDeckWindow
                         new TextBlock
                         {
                             Text = item.Count.ToString("N0"),
-                            FontSize = 11.5,
+                            FontSize = 12,
                             Foreground = isSelected ? primaryBrush : textSecondary,
                             VerticalAlignment = VerticalAlignment.Center
                         }

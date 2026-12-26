@@ -50,11 +50,11 @@
             </Grid.ColumnDefinitions>
             <Grid x:Name="TitleBarArea" Grid.Column="0" Height="44" Padding="18,0,8,0" Background="Transparent">
                 <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE896;" FontSize="14.5" Foreground="{StaticResource PrimaryBrush}" />
+                    <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="{StaticResource PrimaryBrush}" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock x:Name="HeaderWallpaperTitle" FontSize="12.5" MaxWidth="260"
+                    <TextBlock x:Name="HeaderWallpaperTitle" FontSize="13" MaxWidth="260"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -97,20 +97,21 @@
                         <StackPanel Spacing="6">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <Border x:Name="TypeBadgeBorder" Padding="7,2" CornerRadius="4" BorderThickness="1">
-                                    <TextBlock x:Name="TypeBadgeText" FontSize="11.5" FontWeight="SemiBold"
+                                    <TextBlock x:Name="TypeBadgeText" FontSize="12" FontWeight="SemiBold"
                                                Foreground="{StaticResource PrimaryBrush}" />
                                 </Border>
                                 <Border x:Name="SourceResBadgeBorder" Padding="7,2" CornerRadius="4" BorderThickness="1">
-                                    <TextBlock x:Name="SourceResBadgeText" FontSize="11.5"
+                                    <TextBlock x:Name="SourceResBadgeText" FontSize="12"
+                                               Typography.NumeralAlignment="Tabular"
                                                Foreground="{StaticResource TextSecondaryBrush}" />
                                 </Border>
                                 <Border x:Name="UpscaleBadgeBorder" Padding="7,2" CornerRadius="4" BorderThickness="1"
                                         Visibility="Collapsed">
-                                    <TextBlock x:Name="UpscaleBadgeText" FontSize="11.5"
+                                    <TextBlock x:Name="UpscaleBadgeText" FontSize="12"
                                                Foreground="{StaticResource PrimaryBrush}" />
                                 </Border>
                             </StackPanel>
-                            <TextBlock x:Name="PkgAvailabilityText" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                            <TextBlock x:Name="PkgAvailabilityText" FontSize="12" TextTrimming="CharacterEllipsis"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
 
@@ -120,6 +121,7 @@
                                 <TextBlock x:Name="ResolutionHeadingText" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="OutputSizeReadout" FontSize="12" HorizontalAlignment="Right"
+                                           Typography.NumeralAlignment="Tabular"
                                            Foreground="{StaticResource TextSecondaryBrush}" />
                             </Grid>
                             <Border x:Name="ResSegmentTrack" Padding="3" CornerRadius="8" BorderThickness="1">
@@ -157,7 +159,7 @@
                                 <TextBox x:Name="CustomWidthBox" Grid.Column="0" Style="{StaticResource GlassCompactTextBoxStyle}"
                                          InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
                                          TextChanged="CustomDimensionBox_TextChanged" />
-                                <TextBlock Grid.Column="1" Text="×" FontSize="12.5" VerticalAlignment="Center"
+                                <TextBlock Grid.Column="1" Text="×" FontSize="13" VerticalAlignment="Center"
                                            Foreground="{StaticResource TextSecondaryBrush}" />
                                 <TextBox x:Name="CustomHeightBox" Grid.Column="2" Style="{StaticResource GlassCompactTextBoxStyle}"
                                          InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
@@ -208,6 +210,7 @@
                             <Slider x:Name="VideoTimestampSlider" Minimum="0" Maximum="60" StepFrequency="0.1"
                                     ValueChanged="VideoTimestampSlider_ValueChanged" />
                             <TextBlock x:Name="VideoDurationText" FontSize="12"
+                                       Typography.NumeralAlignment="Tabular"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                 <StackPanel x:Name="FilmstripPanel" Orientation="Horizontal" Spacing="6" Padding="0,2,0,4" />
@@ -251,7 +254,7 @@
                                                   Content="10s" Tag="10" Click="DelayPresetButton_Click" />
                                 </Grid>
                             </Border>
-                            <TextBlock x:Name="RenderNoteText" FontSize="12" TextWrapping="Wrap"
+                            <TextBlock x:Name="RenderNoteText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
 
@@ -263,6 +266,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="ExportProgressText" Grid.Column="0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                           Typography.NumeralAlignment="Tabular"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
                                 <Button x:Name="CancelCaptureButton" Grid.Column="1" MinWidth="72" Padding="10,4" FontSize="12"
                                         HorizontalAlignment="Right" CornerRadius="8"
@@ -272,7 +276,7 @@
                         </StackPanel>
 
                         <!-- Status line -->
-                        <TextBlock x:Name="ExportStatusText" FontSize="12" TextWrapping="Wrap"
+                        <TextBlock x:Name="ExportStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
                 </ScrollViewer>
@@ -301,10 +305,10 @@
                                             Spacing="6">
                                     <FontIcon Glyph="&#xEB9F;" FontSize="26" HorizontalAlignment="Center"
                                               Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.78" />
-                                    <TextBlock x:Name="PreviewEmptyText" FontSize="12.5" HorizontalAlignment="Center"
+                                    <TextBlock x:Name="PreviewEmptyText" FontSize="13" LineHeight="20" HorizontalAlignment="Center"
                                                TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
-                                    <TextBlock x:Name="PreviewEmptyHintText" FontSize="12.5" FontWeight="SemiBold"
+                                    <TextBlock x:Name="PreviewEmptyHintText" FontSize="13" FontWeight="SemiBold"
                                                HorizontalAlignment="Center" TextAlignment="Center" Visibility="Collapsed"
                                                Foreground="{StaticResource PrimaryBrush}" />
                                 </StackPanel>
@@ -313,6 +317,7 @@
                         <Border x:Name="PreviewMetaPill" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                 Padding="8,3" CornerRadius="6" BorderThickness="1" Visibility="Collapsed">
                             <TextBlock x:Name="PreviewMetaText" FontSize="12"
+                                       Typography.NumeralAlignment="Tabular"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </Border>
                     </Grid>
@@ -331,14 +336,14 @@
                                 CornerRadius="8" Click="PreviewCaptureButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE722;" FontSize="13" />
-                                <TextBlock x:Name="PreviewCaptureLabel" FontSize="12.5" />
+                                <TextBlock x:Name="PreviewCaptureLabel" FontSize="13" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="CopyClipboardButton" Grid.Column="2" Height="34" Padding="14,0"
                                 CornerRadius="8" IsEnabled="False" Click="CopyClipboardButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE8C8;" FontSize="13" />
-                                <TextBlock x:Name="CopyClipboardLabel" FontSize="12.5" />
+                                <TextBlock x:Name="CopyClipboardLabel" FontSize="13" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="SaveExportButton" Grid.Column="3" Height="34" Padding="16,0"
@@ -346,7 +351,7 @@
                                 Click="SaveExportButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE74E;" FontSize="13" />
-                                <TextBlock x:Name="SaveExportLabel" FontSize="12.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SaveExportLabel" FontSize="13" FontWeight="SemiBold" />
                             </StackPanel>
                         </Button>
                     </Grid>
@@ -388,6 +393,7 @@
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="UnpackPackageSummaryText" Grid.Row="0" Grid.Column="1" FontSize="12"
+                               Typography.NumeralAlignment="Tabular"
                                VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackSelectPanel" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="6"
@@ -431,12 +437,13 @@
                                         </Grid>
                                     </Border>
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding RelativePath}" FontSize="12" Opacity="0.85"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="3" Text="{Binding DimensionsText}" FontSize="12"
+                                               Typography.NumeralAlignment="Tabular"
                                                Opacity="0.85" VerticalAlignment="Center" MinWidth="96"
                                                TextAlignment="Right" />
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8"
@@ -444,6 +451,7 @@
                                         <TextBlock Text="{Binding CategoryLabel}" FontSize="12" Opacity="0.85"
                                                    VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding SizeText}" FontSize="12" Opacity="0.88"
+                                                   Typography.NumeralAlignment="Tabular"
                                                    VerticalAlignment="Center" MinWidth="66" TextAlignment="Right" />
                                     </StackPanel>
                                 </Grid>
@@ -455,7 +463,7 @@
                                 Spacing="8" Visibility="Collapsed">
                         <FontIcon Glyph="&#xE7B8;" FontSize="32" HorizontalAlignment="Center"
                                   Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.6" />
-                        <TextBlock x:Name="UnpackEmptyText" FontSize="12.5" HorizontalAlignment="Center"
+                        <TextBlock x:Name="UnpackEmptyText" FontSize="13" HorizontalAlignment="Center"
                                    TextAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
 
@@ -477,11 +485,13 @@
                     <CheckBox x:Name="ConvertTexCheckBox" Grid.Column="0" IsChecked="True" FontSize="12"
                               VerticalAlignment="Center" />
                     <TextBlock x:Name="UnpackSelectionSummaryText" Grid.Column="1" FontSize="12"
+                               Typography.NumeralAlignment="Tabular"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackProgressPanel" Grid.Column="2" Spacing="3" VerticalAlignment="Center"
                                 Visibility="Collapsed">
                         <TextBlock x:Name="UnpackProgressText" FontSize="12" TextTrimming="CharacterEllipsis"
+                                   Typography.NumeralAlignment="Tabular"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                         <ProgressBar x:Name="UnpackProgressBar" Minimum="0" Maximum="100" Value="0" />
                     </StackPanel>
@@ -489,7 +499,7 @@
                             CornerRadius="8" Visibility="Collapsed" Click="OpenOutputFolderButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE838;" FontSize="13" />
-                            <TextBlock x:Name="OpenOutputFolderLabel" FontSize="12.5" />
+                            <TextBlock x:Name="OpenOutputFolderLabel" FontSize="13" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="ExtractSelectedButton" Grid.Column="4" Height="34" Padding="16,0"
@@ -497,7 +507,7 @@
                             Click="ExtractSelectedButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE8B7;" FontSize="13" />
-                            <TextBlock x:Name="ExtractSelectedLabel" FontSize="12.5" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ExtractSelectedLabel" FontSize="13" FontWeight="SemiBold" />
                         </StackPanel>
                     </Button>
                 </Grid>

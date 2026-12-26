@@ -42,7 +42,7 @@
                       Canvas.ZIndex="4" IsHitTestVisible="False" Visibility="Collapsed">
                     <Canvas x:Name="PinShadowHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                             IsHitTestVisible="False" Visibility="Collapsed" />
-                    <TextBlock x:Name="PinGlyphText" Text="&#xE718;" FontSize="11.5"
+                    <TextBlock x:Name="PinGlyphText" Text="&#xE718;" FontSize="12"
                                FontFamily="{ThemeResource SymbolThemeFontFamily}"
                                Foreground="{StaticResource CoverBadgeForeground}" IsHitTestVisible="False" />
                 </Grid>
@@ -55,10 +55,10 @@
                     <Grid>
                         <Canvas x:Name="TitleShadowHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                 IsHitTestVisible="False" Visibility="Collapsed" />
-                        <TextBlock x:Name="TitleText" FontSize="13.5" FontWeight="SemiBold"
+                        <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold"
                                    HorizontalAlignment="Left"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                   LineHeight="18.25" LineStackingStrategy="BlockLineHeight"
+                                   LineHeight="19" LineStackingStrategy="BlockLineHeight"
                                    Foreground="{ThemeResource WallpaperTitleBrush}" />
                     </Grid>
                     <Grid x:Name="MetaRow" ColumnSpacing="8" MinHeight="16">

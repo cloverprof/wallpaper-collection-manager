@@ -112,7 +112,7 @@ public sealed partial class MainPage
         langSection.Children.Add(new TextBlock
         {
             Text = UiText.Get("切换后会重新打开"),
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap
         });
@@ -189,7 +189,7 @@ public sealed partial class MainPage
         startupText.Children.Add(new TextBlock
         {
             Text = UiText.Get("静默启动到系统托盘"),
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap
         });
@@ -416,7 +416,7 @@ public sealed partial class MainPage
         text.Children.Add(new TextBlock
         {
             Text = subtitle,
-            FontSize = 11.5,
+            FontSize = 12,
             Foreground = secondaryBrush,
             TextWrapping = TextWrapping.Wrap
         });

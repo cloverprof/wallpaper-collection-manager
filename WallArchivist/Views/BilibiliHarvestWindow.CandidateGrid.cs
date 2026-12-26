@@ -125,7 +125,7 @@ public sealed partial class BilibiliHarvestWindow
                 outer.Children.Add(new TextBlock
                 {
                     Text = UiText.Format($"最高封面相似度 {pctStr}，当前筛选要求 {minVisual}%。"),
-                    FontSize = 12.5,
+                    FontSize = 13,
                     Foreground = _dotPendingBrush,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(2, 0, 2, 2)
@@ -182,7 +182,7 @@ public sealed partial class BilibiliHarvestWindow
                 Height = 32,
                 Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(6),
-                FontSize = 12.5,
+                FontSize = 13,
                 HorizontalAlignment = HorizontalAlignment.Left
             };
             toggleBtn.Click += (_, _) =>

@@ -269,7 +269,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Content = UiText.Get("应用到桌面"),
             Height = 22,
             Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 11.5,
+            FontSize = 12,
             CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
@@ -386,7 +386,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Text = UiText.Get("在壁纸库中右键单击壁纸，选择“配置此壁纸”。"),
             TextWrapping = TextWrapping.Wrap,
             Foreground = _studioMutedFgBrush,
-            FontSize = 12.5,
+            FontSize = 13,
             Margin = new Thickness(6, 20, 6, 10)
         };
         _sectionsHost.Children.Add(_emptyHint);
@@ -717,7 +717,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         pinRow.Children.Add(new TextBlock
         {
             Text = UiText.Get("窗口置顶"),
-            FontSize = 12.5,
+            FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center
         });
         SetColumn(_overflowAlwaysOnTopToggle, 1);

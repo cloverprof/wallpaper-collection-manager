@@ -1001,7 +1001,7 @@ public sealed partial class RandomPickDeckWindow : Window
         var favGlyph = new FontIcon
         {
             Glyph = wp.IsFavorite ? "\uEB52" : "\uEB51",
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = wp.IsFavorite ? ThemeService.Brush("PrimaryBrush") : _textPrimaryBrush
         };
         favBtn.Content = favGlyph;
@@ -1375,7 +1375,7 @@ public sealed partial class RandomPickDeckWindow : Window
         var labelText = new TextBlock
         {
             Text = UiText.Get("设为壁纸"),
-            FontSize = compact ? 11.5 : 13,
+            FontSize = compact ? 12 : 13,
             FontWeight = FontWeights.SemiBold
         };
 

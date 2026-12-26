@@ -656,6 +656,7 @@ WallArchivist.ClassificationChecks.W46SecondaryWindowLeakChecks.Run(Check);
 WallArchivist.ClassificationChecks.WorkshopCoverLoaderChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 WallArchivist.ClassificationChecks.SlopWaveS1BugRegressionChecks.Run(Check);
+WallArchivist.ClassificationChecks.TypographyTokenChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

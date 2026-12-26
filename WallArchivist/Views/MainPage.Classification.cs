@@ -149,7 +149,7 @@ public sealed partial class MainPage
         column.Children.Add(new TextBlock
         {
             Text = heading,
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = secondary,
             Margin = new Thickness(8, 2, 8, 4)
@@ -175,7 +175,7 @@ public sealed partial class MainPage
             var label = new TextBlock
             {
                 Text = ShortDimensionLabel(kind),
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
                 Foreground = selected ? accent : primaryText,
                 VerticalAlignment = VerticalAlignment.Center,

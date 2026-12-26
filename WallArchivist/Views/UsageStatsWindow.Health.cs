@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
 using WallArchivist.Services;
@@ -141,10 +142,12 @@ internal sealed partial class UsageStatsWindow
             _healthLoadingText = new TextBlock
             {
                 Text = FormatHealthScanStatus(),
-                FontSize = 13.5,
+                FontSize = 14,
+                LineHeight = 20,
                 Foreground = _textPrimaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
+            Typography.SetNumeralAlignment(_healthLoadingText, FontNumeralAlignment.Tabular);
             var loadingStack = new StackPanel
             {
                 Spacing = 12,
@@ -294,6 +297,7 @@ internal sealed partial class UsageStatsWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            Typography.SetNumeralAlignment(typeText, FontNumeralAlignment.Tabular);
             ToolTipService.SetToolTip(typeText, typeText.Text);
             Grid.SetColumn(typeText, 1);
             toolbarGrid.Children.Add(typeText);
@@ -316,7 +320,7 @@ internal sealed partial class UsageStatsWindow
                 Spacing = 5,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE72C", FontSize = 11.5 },
+                    new FontIcon { Glyph = "\uE72C", FontSize = 12 },
                     new TextBlock { Text = _healthScanning ? UiText.Get("扫描中…") : UiText.Get("重新扫描"), FontSize = 12 }
                 }
             }
@@ -337,7 +341,7 @@ internal sealed partial class UsageStatsWindow
             case 0:
                 if (report.LargestWallpapers.Length == 0)
                 {
-                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("暂无体积统计数据。"), FontSize = 12.5, Foreground = _textSecondaryBrush });
+                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("暂无体积统计数据。"), FontSize = 13, Foreground = _textSecondaryBrush });
                 }
                 else
                 {
@@ -356,7 +360,7 @@ internal sealed partial class UsageStatsWindow
             case 1:
                 if (report.CorruptProjects.Length == 0)
                 {
-                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("未发现损坏或缺少 project.json 的工坊目录。"), FontSize = 12.5, Foreground = _textSecondaryBrush });
+                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("未发现损坏或缺少 project.json 的工坊目录。"), FontSize = 13, Foreground = _textSecondaryBrush });
                 }
                 else
                 {
@@ -369,7 +373,7 @@ internal sealed partial class UsageStatsWindow
             case 2:
                 if (report.MissingPreviews.Length == 0)
                 {
-                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("所有已加载壁纸都有可读的预览图文件。"), FontSize = 12.5, Foreground = _textSecondaryBrush });
+                    listPanel.Children.Add(new TextBlock { Text = UiText.Get("所有已加载壁纸都有可读的预览图文件。"), FontSize = 13, Foreground = _textSecondaryBrush });
                 }
                 else
                 {
@@ -399,7 +403,8 @@ internal sealed partial class UsageStatsWindow
         panel.Children.Add(new TextBlock
         {
             Text = UiText.Get("只清理配置 JSON 中的失效条目并自动留 .previous 备份，绝不删除任何壁纸文件。"),
-            FontSize = 12.5,
+            FontSize = 13,
+            LineHeight = 20,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap
         });
@@ -409,7 +414,7 @@ internal sealed partial class UsageStatsWindow
             panel.Children.Add(new TextBlock
             {
                 Text = UiText.Get("没有发现孤立的本地配置记录。"),
-                FontSize = 12.5,
+                FontSize = 13,
                 Foreground = _textSecondaryBrush
             });
             _contentHost.Children.Add(CreateCard(panel));
@@ -428,7 +433,7 @@ internal sealed partial class UsageStatsWindow
                 Content = new TextBlock
                 {
                     Text = rec.Label,
-                    FontSize = 12.5,
+                    FontSize = 13,
                     Foreground = _textPrimaryBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 },
@@ -526,13 +531,16 @@ internal sealed partial class UsageStatsWindow
         };
         ToolTipService.SetToolTip(titleBlock, title);
         info.Children.Add(titleBlock);
-        info.Children.Add(new TextBlock
+        var detailBlock = new TextBlock
         {
             Text = detail,
             FontSize = 12,
+            LineHeight = 18,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap
-        });
+        };
+        Typography.SetNumeralAlignment(detailBlock, FontNumeralAlignment.Tabular);
+        info.Children.Add(detailBlock);
         row.Children.Add(info);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };

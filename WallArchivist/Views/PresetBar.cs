@@ -64,7 +64,7 @@ internal sealed class PresetBar : Grid
         _chevron = new FontIcon
         {
             Glyph = "\uE70D",
-            FontSize = 9.5,
+            FontSize = 10,
             Opacity = 0.72,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = _textSecondaryBrush
@@ -204,7 +204,7 @@ internal sealed class PresetBar : Grid
             Icon = isActive
                 ? new FontIcon { Glyph = "\uE73E", FontSize = 12 }
                 : item.IsLocked
-                    ? new FontIcon { Glyph = "\uE72E", FontSize = 11.5, Opacity = 0.68 }
+                    ? new FontIcon { Glyph = "\uE72E", FontSize = 12, Opacity = 0.68 }
                     : null
         };
         var captured = item;
@@ -313,11 +313,11 @@ internal sealed class PresetBar : Grid
             PlaceholderText = UiText.Get("预设名称…"),
             MaxLength = PresetBarState.MaxNameLength,
             MinWidth = 228,
-            FontSize = 12.5
+            FontSize = 13
         };
         var errorText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(isLight
                 ? Windows.UI.Color.FromArgb(255, 185, 28, 28)
@@ -448,7 +448,7 @@ internal sealed class PresetBar : Grid
         body.Children.Add(new TextBlock
         {
             Text = UiText.Format($"删除预设“{target.Name}”？"),
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             Foreground = _textPrimaryBrush

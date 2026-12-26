@@ -528,7 +528,7 @@ public sealed partial class MainPage
                     stack.Children.Add(new TextBlock
                     {
                         Text = UiText.Get(label),
-                        FontSize = 12.5,
+                        FontSize = 13,
                         TextWrapping = TextWrapping.Wrap
                     });
                     var controls = new Grid { ColumnSpacing = 6 };
@@ -550,7 +550,7 @@ public sealed partial class MainPage
                 {
                     Text = UiText.Get(label),
                     VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = 13.5,
+                    FontSize = 14,
                     TextWrapping = TextWrapping.Wrap
                 });
                 Grid.SetColumn(slider, 1);
@@ -697,7 +697,7 @@ public sealed partial class MainPage
                     stack.Children.Add(new TextBlock
                     {
                         Text = UiText.Get(label),
-                        FontSize = 12.5,
+                        FontSize = 13,
                         TextWrapping = TextWrapping.Wrap
                     });
                     var controls = new Grid { ColumnSpacing = 6 };
@@ -719,7 +719,7 @@ public sealed partial class MainPage
                 {
                     Text = UiText.Get(label),
                     VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = 13.5,
+                    FontSize = 14,
                     TextWrapping = TextWrapping.Wrap
                 });
                 Grid.SetColumn(slider, 1);

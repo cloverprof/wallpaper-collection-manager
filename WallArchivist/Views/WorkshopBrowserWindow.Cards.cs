@@ -62,13 +62,13 @@ public sealed partial class WorkshopBrowserWindow
         var retryIcon = new FontIcon
         {
             Glyph = "\uE72C",
-            FontSize = 10.5,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center
         };
         var retryLabel = new TextBlock
         {
             Text = UiText.Get("重试"),
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -123,7 +123,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         var statusText = new TextBlock
         {
-            FontSize = 10.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = CoverBadgeTextBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -149,13 +149,13 @@ public sealed partial class WorkshopBrowserWindow
         var quickActionIcon = new FontIcon
         {
             Glyph = "\uE710",
-            FontSize = 10.5,
+            FontSize = 11,
             Foreground = CoverBadgeTextBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
         var quickActionLabel = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = CoverBadgeTextBrush,
             VerticalAlignment = VerticalAlignment.Center
@@ -198,7 +198,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var ratingText = new TextBlock
         {
-            FontSize = 10.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = CoverBadgeTextBrush
         };
@@ -249,7 +249,7 @@ public sealed partial class WorkshopBrowserWindow
 
         var titleText = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 13,
             LineHeight = 17,
             FontWeight = FontWeights.SemiBold,
             MaxLines = 1,
@@ -259,14 +259,14 @@ public sealed partial class WorkshopBrowserWindow
         };
         var authorText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush
         };
         var metaText = new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush,

@@ -21,7 +21,7 @@
             <Style x:Key="WsChipButtonStyle" TargetType="Button">
                 <Setter Property="Padding" Value="8,3" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="MinHeight" Value="24" />
                 <Setter Property="MinWidth" Value="0" />
@@ -50,7 +50,7 @@
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="Padding" Value="8,0" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="11.5" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Background" Value="{StaticResource GlassSegmentTrackBgBrush}" />
                 <Setter Property="BorderBrush" Value="{StaticResource GlassInputBorderBrush}" />
@@ -195,7 +195,7 @@
                 <Setter Property="Padding" Value="4,0,4,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="TextAlignment" Value="Center" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -260,7 +260,7 @@
                 <Setter Property="Padding" Value="10,4,4,4" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="MinHeight" Value="28" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Template">
@@ -368,21 +368,21 @@
                     <ToggleButton x:Name="ExploreModeButton" Style="{StaticResource WsModePillStyle}"
                                   Click="ExploreModeButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE721;" FontSize="11.5" />
+                            <FontIcon Glyph="&#xE721;" FontSize="12" />
                             <TextBlock x:Name="ExploreModeLabel" />
                         </StackPanel>
                     </ToggleButton>
                     <ToggleButton x:Name="LinksModeButton" Style="{StaticResource WsModePillStyle}"
                                   Click="LinksModeButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE71B;" FontSize="11.5" />
+                            <FontIcon Glyph="&#xE71B;" FontSize="12" />
                             <TextBlock x:Name="LinksModeLabel" />
                         </StackPanel>
                     </ToggleButton>
                     <ToggleButton x:Name="ScreenshotModeButton" Style="{StaticResource WsModePillStyle}"
                                   Click="ScreenshotModeButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xE722;" FontSize="11.5" />
+                            <FontIcon Glyph="&#xE722;" FontSize="12" />
                             <TextBlock x:Name="ScreenshotModeLabel" />
                         </StackPanel>
                     </ToggleButton>
@@ -395,7 +395,7 @@
                     VerticalAlignment="Center" Margin="0,0,2,0">
                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                     <Grid Width="16" Height="16">
-                        <FontIcon x:Name="QueuePopoverIcon" Glyph="&#xE896;" FontSize="13.5"
+                        <FontIcon x:Name="QueuePopoverIcon" Glyph="&#xE896;" FontSize="14"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <Ellipse x:Name="QueueActiveDot" Width="6" Height="6"
                                  HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -403,7 +403,8 @@
                     </Grid>
                     <Border x:Name="QueueCountBadge" CornerRadius="4" MinWidth="16" Height="16"
                             Padding="4,0" VerticalAlignment="Center" Visibility="Collapsed">
-                        <TextBlock x:Name="QueueCountText" FontSize="10.5" FontWeight="SemiBold"
+                        <TextBlock x:Name="QueueCountText" FontSize="11" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                 </StackPanel>
@@ -427,14 +428,15 @@
                                     <FontIcon Glyph="&#xE896;" FontSize="13" Foreground="{StaticResource PrimaryBrush}" />
                                     <TextBlock x:Name="QueueDrawerHeading" FontSize="13" FontWeight="SemiBold"
                                                VerticalAlignment="Center" />
-                                    <TextBlock x:Name="QueueHeaderStatusText" FontSize="11.5" Opacity="0.78"
+                                    <TextBlock x:Name="QueueHeaderStatusText" FontSize="12" Opacity="0.78"
+                                               Typography.NumeralAlignment="Tabular"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                                 <Button x:Name="QueueRetryAllButton" Grid.Column="1" Height="24" Padding="8,0"
-                                        CornerRadius="5" FontSize="11.5" BorderThickness="0" Background="Transparent"
+                                        CornerRadius="5" FontSize="12" BorderThickness="0" Background="Transparent"
                                         Click="QueueRetryAllButton_Click" />
                                 <Button x:Name="QueueClearDoneButton" Grid.Column="2" Height="24" Padding="8,0"
-                                        CornerRadius="5" FontSize="11.5" BorderThickness="0" Background="Transparent"
+                                        CornerRadius="5" FontSize="12" BorderThickness="0" Background="Transparent"
                                         Click="QueueClearDoneButton_Click" />
                             </Grid>
 
@@ -454,7 +456,7 @@
 
                             <!-- Footer row: Auto-refresh toggle -->
                             <Border x:Name="QueueFlyoutFooter" Grid.Row="2" BorderThickness="0,1,0,0" Padding="0,6,0,0">
-                                <CheckBox x:Name="AutoRefreshCheck" MinWidth="0" FontSize="11.5"
+                                <CheckBox x:Name="AutoRefreshCheck" MinWidth="0" FontSize="12"
                                           IsChecked="True" VerticalAlignment="Center" />
                             </Border>
                         </Grid>
@@ -465,7 +467,7 @@
             <!-- Restrained Settings Popover (optional DPAPI Steam Web API Key + preview motion mode) -->
             <Button x:Name="SettingsButton" Grid.Column="4" Style="{StaticResource WsCompactIconButtonStyle}"
                     VerticalAlignment="Center" Margin="0,0,2,0">
-                <FontIcon Glyph="&#xE713;" FontSize="13.5" />
+                <FontIcon Glyph="&#xE713;" FontSize="14" />
                 <Button.Flyout>
                     <Flyout x:Name="SettingsFlyout" Placement="BottomEdgeAlignedRight">
                         <StackPanel Width="292" Spacing="10" Padding="2">
@@ -473,7 +475,7 @@
 
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="SettingsApiKeyHeading" FontSize="12" FontWeight="SemiBold" />
-                                <TextBlock x:Name="ApiKeyStatusText" FontSize="11.5" TextWrapping="Wrap" Opacity="0.88" />
+                                <TextBlock x:Name="ApiKeyStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap" Opacity="0.88" />
                                 <PasswordBox x:Name="ApiKeyPasswordBox" Height="32" FontSize="12" />
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions>
@@ -569,8 +571,8 @@
                                     Margin="0,0,3,0" VerticalAlignment="Center"
                                     Style="{StaticResource WsSearchSubmitButtonStyle}" Click="SearchSubmitButton_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE721;" FontSize="11.5" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="SearchSubmitLabel" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <FontIcon Glyph="&#xE721;" FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SearchSubmitLabel" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -584,14 +586,14 @@
                     <Button x:Name="RatingSafetyPillButton" Grid.Column="4" Height="34" Padding="10,0"
                             CornerRadius="7" BorderThickness="1" Margin="0,0,2,0">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xEA18;" FontSize="11.5" Opacity="0.84" />
+                            <FontIcon Glyph="&#xEA18;" FontSize="12" Opacity="0.84" />
                             <TextBlock x:Name="RatingSafetyLabel" FontSize="12" />
-                            <FontIcon Glyph="&#xE70D;" FontSize="9.5" Opacity="0.72" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="10" Opacity="0.72" />
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout x:Name="RatingSafetyFlyout" Placement="BottomEdgeAlignedRight">
                                 <StackPanel Width="244" Spacing="8" Padding="2">
-                                    <TextBlock x:Name="RatingFlyoutHeading" FontSize="12.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="RatingFlyoutHeading" FontSize="13" FontWeight="SemiBold" />
                                     <CheckBox x:Name="FlyoutRatingEveryone" MinWidth="0" FontSize="12" IsChecked="True" />
                                     <CheckBox x:Name="FlyoutRatingQuestionable" MinWidth="0" FontSize="12" IsChecked="False" />
                                     <CheckBox x:Name="FlyoutRatingMature" MinWidth="0" FontSize="12" IsChecked="False" />
@@ -600,11 +602,11 @@
                                     <Button x:Name="ResetSafeGButton" HorizontalAlignment="Stretch" Height="30"
                                             CornerRadius="6" Click="ResetSafeGButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <FontIcon Glyph="&#xEA18;" FontSize="11.5" />
+                                            <FontIcon Glyph="&#xEA18;" FontSize="12" />
                                             <TextBlock x:Name="ResetSafeGLabel" FontSize="12" />
                                         </StackPanel>
                                     </Button>
-                                    <TextBlock x:Name="RatingFlyoutSafetyNote" FontSize="11" TextWrapping="Wrap" Opacity="0.82" />
+                                    <TextBlock x:Name="RatingFlyoutSafetyNote" FontSize="11" LineHeight="16" TextWrapping="Wrap" Opacity="0.82" />
                                 </StackPanel>
                             </Flyout>
                         </Button.Flyout>
@@ -623,8 +625,8 @@
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedRight">
                                 <StackPanel Width="244" Spacing="6" Padding="2">
-                                    <TextBlock x:Name="ShortcutsHeading" FontSize="12.5" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="ShortcutsBody" FontSize="11.5" TextWrapping="Wrap" LineHeight="19" />
+                                    <TextBlock x:Name="ShortcutsHeading" FontSize="13" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ShortcutsBody" FontSize="12" TextWrapping="Wrap" LineHeight="19" />
                                 </StackPanel>
                             </Flyout>
                         </Button.Flyout>
@@ -643,7 +645,7 @@
                     <Border x:Name="PasteHintBanner" Grid.Column="1" CornerRadius="6" Padding="8,2"
                             BorderThickness="1" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <TextBlock x:Name="PasteHintText" FontSize="11.5" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PasteHintText" FontSize="12" VerticalAlignment="Center" />
                             <Button x:Name="PasteHintActionButton" Height="22" Padding="7,0" CornerRadius="5"
                                     FontSize="11" Click="PasteHintActionButton_Click" />
                         </StackPanel>
@@ -693,7 +695,7 @@
                         </Border>
                         <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                             <TextBlock x:Name="ContextTitle" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="ContextCaption" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ContextCaption" FontSize="12" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <Button x:Name="ContextBack" Grid.Column="2" Style="{StaticResource WsCompactIconButtonStyle}"
                                 Click="NavBackButton_Click" VerticalAlignment="Center">
@@ -720,11 +722,11 @@
                             <TextBlock x:Name="DiagnosticBannerMessageText" Grid.Column="1" FontSize="12"
                                        TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Button x:Name="DiagnosticBannerToolLinkButton" Grid.Column="2" Height="26" Padding="9,0"
-                                    CornerRadius="5" FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                    CornerRadius="5" FontSize="12" Background="Transparent" BorderThickness="1"
                                     VerticalAlignment="Center" Visibility="Collapsed"
                                     Click="OpenSteamcommunity302Button_Click" />
                             <Button x:Name="DiagnosticBannerActionButton" Grid.Column="3" Height="26" Padding="10,0"
-                                    CornerRadius="5" FontSize="11.5" VerticalAlignment="Center" Visibility="Collapsed"
+                                    CornerRadius="5" FontSize="12" VerticalAlignment="Center" Visibility="Collapsed"
                                     Click="DiagnosticBannerActionButton_Click" />
                             <Button x:Name="DiagnosticBannerCloseButton" Grid.Column="4" Width="24" Height="24"
                                     Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0"
@@ -748,7 +750,7 @@
                                     </Grid.ColumnDefinitions>
                                     <ToggleButton x:Name="MultiAliasToggleButton" Grid.Column="0" CornerRadius="5"
                                                   Style="{StaticResource GlassPillToggleStyle}"
-                                                  Height="26" Padding="9,0" FontSize="11.5"
+                                                  Height="26" Padding="9,0" FontSize="12"
                                                   Visibility="Collapsed"
                                                   Click="MultiAliasToggleButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -783,7 +785,7 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                         <FontIcon x:Name="WorkCharactersIcon" Glyph="&#xE77B;" FontSize="11" Opacity="0.82" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="WorkCharactersLabel" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="WorkCharactersLabel" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto"
                                                   VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
@@ -838,17 +840,17 @@
                             <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE721;" FontSize="30" HorizontalAlignment="Center" />
                             <Border x:Name="EmptyErrorCodeBadge" CornerRadius="5" Padding="8,2" BorderThickness="1"
                                     HorizontalAlignment="Center" Visibility="Collapsed">
-                                <TextBlock x:Name="EmptyErrorCodeText" FontFamily="Consolas" FontSize="11.5"
+                                <TextBlock x:Name="EmptyErrorCodeText" FontFamily="Consolas" FontSize="12"
                                            FontWeight="SemiBold" IsTextSelectionEnabled="True" />
                             </Border>
-                            <TextBlock x:Name="EmptyStateTitle" FontSize="15.5" TextWrapping="Wrap" FontWeight="SemiBold"
+                            <TextBlock x:Name="EmptyStateTitle" FontSize="16" TextWrapping="Wrap" FontWeight="SemiBold"
                                        TextAlignment="Center" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="EmptyStateSubtitle" FontSize="12.5" TextWrapping="Wrap" LineHeight="19"
+                            <TextBlock x:Name="EmptyStateSubtitle" FontSize="13" TextWrapping="Wrap" LineHeight="19"
                                        TextAlignment="Center" HorizontalAlignment="Center" />
                             <Border x:Name="EmptyAliasRescueCard" CornerRadius="8" BorderThickness="1"
                                     Padding="10,8" Margin="0,2,0,0" Visibility="Collapsed">
                                 <StackPanel Spacing="6" HorizontalAlignment="Center">
-                                    <TextBlock x:Name="EmptyAliasRescueHeading" FontSize="11.5" FontWeight="SemiBold"
+                                    <TextBlock x:Name="EmptyAliasRescueHeading" FontSize="12" FontWeight="SemiBold"
                                                TextAlignment="Center" HorizontalAlignment="Center" />
                                     <Button x:Name="EmptyAliasMultiSearchButton"
                                             Style="{StaticResource GlassPrimaryButtonStyle}"
@@ -877,13 +879,13 @@
                             <StackPanel x:Name="EmptyDiagFooterRow" Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Center" Visibility="Collapsed">
                                 <Button x:Name="EmptyToolLinkButton" Height="26" Padding="9,0" CornerRadius="5"
-                                        FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                        FontSize="12" Background="Transparent" BorderThickness="1"
                                         Visibility="Collapsed" Click="OpenSteamcommunity302Button_Click" />
                                 <Button x:Name="EmptyRetryWebButton" Height="26" Padding="9,0" CornerRadius="5"
-                                        FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                        FontSize="12" Background="Transparent" BorderThickness="1"
                                         Visibility="Collapsed" Click="EmptyRetryWebButton_Click" />
                                 <Button x:Name="EmptyCopyDiagButton" Height="26" Padding="9,0" CornerRadius="5"
-                                        FontSize="11.5" Background="Transparent" BorderThickness="1"
+                                        FontSize="12" Background="Transparent" BorderThickness="1"
                                         Click="EmptyCopyDiagButton_Click" />
                             </StackPanel>
                         </StackPanel>
@@ -910,7 +912,7 @@
                                         Style="{StaticResource AccentButtonStyle}" IsEnabled="False"
                                         Click="SubscribeSelectedButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon Glyph="&#xE896;" FontSize="11.5" />
+                                        <FontIcon Glyph="&#xE896;" FontSize="12" />
                                         <TextBlock x:Name="SubscribeSelectedLabel" FontSize="12" FontWeight="SemiBold" />
                                     </StackPanel>
                                 </Button>
@@ -950,11 +952,11 @@
                                 </Button>
                                 <Border x:Name="BackendBadgeBorder" CornerRadius="4" Padding="5,1" BorderThickness="1"
                                         VerticalAlignment="Center" Visibility="Collapsed">
-                                    <TextBlock x:Name="BackendBadgeText" FontSize="10.5" />
+                                    <TextBlock x:Name="BackendBadgeText" FontSize="11" />
                                 </Border>
                                 <Border x:Name="DowngradeNoticeBadge" CornerRadius="4" Padding="5,1" BorderThickness="1"
                                         VerticalAlignment="Center" Visibility="Collapsed">
-                                    <TextBlock x:Name="DowngradeNoticeText" FontSize="10.5" />
+                                    <TextBlock x:Name="DowngradeNoticeText" FontSize="11" />
                                 </Border>
                             </StackPanel>
 
@@ -1004,7 +1006,7 @@
                             <TextBlock x:Name="LinksModeHint" FontSize="12" TextWrapping="Wrap" />
                         </StackPanel>
                         <TextBox x:Name="BatchLinksInput" Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap"
-                                 Height="136" FontSize="12.5" TextChanged="BatchLinksInput_TextChanged" />
+                                 Height="136" FontSize="13" TextChanged="BatchLinksInput_TextChanged" />
                         <Grid Grid.Row="2" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -1047,7 +1049,7 @@
                                 <FontIcon x:Name="ScreenshotIcon" Glyph="&#xE722;" FontSize="36" HorizontalAlignment="Center" />
                                 <TextBlock x:Name="ScreenshotHeading" FontSize="16" FontWeight="SemiBold"
                                            HorizontalAlignment="Center" TextAlignment="Center" />
-                                <TextBlock x:Name="ScreenshotDesc" FontSize="12.5" TextWrapping="Wrap"
+                                <TextBlock x:Name="ScreenshotDesc" FontSize="13" TextWrapping="Wrap"
                                            HorizontalAlignment="Center" TextAlignment="Center" LineHeight="20" />
                                 <Button x:Name="OpenScreenshotLegacyButton" Height="34" Padding="16,0" CornerRadius="7"
                                         HorizontalAlignment="Center" Margin="0,4,0,0"

@@ -443,7 +443,7 @@ public sealed partial class MainPage
             intervalPanel.Children.Add(new TextBlock
             {
                 Text = UiText.Get("每个文件夹封面大约多久换一次"),
-                FontSize = 11.5,
+                FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
@@ -508,13 +508,13 @@ public sealed partial class MainPage
             _rotationSubControls.Children.Add(new TextBlock
             {
                 Text = UiText.Get("仅轮换画廊文件夹封面缩略图，不影响桌面壁纸。固定封面不参与轮换。"),
-                TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = ThemeService.Brush("TextSecondaryBrush")
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
             _performance.Children.Add(_rotationSubControls);
             _performance.Children.Add(new TextBlock
             {
                 Text = UiText.Get("低占用模式或关闭动画时自动暂停"),
-                TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = ThemeService.Brush("TextSecondaryBrush")
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = ThemeService.Brush("TextSecondaryBrush")
             });
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             BuildCardCustomization();

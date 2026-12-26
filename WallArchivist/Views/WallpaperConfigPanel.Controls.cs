@@ -237,7 +237,7 @@ internal sealed partial class WallpaperConfigPanel
                 var input = new TextBox
                 {
                     Header = def.Label, Width = 180, Text = FormatNumber(slider.Value, def),
-                    FontSize = 14, FontFamily = new FontFamily("Consolas")
+                    FontSize = 14, FontFamily = StudioMonoFont
                 };
                 var flyout = UiFlyouts.Decorate(new Flyout { Content = input });
                 bool cancel = false;
@@ -556,7 +556,7 @@ internal sealed partial class WallpaperConfigPanel
             Width = 22, Height = 22, Padding = new Thickness(0),
             CornerRadius = new CornerRadius(4), Background = TransparentBrush,
             BorderThickness = new Thickness(0), Visibility = Visibility.Collapsed,
-            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 10.5 }
+            Content = new FontIcon { Glyph = "\uE7A7", FontSize = 11 }
         };
         ToolTipService.SetToolTip(btn, UiText.Get("恢复此项默认值"));
         btn.Click += (_, _) =>

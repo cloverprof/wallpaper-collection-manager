@@ -636,7 +636,7 @@ public sealed partial class WorkshopBrowserWindow
             Height = 22,
             Padding = new Thickness(7, 0, 7, 0),
             CornerRadius = new CornerRadius(5),
-            FontSize = 11.5,
+            FontSize = 12,
             Background = _transparentBrush,
             Foreground = _textSecondaryBrush,
             BorderThickness = new Thickness(0)
@@ -677,7 +677,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 Text = childLabel,
                 MaxWidth = 220,
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textPrimaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center

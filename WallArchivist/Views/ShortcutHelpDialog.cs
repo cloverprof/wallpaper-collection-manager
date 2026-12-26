@@ -60,7 +60,7 @@ internal static class ShortcutHelpDialog
                     Child = new TextBlock
                     {
                         Text = key,
-                        FontSize = 11.5,
+                        FontSize = 12,
                         FontWeight = FontWeights.SemiBold,
                         FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
                         Foreground = ThemeService.Brush("TextPrimaryBrush")
@@ -69,7 +69,7 @@ internal static class ShortcutHelpDialog
                 var descText = new TextBlock
                 {
                     Text = UiText.Get(desc),
-                    FontSize = 12.5,
+                    FontSize = 13,
                     Foreground = ThemeService.Brush("TextPrimaryBrush"),
                     TextWrapping = TextWrapping.Wrap,
                     VerticalAlignment = VerticalAlignment.Center

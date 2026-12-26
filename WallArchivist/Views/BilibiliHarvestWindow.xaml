@@ -18,7 +18,7 @@
             <Style x:Key="FlatActionBtnStyle" TargetType="Button">
                 <Setter Property="Padding" Value="10,4" />
                 <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
             </Style>
@@ -59,9 +59,9 @@
                         VerticalAlignment="Center" Click="ToggleSourcePanelButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Ellipse x:Name="SourceStatusDot" Width="7" Height="7" VerticalAlignment="Center" />
-                        <TextBlock x:Name="SourceSummaryText" FontSize="12.5" FontWeight="SemiBold"
+                        <TextBlock x:Name="SourceSummaryText" FontSize="13" FontWeight="SemiBold"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="260" />
-                        <FontIcon x:Name="ToggleSourceChevron" Glyph="&#xE70D;" FontSize="9.5" VerticalAlignment="Center" />
+                        <FontIcon x:Name="ToggleSourceChevron" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
 
@@ -73,6 +73,7 @@
 
                 <TextBlock x:Name="ProgressStatusText" Grid.Column="3" Margin="10,0"
                            FontSize="12" VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"
                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
                 <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,6,0">
@@ -107,7 +108,7 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                 <FontIcon Glyph="&#xE714;" FontSize="36" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" />
                 <TextBlock x:Name="EmptyStateTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                <TextBlock x:Name="EmptyStateSubtitle" FontSize="13" TextWrapping="Wrap" MaxWidth="520"
+                <TextBlock x:Name="EmptyStateSubtitle" FontSize="13" LineHeight="20" TextWrapping="Wrap" MaxWidth="520"
                            TextAlignment="Center" HorizontalAlignment="Center" />
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,8,0,0">
                     <Button x:Name="EmptyStateQrButton" Style="{StaticResource GlassPrimaryButtonStyle}"
@@ -149,10 +150,10 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="RailSearchBox" Grid.Column="0" Style="{StaticResource GlassCompactTextBoxStyle}"
-                                 Height="32" FontSize="12.5" Padding="10,0,6,0"
+                                 Height="32" FontSize="13" Padding="10,0,6,0"
                                  CornerRadius="6" VerticalContentAlignment="Center" />
                         <Button x:Name="RailJumpButton" Style="{StaticResource GlassGhostButtonStyle}" Grid.Column="1" Height="32" Padding="8,0"
-                                CornerRadius="6" FontSize="12.5" Click="RailJumpButton_Click" />
+                                CornerRadius="6" FontSize="13" Typography.NumeralAlignment="Tabular" Click="RailJumpButton_Click" />
                     </Grid>
 
                     <!-- Bounded Gentle-Arc Wheel (top-aligned, zero empty void on item #1 or short lists) -->
@@ -164,7 +165,7 @@
                             <Border x:Name="WheelSelectionAccentBar" Width="3" Margin="0,12,0,12"
                                     CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Stretch" />
                         </Border>
-                        <TextBlock x:Name="WheelEmptyText" Visibility="Collapsed" FontSize="12.5"
+                        <TextBlock x:Name="WheelEmptyText" Visibility="Collapsed" FontSize="13" LineHeight="20"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextWrapping="Wrap" TextAlignment="Center" Margin="16" />
                     </Grid>
@@ -257,14 +258,17 @@
                         Background="Transparent" BorderThickness="0" Click="SpaceSummaryTrigger_Click">
                     <StackPanel Spacing="5">
                         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <TextBlock x:Name="FooterCountText" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                            <TextBlock x:Name="FooterCountText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       Typography.NumeralAlignment="Tabular"
                                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="180" />
-                            <TextBlock x:Name="FooterBreakdownText" FontSize="12.5" VerticalAlignment="Center"
+                            <TextBlock x:Name="FooterBreakdownText" FontSize="13" VerticalAlignment="Center"
+                                       Typography.NumeralAlignment="Tabular"
                                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="280" />
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock x:Name="FooterSizeText" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                                <TextBlock x:Name="FooterSizeText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
+                                           Typography.NumeralAlignment="Tabular"
                                            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="260" />
-                                <FontIcon x:Name="FooterChevronIcon" Glyph="&#xE70E;" FontSize="10.5" VerticalAlignment="Center" />
+                                <FontIcon x:Name="FooterChevronIcon" Glyph="&#xE70E;" FontSize="11" VerticalAlignment="Center" />
                             </StackPanel>
                         </StackPanel>
                         <Grid x:Name="FooterSegmentTrack" Height="3" CornerRadius="1.5" HorizontalAlignment="Stretch">
@@ -284,12 +288,13 @@
                 </Button>
 
                 <TextBlock x:Name="FooterRemovalText" Grid.Column="1" FontSize="13"
+                           Typography.NumeralAlignment="Tabular"
                            VerticalAlignment="Center" HorizontalAlignment="Right"
                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
                 <Button x:Name="FooterUndoButton" Grid.Column="2" Height="34" Padding="12,0" CornerRadius="6"
                         Visibility="Collapsed" Click="FooterUndoButton_Click">
-                    <TextBlock x:Name="FooterUndoLabel" FontSize="12.5" />
+                    <TextBlock x:Name="FooterUndoLabel" FontSize="13" />
                 </Button>
 
                 <Button x:Name="FooterExportButton" Grid.Column="3" Height="34" Padding="10,0" CornerRadius="6"
@@ -344,13 +349,13 @@
                             <StackPanel Orientation="Horizontal" Spacing="2">
                                 <ToggleButton x:Name="BuiltInModeButton" Style="{StaticResource ModePillStyle}" Click="BuiltInModeButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE774;" FontSize="12.5" />
+                                        <FontIcon Glyph="&#xE774;" FontSize="13" />
                                         <TextBlock x:Name="BuiltInModeLabel" />
                                     </StackPanel>
                                 </ToggleButton>
                                 <ToggleButton x:Name="AiBridgeModeButton" Style="{StaticResource ModePillStyle}" Click="AiBridgeModeButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE99A;" FontSize="12.5" />
+                                        <FontIcon Glyph="&#xE99A;" FontSize="13" />
                                         <TextBlock x:Name="AiBridgeModeLabel" />
                                     </StackPanel>
                                 </ToggleButton>
@@ -382,8 +387,8 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
                                     <TextBlock x:Name="QrLoginHeading" FontSize="15" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="QrStatusText" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource PrimaryBrush}" />
-                                    <TextBlock x:Name="QrPrivacyHint" FontSize="12" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="QrStatusText" FontSize="13" LineHeight="20" TextWrapping="Wrap" Foreground="{StaticResource PrimaryBrush}" />
+                                    <TextBlock x:Name="QrPrivacyHint" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
                                     <Button x:Name="RefreshQrButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="RefreshQrButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon Glyph="&#xE72C;" FontSize="12" />
@@ -414,6 +419,7 @@
                                         <TextBlock x:Name="AccountNicknameText" FontSize="13" FontWeight="SemiBold"
                                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="260" />
                                         <TextBlock x:Name="AccountUidText" FontSize="12" VerticalAlignment="Center"
+                                                   Typography.NumeralAlignment="Tabular"
                                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="140" />
                                     </StackPanel>
                                     <TextBlock x:Name="SourceSelectionHint" FontSize="12"
@@ -449,8 +455,8 @@
                         </Grid.ColumnDefinitions>
                         <Border x:Name="AiStep1Card" Grid.Column="0" Padding="10,9" CornerRadius="10" BorderThickness="1">
                             <StackPanel Spacing="6">
-                                <TextBlock x:Name="AiStep1Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep1Desc" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep1Title" FontSize="13" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AiStep1Desc" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
                                 <Button x:Name="CopyAiPromptButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="CopyAiPromptButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE8C8;" FontSize="12" />
@@ -461,8 +467,8 @@
                         </Border>
                         <Border x:Name="AiStep2Card" Grid.Column="1" Padding="10,9" CornerRadius="10" BorderThickness="1">
                             <StackPanel Spacing="6">
-                                <TextBlock x:Name="AiStep2Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep2Desc" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep2Title" FontSize="13" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AiStep2Desc" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
                                 <Button x:Name="ExportPendingJsonButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center" Click="ExportPendingJsonButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xEDE1;" FontSize="12" />
@@ -473,8 +479,8 @@
                         </Border>
                         <Border x:Name="AiStep3Card" Grid.Column="2" Padding="10,9" CornerRadius="10" BorderThickness="1">
                             <StackPanel Spacing="6">
-                                <TextBlock x:Name="AiStep3Title" FontSize="12.5" FontWeight="SemiBold" />
-                                <TextBlock x:Name="AiStep3Desc" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AiStep3Title" FontSize="13" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AiStep3Desc" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Button x:Name="ImportAiClipboardButton" Height="30" Padding="12,0" CornerRadius="6" VerticalContentAlignment="Center"
                                             Style="{StaticResource GlassPrimaryButtonStyle}" Click="ImportAiClipboardButton_Click">
@@ -502,7 +508,7 @@
                                     Style="{StaticResource GlassPrimaryButtonStyle}" Click="StartScanButton_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="7">
                                     <FontIcon Glyph="&#xE721;" FontSize="13" />
-                                    <TextBlock x:Name="StartScanLabel" FontSize="12.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="StartScanLabel" FontSize="13" FontWeight="SemiBold" />
                                 </StackPanel>
                             </Button>
                         </Grid>

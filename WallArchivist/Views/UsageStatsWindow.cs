@@ -527,7 +527,7 @@ internal sealed partial class UsageStatsWindow : Window
                 Children =
                 {
                     new FontIcon { Glyph = glyph, FontSize = 12 },
-                    new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.Medium }
+                    new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeights.Medium }
                 }
             }
         };

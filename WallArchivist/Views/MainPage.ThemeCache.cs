@@ -291,7 +291,7 @@ public sealed partial class MainPage
             listHeader.Children.Add(new TextBlock
             {
                 Text = UiText.Get("已缓存壁纸列表"),
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -375,7 +375,7 @@ public sealed partial class MainPage
                     var titleBlock = new TextBlock
                     {
                         Text = title,
-                        FontSize = 12.5,
+                        FontSize = 13,
                         MaxLines = 1,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     };
@@ -384,7 +384,7 @@ public sealed partial class MainPage
                     info.Children.Add(new TextBlock
                     {
                         Text = string.Join(" · ", metaParts),
-                        FontSize = 11.5,
+                        FontSize = 12,
                         Foreground = ThemeService.Brush("TextSecondaryBrush"),
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });

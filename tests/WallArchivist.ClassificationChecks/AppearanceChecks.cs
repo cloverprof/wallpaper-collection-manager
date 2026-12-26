@@ -318,14 +318,14 @@ internal static class AppearanceChecks
               && Math.Abs(squareMetrics.ItemHeight - (squareMetrics.ArtHeight + CardLayoutSpec.TopPeekReserve + CardLayoutSpec.VerticalMarginGutter)) < 0.001,
             $"1:1 Overlay grid metrics preserve exact square art box and equal gap (cols={squareMetrics.Columns}, art={squareMetrics.ArtWidth}x{squareMetrics.ArtHeight})");
 
-        // Exact borderless Footer ("题注") and snug Frosted Overlay ("磨砂叠加") heights with upgraded typography (12.5/13.5/15, 17/18.25/20.25).
-        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 68.0
+        // Exact borderless Footer ("题注") and snug Frosted Overlay ("磨砂叠加") heights with integer typography (13/14/15, 18/19/21).
+        check(CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 2, CardDensity.Standard, hasFolders: false) == 69.0
               && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: false) == 50.0
               && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.Footer, 1, CardDensity.Standard, hasFolders: true) == 59.0
-              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: false) == 52.0
+              && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: false) == 53.0
               && CardLayoutSpec.OverlayMetaMinHeight(1, CardDensity.Standard, isFolder: true) == 61.0
               && CardLayoutSpec.MetadataBarHeight(CardInfoLayout.CleanOverlay, 2, CardDensity.Standard, hasFolders: false) == 0.0,
-            "Caption (Footer), Frosted Overlay, and CleanOverlay heights match spec (single 68/50/52, folder 59/61, clean 0)");
+            "Caption (Footer), Frosted Overlay, and CleanOverlay heights match spec (single 69/50/53, folder 59/61, clean 0)");
 
         var wideMetrics = CardLayoutSpec.ComputeGridMetrics(
             1200, 14, 8, 12,
@@ -352,20 +352,20 @@ internal static class AppearanceChecks
               && !CardLayoutSpec.ShowsFolderTopPeek(isFolder: false, CardInfoLayout.Overlay),
             "Folder top-peek indicator shows for folders across Footer/Overlay/Minimal and never for single wallpapers");
 
-        // Typography scale checks: single title 12.5/13.5/15 (1.35x line height), meta 11.5/12/13, folder meta 12.5/13.5/14.5.
-        check(CardLayoutSpec.TitleFontSize(CardDensity.Compact) == 12.5
-              && CardLayoutSpec.TitleFontSize(CardDensity.Standard) == 13.5
+        // Typography scale checks: integer Cuvii steps — single title 13/14/15 (18/19/21 line height), meta 11/12/13, folder meta 13/14/15.
+        check(CardLayoutSpec.TitleFontSize(CardDensity.Compact) == 13.0
+              && CardLayoutSpec.TitleFontSize(CardDensity.Standard) == 14.0
               && CardLayoutSpec.TitleFontSize(CardDensity.Large) == 15.0
-              && CardLayoutSpec.TitleLineHeight(CardDensity.Compact) == 17.0
-              && CardLayoutSpec.TitleLineHeight(CardDensity.Standard) == 18.25
-              && CardLayoutSpec.TitleLineHeight(CardDensity.Large) == 20.25
-              && CardLayoutSpec.MetaFontSize(CardDensity.Compact) == 11.5
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Compact) == 18.0
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Standard) == 19.0
+              && CardLayoutSpec.TitleLineHeight(CardDensity.Large) == 21.0
+              && CardLayoutSpec.MetaFontSize(CardDensity.Compact) == 11.0
               && CardLayoutSpec.MetaFontSize(CardDensity.Standard) == 12.0
               && CardLayoutSpec.MetaFontSize(CardDensity.Large) == 13.0
-              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Compact) == 12.5
-              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Standard) == 13.5
-              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Large) == 14.5,
-            "Title/meta font scales match 12.5/13.5/15 (17/18.25/20.25), 11.5/12/13 (single), and 12.5/13.5/14.5 (folder)");
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Compact) == 13.0
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Standard) == 14.0
+              && CardLayoutSpec.FolderMetaFontSize(CardDensity.Large) == 15.0,
+            "Title/meta font scales match integer 13/14/15 (18/19/21), 11/12/13 (single), and 13/14/15 (folder)");
 
         // CleanOverlay enum preservation, 7-bit μ + 1-bit busy flag packing, 32x32 bottom-left sampling,
         // unified white text, and TaskbarTextOutline-aligned monotonic glyph shadow modulation.
@@ -606,7 +606,7 @@ internal static class AppearanceChecks
                   && itemLayoutCode.Contains("ApplyOverlaySurfaceBrushes(ThemeService.Active.Current)", StringComparison.Ordinal)
                   && itemLayoutOnly.Contains("applyBrushes: false", StringComparison.Ordinal)
                   && itemLayoutOnly.Contains("applyOverlayBrushes: false", StringComparison.Ordinal)
-                  && itemXamlNorm.Contains("x:Name=\"TitleText\" FontSize=\"13.5\" FontWeight=\"SemiBold\"\n                                   HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
+                  && itemXamlNorm.Contains("x:Name=\"TitleText\" FontSize=\"14\" FontWeight=\"SemiBold\"\n                                   HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
                   && itemXamlNorm.Contains("x:Name=\"MetaLeftText\" FontSize=\"12\" FontWeight=\"Normal\"\n                                       HorizontalAlignment=\"Left\"", StringComparison.Ordinal)
                   && itemCode.Contains("ClearGlyphShadows", StringComparison.Ordinal)
                   && !itemLayoutCode.Contains("TextSecondaryBrush", StringComparison.Ordinal)

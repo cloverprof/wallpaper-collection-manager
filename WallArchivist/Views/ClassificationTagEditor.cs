@@ -49,9 +49,9 @@ internal sealed class ClassificationTagEditor
     {
         Header = UiText.Get("角色所属作品"), DisplayMemberPath = nameof(ClassificationTag.Name), HorizontalAlignment = HorizontalAlignment.Stretch
     };
-    private readonly TextBlock _nameText = new() { FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _nameText = new() { FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _metaText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _ratingOriginText = new() { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _ratingOriginText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Border _ratingSuggestionBanner = new() { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8), Visibility = Visibility.Collapsed };
     private readonly TextBlock _ratingSuggestionText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly CheckBox _acceptRatingSuggestion = new() { MinWidth = 0, FontSize = 12 };
@@ -332,7 +332,7 @@ internal sealed class ClassificationTagEditor
             Spacing = 6,
             Children =
             {
-                new FontIcon { Glyph = glyph, FontSize = 12.5 },
+                new FontIcon { Glyph = glyph, FontSize = 13 },
                 new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }
             }
         };

@@ -5,6 +5,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
@@ -27,6 +28,7 @@ internal sealed class StudioScrubberBar : UserControl
     private const double TrackInset = 6.5;
     private const double ThumbSize = 11.0;
     private const double ThumbAnchorSize = 17.0;
+    private static readonly FontFamily InlineMonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
 
     private readonly TranslateTransform _fillOffset = new();
     private readonly TranslateTransform _cursor = new();
@@ -173,7 +175,7 @@ internal sealed class StudioScrubberBar : UserControl
         _labelText = new TextBlock
         {
             Text = label,
-            FontSize = 12.5,
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
@@ -214,14 +216,14 @@ internal sealed class StudioScrubberBar : UserControl
         _readoutContainer = new Grid { VerticalAlignment = VerticalAlignment.Center };
         _readout = new TextBlock
         {
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 12.5,
+            FontSize = 12,
             Opacity = 0.88,
             TextAlignment = TextAlignment.Right,
             MinWidth = 44,
             MaxWidth = 110,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_readout, FontNumeralAlignment.Tabular);
         _readoutHost = new Border
         {
             CornerRadius = new CornerRadius(4),
@@ -543,7 +545,7 @@ internal sealed class StudioScrubberBar : UserControl
             _inlineEditor = new TextBox
             {
                 Style = Application.Current.Resources.TryGetValue("GlassCompactTextBoxStyle", out var styleObj) ? styleObj as Style : null,
-                FontFamily = new FontFamily("Consolas"),
+                FontFamily = InlineMonoFont,
                 FontSize = 12,
                 TextAlignment = TextAlignment.Right,
                 MinWidth = 54,

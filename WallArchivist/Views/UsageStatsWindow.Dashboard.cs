@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 
@@ -224,14 +225,16 @@ internal sealed partial class UsageStatsWindow
 
         if (ranked.Count > limit)
         {
-            _contentHost.Children.Add(new TextBlock
+            var footCount = new TextBlock
             {
                 Text = UiText.Format($"已展示 Top {limit} / 共 {ranked.Count:N0} 张有记录的壁纸"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 2, 0, 0)
-            });
+            };
+            Typography.SetNumeralAlignment(footCount, FontNumeralAlignment.Tabular);
+            _contentHost.Children.Add(footCount);
         }
     }
 
@@ -263,23 +266,31 @@ internal sealed partial class UsageStatsWindow
         topRow.Children.Add(titleBlock);
         stack.Children.Add(topRow);
 
-        stack.Children.Add(new TextBlock
+        var valueBlock = new TextBlock
         {
             Text = value,
             FontSize = 20,
             FontWeight = FontWeights.SemiBold,
+            LineHeight = 24,
+            CharacterSpacing = -15,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        stack.Children.Add(new TextBlock
+        };
+        Typography.SetNumeralAlignment(valueBlock, FontNumeralAlignment.Tabular);
+        stack.Children.Add(valueBlock);
+
+        var subBlock = new TextBlock
         {
             Text = sub,
             FontSize = 12,
+            LineHeight = 18,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        Typography.SetNumeralAlignment(subBlock, FontNumeralAlignment.Tabular);
+        stack.Children.Add(subBlock);
         var card = CreateCard(stack, new Thickness(14, 12, 14, 12));
         card.VerticalAlignment = VerticalAlignment.Stretch;
         card.MinHeight = 108;
@@ -296,8 +307,8 @@ internal sealed partial class UsageStatsWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new TextBlock { Text = UiText.Get("当前桌面壁纸"), FontSize = 11.5, Foreground = _textSecondaryBrush },
-                    new TextBlock { Text = UiText.Get("等待首次壁纸切换或桌面检测"), FontSize = 13.5, FontWeight = FontWeights.Medium, Foreground = _textPrimaryBrush }
+                    new TextBlock { Text = UiText.Get("当前桌面壁纸"), FontSize = 12, Foreground = _textSecondaryBrush },
+                    new TextBlock { Text = UiText.Get("等待首次壁纸切换或桌面检测"), FontSize = 14, FontWeight = FontWeights.Medium, Foreground = _textPrimaryBrush }
                 }
             };
             return CreateCard(empty, new Thickness(14, 12, 14, 12), subtle: true);
@@ -328,7 +339,7 @@ internal sealed partial class UsageStatsWindow
                     Child = new TextBlock
                     {
                         Text = ins.IsCurrentlyViewing ? UiText.Get("进行中") : UiText.Get("已暂停"),
-                        FontSize = 11.5,
+                        FontSize = 12,
                         FontWeight = FontWeights.Medium,
                         Foreground = _textSecondaryBrush
                     }
@@ -344,13 +355,15 @@ internal sealed partial class UsageStatsWindow
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
-        info.Children.Add(new TextBlock
+        var streakText = new TextBlock
         {
             Text = UiText.Format($"本次连续挂图 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentStreakSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentSessionActiveSeconds)}"),
             FontSize = 12,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        Typography.SetNumeralAlignment(streakText, FontNumeralAlignment.Tabular);
+        info.Children.Add(streakText);
         Grid.SetColumn(info, 1);
         grid.Children.Add(info);
 
@@ -374,19 +387,22 @@ internal sealed partial class UsageStatsWindow
             Spacing = 6,
             Children =
             {
-                new FontIcon { Glyph = "\uE7C1", FontSize = 12.5, Foreground = _goldBrush },
+                new FontIcon { Glyph = "\uE7C1", FontSize = 13, Foreground = _goldBrush },
                 new TextBlock { Text = UiText.Get("最长连续使用"), FontSize = 12, Foreground = _textSecondaryBrush }
             }
         });
         if (ins.LongestStreakSeconds > 0 && !string.IsNullOrWhiteSpace(ins.LongestStreakTitle))
         {
-            stack.Children.Add(new TextBlock
+            var longestValue = new TextBlock
             {
                 Text = UsageStatsFormatters.FormatDurationCompact(ins.LongestStreakSeconds),
                 FontSize = 18,
                 FontWeight = FontWeights.SemiBold,
+                CharacterSpacing = -10,
                 Foreground = _textPrimaryBrush
-            });
+            };
+            Typography.SetNumeralAlignment(longestValue, FontNumeralAlignment.Tabular);
+            stack.Children.Add(longestValue);
             stack.Children.Add(new TextBlock
             {
                 Text = ins.LongestStreakTitle,
@@ -423,6 +439,16 @@ internal sealed partial class UsageStatsWindow
             3 => (_bronzeSoftBrush, _bronzeBrush),
             _ => (_cardSubtleBrush, _textSecondaryBrush)
         };
+        var rankText = new TextBlock
+        {
+            Text = $"#{rank}",
+            FontSize = rank <= 9 ? 13 : 12,
+            FontWeight = FontWeights.Bold,
+            Foreground = badgeFg,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Typography.SetNumeralAlignment(rankText, FontNumeralAlignment.Tabular);
         var rankBadge = new Border
         {
             Width = 32,
@@ -432,15 +458,7 @@ internal sealed partial class UsageStatsWindow
             BorderBrush = rank <= 3 ? badgeFg : _borderBrush,
             BorderThickness = new Thickness(rank <= 3 ? 1 : 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = $"#{rank}",
-                FontSize = rank <= 9 ? 12.5 : 11.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = badgeFg,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
+            Child = rankText
         };
         row.Children.Add(rankBadge);
 
@@ -455,7 +473,7 @@ internal sealed partial class UsageStatsWindow
         titleRow.Children.Add(new TextBlock
         {
             Text = item.Title,
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -471,7 +489,7 @@ internal sealed partial class UsageStatsWindow
                 Padding = new Thickness(6, 1, 6, 1),
                 Background = _cardSubtleBrush,
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 11.5, Foreground = _textSecondaryBrush, FontWeight = FontWeights.Medium }
+                Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 12, Foreground = _textSecondaryBrush, FontWeight = FontWeights.Medium }
             });
         }
         details.Children.Add(titleRow);
@@ -479,13 +497,15 @@ internal sealed partial class UsageStatsWindow
         string tagsLine = string.Join(" · ", item.Works.Take(2).Concat(item.Characters.Take(2)));
         string statsLine = UsageStatsFormatters.FormatLeaderboardStatsLine(
             item.ActiveScreenSeconds, item.CalendarSpanSeconds, item.SwitchCount);
-        details.Children.Add(new TextBlock
+        var statsText = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(tagsLine) ? statsLine : $"{statsLine}  |  {tagsLine}",
             FontSize = 12,
             Foreground = _textSecondaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        Typography.SetNumeralAlignment(statsText, FontNumeralAlignment.Tabular);
+        details.Children.Add(statsText);
 
         double ratio = maxMetric > 0 ? Math.Clamp(MetricValue(item, _rankBy) / maxMetric, 0.02, 1.0) : 0.02;
         details.Children.Add(BuildProgressBar(ratio, rank == 1 ? _goldBrush : _accentBrush));
@@ -510,7 +530,7 @@ internal sealed partial class UsageStatsWindow
             actions.Children.Add(new TextBlock
             {
                 Text = UiText.Get("不在当前库"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -563,7 +583,7 @@ internal sealed partial class UsageStatsWindow
             Children =
             {
                 new FontIcon { Glyph = glyph, FontSize = 14, Foreground = barBrush },
-                new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
+                new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush }
             }
         });
 
@@ -595,7 +615,7 @@ internal sealed partial class UsageStatsWindow
             line.Children.Add(new TextBlock
             {
                 Text = $"{i + 1}. {f.Name}",
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = FontWeights.Medium,
                 Foreground = _textPrimaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -606,6 +626,7 @@ internal sealed partial class UsageStatsWindow
                 FontSize = 12,
                 Foreground = _textSecondaryBrush
             };
+            Typography.SetNumeralAlignment(right, FontNumeralAlignment.Tabular);
             Grid.SetColumn(right, 1);
             line.Children.Add(right);
 
@@ -615,13 +636,15 @@ internal sealed partial class UsageStatsWindow
             string meta = UiText.Format($"涉及 {f.WallpaperCount:N0} 张 · 挂图跨度 {UsageStatsFormatters.FormatDurationShort(f.TotalCalendarSpanSeconds)}");
             if (!string.IsNullOrWhiteSpace(f.TopWallpaperTitle))
                 meta += UiText.Format($" · 代表：{f.TopWallpaperTitle}");
-            item.Children.Add(new TextBlock
+            var metaText = new TextBlock
             {
                 Text = meta,
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
-            });
+            };
+            Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
+            item.Children.Add(metaText);
 
             body.Children.Add(item);
         }
@@ -682,7 +705,7 @@ internal sealed partial class UsageStatsWindow
                 Child = new TextBlock
                 {
                     Text = UsageStatsFormatters.FormatSwitchSource(session.Source),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush
                 }
             });
@@ -690,14 +713,16 @@ internal sealed partial class UsageStatsWindow
 
             string startStr = session.StartUtc.ToLocalTime().ToString("MM-dd HH:mm");
             string endStr = session.EndUtc.ToLocalTime().ToString("MM-dd HH:mm");
-            info.Children.Add(new TextBlock
+            var timelineMeta = new TextBlock
             {
                 Text = $"{startStr} → {endStr}  ·  "
                     + UiText.Format($"挂图 {UsageStatsFormatters.FormatDurationCompact(session.CalendarSpanSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(session.ActiveScreenSeconds)}"),
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
-            });
+            };
+            Typography.SetNumeralAlignment(timelineMeta, FontNumeralAlignment.Tabular);
+            info.Children.Add(timelineMeta);
             Grid.SetColumn(info, 1);
             row.Children.Add(info);
 
@@ -745,14 +770,14 @@ internal sealed partial class UsageStatsWindow
                 new TextBlock
                 {
                     Text = UiText.Format($"尚未使用：{ins.NeverUsedWallpapers.Count:N0} 张"),
-                    FontSize = 14.5,
+                    FontSize = 15,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = _textPrimaryBrush
                 },
                 new TextBlock
                 {
                     Text = UiText.Get("暂无使用记录的壁纸。"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _textSecondaryBrush
                 }
             }
@@ -773,7 +798,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     new FontIcon { Glyph = "\uE8B1", FontSize = 13, Foreground = _accentBrush },
-                    new TextBlock { Text = UiText.Get("随机切换"), FontSize = 12.5, FontWeight = FontWeights.Medium }
+                    new TextBlock { Text = UiText.Get("随机切换"), FontSize = 13, FontWeight = FontWeights.Medium }
                 }
             }
         };
@@ -812,7 +837,7 @@ internal sealed partial class UsageStatsWindow
             info.Children.Add(new TextBlock
             {
                 Text = wp.DisplayName,
-                FontSize = 12.5,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textPrimaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -844,7 +869,7 @@ internal sealed partial class UsageStatsWindow
             _contentHost.Children.Add(new TextBlock
             {
                 Text = UiText.Format($"已展示前 {limit} 张 / 共 {ins.NeverUsedWallpapers.Count:N0} 张从未挂过的壁纸"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Center
             });
@@ -885,8 +910,8 @@ internal sealed partial class UsageStatsWindow
             Children =
             {
                 new FontIcon { Glyph = glyph, FontSize = 32, Foreground = _textSecondaryBrush, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center },
-                new TextBlock { Text = subtitle, FontSize = 12, Foreground = _textSecondaryBrush, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 }
+                new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, LineHeight = 21, Foreground = _textPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center },
+                new TextBlock { Text = subtitle, FontSize = 12, LineHeight = 18, Foreground = _textSecondaryBrush, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 }
             }
         };
         return CreateCard(stack, subtle: true);

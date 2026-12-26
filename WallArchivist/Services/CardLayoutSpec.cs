@@ -193,21 +193,21 @@ internal static class CardLayoutSpec
 
     internal static double TitleFontSize(CardDensity density) => density switch
     {
-        CardDensity.Compact => 12.5,
+        CardDensity.Compact => 13.0,
         CardDensity.Large => 15.0,
-        _ => 13.5
+        _ => 14.0
     };
 
     internal static double TitleLineHeight(CardDensity density) => density switch
     {
-        CardDensity.Compact => 17.0,
-        CardDensity.Large => 20.25,
-        _ => 18.25
+        CardDensity.Compact => 18.0,
+        CardDensity.Large => 21.0,
+        _ => 19.0
     };
 
     internal static double MetaFontSize(CardDensity density) => density switch
     {
-        CardDensity.Compact => 11.5,
+        CardDensity.Compact => 11.0,
         CardDensity.Large => 13.0,
         _ => 12.0
     };
@@ -231,7 +231,7 @@ internal static class CardLayoutSpec
     // Folder/category cards prioritize scannable titles over pure artwork browsing.
     internal static double FolderTitleFontSize(CardDensity density) => density switch
     {
-        CardDensity.Compact => 17.0,
+        CardDensity.Compact => 18.0,
         CardDensity.Large => 23.0,
         _ => 20.0
     };
@@ -239,16 +239,16 @@ internal static class CardLayoutSpec
     // >= 1.30x em-box prevents BlockLineHeight from clipping YaHei UI Bold CJK strokes or Latin descenders.
     internal static double FolderTitleLineHeight(CardDensity density) => density switch
     {
-        CardDensity.Compact => 22.5,
+        CardDensity.Compact => 24.0,
         CardDensity.Large => 30.0,
         _ => 26.0
     };
 
     internal static double FolderMetaFontSize(CardDensity density) => density switch
     {
-        CardDensity.Compact => 12.5,
-        CardDensity.Large => 14.5,
-        _ => 13.5
+        CardDensity.Compact => 13.0,
+        CardDensity.Large => 15.0,
+        _ => 14.0
     };
 
     internal static double FolderMetaRowMinHeight(CardDensity density) => density switch

@@ -2,6 +2,7 @@ using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -144,6 +145,8 @@ public sealed partial class WallpaperItem
     {
         if (_bandHooksWired) return;
         _bandHooksWired = true;
+        Typography.SetNumeralAlignment(MetaLeftText, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(MetaRightText, FontNumeralAlignment.Tabular);
         Art.SizeChanged += BandLayout_SizeChanged;
         MetaHost.SizeChanged += BandLayout_SizeChanged;
     }
