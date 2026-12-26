@@ -269,7 +269,7 @@ internal static class W11FlagshipUxChecks
         string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
         string glassStyles = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Styles", "GlassControls.xaml"));
         check(glassStyles.Contains("Opacity=\"0.94\"", StringComparison.Ordinal)
-            && mainXaml.Contains("Padding=\"32,4,4,4\"", StringComparison.Ordinal),
+            && mainXaml.Contains("Padding=\"32,0,4,0\"", StringComparison.Ordinal),
             "W13.2 P1-5: Search placeholder raised to 0.94 opacity and SearchBox padding optically centered");
 
         string wsXaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
