@@ -15,11 +15,27 @@ internal static class LocalDataPaths
         AppContext.BaseDirectory,
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
 
+    private static readonly Lazy<bool> ExplicitProfileOverride = new(() => HasExplicitProfileOverride(
+        Environment.GetCommandLineArgs(),
+        Environment.GetEnvironmentVariable(ProfileVariable) ?? Environment.GetEnvironmentVariable("WALLPAPERDOCK_DATA_DIRECTORY")));
+
     private static readonly Lazy<string?> CurrentClassificationRecovery = new(() => ResolveClassificationRecoveryDirectory(
         ProfileDirectory, AppContext.BaseDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
 
     public static string ProfileDirectory => CurrentProfile.Value;
+    internal static bool IsExplicitProfileOverride => ExplicitProfileOverride.Value;
     public static string? ClassificationRecoveryDirectory => CurrentClassificationRecovery.Value;
+
+    internal static bool HasExplicitProfileOverride(string[] arguments, string? environmentDirectory)
+    {
+        int option = Array.FindIndex(arguments, argument => argument.Equals("--profile", StringComparison.OrdinalIgnoreCase));
+        if (option >= 0 && option + 1 < arguments.Length
+            && !string.IsNullOrWhiteSpace(arguments[option + 1])
+            && !arguments[option + 1].StartsWith("--", StringComparison.Ordinal))
+            return true;
+
+        return !string.IsNullOrWhiteSpace(environmentDirectory);
+    }
 
     internal static string LegacyActiveProfilePath(string localAppData) =>
         Path.Combine(localAppData, "WallpaperDock", "active-profile.txt");

@@ -53,13 +53,14 @@ internal sealed partial class WallpaperHdExportWindow
             return;
         }
 
+        if (!TryGetWindowToken(out var windowCt)) return;
         _isInspectingPackage = true;
         UnpackLoadingRing.IsActive = true;
         UnpackLoadingRing.Visibility = Visibility.Visible;
         UnpackEmptyPanel.Visibility = Visibility.Collapsed;
         try
         {
-            var pkg = await Task.Run(() => PkgTexUnpacker.InspectPackage(pkgPath), _windowCts.Token);
+            var pkg = await Task.Run(() => PkgTexUnpacker.InspectPackage(pkgPath), windowCt);
             if (_isClosed) return;
 
             _packageInfo = pkg;
@@ -77,6 +78,7 @@ internal sealed partial class WallpaperHdExportWindow
             ApplyUnpackFilter();
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) when (_isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -206,8 +208,7 @@ internal sealed partial class WallpaperHdExportWindow
         if (_isClosed || args.InRecycleQueue || args.Item is not PkgEntryViewModel vm) return;
         if (!vm.CanPreview || vm.Thumbnail is not null || vm.ThumbnailAttempted || _packageInfo is null) return;
 
-        _thumbCts ??= CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var ct = _thumbCts.Token;
+        if (!TryGetOrCreateChildToken(ref _thumbCts, out var ct)) return;
         string pkgPath = _packageInfo.PackagePath;
 
         _ = LoadEntryThumbnailAsync(pkgPath, vm, ct);
@@ -322,10 +323,16 @@ internal sealed partial class WallpaperHdExportWindow
             UnpackProgressText.Text = UiText.Format($"正在导出 {p.CompletedCount}/{p.TotalCount} · {Path.GetFileName(p.CurrentEntryPath)}");
         });
 
+        if (!TryGetWindowToken(out var windowCt))
+        {
+            _isExtracting = false;
+            if (!_isClosed) UpdateUnpackSelectionSummary();
+            return;
+        }
         try
         {
             var result = await PkgTexUnpacker.ExtractEntriesAsync(
-                _packageInfo.PackagePath, selected, folder.Path, convertTex, progress, _windowCts.Token);
+                _packageInfo.PackagePath, selected, folder.Path, convertTex, progress, windowCt);
             if (_isClosed) return;
 
             _lastOutputFolder = folder.Path;
@@ -339,6 +346,7 @@ internal sealed partial class WallpaperHdExportWindow
                 : UiText.Format($"已导出 {result.ExtractedCount} 项。");
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) when (_isClosed) { }
         catch (Exception ex)
         {
             if (!_isClosed)
@@ -370,12 +378,7 @@ internal sealed partial class WallpaperHdExportWindow
         }
     }
 
-    private void CancelThumbnailLoads()
-    {
-        try { _thumbCts?.Cancel(); } catch { }
-        try { _thumbCts?.Dispose(); } catch { }
-        _thumbCts = null;
-    }
+    private void CancelThumbnailLoads() => CancelAndDisposeCts(ref _thumbCts);
 
     private void ClearUnpackResources()
     {
