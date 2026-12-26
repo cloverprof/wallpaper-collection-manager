@@ -61,18 +61,21 @@ public sealed partial class MainPage
             {
                 _organizerEnumSearchBox = new TextBox
                 {
+                    Style = TryGetOrganizerGlassStyle("GlassCompactTextBoxStyle"),
                     Width = 180,
                     Height = 28,
                     MinHeight = 28,
                     FontSize = 12,
-                    Padding = new Thickness(8, 3, 8, 3),
+                    Padding = new Thickness(8, 0, 8, 0),
                     CornerRadius = new CornerRadius(6),
                     Background = _organizerInputBgBrush,
                     BorderBrush = _organizerChipBorderBrush,
                     Foreground = _organizerPrimaryFgBrush,
+                    PlaceholderForeground = _organizerPlaceholderFgBrush,
                     PlaceholderText = dim == TagOrganizerDimension.Style ? UiText.Get("筛选画风…") : UiText.Get("筛选景色…"),
                     Text = _organizerEnumQuery,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    VerticalContentAlignment = VerticalAlignment.Center
                 };
                 ApplyOrganizerGlassInputResources(_organizerEnumSearchBox);
                 _organizerEnumSearchBox.TextChanged += (_, _) =>
@@ -166,21 +169,28 @@ public sealed partial class MainPage
         input.Resources["TextControlPlaceholderForegroundFocused"] = _organizerPlaceholderFgBrush;
     }
 
+    private static Style? TryGetOrganizerGlassStyle(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var value) ? value as Style : null;
+
     private AutoSuggestBox CreateOrganizerSuggestBox(double width, string placeholder)
     {
+        var compactStyle = TryGetOrganizerGlassStyle("GlassCompactTextBoxStyle");
         var box = new AutoSuggestBox
         {
             Width = width,
-            Height = 28,
-            MinHeight = 28,
+            Height = compactStyle is not null ? 28 : 32,
+            MinHeight = compactStyle is not null ? 28 : 32,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
             Background = _organizerInputBgBrush,
             BorderBrush = _organizerChipBorderBrush,
             Foreground = _organizerPrimaryFgBrush,
             PlaceholderText = placeholder,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
         };
+        if (compactStyle is not null)
+            box.TextBoxStyle = compactStyle;
         ApplyOrganizerGlassInputResources(box);
         box.TextChanged += (sender, args) =>
         {

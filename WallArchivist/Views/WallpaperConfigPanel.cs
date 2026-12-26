@@ -270,7 +270,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Height = 22,
             Padding = new Thickness(8, 0, 8, 0),
             FontSize = 11.5,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed
         };
@@ -294,7 +294,9 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            MinHeight = 30, FontSize = 12, CornerRadius = new CornerRadius(6)
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Height = 30, MinHeight = 30, FontSize = 12, CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 0, 8, 0)
         };
         _monitorCombo.SelectionChanged += MonitorCombo_SelectionChanged;
         controlsRow.Children.Add(_monitorCombo);
@@ -306,12 +308,15 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _applyNowButton.Click += async (_, _) => await SafeRunAsync(() => ApplyWallpaperToTargetMonitorAsync(forceSwitch: true));
         playbackRow.Children.Add(_applyNowButton);
 
+        var pillToggleStyle = TryGetAppStyle("GlassPillToggleStyle");
         _pauseIcon = new FontIcon { Glyph = "\uE769", FontSize = 13 };
         _pauseButton = new ToggleButton
         {
+            Style = pillToggleStyle,
             Width = 30, Height = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), Content = _pauseIcon,
-            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Content = _pauseIcon
         };
         ToolTipService.SetToolTip(_pauseButton, UiText.Get("暂停 / 继续壁纸播放"));
         _pauseButton.Click += async (_, _) => await SafeRunAsync(async () =>
@@ -326,9 +331,11 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _muteIcon = new FontIcon { Glyph = "\uE767", FontSize = 13 };
         _muteButton = new ToggleButton
         {
+            Style = pillToggleStyle,
             Width = 30, Height = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), Content = _muteIcon,
-            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Content = _muteIcon
         };
         ToolTipService.SetToolTip(_muteButton, UiText.Get("静音 / 取消静音"));
         _muteButton.Click += async (_, _) => await SafeRunAsync(async () =>
@@ -342,9 +349,10 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
         _followButton = new ToggleButton
         {
+            Style = pillToggleStyle,
             Width = 30, Height = 30, Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = _studioPresetBgBrush, BorderBrush = _studioCardBorderBrush,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = new FontIcon { Glyph = "\uE895", FontSize = 13 },
             IsChecked = true
         };
@@ -359,9 +367,11 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
         _filterBox = new TextBox
         {
+            Style = TryGetAppStyle("GlassCompactTextBoxStyle"),
             PlaceholderText = UiText.Get("筛选壁纸属性…"),
-            Height = 30, FontSize = 12, CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 4, 8, 4)
+            Height = 30, MinHeight = 28, FontSize = 12, CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         _filterBox.TextChanged += (_, _) => ApplyFilterAndConditions(fullPass: true);
         quickArea.Children.Add(_filterBox);
@@ -1284,12 +1294,17 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         return btn;
     }
 
+    private static Style? TryGetAppStyle(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var value) ? value as Style : null;
+
     private static ToggleButton MakeHeaderToggleButton(string glyph, string tooltip)
     {
         var btn = new ToggleButton
         {
+            Style = TryGetAppStyle("GlassGhostToggleStyle"),
             Width = 28, Height = 28, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = new FontIcon { Glyph = glyph, FontSize = 13 }
         };
         ToolTipService.SetToolTip(btn, tooltip);

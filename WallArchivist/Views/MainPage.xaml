@@ -11,7 +11,7 @@
                     <ColumnDefinition Width="72" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Border CornerRadius="5" Height="46" Background="{StaticResource SideBrush}">
+                <Border CornerRadius="6" Height="46" Background="{StaticResource SideBrush}">
                     <Image Stretch="UniformToFill" DataContextChanged="ArtworkPreview_DataContextChanged" />
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center"
@@ -21,6 +21,7 @@
         <Style x:Key="NavButton" TargetType="Button">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="Transparent" />
@@ -31,6 +32,7 @@
         <Style x:Key="NavTab" TargetType="ToggleButton">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="Transparent" />
@@ -64,7 +66,7 @@
             <Setter Property="Height" Value="34" />
             <Setter Property="MinWidth" Value="34" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
     </Page.Resources>
     <Page.Content>
@@ -81,12 +83,17 @@
                         </Grid.RowDefinitions>
                         <Grid x:Name="RailArt" Grid.RowSpan="3"
                               Margin="-12,0" IsHitTestVisible="False" />
-                        <StackPanel Margin="0,12,0,2" Orientation="Horizontal" Spacing="6">
+                        <Grid Margin="0,12,0,2" ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <Button x:Name="EditIconButton" Padding="0" Background="Transparent" BorderThickness="0" Click="EditIcon_Click">
                                 <Image x:Name="BrandMark" Width="46" Height="46" Stretch="Uniform" />
                             </Button>
-                            <TextBlock Text="WallArchivist" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                        </StackPanel>
+                            <TextBlock Grid.Column="1" Text="WallArchivist" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{StaticResource TextPrimaryBrush}" />
+                        </Grid>
                         <Grid Grid.Row="1">
                             <ScrollViewer x:Name="RailScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                           ViewChanged="RailScrollViewer_OverflowChanged" SizeChanged="RailScrollViewer_OverflowChanged">
@@ -418,7 +425,7 @@
                                         DoubleTapped="ClassificationNavigation_DoubleTapped">
                                 <!-- Active-context pill: search query / folder search / filter count / custom sort. -->
                                 <Button x:Name="CompactSearchButton" Style="{StaticResource CompactHeaderButton}" Visibility="Collapsed" Click="CompactSearchButton_Click"
-                                        Height="32" MinWidth="32" MaxWidth="184" CornerRadius="8"
+                                        Height="32" MinWidth="32" MaxWidth="184" CornerRadius="6"
                                         AutomationProperties.Name="{StaticResource Text_CompactSearch}" ToolTipService.ToolTip="{StaticResource Text_CompactSearch}">
                                     <Grid VerticalAlignment="Center">
                                         <Grid.ColumnDefinitions>
@@ -477,7 +484,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBox x:Name="SearchBox" Style="{StaticResource GlassEmbeddedTextBoxStyle}"
                                              PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}"
-                                             MinWidth="140" Padding="32,4,4,4"
+                                             MinWidth="140" Padding="32,0,4,0"
                                              SizeChanged="SearchBox_SizeChanged"
                                              GotFocus="SearchBox_GotFocus" LostFocus="SearchBox_LostFocus"
                                              AutomationProperties.Name="{StaticResource Text_SearchWallpapersOrCategories}" />
@@ -697,10 +704,10 @@
                                     <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap"
                                                Foreground="{ThemeResource TextPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button x:Name="CommunityUpdateBannerApplyButton" Style="{ThemeResource AccentButtonStyle}" Content="{StaticResource Text_OneClickUpdate}"
-                                                Padding="12,5" CornerRadius="6" Click="CommunityUpdateBannerApply_Click" />
+                                        <Button x:Name="CommunityUpdateBannerApplyButton" Style="{StaticResource GlassPrimaryButtonStyle}" Content="{StaticResource Text_OneClickUpdate}"
+                                                Height="30" Padding="12,0" CornerRadius="6" Click="CommunityUpdateBannerApply_Click" />
                                         <Button x:Name="CommunityUpdateBannerDismissButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_DismissBanner}"
-                                                Padding="10,5" CornerRadius="6" Click="CommunityUpdateBannerDismiss_Click" />
+                                                Height="30" Padding="10,0" CornerRadius="6" Click="CommunityUpdateBannerDismiss_Click" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -750,7 +757,7 @@
                                                              Foreground="{StaticResource PrimaryBrush}" Padding="4,0"
                                                              Click="ClassificationJumpToWallpapers_Click"
                                                              ToolTipService.ToolTip="{StaticResource Text_JumpToWallpapersShownAtThisLevel}">
-                                                <TextBlock x:Name="ClassificationJumpLabel" FontWeight="SemiBold" />
+                                                <TextBlock x:Name="ClassificationJumpLabel" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                             </HyperlinkButton>
                                         </StackPanel>
                                         <Grid x:Name="ClassificationControls" Grid.Column="2" ColumnSpacing="6">
@@ -795,7 +802,7 @@
                                                             VerticalAlignment="Center" Background="{StaticResource GlassSeparatorBrush}"
                                                             IsHitTestVisible="False" />
                                                     <TextBox x:Name="ClassificationFolderSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}"
-                                                             Grid.Column="2" Width="216" MinWidth="0" Padding="8,4,8,4"
+                                                             Grid.Column="2" Width="216" MinWidth="0" Padding="8,0,8,0"
                                                              PlaceholderText="{StaticResource Text_SearchCurrentFolder}"
                                                              TextChanged="ClassificationFolderSearch_TextChanged"
                                                              GotFocus="ClassificationFolderSearch_GotFocus"

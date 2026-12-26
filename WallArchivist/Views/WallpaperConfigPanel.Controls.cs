@@ -369,7 +369,9 @@ internal sealed partial class WallpaperConfigPanel
         var combo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 30, FontSize = 12, CornerRadius = new CornerRadius(6)
+            Height = 32, MinHeight = 30, FontSize = 12, CornerRadius = new CornerRadius(6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(10, 0, 8, 0)
         };
         foreach (var opt in def.Options)
             combo.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt });
@@ -407,8 +409,11 @@ internal sealed partial class WallpaperConfigPanel
         var (root, resetBtn) = CreateStackedHeader(def);
         var box = new TextBox
         {
+            Style = TryGetAppStyle("GlassCompactTextBoxStyle"),
             Text = ReadString(initial, ReadString(def.DefaultValue, "")),
-            FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 5, 8, 5)
+            Height = 30, MinHeight = 28, FontSize = 12, CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         box.TextChanged += (_, _) => { if (!_suppressEvents) OnPropertyEdited(def, JsonValue.Create(box.Text), immediate: false); };
         root.Children.Add(box);
@@ -433,9 +438,12 @@ internal sealed partial class WallpaperConfigPanel
 
         var pathBox = new TextBox
         {
+            Style = TryGetAppStyle("GlassCompactTextBoxStyle"),
             Text = ReadString(initial, ReadString(def.DefaultValue, "")),
             PlaceholderText = isDirectory ? UiText.Get("未选择文件夹") : UiText.Get("未选择文件"),
-            FontSize = 12, Height = 30, CornerRadius = new CornerRadius(6)
+            FontSize = 12, Height = 30, MinHeight = 28, CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         pathBox.LostFocus += (_, _) => { if (!_suppressEvents) OnPropertyEdited(def, JsonValue.Create(pathBox.Text.Trim()), immediate: true); };
         row.Children.Add(pathBox);
@@ -485,9 +493,12 @@ internal sealed partial class WallpaperConfigPanel
 
         var displayBox = new TextBox
         {
+            Style = TryGetAppStyle("GlassCompactTextBoxStyle"),
             Text = FormatShortcutDisplay(ReadString(initial, "")),
             PlaceholderText = UiText.Get("未绑定程序或链接"),
-            FontSize = 12, Height = 30, IsReadOnly = true, CornerRadius = new CornerRadius(6)
+            FontSize = 12, Height = 30, MinHeight = 28, IsReadOnly = true, CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         row.Children.Add(displayBox);
 

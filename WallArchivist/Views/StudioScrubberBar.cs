@@ -542,6 +542,7 @@ internal sealed class StudioScrubberBar : UserControl
         {
             _inlineEditor = new TextBox
             {
+                Style = Application.Current.Resources.TryGetValue("GlassCompactTextBoxStyle", out var styleObj) ? styleObj as Style : null,
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 12,
                 TextAlignment = TextAlignment.Right,
@@ -549,9 +550,10 @@ internal sealed class StudioScrubberBar : UserControl
                 MaxWidth = 88,
                 Height = 22,
                 MinHeight = 22,
-                Padding = new Thickness(5, 1, 5, 1),
+                Padding = new Thickness(5, 0, 5, 0),
                 CornerRadius = new CornerRadius(4),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
             };
             _inlineEditor.KeyDown += (_, e) =>
             {

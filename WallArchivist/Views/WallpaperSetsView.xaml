@@ -202,14 +202,14 @@
                                     </VisualState>
                                     <VisualState x:Name="CheckedPointerOver">
                                         <VisualState.Setters>
-                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveHoverBgBrush}" />
                                             <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
                                             <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="CheckedPressed">
                                         <VisualState.Setters>
-                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
+                                            <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActivePressedBgBrush}" />
                                             <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
                                             <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
                                         </VisualState.Setters>
@@ -367,12 +367,12 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="NewSetButton" Content="{StaticResource Text_NewWallpaperSet}" MinHeight="34" CornerRadius="8"
-                        Style="{ThemeResource AccentButtonStyle}" Click="NewSet_Click"
+                <Button x:Name="NewSetButton" Content="{StaticResource Text_NewWallpaperSet}" Height="32" CornerRadius="6"
+                        Style="{StaticResource GlassPrimaryButtonStyle}" Click="NewSet_Click"
                         ToolTipService.ToolTip="{StaticResource Text_CreateASetForWallpapersYouChoose}" />
                 <StackPanel x:Name="FolderActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
-                    <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" MinHeight="34" CornerRadius="8"
-                            Style="{ThemeResource AccentButtonStyle}" Click="PickWallpapers_Click"
+                    <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" Height="32" CornerRadius="6"
+                            Style="{StaticResource GlassPrimaryButtonStyle}" Click="PickWallpapers_Click"
                             ToolTipService.ToolTip="{StaticResource Text_ChooseOneOrMoreWallpapersToAdd}" />
                     <Button x:Name="ChooseImportButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_ImportCategory}" Height="32" CornerRadius="6"
                             Click="ChooseImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseACategoryAndAddItsWallpapers}" />
@@ -394,7 +394,7 @@
                 </Grid.ColumnDefinitions>
                 <Border x:Name="SetDirectorySearchBorder" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
                     <Grid>
-                        <TextBox x:Name="SetDirectorySearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                        <TextBox x:Name="SetDirectorySearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,0,8,0"
                                  PlaceholderText="{StaticResource Text_SearchCurrentWallpaperSet}" TextChanged="SetDirectorySearch_TextChanged"
                                  GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
                                  AutomationProperties.Name="{StaticResource Text_SearchCurrentWallpaperSet}" />
@@ -404,6 +404,7 @@
                     </Grid>
                 </Border>
                 <ComboBox x:Name="SetSortMode" Grid.Column="1" Height="34" MinWidth="96" CornerRadius="8"
+                          VerticalContentAlignment="Center" Padding="10,0,8,0"
                           Background="{StaticResource GlassInputBgBrush}" BorderBrush="{StaticResource GlassInputBorderBrush}"
                           SelectionChanged="SetSortMode_SelectionChanged"
                           AutomationProperties.Name="{StaticResource Text_SortWallpaperSet}"
@@ -440,7 +441,7 @@
                     <Button x:Name="FreezeSelectedSmartSetsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_CopyAsManualSet}" Height="32" CornerRadius="6"
                             Click="FreezeSelectedSmartSets_Click" Visibility="Collapsed" IsEnabled="False" />
                     <Button x:Name="AddSelectedToPlaylistButton" Content="{StaticResource Text_AddToPlaylist}" Height="32" CornerRadius="6"
-                            Style="{ThemeResource AccentButtonStyle}" Click="AddSelectedToPlaylist_Click" IsEnabled="False" />
+                            Style="{StaticResource GlassPrimaryButtonStyle}" Click="AddSelectedToPlaylist_Click" IsEnabled="False" />
                 </StackPanel>
                 <StackPanel x:Name="ManualSetMultiActionsRow" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
                     <Button x:Name="MoveSelectedSetRowsButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Height="32" CornerRadius="6"
@@ -453,7 +454,8 @@
                     <Button x:Name="RemoveSelectedFromSetButton" Style="{StaticResource SetGlassToolbarButtonStyle}" Content="{StaticResource Text_RemoveFromThisSet}" Height="32" CornerRadius="6"
                             Click="RemoveSelectedFromSet_Click" IsEnabled="False" />
                 </StackPanel>
-                <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
             </StackPanel>
             <ListView x:Name="SetDirectoryList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
                       ItemClick="Directory_ItemClick" SelectionChanged="SetDirectorySelection_Changed"
@@ -469,7 +471,7 @@
                     <TextBlock x:Name="DirectoryEmpty" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"
                                Foreground="{ThemeResource TextPrimaryBrush}" />
                     <Button x:Name="DirectoryEmptyActionButton" Content="{StaticResource Text_NewWallpaperSet}"
-                            Style="{ThemeResource AccentButtonStyle}" MinHeight="34" CornerRadius="6"
+                            Style="{StaticResource GlassPrimaryButtonStyle}" Height="34" MinHeight="34" CornerRadius="6"
                             HorizontalAlignment="Center" Click="NewSet_Click" />
                 </StackPanel>
             </Border>
@@ -484,7 +486,7 @@
             </Grid.RowDefinitions>
             <Border x:Name="SetPickerSearchBorder" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
                 <Grid>
-                    <TextBox x:Name="SetPickerSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                    <TextBox x:Name="SetPickerSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,0,8,0"
                              PlaceholderText="{StaticResource Text_SearchWallpapersOrCategories}" TextChanged="PickerSearch_TextChanged"
                              GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
                              AutomationProperties.Name="{StaticResource Text_SearchAvailableWallpapers}" />
@@ -507,8 +509,8 @@
                       ItemContainerStyle="{StaticResource SetListItemStyle}" AutomationProperties.Name="{StaticResource Text_AvailableWallpapers}" />
             <TextBlock x:Name="PickerEmpty" Grid.Row="2" Margin="6,4" TextWrapping="Wrap" IsHitTestVisible="False"
                        Foreground="{ThemeResource TextSecondaryBrush}" />
-            <Button x:Name="AddPickedButton" Grid.Row="3" MinHeight="34" HorizontalAlignment="Stretch" CornerRadius="8"
-                    Style="{ThemeResource AccentButtonStyle}" Click="AddPicked_Click"
+            <Button x:Name="AddPickedButton" Grid.Row="3" Height="34" MinHeight="34" HorizontalAlignment="Stretch" CornerRadius="6"
+                    Style="{StaticResource GlassPrimaryButtonStyle}" Click="AddPicked_Click"
                     ToolTipService.ToolTip="{StaticResource Text_AddTheSelectedWallpapersToThisFolder}" />
         </Grid>
 
@@ -525,7 +527,7 @@
                       SelectionChanged="SourceKind_SelectionChanged" AutomationProperties.Name="{StaticResource Text_CategorySourceType}" />
             <Border x:Name="SetSourceSearchBorder" Grid.Row="2" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
                 <Grid>
-                    <TextBox x:Name="SetSourceSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,4,8,4"
+                    <TextBox x:Name="SetSourceSearch" Style="{StaticResource GlassEmbeddedTextBoxStyle}" MinWidth="0" Padding="30,0,8,0"
                              PlaceholderText="{StaticResource Text_SearchFoldersAtThisLevel}" TextChanged="SourceSearch_TextChanged"
                              GotFocus="SetSearchBox_GotFocus" LostFocus="SetSearchBox_LostFocus"
                              AutomationProperties.Name="{StaticResource Text_SearchCategoryFolders}" />
@@ -555,8 +557,8 @@
             </ListView>
             <TextBlock x:Name="SourceEmpty" Grid.Row="3" Margin="6,4" Text="{StaticResource Text_NoMatchingFoldersAtThisLevel}" TextWrapping="Wrap"
                        Foreground="{ThemeResource TextSecondaryBrush}" IsHitTestVisible="False" />
-            <Button x:Name="UseSourceFolderButton" Grid.Row="4" Content="{StaticResource Text_UseCurrentCategory}" MinHeight="34" CornerRadius="8"
-                    HorizontalAlignment="Stretch" Style="{ThemeResource AccentButtonStyle}" Click="UseSourceFolder_Click"
+            <Button x:Name="UseSourceFolderButton" Grid.Row="4" Content="{StaticResource Text_UseCurrentCategory}" Height="34" MinHeight="34" CornerRadius="6"
+                    HorizontalAlignment="Stretch" Style="{StaticResource GlassPrimaryButtonStyle}" Click="UseSourceFolder_Click"
                     ToolTipService.ToolTip="{StaticResource Text_SelectThisCategoryThenSetHowIts}" />
         </Grid>
 
@@ -578,8 +580,8 @@
                                Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </ScrollViewer>
-            <Button x:Name="ImportIntoSetButton" Grid.Row="2" MinHeight="34" CornerRadius="8" HorizontalAlignment="Stretch"
-                    Style="{ThemeResource AccentButtonStyle}" Click="ImportIntoSet_Click"
+            <Button x:Name="ImportIntoSetButton" Grid.Row="2" Height="34" MinHeight="34" CornerRadius="6" HorizontalAlignment="Stretch"
+                    Style="{StaticResource GlassPrimaryButtonStyle}" Click="ImportIntoSet_Click"
                     ToolTipService.ToolTip="{StaticResource Text_AddTheseWallpapersToTheSetUsing}" />
         </Grid>
 
