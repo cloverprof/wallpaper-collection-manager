@@ -367,9 +367,9 @@
                                     <Border x:Name="SkyShade">
                                         <Border.Background>
                                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                <GradientStop Color="#B0040C1A" Offset="0" />
-                                                <GradientStop Color="#30040C1A" Offset="0.43" />
-                                                <GradientStop Color="#00040C1A" Offset="0.77" />
+                                                <GradientStop Color="#B8040C1A" Offset="0" />
+                                                <GradientStop Color="#52040C1A" Offset="0.44" />
+                                                <GradientStop Color="#00040C1A" Offset="0.80" />
                                             </LinearGradientBrush>
                                         </Border.Background>
                                     </Border>

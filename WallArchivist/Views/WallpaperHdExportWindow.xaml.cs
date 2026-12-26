@@ -76,6 +76,15 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private SolidColorBrush? _subtleBrush;
     private readonly SolidColorBrush _pkgAvailDarkBrush = new(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
     private readonly SolidColorBrush _previewEmptyHintDarkBrush = new(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF));
+    private readonly SolidColorBrush _darkPrimaryTextBrush = new(Color.FromArgb(0xFF, 0xF6, 0xFA, 0xFF));
+    private readonly SolidColorBrush _darkSecondaryTextBrush = new(Color.FromArgb(0xF0, 0xDC, 0xE6, 0xF5));
+    private readonly SolidColorBrush _actionBtnDarkBgBrush = new(Color.FromArgb(0x4C, 0x08, 0x0D, 0x16));
+    private readonly SolidColorBrush _unselectedPillDarkBgBrush = new(Color.FromArgb(0x2A, 0x08, 0x0D, 0x16));
+    private readonly SolidColorBrush _unselectedPillDarkBorderBrush = new(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+    private readonly SolidColorBrush _filmstripOverlayBgBrush = new(Color.FromArgb(140, 0, 0, 0));
+    private readonly SolidColorBrush _filmstripTextFgBrush = new(Colors.White);
+    private readonly SolidColorBrush _filmstripSlotBgBrush = new(Color.FromArgb(30, 0, 0, 0));
+    private bool _darkLiveGlassActive;
     private bool? _isUnpackToolbarTwoRows;
     private bool? _isExportActionBarCompact;
     private bool _canCaptureEmptyPreview;
@@ -285,13 +294,26 @@ internal sealed partial class WallpaperHdExportWindow : Window
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        bool darkTranslucent = !palette.IsLight && palette.IsTranslucent && !theme.IsHighContrast;
+        bool darkLiveGlass = darkTranslucent && (signature.Material.LiveGlassAttached || palette.Card.A == 0);
+        _darkLiveGlassActive = darkLiveGlass;
 
-        if (_cardBrush is null) _cardBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card));
-        else WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
-        if (_subtleBrush is null) _subtleBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
-        else WindowMaterialHelper.SetBrushColor(_subtleBrush, palette.PanelSubtle);
-        if (_cardBorderBrush is null) _cardBorderBrush = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
-        else WindowMaterialHelper.SetBrushColor(_cardBorderBrush, palette.BorderHairline);
+        var cardColor = darkLiveGlass
+            ? Color.FromArgb(Math.Max(palette.Card.A, (byte)0x58), 0x08, 0x0D, 0x16)
+            : WindowMaterialHelper.ToWinUiColor(palette.Card);
+        var subtleColor = darkLiveGlass
+            ? Color.FromArgb(Math.Max(palette.PanelSubtle.A, (byte)0x56), 0x08, 0x0D, 0x16)
+            : WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+        var borderColor = darkLiveGlass
+            ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)
+            : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+
+        if (_cardBrush is null) _cardBrush = new SolidColorBrush(cardColor);
+        else WindowMaterialHelper.SetBrushColor(_cardBrush, cardColor);
+        if (_subtleBrush is null) _subtleBrush = new SolidColorBrush(subtleColor);
+        else WindowMaterialHelper.SetBrushColor(_subtleBrush, subtleColor);
+        if (_cardBorderBrush is null) _cardBorderBrush = new SolidColorBrush(borderColor);
+        else WindowMaterialHelper.SetBrushColor(_cardBorderBrush, borderColor);
 
         Border[] cards =
         [
@@ -316,10 +338,22 @@ internal sealed partial class WallpaperHdExportWindow : Window
         TypeBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
         TypeBadgeBorder.BorderBrush = _cardBorderBrush;
 
-        bool darkTranslucent = !palette.IsLight && palette.IsTranslucent && !theme.IsHighContrast;
+        Brush secondaryFg = darkLiveGlass ? _darkSecondaryTextBrush : ThemeService.Brush("TextSecondaryBrush");
+        Brush primaryFg = darkLiveGlass ? _darkPrimaryTextBrush : ThemeService.Brush("TextPrimaryBrush");
         PkgAvailabilityText.Foreground = darkTranslucent
             ? _pkgAvailDarkBrush
             : ThemeService.Brush("TextSecondaryBrush");
+        HeaderWallpaperTitle.Foreground = secondaryFg;
+        SourceResBadgeText.Foreground = secondaryFg;
+        OutputSizeReadout.Foreground = secondaryFg;
+        RenderNoteText.Foreground = secondaryFg;
+        ExportStatusText.Foreground = secondaryFg;
+        VideoDurationText.Foreground = secondaryFg;
+        PreviewMetaText.Foreground = secondaryFg;
+        UnpackPackageSummaryText.Foreground = secondaryFg;
+        UnpackSelectionSummaryText.Foreground = secondaryFg;
+        UnpackEmptyText.Foreground = secondaryFg;
+        PreviewEmptyText.Foreground = primaryFg;
         PreviewEmptyHintText.Foreground = darkTranslucent
             ? _previewEmptyHintDarkBrush
             : ThemeService.Brush("PrimaryBrush");
@@ -331,6 +365,27 @@ internal sealed partial class WallpaperHdExportWindow : Window
         UpscaleBadgeBorder.BorderBrush = _cardBorderBrush;
         PreviewMetaPill.Background = _cardBrush;
         PreviewMetaPill.BorderBrush = _cardBorderBrush;
+
+        Button[] secondaryActionButtons =
+        [
+            PreviewCaptureButton, CopyClipboardButton, CancelCaptureButton,
+            SelectHighResButton, SelectVisibleButton, ClearSelectionButton, OpenOutputFolderButton
+        ];
+        foreach (var btn in secondaryActionButtons)
+        {
+            if (darkLiveGlass)
+            {
+                btn.Background = _actionBtnDarkBgBrush;
+                btn.BorderBrush = _cardBorderBrush;
+                btn.Foreground = _darkPrimaryTextBrush;
+            }
+            else
+            {
+                btn.ClearValue(Control.BackgroundProperty);
+                btn.ClearValue(Control.BorderBrushProperty);
+                btn.ClearValue(Control.ForegroundProperty);
+            }
+        }
 
         var titleFg = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
         WindowMaterialHelper.ApplyTitleBarColors(this, titleFg);
@@ -512,14 +567,16 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         var selection = ThemeService.Brush("SelectionBrush");
         var primary = ThemeService.Brush("PrimaryBrush");
-        var textPrimary = ThemeService.Brush("TextPrimaryBrush");
-        var textSecondary = ThemeService.Brush("TextSecondaryBrush");
+        var textPrimary = _darkLiveGlassActive ? _darkPrimaryTextBrush : ThemeService.Brush("TextPrimaryBrush");
+        var textSecondary = _darkLiveGlassActive ? _darkSecondaryTextBrush : ThemeService.Brush("TextSecondaryBrush");
+        var idleBg = _darkLiveGlassActive ? _unselectedPillDarkBgBrush : _transparentBrush;
+        var idleBorder = _darkLiveGlassActive ? _unselectedPillDarkBorderBrush : _transparentBrush;
 
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
-            btn.Background = active ? selection : _transparentBrush;
-            btn.BorderBrush = active ? primary : _transparentBrush;
+            btn.Background = active ? selection : idleBg;
+            btn.BorderBrush = active ? primary : idleBorder;
             btn.Foreground = active ? primary : textPrimary;
         }
 
@@ -827,7 +884,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
             var img = new Image { Width = 84, Height = 48, Stretch = Stretch.Uniform };
             var overlay = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+                Background = _filmstripOverlayBgBrush,
                 CornerRadius = new CornerRadius(3),
                 Padding = new Thickness(3, 0, 3, 0),
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -837,7 +894,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 {
                     Text = $"{t:0.#}s",
                     FontSize = 11.5,
-                    Foreground = new SolidColorBrush(Colors.White)
+                    Foreground = _filmstripTextFgBrush
                 }
             };
 
@@ -850,7 +907,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(2),
                 BorderBrush = _cardBorderBrush ?? ThemeService.Brush("BorderBrush"),
-                Background = new SolidColorBrush(Color.FromArgb(30, 0, 0, 0)),
+                Background = _filmstripSlotBgBrush,
                 Child = grid,
                 Tag = t
             };

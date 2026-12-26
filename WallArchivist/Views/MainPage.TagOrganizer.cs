@@ -244,8 +244,8 @@ public sealed partial class MainPage
             _organizerChipDisabledBorderBrush.Color = borderColor;
             _organizerChipDisabledFgBrush.Color = textSecondary;
 
-            _organizerRestoreBgBrush.Color = transparent;
-            _organizerRestoreBorderBrush.Color = transparent;
+            _organizerRestoreBgBrush.Color = surfaceColor;
+            _organizerRestoreBorderBrush.Color = borderColor;
             _organizerInputBgBrush.Color = glassInputBg;
             _organizerPlaceholderFgBrush.Color = textSecondary;
         }

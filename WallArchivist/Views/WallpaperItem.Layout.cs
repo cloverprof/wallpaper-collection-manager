@@ -33,8 +33,21 @@ public sealed partial class WallpaperItem
         GradientStops =
         {
             new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 0.35, Color = Color.FromArgb(0x52, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x88, 0x08, 0x0D, 0x16) }
+            new GradientStop { Offset = 0.28, Color = Color.FromArgb(0x38, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 0.64, Color = Color.FromArgb(0x7A, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xAE, 0x08, 0x0D, 0x16) }
+        }
+    };
+    private static readonly LinearGradientBrush CleanMediumBrightCoverScrimBrush = new()
+    {
+        StartPoint = new Point(0.5, 0),
+        EndPoint = new Point(0.5, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 0.34, Color = Color.FromArgb(0x28, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 0.72, Color = Color.FromArgb(0x5C, 0x08, 0x0D, 0x16) },
+            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x84, 0x08, 0x0D, 0x16) }
         }
     };
 
@@ -76,10 +89,9 @@ public sealed partial class WallpaperItem
     private static readonly Thickness FooterFolderPadding = CreateFooterFolderPadding(CardDensity.Standard, 7);
     private static readonly Thickness FooterFolderLargePadding = CreateFooterFolderPadding(CardDensity.Large, 8);
 
-    private static readonly Thickness CleanOverlayCompactMargin = new(6);
-    private static readonly Thickness CleanOverlayStandardMargin = new(8);
-    private static readonly Thickness CleanOverlayLargeMargin = new(10);
-    private static readonly Thickness CleanOverlayPadding = new(10, 5, 12, 6);
+    private static readonly Thickness CleanOverlayCompactPadding = new(10, 18, 10, 8);
+    private static readonly Thickness CleanOverlayStandardPadding = new(12, 20, 12, 10);
+    private static readonly Thickness CleanOverlayLargePadding = new(14, 22, 14, 12);
     private static readonly CornerRadius ZeroCornerRadius = new(0);
 
     private static readonly SolidColorBrush OrganizerDarkBgAccentBrush = new();
@@ -299,11 +311,26 @@ public sealed partial class WallpaperItem
         ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, shadowColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
     }
 
+    private Brush ResolveCleanOverlayScrimBrush()
+    {
+        // Normal/dark covers stay completely transparent; bright bottom-left text zones get a full-width
+        // top-feathered dark gradient scrim so white text stays legible without floating corner boxes.
+        if (_coverBottomLuma is >= 200)
+            return CleanBrightCoverScrimBrush;
+        if (_coverBottomLuma is { } packed)
+        {
+            var (mean, isBusy) = CardLayoutSpec.UnpackRegionLuma(packed);
+            if (mean >= CardLayoutSpec.BrightCoverShadowBoostThreshold)
+                return CleanBrightCoverScrimBrush;
+            if (mean >= 0.62 || (isBusy && mean >= 0.56))
+                return CleanMediumBrightCoverScrimBrush;
+        }
+        return TransparentBrush;
+    }
+
     private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
     {
-        // Normal covers stay completely transparent; only pure-white/very-bright bottom art (>=200 luma)
-        // gets a subtle shared luminance-gated gradient micro-scrim so white text stays crisp.
-        MetaHost.Background = _coverBottomLuma is >= 200 ? CleanBrightCoverScrimBrush : TransparentBrush;
+        MetaHost.Background = ResolveCleanOverlayScrimBrush();
         MetaHost.BorderBrush = TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
         TitleText.Foreground = CleanTitleBrush;
@@ -595,18 +622,18 @@ public sealed partial class WallpaperItem
         if (isCleanOverlay)
         {
             Grid.SetRow(MetaHost, 0);
-            MetaHost.HorizontalAlignment = HorizontalAlignment.Left;
+            MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
             MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
             MetaHost.Height = double.NaN;
             MetaHost.MinHeight = 0;
-            MetaHost.Margin = prefs.CardDensity switch
+            MetaHost.Margin = ZeroThickness;
+            MetaHost.Padding = prefs.CardDensity switch
             {
-                CardDensity.Compact => CleanOverlayCompactMargin,
-                CardDensity.Large => CleanOverlayLargeMargin,
-                _ => CleanOverlayStandardMargin
+                CardDensity.Compact => CleanOverlayCompactPadding,
+                CardDensity.Large => CleanOverlayLargePadding,
+                _ => CleanOverlayStandardPadding
             };
-            MetaHost.Padding = CleanOverlayPadding;
-            MetaHost.CornerRadius = ZeroCornerRadius;
+            MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
             MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
 
             UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);

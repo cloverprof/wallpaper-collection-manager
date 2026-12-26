@@ -232,14 +232,14 @@ public sealed partial class SimilarWallpapersWindow
             actionControls.Add(unsubButton);
         }
 
-        var infoStack = new StackPanel { Spacing = 8, Padding = new Thickness(12, 10, 12, 12) };
-        infoStack.Children.Add(titleRow);
+        // Reserve a uniform advantage slot height so spec rows stay horizontally aligned across sibling cards.
+        var advSlot = new Grid { MinHeight = 18 };
         if (metrics.IsHighestResolution || metrics.IsLargestSize)
         {
             var advParts = new List<string>(2);
             if (metrics.IsHighestResolution) advParts.Add(UiText.Get("更高分辨率"));
             if (metrics.IsLargestSize) advParts.Add(UiText.Get("更大体积"));
-            var advRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            var advRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
             advRow.Children.Add(new FontIcon
             {
                 Glyph = "\uE73E",
@@ -255,17 +255,37 @@ public sealed partial class SimilarWallpapersWindow
                 Foreground = _goodBrush,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            infoStack.Children.Add(advRow);
+            advSlot.Children.Add(advRow);
         }
-        infoStack.Children.Add(specsPanel);
-        if (refElement is not null) infoStack.Children.Add(refElement);
-        infoStack.Children.Add(keepOnlyButton);
-        if (secondaryRow.Children.Count > 0) infoStack.Children.Add(secondaryRow);
-        if (linksRow.Children.Count > 0) infoStack.Children.Add(linksRow);
 
-        var cardStack = new StackPanel { Spacing = 0 };
-        cardStack.Children.Add(coverWell);
-        cardStack.Children.Add(infoStack);
+        var topInfoStack = new StackPanel { Spacing = 8 };
+        topInfoStack.Children.Add(titleRow);
+        topInfoStack.Children.Add(advSlot);
+        topInfoStack.Children.Add(specsPanel);
+        if (refElement is not null) topInfoStack.Children.Add(refElement);
+
+        var actionStack = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Bottom };
+        actionStack.Children.Add(keepOnlyButton);
+        if (secondaryRow.Children.Count > 0) actionStack.Children.Add(secondaryRow);
+        if (linksRow.Children.Count > 0) actionStack.Children.Add(linksRow);
+
+        // Dock action controls to the card bottom so sibling cards remain symmetrically aligned even when titles or refs vary.
+        var infoGrid = new Grid { Padding = new Thickness(12, 10, 12, 12), RowSpacing = 10 };
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(topInfoStack, 0);
+        Grid.SetRow(actionStack, 2);
+        infoGrid.Children.Add(topInfoStack);
+        infoGrid.Children.Add(actionStack);
+
+        var cardGrid = new Grid();
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(coverWell, 0);
+        Grid.SetRow(infoGrid, 1);
+        cardGrid.Children.Add(coverWell);
+        cardGrid.Children.Add(infoGrid);
 
         var card = new Border
         {
@@ -273,7 +293,8 @@ public sealed partial class SimilarWallpapersWindow
             BorderBrush = chromeRim,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Child = cardStack
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Child = cardGrid
         };
 
         var refs = new CardVisualRefs

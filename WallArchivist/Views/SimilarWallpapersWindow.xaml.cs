@@ -216,13 +216,22 @@ public sealed partial class SimilarWallpapersWindow : Window
         bool light = palette.IsLight;
 
         bool darkLiveGlass = palette.IsTranslucent && !light && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
-        WindowMaterialHelper.SetBrushColor(_panelBrush, darkLiveGlass ? palette.Panel : ClampAlpha(palette.Panel, 134, 218));
-        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, darkLiveGlass ? palette.PanelSubtle : ClampAlpha(palette.PanelSubtle, 24, 96));
-        WindowMaterialHelper.SetBrushColor(_footerGlazeBrush, darkLiveGlass && !theme.IsHighContrast
+        bool darkLiveGlassGlaze = darkLiveGlass && !theme.IsHighContrast;
+        WindowMaterialHelper.SetBrushColor(_panelBrush, darkLiveGlassGlaze
+            ? new ArgbColor(Math.Max(palette.Panel.A, (byte)0x48), 0x08, 0x0D, 0x16)
+            : (darkLiveGlass ? palette.Panel : ClampAlpha(palette.Panel, 134, 218)));
+        WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, darkLiveGlassGlaze
+            ? new ArgbColor(Math.Max(palette.PanelSubtle.A, (byte)0x46), 0x08, 0x0D, 0x16)
+            : (darkLiveGlass ? palette.PanelSubtle : ClampAlpha(palette.PanelSubtle, 24, 96)));
+        WindowMaterialHelper.SetBrushColor(_footerGlazeBrush, darkLiveGlassGlaze
             ? Color.FromArgb(0x32, 0x08, 0x0D, 0x16)
             : Colors.Transparent);
-        WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlass ? palette.Card : ClampAlpha(palette.Card, 150, 214));
-        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlass ? palette.CardHover : ClampAlpha(palette.CardHover, 166, 228));
+        WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlassGlaze
+            ? new ArgbColor(Math.Max(palette.Card.A, (byte)0x48), 0x08, 0x0D, 0x16)
+            : (darkLiveGlass ? palette.Card : ClampAlpha(palette.Card, 150, 214)));
+        WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlassGlaze
+            ? new ArgbColor(Math.Max(palette.CardHover.A, (byte)0x62), 0x0E, 0x16, 0x24)
+            : (darkLiveGlass ? palette.CardHover : ClampAlpha(palette.CardHover, 166, 228)));
         WindowMaterialHelper.SetBrushColor(_cardHoverBorderBrush, light ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
         WindowMaterialHelper.SetBrushColor(_coverWellBrush, palette.IsTranslucent
             ? (light ? Color.FromArgb(72, 226, 232, 240) : Color.FromArgb(52, 255, 255, 255))
@@ -233,7 +242,9 @@ public sealed partial class SimilarWallpapersWindow : Window
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
-        WindowMaterialHelper.SetBrushColor(_pillBgBrush, darkLiveGlass ? palette.PillBackground : ClampAlpha(palette.PillBackground, 120, 214));
+        WindowMaterialHelper.SetBrushColor(_pillBgBrush, darkLiveGlassGlaze
+            ? new ArgbColor(Math.Max(palette.PillBackground.A, (byte)0x4E), 0x08, 0x0D, 0x16)
+            : (darkLiveGlass ? palette.PillBackground : ClampAlpha(palette.PillBackground, 120, 214)));
         WindowMaterialHelper.SetBrushColor(_pillBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_accentBrush, signature.PrimaryColor);
         double accentLuma = (0.2126 * signature.PrimaryColor.R + 0.7152 * signature.PrimaryColor.G + 0.0722 * signature.PrimaryColor.B) / 255.0;
@@ -253,7 +264,7 @@ public sealed partial class SimilarWallpapersWindow : Window
             WindowMaterialHelper.SetBrushColor(_goodBgBrush, light ? Color.FromArgb(32, 16, 185, 129) : Color.FromArgb(42, 16, 185, 129));
             WindowMaterialHelper.SetBrushColor(_warnBrush, light ? Color.FromArgb(255, 146, 64, 14) : Color.FromArgb(255, 251, 191, 36));
             WindowMaterialHelper.SetBrushColor(_warnBgBrush, light ? Color.FromArgb(34, 245, 158, 11) : Color.FromArgb(42, 245, 158, 11));
-            WindowMaterialHelper.SetBrushColor(_dangerBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 248, 113, 113));
+            WindowMaterialHelper.SetBrushColor(_dangerBrush, light ? Color.FromArgb(255, 185, 28, 28) : Color.FromArgb(255, 255, 134, 140));
         }
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(

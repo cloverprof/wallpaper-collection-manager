@@ -155,7 +155,16 @@ internal sealed partial class UsageStatsWindow
                 }
             }
         };
-        lbHeader.Children.Add(lbTitleStack);
+        var lbTitlePlate = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 3, 10, 3),
+            Background = _sectionHeaderBrush,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = lbTitleStack
+        };
+        lbHeader.Children.Add(lbTitlePlate);
 
         if (hasMeaningfulRanking)
         {
