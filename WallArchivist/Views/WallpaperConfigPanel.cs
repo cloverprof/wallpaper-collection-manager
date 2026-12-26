@@ -525,12 +525,12 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
 
     private void OnPanelThemeChanged(object? sender, EventArgs e)
     {
-        if (_disposed) return;
+        if (_disposed || _hidden) return;
         if (DispatcherQueue is { } dq && !dq.HasThreadAccess)
         {
             dq.TryEnqueue(() =>
             {
-                if (!_disposed)
+                if (!_disposed && !_hidden)
                 {
                     ApplyStudioV2ThemeBrushes();
                     SyncHostSurfaceBackground();
@@ -608,8 +608,12 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _tourChrome?.Dispose();
         _tourChrome = null;
         ResetStudioV2References();
-        _debounceTimer?.Stop();
-        _debounceTimer = null;
+        if (_debounceTimer is not null)
+        {
+            _debounceTimer.Stop();
+            _debounceTimer.Tick -= OnDebounceTimerTick;
+            _debounceTimer = null;
+        }
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = null;
@@ -627,6 +631,10 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (_disposed) return;
         _hidden = true;
         EndPeek();
+        _debounceTimer?.Stop();
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = null;
         CleanupFxOnDisposeOrSwitch(clearLivePreview: true);
         _framingCanvas?.ClearPreview();
         _thumbLoadGeneration++;
@@ -637,6 +645,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     {
         if (_disposed) return;
         _hidden = false;
+        ApplyStudioV2ThemeBrushes();
+        SyncHostSurfaceBackground();
         SyncFramingStudioFromValues();
         if (_thumbImage.Source is null)
             LoadThumbnail(_wallpaper?.PreviewPath ?? _document?.PreviewPath);
@@ -1025,16 +1035,19 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (_debounceTimer is null)
         {
             _debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
-            _debounceTimer.Tick += (_, _) =>
-            {
-                _debounceTimer.Stop();
-                _ = SafeRunAsync(_nativeScrub ? PreviewPendingDeltaAsync : FlushPendingDeltaAsync);
-            };
+            _debounceTimer.Tick += OnDebounceTimerTick;
         }
         // Throttle during capture. Restarting on every pointer event would starve live preview.
         if (_nativeScrub && _debounceTimer.IsEnabled) return;
         _debounceTimer.Stop();
         _debounceTimer.Start();
+    }
+
+    private void OnDebounceTimerTick(object? sender, object e)
+    {
+        _debounceTimer?.Stop();
+        if (_disposed) return;
+        _ = SafeRunAsync(_nativeScrub ? PreviewPendingDeltaAsync : FlushPendingDeltaAsync);
     }
 
     private async Task PreviewPendingDeltaAsync()

@@ -92,6 +92,10 @@ public static class WallpaperHdExporter
     public const string ScenePopoutWindowClass = "WPEOverlappedWallpaper";
     private const string PopoutTitlePrefix = "WallArchivist-HdExport-";
 
+    // Serialize video probe & frame extraction so rapid open/close or filmstrip loops
+    // never spawn overlapping Media Foundation topologies or ffmpeg decoder pools.
+    private static readonly SemaphoreSlim VideoDecodeGate = new(1, 1);
+
     private static readonly HashSet<string> ImageExts = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"
@@ -529,32 +533,41 @@ public static class WallpaperHdExporter
             throw new FileNotFoundException("Video wallpaper file not found.", videoPath);
 
         string fullPath = Path.GetFullPath(videoPath);
-        string? ffprobe = TryFindToolExecutable("ffprobe.exe", siblingOf: "ffmpeg.exe");
-        if (ffprobe is not null)
-        {
-            var probed = await TryProbeWithFfprobeAsync(ffprobe, fullPath, cancellationToken).ConfigureAwait(false);
-            if (probed is not null && probed.Width > 0 && probed.Height > 0)
-                return probed;
-        }
-
-#if WINDOWS10_0_17763_0_OR_GREATER
+        await VideoDecodeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var file = await StorageFile.GetFileFromPathAsync(fullPath);
-            var clip = await MediaClip.CreateFromFileAsync(file);
-            var props = clip.GetVideoEncodingProperties();
-            return new VideoProbeInfo(
-                Width: (int)props.Width,
-                Height: (int)props.Height,
-                DurationSeconds: clip.OriginalDuration.TotalSeconds,
-                UsedFfmpeg: false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Debug.WriteLine($"MediaClip probe failed for '{fullPath}': {ex.Message}");
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            string? ffprobe = TryFindToolExecutable("ffprobe.exe", siblingOf: "ffmpeg.exe");
+            if (ffprobe is not null)
+            {
+                var probed = await TryProbeWithFfprobeAsync(ffprobe, fullPath, cancellationToken).ConfigureAwait(false);
+                if (probed is not null && probed.Width > 0 && probed.Height > 0)
+                    return probed;
+            }
+
+#if WINDOWS10_0_17763_0_OR_GREATER
+            try
+            {
+                var file = await StorageFile.GetFileFromPathAsync(fullPath).AsTask(cancellationToken).ConfigureAwait(false);
+                var clip = await MediaClip.CreateFromFileAsync(file).AsTask(cancellationToken).ConfigureAwait(false);
+                var props = clip.GetVideoEncodingProperties();
+                return new VideoProbeInfo(
+                    Width: (int)props.Width,
+                    Height: (int)props.Height,
+                    DurationSeconds: clip.OriginalDuration.TotalSeconds,
+                    UsedFfmpeg: false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Debug.WriteLine($"MediaClip probe failed for '{fullPath}': {ex.Message}");
+            }
 #endif
-        return new VideoProbeInfo(0, 0, 0.0, UsedFfmpeg: false);
+            return new VideoProbeInfo(0, 0, 0.0, UsedFfmpeg: false);
+        }
+        finally
+        {
+            VideoDecodeGate.Release();
+        }
     }
 
     /// <summary>
@@ -573,31 +586,40 @@ public static class WallpaperHdExporter
         string fullPath = Path.GetFullPath(videoPath);
         double safeSeconds = double.IsFinite(timestampSeconds) && timestampSeconds > 0 ? timestampSeconds : 0.0;
 
-        string? ffmpeg = TryFindToolExecutable("ffmpeg.exe");
-        if (ffmpeg is not null)
+        await VideoDecodeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            var frame = await TryExtractWithFfmpegAsync(ffmpeg, fullPath, safeSeconds, maxEdgeOrNull, cancellationToken)
-                .ConfigureAwait(false);
-            if (frame is not null)
-                return frame;
-
-            // If seeking past a short video's last keyframe returned empty, retry at 0s before falling back.
-            if (safeSeconds > 0.0)
+            cancellationToken.ThrowIfCancellationRequested();
+            string? ffmpeg = TryFindToolExecutable("ffmpeg.exe");
+            if (ffmpeg is not null)
             {
-                frame = await TryExtractWithFfmpegAsync(ffmpeg, fullPath, 0.0, maxEdgeOrNull, cancellationToken)
+                var frame = await TryExtractWithFfmpegAsync(ffmpeg, fullPath, safeSeconds, maxEdgeOrNull, cancellationToken)
                     .ConfigureAwait(false);
                 if (frame is not null)
                     return frame;
+
+                // If seeking past a short video's last keyframe returned empty, retry at 0s before falling back.
+                if (safeSeconds > 0.0)
+                {
+                    frame = await TryExtractWithFfmpegAsync(ffmpeg, fullPath, 0.0, maxEdgeOrNull, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (frame is not null)
+                        return frame;
+                }
             }
-        }
 
 #if WINDOWS10_0_17763_0_OR_GREATER
-        return await ExtractWithMediaCompositionAsync(fullPath, safeSeconds, maxEdgeOrNull, cancellationToken)
-            .ConfigureAwait(false);
+            return await ExtractWithMediaCompositionAsync(fullPath, safeSeconds, maxEdgeOrNull, cancellationToken)
+                .ConfigureAwait(false);
 #else
-        throw new InvalidOperationException(
-            "Unable to extract video frame: ffmpeg is not available on PATH in this runtime environment.");
+            throw new InvalidOperationException(
+                "Unable to extract video frame: ffmpeg is not available on PATH in this runtime environment.");
 #endif
+        }
+        finally
+        {
+            VideoDecodeGate.Release();
+        }
     }
 
     public static async Task<ExportResult> ExportVideoFrameAsync(
@@ -1103,10 +1125,15 @@ public static class WallpaperHdExporter
             psi.ArgumentList.Add("-hide_banner");
             psi.ArgumentList.Add("-loglevel");
             psi.ArgumentList.Add("error");
+            psi.ArgumentList.Add("-threads");
+            psi.ArgumentList.Add("2");
             psi.ArgumentList.Add("-ss");
             psi.ArgumentList.Add(timestampSeconds.ToString("0.###", CultureInfo.InvariantCulture));
             psi.ArgumentList.Add("-i");
             psi.ArgumentList.Add(videoPath);
+            psi.ArgumentList.Add("-an");
+            psi.ArgumentList.Add("-sn");
+            psi.ArgumentList.Add("-dn");
             psi.ArgumentList.Add("-frames:v");
             psi.ArgumentList.Add("1");
 
@@ -1150,8 +1177,7 @@ public static class WallpaperHdExporter
             if (proc.ExitCode != 0 || ms.Length < 16)
                 return null;
 
-            byte[] pngBytes = ms.ToArray();
-            return WicImageCodec.TryDecodeImageBytesToBgra(pngBytes, maxEdgeOrNull: null, out var frame)
+            return WicImageCodec.TryDecodeImageBytesToBgra(ms.GetBuffer(), checked((int)ms.Length), maxEdgeOrNull: null, out var frame)
                 ? frame
                 : null;
         }
@@ -1244,8 +1270,8 @@ public static class WallpaperHdExporter
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var file = await StorageFile.GetFileFromPathAsync(fullVideoPath);
-        var clip = await MediaClip.CreateFromFileAsync(file);
+        var file = await StorageFile.GetFileFromPathAsync(fullVideoPath).AsTask(ct).ConfigureAwait(false);
+        var clip = await MediaClip.CreateFromFileAsync(file).AsTask(ct).ConfigureAwait(false);
         var props = clip.GetVideoEncodingProperties();
         if (props.Width == 0 || props.Height == 0)
             throw new InvalidDataException("Video stream has invalid dimensions.");
@@ -1270,7 +1296,10 @@ public static class WallpaperHdExporter
         }
 
         ct.ThrowIfCancellationRequested();
-        using var thumbStream = await composition.GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame);
+        using var thumbStream = await composition
+            .GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame)
+            .AsTask(ct)
+            .ConfigureAwait(false);
         uint size = checked((uint)thumbStream.Size);
         if (size == 0)
             throw new InvalidDataException("Windows MediaComposition returned an empty video thumbnail stream.");
@@ -1278,11 +1307,11 @@ public static class WallpaperHdExporter
         byte[] encoded = new byte[size];
         using (var reader = new DataReader(thumbStream.GetInputStreamAt(0)))
         {
-            await reader.LoadAsync(size);
+            await reader.LoadAsync(size).AsTask(ct).ConfigureAwait(false);
             reader.ReadBytes(encoded);
         }
 
-        if (!WicImageCodec.TryDecodeImageBytesToBgra(encoded, maxEdgeOrNull: null, out var frame))
+        if (!WicImageCodec.TryDecodeImageBytesToBgra(encoded, encoded.Length, maxEdgeOrNull: null, out var frame))
             throw new InvalidDataException("Failed to decode MediaComposition video frame.");
         return frame;
     }
@@ -1463,11 +1492,21 @@ internal static class WicImageCodec
 
     internal static bool TryDecodeImageBytesToBgra(ReadOnlySpan<byte> imageBytes, int? maxEdgeOrNull, out BgraFrame frame)
     {
-        frame = new BgraFrame(0, 0, []);
-        if (imageBytes.IsEmpty) return false;
+        if (imageBytes.IsEmpty)
+        {
+            frame = new BgraFrame(0, 0, []);
+            return false;
+        }
+        byte[] copy = imageBytes.ToArray();
+        return TryDecodeImageBytesToBgra(copy, copy.Length, maxEdgeOrNull, out frame);
+    }
 
-        byte[] pinnedBuffer = imageBytes.ToArray();
-        GCHandle pin = GCHandle.Alloc(pinnedBuffer, GCHandleType.Pinned);
+    internal static bool TryDecodeImageBytesToBgra(byte[] imageBytes, int length, int? maxEdgeOrNull, out BgraFrame frame)
+    {
+        frame = new BgraFrame(0, 0, []);
+        if (imageBytes is null || length <= 0 || length > imageBytes.Length) return false;
+
+        GCHandle pin = GCHandle.Alloc(imageBytes, GCHandleType.Pinned);
         IWICImagingFactory? factory = null;
         IWICStream? stream = null;
         IWICBitmapDecoder? decoder = null;
@@ -1479,7 +1518,7 @@ internal static class WicImageCodec
         {
             factory = CreateFactory();
             factory.CreateStream(out stream);
-            stream.InitializeFromMemory(pin.AddrOfPinnedObject(), (uint)pinnedBuffer.Length);
+            stream.InitializeFromMemory(pin.AddrOfPinnedObject(), (uint)length);
             factory.CreateDecoderFromStream(stream, IntPtr.Zero, WicDecodeMetadataCacheOnLoad, out decoder);
             decoder.GetFrame(0, out frameDecode);
             frameDecode.GetSize(out uint srcW, out uint srcH);

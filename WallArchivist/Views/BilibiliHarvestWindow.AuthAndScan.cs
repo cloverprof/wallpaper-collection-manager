@@ -277,8 +277,10 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task InitializeSessionOrQrAsync()
     {
+        if (_isClosed || _isHidden) return;
+        int epoch = Volatile.Read(ref _qrRequestEpoch);
         var initialCp = _checkpointStore.Load();
-        if (!_isClosed && initialCp is { Mode: BilibiliCheckpointMode.AiBridge } aiCp && (aiCp.AnalyzedItems.Length > 0 || aiCp.PendingVideoQueue.Length > 0))
+        if (!_isClosed && !_isHidden && initialCp is { Mode: BilibiliCheckpointMode.AiBridge } aiCp && (aiCp.AnalyzedItems.Length > 0 || aiCp.PendingVideoQueue.Length > 0))
         {
             _mode = HarvestMode.AiBridge;
             StopQrPolling();
@@ -292,12 +294,13 @@ public sealed partial class BilibiliHarvestWindow
             try
             {
                 var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
-                if (_isClosed) return;
+                if (_isClosed || _isHidden || epoch != Volatile.Read(ref _qrRequestEpoch)) return;
                 if (info.IsLoggedIn) { await OnLoginSucceededAsync(info); return; }
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException or ObjectDisposedException or JsonException) { }
         }
-        if (!_isClosed && _mode == HarvestMode.BuiltIn) await RefreshQrCodeAsync();
+        if (!_isClosed && !_isHidden && epoch == Volatile.Read(ref _qrRequestEpoch) && _mode == HarvestMode.BuiltIn)
+            await RefreshQrCodeAsync();
     }
 
     private async void RefreshQrButton_Click(object sender, RoutedEventArgs e)
@@ -308,7 +311,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task RefreshQrCodeAsync()
     {
-        if (_isClosed) return;
+        if (_isClosed || _isHidden) return;
         StopQrPolling();
         int epoch = Interlocked.Increment(ref _qrRequestEpoch);
         _qrCts = new CancellationTokenSource();
@@ -318,7 +321,7 @@ public sealed partial class BilibiliHarvestWindow
         try
         {
             var res = await _apiClient.GenerateQrCodeAsync(_qrCts.Token);
-            if (_isClosed || epoch != _qrRequestEpoch) return;
+            if (_isClosed || _isHidden || epoch != Volatile.Read(ref _qrRequestEpoch)) return;
             byte[] pixels = res.QrMatrix.RenderBgraPixels(6, 3, out int w, out int h);
             var wb = new WriteableBitmap(w, h);
             using (var stream = wb.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
@@ -331,7 +334,7 @@ public sealed partial class BilibiliHarvestWindow
         catch (Exception ex) when (ex is not OutOfMemoryException) { SetQrStatus(ex.Message); }
         finally
         {
-            if (!_isClosed && epoch == _qrRequestEpoch)
+            if (!_isClosed && epoch == Volatile.Read(ref _qrRequestEpoch))
             {
                 QrLoadingRing.IsActive = false;
                 QrLoadingRing.Visibility = Visibility.Collapsed;
@@ -342,6 +345,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void StartQrPolling(string key)
     {
+        if (_isClosed || _isHidden) return;
         StopQrPolling();
         _activeQrKey = key;
         _qrCts = new CancellationTokenSource();
@@ -352,6 +356,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void StopQrPolling()
     {
+        Interlocked.Increment(ref _qrRequestEpoch);
         if (_qrPollTimer is not null)
         {
             _qrPollTimer.Stop();
@@ -369,13 +374,13 @@ public sealed partial class BilibiliHarvestWindow
 
     private async void OnQrPollTick(object? sender, object e)
     {
-        if (_isClosed || string.IsNullOrWhiteSpace(_activeQrKey)) { StopQrPolling(); return; }
+        if (_isClosed || _isHidden || string.IsNullOrWhiteSpace(_activeQrKey)) { StopQrPolling(); return; }
         string key = _activeQrKey;
         _qrPollTimer?.Stop();
         try
         {
             var poll = await _apiClient.PollQrCodeAsync(key, _qrCts?.Token ?? CancellationToken.None);
-            if (_isClosed || _activeQrKey != key) return;
+            if (_isClosed || _isHidden || _activeQrKey != key) return;
             if (poll.State == BilibiliQrPollState.Waiting) { SetQrStatus(UiText.Get("等待扫码")); _qrPollTimer?.Start(); }
             else if (poll.State == BilibiliQrPollState.Scanned) { SetQrStatus(UiText.Get("已扫码，请在手机端确认登录…")); _qrPollTimer?.Start(); }
             else if (poll.State == BilibiliQrPollState.Expired) { StopQrPolling(); SetQrStatus(UiText.Get("二维码已过期，请点击「刷新二维码」重试。")); }
@@ -384,11 +389,11 @@ public sealed partial class BilibiliHarvestWindow
                 StopQrPolling();
                 QrCodeImage.Source = null;
                 var info = await _apiClient.GetAccountInfoAsync(_windowCts.Token);
-                if (!_isClosed && info.IsLoggedIn) await OnLoginSucceededAsync(info);
+                if (!_isClosed && !_isHidden && info.IsLoggedIn) await OnLoginSucceededAsync(info);
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { if (!_isClosed && _activeQrKey == key) _qrPollTimer?.Start(); }
+        catch (Exception) { if (!_isClosed && !_isHidden && _activeQrKey == key) _qrPollTimer?.Start(); }
     }
 
     private void SetQrStatus(string text) { if (!_isClosed) QrStatusText.Text = text; }

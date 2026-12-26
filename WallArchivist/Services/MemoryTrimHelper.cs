@@ -104,7 +104,7 @@ internal static class MemoryTrimHelper
 
             if (compactLoh)
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, gentleOnly ? GCCollectionMode.Optimized : GCCollectionMode.Forced, blocking: false, compacting: compactLoh);
+            GC.Collect(GC.MaxGeneration, gentleOnly ? GCCollectionMode.Optimized : GCCollectionMode.Forced, blocking: !gentleOnly, compacting: compactLoh);
 
             await Task.Delay(600, token).ConfigureAwait(false);
             if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)
@@ -113,7 +113,19 @@ internal static class MemoryTrimHelper
             GC.WaitForPendingFinalizers();
             if (compactLoh)
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: compactLoh);
+            // Blocking pass ensures LOH compaction and finalized WinRT/COM RCW cleanup finish
+            // BEFORE trimming the working set so background GC does not immediately re-fault heap pages.
+            GC.Collect(GC.MaxGeneration, gentleOnly ? GCCollectionMode.Optimized : GCCollectionMode.Forced, blocking: true, compacting: compactLoh);
+            _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0);
+
+            // Secondary settle trim catches pages touched while WinUI/DComp/disk-cache finalize after hide;
+            // RegisterWindowOpened() cancels this immediately if the user opens another window.
+            await Task.Delay(3500, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested || Volatile.Read(ref _activeHeavyWindows) > 0)
+                return;
+
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: true, compacting: false);
             _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), new nint(-1), new nint(-1), 0);
         }
         catch (OperationCanceledException) { }

@@ -40,7 +40,7 @@ internal sealed partial class WallpaperHdExportWindow
 
     private async Task EnsurePackageInspectedAsync()
     {
-        if (_packageInspected || _isInspectingPackage || _isClosed) return;
+        if (_packageInspected || _isInspectingPackage || _isClosed || _isHidden) return;
 
         string? pkgPath = _source?.ScenePkgPath;
         if (string.IsNullOrWhiteSpace(pkgPath) || !File.Exists(pkgPath))
@@ -53,6 +53,7 @@ internal sealed partial class WallpaperHdExportWindow
             return;
         }
 
+        int epoch = _sessionEpoch;
         if (!TryGetWindowToken(out var windowCt)) return;
         _isInspectingPackage = true;
         UnpackLoadingRing.IsActive = true;
@@ -61,7 +62,7 @@ internal sealed partial class WallpaperHdExportWindow
         try
         {
             var pkg = await Task.Run(() => PkgTexUnpacker.InspectPackage(pkgPath), windowCt);
-            if (_isClosed) return;
+            if (_isClosed || _isHidden || epoch != _sessionEpoch || windowCt.IsCancellationRequested) return;
 
             _packageInfo = pkg;
             _packageInspected = true;
@@ -91,7 +92,7 @@ internal sealed partial class WallpaperHdExportWindow
         finally
         {
             _isInspectingPackage = false;
-            if (!_isClosed)
+            if (!_isClosed && !_isHidden && epoch == _sessionEpoch)
             {
                 UnpackLoadingRing.IsActive = false;
                 UnpackLoadingRing.Visibility = Visibility.Collapsed;
@@ -222,17 +223,17 @@ internal sealed partial class WallpaperHdExportWindow
         {
             await _thumbnailSemaphore.WaitAsync(ct);
             acquired = true;
-            if (ct.IsCancellationRequested || _isClosed)
+            if (ct.IsCancellationRequested || _isClosed || _isHidden)
             {
-                if (!_isClosed) vm.ThumbnailAttempted = false;
+                if (!_isClosed && !_isHidden) vm.ThumbnailAttempted = false;
                 return;
             }
 
             var frame = await Task.Run(
                 () => PkgTexUnpacker.DecodeEntryPreviewBgra(pkgPath, vm.Entry, ThumbnailDecodeMaxEdge), ct);
-            if (ct.IsCancellationRequested || _isClosed)
+            if (ct.IsCancellationRequested || _isClosed || _isHidden)
             {
-                if (!_isClosed) vm.ThumbnailAttempted = false;
+                if (!_isClosed && !_isHidden) vm.ThumbnailAttempted = false;
                 return;
             }
             if (frame is null) return;
@@ -380,7 +381,7 @@ internal sealed partial class WallpaperHdExportWindow
 
     private void CancelThumbnailLoads() => CancelAndDisposeCts(ref _thumbCts);
 
-    private void ClearUnpackResources()
+    private void ClearUnpackResourcesForHide()
     {
         CancelThumbnailLoads();
         foreach (var vm in _allEntries)
@@ -390,6 +391,21 @@ internal sealed partial class WallpaperHdExportWindow
         _allEntries.Clear();
         UnpackEntryListView.ItemsSource = null;
         _packageInfo = null;
+        _packageInspected = false;
+        _isInspectingPackage = false;
+        _isExtracting = false;
+        UnpackLoadingRing.IsActive = false;
+        UnpackLoadingRing.Visibility = Visibility.Collapsed;
+        UnpackProgressPanel.Visibility = Visibility.Collapsed;
+        OpenOutputFolderButton.Visibility = Visibility.Collapsed;
+        UnpackPackageSummaryText.Text = string.Empty;
+        UnpackSelectionSummaryText.Text = UiText.Get("未选择素材");
+        ExtractSelectedButton.IsEnabled = false;
+    }
+
+    private void ClearUnpackResources()
+    {
+        ClearUnpackResourcesForHide();
         try { _thumbnailSemaphore.Dispose(); } catch { }
     }
 

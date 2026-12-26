@@ -57,6 +57,7 @@ internal sealed class WallpaperConfigWindow : Window
     private bool _isCollapsed;
     private bool _isClosingForShutdown;
     private bool _isCleanedUp;
+    private bool _isVisibleForTrim;
     private bool _suppressBoundsSave;
     private bool _isDragging;
     private bool _dragMoved;
@@ -252,6 +253,11 @@ internal sealed class WallpaperConfigWindow : Window
 
     public void ShowAndFocus()
     {
+        if (!_isVisibleForTrim)
+        {
+            _isVisibleForTrim = true;
+            MemoryTrimHelper.RegisterWindowOpened();
+        }
         ApplyThemeSurface();
         _attachedPanel?.OnHostWindowShown();
         ExpandIfCollapsed(showAfter: false);
@@ -287,6 +293,11 @@ internal sealed class WallpaperConfigWindow : Window
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
         AppWindow.Hide();
+        if (_isVisibleForTrim)
+        {
+            _isVisibleForTrim = false;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+        }
     }
 
     public void SetOpacity(double opacity)
@@ -361,6 +372,11 @@ internal sealed class WallpaperConfigWindow : Window
         SetPeek(null);
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
+        if (_isVisibleForTrim)
+        {
+            _isVisibleForTrim = false;
+            MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+        }
     }
 
     private void Panel_WallpaperLoaded(string title, string _) => UpdateCollapsedTitle(title);

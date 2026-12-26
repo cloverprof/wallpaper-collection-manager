@@ -145,7 +145,7 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
     private readonly TimeSpan _detailTotalTimeout;
     private readonly TimeSpan _bodyStallTimeout;
     private readonly Func<int, TimeSpan>? _retryDelayFactory;
-    private readonly SemaphoreSlim _concurrencyGate = new(6);
+    private readonly SemaphoreSlim _concurrencyGate = new(8);
     private readonly WorkshopCdnCooldown _cdnCooldown = new();
 
     // 0 = prefer primary; > nowUtcTicks = prefer fallback until that UTC tick timestamp.

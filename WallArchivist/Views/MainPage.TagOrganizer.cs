@@ -385,6 +385,8 @@ public sealed partial class MainPage
             ViewModel.FilterWallpapers(forceNotify: true);
             UpdateUI(resetScroll: false);
         }
+        if (MemoryTrimHelper.ActiveHeavyWindowCount == 0)
+            MemoryTrimHelper.ScheduleTrim(compactLoh: false, debounceMs: 2500, gentle: true);
     }
 
     private void HandleTagOrganizerEscape()
@@ -418,6 +420,8 @@ public sealed partial class MainPage
                 UpdateUI(resetScroll: false);
             }
             WallpaperList.Focus(FocusState.Programmatic);
+            if (MemoryTrimHelper.ActiveHeavyWindowCount == 0)
+                MemoryTrimHelper.ScheduleTrim(compactLoh: false, debounceMs: 2500, gentle: true);
         }
     }
 
@@ -434,7 +438,7 @@ public sealed partial class MainPage
             _restoringOrganizerSelection = true;
             try
             {
-                WallpaperList.SelectedItems.Clear();
+                ClearWallpaperListSelectionSafely();
                 WallpaperList.SelectionMode = ListViewSelectionMode.None;
                 WallpaperList.IsItemClickEnabled = true;
                 WallpaperList.CanDragItems = false;
