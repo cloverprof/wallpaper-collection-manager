@@ -564,14 +564,19 @@ public sealed partial class WorkshopBrowserWindow
         bool fromDiskCache = false;
         string? resolvedUrl = null;
 
-        if (_diskCache is not null && _diskCache.TryGet(item.Id, item.UpdatedUnix, sizeTier, out byte[]? cached)
-            && cached is { Length: > 0 })
+        if (_diskCache is { } diskCache)
         {
-            bytes = cached;
-            isGif = WorkshopPreviewFormatHelper.IsGifBytes(cached);
-            fromDiskCache = true;
+            byte[]? cached = await Task.Run(
+                () => diskCache.TryGet(item.Id, item.UpdatedUnix, sizeTier, out byte[]? data) ? data : null,
+                ct).ConfigureAwait(false);
+            if (cached is { Length: > 0 })
+            {
+                bytes = cached;
+                isGif = WorkshopPreviewFormatHelper.IsGifBytes(cached);
+                fromDiskCache = true;
+            }
         }
-        else
+        if (bytes is null)
         {
             var dl = await _previewDownloader.DownloadCardPreviewAsync(item.PreviewUrl, ct).ConfigureAwait(false);
             if (dl.RejectedOversize)

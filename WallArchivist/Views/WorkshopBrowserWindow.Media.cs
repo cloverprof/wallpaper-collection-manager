@@ -23,19 +23,31 @@ public sealed partial class WorkshopBrowserWindow
         if (_isClosed || _authorResolver is null || browseItem.OwnerSteamId == 0 || !holder.Root.IsLoaded) return;
         if (holder.AuthorCts is not null || FriendlyAuthor(browseItem) is not null) return;
         var cts = holder.AuthorCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        _ = ResolveCardAuthorAsync(holder, browseItem, gen, cts.Token);
+        _ = ResolveCardAuthorAsync(holder, browseItem, gen, cts);
     }
 
-    private async Task ResolveCardAuthorAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationToken ct)
+    private async Task ResolveCardAuthorAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationTokenSource authorCts)
     {
-        if (_authorResolver is null) return;
-        string? resolved = await _authorResolver.ResolveAsync(browseItem.Item, ct);
-        if (_isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen || !holder.Root.IsLoaded) return;
-        string? clean = DisplayName(resolved);
-        if (clean is not null)
-            ApplyResolvedAuthorName(browseItem.OwnerSteamId, clean);
-        else if (holder.BoundItem?.OwnerSteamId == browseItem.OwnerSteamId && FriendlyAuthor(holder.BoundItem) is null)
-            holder.AuthorText.Text = UiText.Get("未知作者");
+        var ct = authorCts.Token;
+        try
+        {
+            if (_authorResolver is null) return;
+            string? resolved = await _authorResolver.ResolveAsync(browseItem.Item, ct);
+            if (_isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen || !holder.Root.IsLoaded) return;
+            string? clean = DisplayName(resolved);
+            if (clean is not null)
+                ApplyResolvedAuthorName(browseItem.OwnerSteamId, clean);
+            else if (holder.BoundItem?.OwnerSteamId == browseItem.OwnerSteamId && FriendlyAuthor(holder.BoundItem) is null)
+                holder.AuthorText.Text = UiText.Get("未知作者");
+        }
+        finally
+        {
+            if (ReferenceEquals(holder.AuthorCts, authorCts))
+            {
+                holder.AuthorCts = null;
+                try { authorCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private async Task ResolveDetailAuthorAsync(WorkshopBrowseItem detail, CancellationToken ct)

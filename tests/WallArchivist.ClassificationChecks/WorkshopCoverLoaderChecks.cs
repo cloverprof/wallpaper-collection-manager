@@ -18,6 +18,7 @@ internal static class WorkshopCoverLoaderChecks
         TestDownloaderHtmlFallbackOversizeLadderAndRetries(check).GetAwaiter().GetResult();
         TestDownloaderCancelAbortsBackoffImmediately(check).GetAwaiter().GetResult();
         TestPinnedRealizedCardsProtectedFromLruEviction(check);
+        TestCancelInFlightExceptUnblocksFreshSearch(check).GetAwaiter().GetResult();
         TestStaticMemoryAndChromeGuards(check);
         Console.WriteLine("v1.3 Workshop cover retry policy, stall timeout, magic-byte, LRU pin & chrome guards passed.");
     }
@@ -403,6 +404,88 @@ internal static class WorkshopCoverLoaderChecks
             "v1.3 PreviewCache: Dispose() leaves TrackedPressureBytes == 0");
     }
 
+    private static async Task TestCancelInFlightExceptUnblocksFreshSearch(Action<bool, string> check)
+    {
+        var pressure = new WorkshopPreviewMemoryPressure();
+        using var cache = new WorkshopPreviewCache<DummyCardSurface>(memoryPressure: pressure);
+
+        var cached = new DummyCardSurface(1);
+        check(cache.TryPut(1, cached, 1024, isGif: false), "v1.3 CancelInFlightExcept: Seed cached item 1");
+
+        var staleStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleCanceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keepStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keepGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keepCanceled = false;
+
+        var staleTask = cache.GetOrLoadAsync(
+            10,
+            async token =>
+            {
+                staleStarted.TrySetResult(true);
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    return new WorkshopPreviewLoadResult<DummyCardSurface>(new DummyCardSurface(10), 1024, false);
+                }
+                catch (OperationCanceledException)
+                {
+                    staleCanceled.TrySetResult(true);
+                    throw;
+                }
+            },
+            CancellationToken.None);
+
+        var keepTask = cache.GetOrLoadAsync(
+            20,
+            async token =>
+            {
+                keepStarted.TrySetResult(true);
+                try
+                {
+                    await keepGate.Task.WaitAsync(token);
+                    return new WorkshopPreviewLoadResult<DummyCardSurface>(new DummyCardSurface(20), 1024, false);
+                }
+                catch (OperationCanceledException)
+                {
+                    keepCanceled = true;
+                    throw;
+                }
+            },
+            CancellationToken.None);
+
+        await Task.WhenAll(
+            staleStarted.Task.WaitAsync(TimeSpan.FromSeconds(2)),
+            keepStarted.Task.WaitAsync(TimeSpan.FromSeconds(2)));
+
+        int canceledCount = cache.CancelInFlightExcept(new HashSet<ulong> { 20 });
+        check(canceledCount == 1, $"v1.3 CancelInFlightExcept: Cancelled only off-page in-flight item (count={canceledCount})");
+        check(await staleCanceled.Task.WaitAsync(TimeSpan.FromSeconds(2)),
+            "v1.3 CancelInFlightExcept: Off-page in-flight loader observes cancellation immediately");
+        check(await staleTask is null,
+            "v1.3 CancelInFlightExcept: Cancelled off-page loader resolves cleanly to null");
+        check(cache.TryGet(1, out var stillCached) && ReferenceEquals(stillCached, cached),
+            "v1.3 CancelInFlightExcept: Preserves already-cached entries for Back navigation");
+
+        keepGate.TrySetResult(true);
+        var keptResult = await keepTask.WaitAsync(TimeSpan.FromSeconds(2));
+        check(!keepCanceled && keptResult is { Id: 20 },
+            "v1.3 CancelInFlightExcept: Keeps retained in-flight item running to completion");
+
+        // Reloading previously cancelled item 10 starts cleanly without waiting on dead task.
+        var reloaded = await cache.GetOrLoadAsync(
+            10,
+            token => Task.FromResult<WorkshopPreviewLoadResult<DummyCardSurface>?>(
+                token.IsCancellationRequested ? null : new(new DummyCardSurface(10), 1024, false)),
+            CancellationToken.None);
+        check(reloaded is { Id: 10 },
+            "v1.3 CancelInFlightExcept: Previously cancelled item reloads cleanly with fresh CTS");
+
+        cache.Clear();
+        check(pressure.TrackedBytes == 0 && cache.GetSnapshot().TotalBytes == 0,
+            "v1.3 CancelInFlightExcept: Clear() leaves TrackedPressureBytes == 0");
+    }
+
     private static void TestStaticMemoryAndChromeGuards(Action<bool, string> check)
     {
         string? repoRoot = FindRepoRoot();
@@ -487,6 +570,19 @@ internal static class WorkshopCoverLoaderChecks
             && xamlSrc.Contains("x:Name=\"PrivacyBlurLabel\"", StringComparison.Ordinal)
             && xamlSrc.Contains("PageJumpInput\" Width=\"54\" Height=\"28\"", StringComparison.Ordinal),
             "v1.3 ChromePolish: Pill toggles, compact centered PageJumpInput, and translucent glass-accent SearchSubmitButton wired");
+
+        // 6. Wave 5 post-search cover starvation & handle-churn guards.
+        string desktopGlassSrc = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));
+        string materialHelperSrc = File.ReadAllText(Path.Combine(viewsDir, "WindowMaterialHelper.cs"));
+        int detachBackdropIdx = materialHelperSrc.IndexOf("window.SystemBackdrop = null;", materialHelperSrc.IndexOf("internal static void Detach(", StringComparison.Ordinal), StringComparison.Ordinal);
+        int detachStopIdx = materialHelperSrc.IndexOf("glass.Stop();", materialHelperSrc.IndexOf("internal static void Detach(", StringComparison.Ordinal), StringComparison.Ordinal);
+        check(xamlSrc.Contains("VerticalCacheLength=\"0.5\"", StringComparison.Ordinal)
+            && cardsSrc.Contains("CancelInFlightExcept(", StringComparison.Ordinal)
+            && coverLoaderSrc.Contains("Task.Run(", StringComparison.Ordinal)
+            && desktopGlassSrc.Contains("[ThreadStatic]", StringComparison.Ordinal)
+            && desktopGlassSrc.Contains("_brush?.Dispose();", StringComparison.Ordinal)
+            && detachBackdropIdx > 0 && detachStopIdx > detachBackdropIdx,
+            "v1.3 W5 PerfCovers: Cancels stale in-flight fetches on search, lowers VerticalCacheLength, offloads disk cache read, shares GlassUnderlay Compositor & detaches SystemBackdrop before glass.Stop()");
     }
 
     private static HttpResponseMessage MakePngResponse(int length)

@@ -279,6 +279,12 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
+    private void StopPulseTimerForHide()
+    {
+        _pulseTimer?.Stop();
+        _pulseWorkshopId = 0;
+    }
+
     private void DisposePulseTimer()
     {
         if (_pulseTimer is null) return;

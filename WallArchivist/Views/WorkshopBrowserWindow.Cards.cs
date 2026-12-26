@@ -608,6 +608,12 @@ public sealed partial class WorkshopBrowserWindow
             filtered.Add(browseItem);
         }
 
+        var activeIds = new HashSet<ulong>(filtered.Count);
+        foreach (var item in filtered)
+            activeIds.Add(item.Id);
+        // Cancel stale off-page downloads immediately so fresh searches never queue behind abandoned Explore/previous-page fetches.
+        _previewCache?.CancelInFlightExcept(activeIds);
+
         _visibleItems.Clear();
         foreach (var item in filtered)
             _visibleItems.Add(item);

@@ -292,16 +292,18 @@ public sealed partial class BilibiliHarvestWindow
             _wheelSnapTimer = DispatcherQueue.CreateTimer();
             _wheelSnapTimer.IsRepeating = false;
             _wheelSnapTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _wheelSnapTimer.Tick += (_, _) =>
-            {
-                _wheelTouchpadScrolling = false;
-                if (_isClosed || _currentBucketItems.Length == 0) return;
-                int snapIdx = Math.Clamp((int)Math.Round(_wheelVisualIndex), 0, _currentBucketItems.Length - 1);
-                SelectWheelIndex(snapIdx, animate: true, debounceWorkspace: true);
-            };
+            _wheelSnapTimer.Tick += OnWheelSnapTimerTick;
         }
         _wheelSnapTimer.Stop();
         _wheelSnapTimer.Start();
+    }
+
+    private void OnWheelSnapTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        _wheelTouchpadScrolling = false;
+        if (_isClosed || _isHidden || _currentBucketItems.Length == 0) return;
+        int snapIdx = Math.Clamp((int)Math.Round(_wheelVisualIndex), 0, _currentBucketItems.Length - 1);
+        SelectWheelIndex(snapIdx, animate: true, debounceWorkspace: true);
     }
 
     private void MoveWheelTargetBy(int stepDelta, bool debounceWorkspace = true)
@@ -381,17 +383,19 @@ public sealed partial class BilibiliHarvestWindow
             _workspaceSyncDebounceTimer = DispatcherQueue.CreateTimer();
             _workspaceSyncDebounceTimer.IsRepeating = false;
             _workspaceSyncDebounceTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _workspaceSyncDebounceTimer.Tick += (_, _) =>
-            {
-                if (_isClosed) return;
-                int target = _pendingWorkspaceBindIndex;
-                _pendingWorkspaceBindIndex = -1;
-                if (target >= 0 && target < _currentBucketItems.Length && target == _selectedWheelIndex)
-                    BindWorkspaceForItem(_currentBucketItems[target]);
-            };
+            _workspaceSyncDebounceTimer.Tick += OnWorkspaceSyncDebounceTick;
         }
         _workspaceSyncDebounceTimer.Stop();
         _workspaceSyncDebounceTimer.Start();
+    }
+
+    private void OnWorkspaceSyncDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _isHidden) return;
+        int target = _pendingWorkspaceBindIndex;
+        _pendingWorkspaceBindIndex = -1;
+        if (target >= 0 && target < _currentBucketItems.Length && target == _selectedWheelIndex)
+            BindWorkspaceForItem(_currentBucketItems[target]);
     }
 
     private void OnWheelCompositionTick(object? sender, object e)
@@ -434,14 +438,16 @@ public sealed partial class BilibiliHarvestWindow
             _wheelDecodeDebounceTimer = DispatcherQueue.CreateTimer();
             _wheelDecodeDebounceTimer.IsRepeating = false;
             _wheelDecodeDebounceTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _wheelDecodeDebounceTimer.Tick += (_, _) =>
-            {
-                if (!_isClosed && !_wheelTouchpadScrolling)
-                    RenderWheelFrame(allowHeavyDecode: true);
-            };
+            _wheelDecodeDebounceTimer.Tick += OnWheelDecodeDebounceTick;
         }
         _wheelDecodeDebounceTimer.Stop();
         _wheelDecodeDebounceTimer.Start();
+    }
+
+    private void OnWheelDecodeDebounceTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (!_isClosed && !_isHidden && !_wheelTouchpadScrolling)
+            RenderWheelFrame(allowHeavyDecode: true);
     }
 
     private void RefreshVisibleWheelStates()
@@ -721,23 +727,35 @@ public sealed partial class BilibiliHarvestWindow
         return UiText.Get("还没选");
     }
 
-    private void DisposeWheel()
+    private void StopWheelTimersForHide()
     {
         StopWheelAnimation();
         _wheelTouchpadScrolling = false;
+        _wheelSnapTimer?.Stop();
+        _wheelDecodeDebounceTimer?.Stop();
+        _workspaceSyncDebounceTimer?.Stop();
+        _pendingWorkspaceBindIndex = -1;
+    }
+
+    private void DisposeWheel()
+    {
+        StopWheelTimersForHide();
         if (_wheelSnapTimer is not null)
         {
             _wheelSnapTimer.Stop();
+            _wheelSnapTimer.Tick -= OnWheelSnapTimerTick;
             _wheelSnapTimer = null;
         }
         if (_wheelDecodeDebounceTimer is not null)
         {
             _wheelDecodeDebounceTimer.Stop();
+            _wheelDecodeDebounceTimer.Tick -= OnWheelDecodeDebounceTick;
             _wheelDecodeDebounceTimer = null;
         }
         if (_workspaceSyncDebounceTimer is not null)
         {
             _workspaceSyncDebounceTimer.Stop();
+            _workspaceSyncDebounceTimer.Tick -= OnWorkspaceSyncDebounceTick;
             _workspaceSyncDebounceTimer = null;
         }
         WheelRoot.PointerWheelChanged -= OnWheelPointerWheelChanged;

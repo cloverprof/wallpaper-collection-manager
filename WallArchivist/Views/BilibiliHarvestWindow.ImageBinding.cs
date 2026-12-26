@@ -172,11 +172,18 @@ public sealed partial class BilibiliHarvestWindow
         return false;
     }
 
+    private void StopImageTimersForHide()
+    {
+        _prefetchTimer?.Stop();
+        _deferredDecodes.Clear();
+    }
+
     private void DisposeImageTimers()
     {
         if (_prefetchTimer is not null)
         {
             _prefetchTimer.Stop();
+            _prefetchTimer.Tick -= OnPrefetchTimerTick;
             _prefetchTimer = null;
         }
         _deferredDecodes.Clear();
@@ -716,15 +723,18 @@ public sealed partial class BilibiliHarvestWindow
             _prefetchTimer = DispatcherQueue.CreateTimer();
             _prefetchTimer.IsRepeating = false;
             _prefetchTimer.Interval = TimeSpan.FromMilliseconds(80);
-            _prefetchTimer.Tick += (_, _) => RunAdjacentPrefetch();
+            _prefetchTimer.Tick += OnPrefetchTimerTick;
         }
         _prefetchTimer.Stop();
         _prefetchTimer.Start();
     }
 
+    private void OnPrefetchTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) =>
+        RunAdjacentPrefetch();
+
     private void RunAdjacentPrefetch()
     {
-        if (_lowMemoryImageMode || _isClosed || _activeTab == BilibiliTabKey.History || _currentBucketItems.Length == 0)
+        if (_lowMemoryImageMode || _isClosed || _isHidden || _activeTab == BilibiliTabKey.History || _currentBucketItems.Length == 0)
             return;
         int cur = _selectedWheelIndex;
         int[] neighbors = [cur - 1, cur + 1];

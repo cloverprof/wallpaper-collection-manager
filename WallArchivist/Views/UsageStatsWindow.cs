@@ -981,14 +981,27 @@ internal sealed partial class UsageStatsWindow : Window
                 DecodePixelType = DecodePixelType.Physical,
                 CreateOptions = BitmapCreateOptions.IgnoreImageCache
             };
-            bmp.ImageOpened += (_, _) =>
+            RoutedEventHandler? onOpened = null;
+            ExceptionRoutedEventHandler? onFailed = null;
+            void DetachBitmapHandlers()
             {
+                if (onOpened is not null) { bmp.ImageOpened -= onOpened; onOpened = null; }
+                if (onFailed is not null) { bmp.ImageFailed -= onFailed; onFailed = null; }
+            }
+            onOpened = (_, _) =>
+            {
+                DetachBitmapHandlers();
                 if (generation == _renderGeneration && !_isClosed)
                     placeholder.Visibility = Visibility.Collapsed;
             };
+            onFailed = (_, _) => DetachBitmapHandlers();
+            bmp.ImageOpened += onOpened;
+            bmp.ImageFailed += onFailed;
             bmp.UriSource = new Uri(path);
             if (!token.IsCancellationRequested && !_isClosed && generation == _renderGeneration)
                 image.Source = bmp;
+            else
+                DetachBitmapHandlers();
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException or COMException or ArgumentException or NotSupportedException)
         {
