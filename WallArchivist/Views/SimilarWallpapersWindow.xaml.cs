@@ -103,6 +103,7 @@ public sealed partial class SimilarWallpapersWindow : Window
     private readonly SolidColorBrush _warnBrush = new();
     private readonly SolidColorBrush _warnBgBrush = new();
     private readonly SolidColorBrush _dangerBrush = new();
+    private readonly SolidColorBrush _footerGlazeBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
@@ -179,7 +180,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         EmptyCloseButton.Content = UiText.Get("关闭");
         ShortcutsHeading.Text = UiText.Get("键盘快捷键");
         ShortcutsBody.Text = UiText.Get("← / →：上一组 / 下一组\nEsc：关闭当前窗口");
-        FooterHintText.Text = UiText.Get("← / → 翻组 · Esc 关闭");
+        FooterHintText.Text = UiText.Get("F1 快捷键");
 
         ToolTipService.SetToolTip(PrevGroupButton, UiText.Get("切换到上一组（←）"));
         ToolTipService.SetToolTip(NextGroupButton, UiText.Get("切换到下一组（→）"));
@@ -214,9 +215,12 @@ public sealed partial class SimilarWallpapersWindow : Window
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         bool light = palette.IsLight;
 
-        bool darkLiveGlass = palette.IsTranslucent && !light && signature.Material.LiveGlassAttached;
+        bool darkLiveGlass = palette.IsTranslucent && !light && (signature.Material.LiveGlassAttached || palette.Panel.A == 0);
         WindowMaterialHelper.SetBrushColor(_panelBrush, darkLiveGlass ? palette.Panel : ClampAlpha(palette.Panel, 134, 218));
         WindowMaterialHelper.SetBrushColor(_panelSubtleBrush, darkLiveGlass ? palette.PanelSubtle : ClampAlpha(palette.PanelSubtle, 24, 96));
+        WindowMaterialHelper.SetBrushColor(_footerGlazeBrush, darkLiveGlass && !theme.IsHighContrast
+            ? Color.FromArgb(0x32, 0x08, 0x0D, 0x16)
+            : Colors.Transparent);
         WindowMaterialHelper.SetBrushColor(_cardBrush, darkLiveGlass ? palette.Card : ClampAlpha(palette.Card, 150, 214));
         WindowMaterialHelper.SetBrushColor(_cardHoverBrush, darkLiveGlass ? palette.CardHover : ClampAlpha(palette.CardHover, 166, 228));
         WindowMaterialHelper.SetBrushColor(_cardHoverBorderBrush, light ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
@@ -287,7 +291,7 @@ public sealed partial class SimilarWallpapersWindow : Window
             EmptyResetIgnoredButton.Background = _panelSubtleBrush;
             EmptyResetIgnoredButton.BorderBrush = _borderHairlineBrush;
 
-            StatusFooterBorder.Background = _transparentBrush;
+            StatusFooterBorder.Background = _footerGlazeBrush;
             BusyRing.Foreground = _accentBrush;
             StatusTextBlock.Foreground = _textSecondaryBrush;
             FooterHintText.Foreground = _textSecondaryBrush;
@@ -321,6 +325,11 @@ public sealed partial class SimilarWallpapersWindow : Window
         if (_isClosed) return;
         UpdateTitleBarPassthroughRects();
         UpdateCardCoverDimensions();
+        // Avoid landing initial keyboard focus rectangle on the secondary titlebar shortcut icon button.
+        if (GroupPickerCombo.IsEnabled)
+            GroupPickerCombo.Focus(FocusState.Programmatic);
+        else if (EmptyCloseButton.Visibility == Visibility.Visible)
+            EmptyCloseButton.Focus(FocusState.Programmatic);
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)

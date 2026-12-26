@@ -73,6 +73,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperHdExporter.cs" Link="WallpaperHdExporter.cs" />
     <Compile Include="..\..\WallArchivist\Services\SimilarWallpaperMatcher.cs" Link="SimilarWallpaperMatcher.cs" />
     <Compile Include="..\..\WallArchivist\Services\SimilarWallpaperCompareModel.cs" Link="SimilarWallpaperCompareModel.cs" />
+    <Compile Include="..\..\WallArchivist\Services\SimilarWallpaperScanner.cs" Link="SimilarWallpaperScanner.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotCardDetector.cs" Link="ScreenshotCardDetector.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotTitleCleaner.cs" Link="ScreenshotTitleCleaner.cs" />
     <Compile Include="..\..\WallArchivist\Services\ScreenshotVisualScorer.cs" Link="ScreenshotVisualScorer.cs" />

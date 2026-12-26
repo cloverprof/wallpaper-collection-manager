@@ -649,6 +649,7 @@ WallArchivist.ClassificationChecks.W22FxAndVaultRoundTripChecks.Run(Check);
 WallArchivist.ClassificationChecks.W24TrayAndBilibiliLogicChecks.Run(Check);
 WallArchivist.ClassificationChecks.W25LocalizationAndDialogThemeChecks.Run(Check);
 WallArchivist.ClassificationChecks.W30HealthAndGlassChecks.Run(Check);
+WallArchivist.ClassificationChecks.W33SimilarScannerPerfChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 

@@ -70,7 +70,8 @@
             </Grid>
 
             <Button x:Name="ShortcutsHelpButton" Grid.Column="1" Style="{StaticResource SimCompactIconButtonStyle}"
-                    VerticalAlignment="Center" Margin="0,0,6,0">
+                    VerticalAlignment="Center" Margin="0,0,6,0"
+                    TabIndex="100" AllowFocusOnInteraction="False">
                 <FontIcon x:Name="ShortcutsIcon" Glyph="&#xE765;" FontSize="13" />
                 <Button.Flyout>
                     <Flyout Placement="BottomEdgeAlignedRight">

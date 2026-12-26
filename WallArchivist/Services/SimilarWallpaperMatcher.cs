@@ -27,6 +27,10 @@ internal sealed class WallpaperVisualSignature
     public float[] Cb8 { get; }
     public float[] Cr8 { get; }
     public float LumaStdDev { get; }
+    internal float[] CoarseInnerUnit28 { get; }
+    internal bool HasValidCoarseInner { get; }
+    internal float[]? ZoomCoarseVectors { get; }
+    internal uint ZoomCoarseValidMask { get; }
 
     public WallpaperVisualSignature(
         ulong across, ulong down, double rawAspect, double contentAspect,
@@ -51,6 +55,13 @@ internal sealed class WallpaperVisualSignature
         Cb8 = cb8;
         Cr8 = cr8;
         LumaStdDev = lumaStdDev;
+
+        CoarseInnerUnit28 = SimilarWallpaperMatcher.BuildCoarseInnerUnit28(normPatch10, out bool hasValidInner);
+        HasValidCoarseInner = hasValidInner;
+        uint mask = 0;
+        if (lumaStdDev >= 12f)
+            ZoomCoarseVectors = SimilarWallpaperMatcher.BuildZoomCoarseVectors(luma32, out mask);
+        ZoomCoarseValidMask = mask;
     }
 }
 
@@ -285,9 +296,98 @@ internal static class SimilarWallpaperMatcher
         return SimilarMatchKind.None;
     }
 
+    private const int CoarseVectorStride = 28;
+    private static readonly (float Rx, float Ry, float Size)[] ZoomWindows = BuildZoomWindowTable();
+
+    private static (float Rx, float Ry, float Size)[] BuildZoomWindowTable()
+    {
+        float[] scales = [0.84f, 0.78f, 0.70f];
+        float[] offsets = [0.5f, 0.0f, 1.0f];
+        var list = new (float Rx, float Ry, float Size)[scales.Length * offsets.Length * offsets.Length];
+        int k = 0;
+        foreach (float s in scales)
+        {
+            float slack = 1f - s;
+            foreach (float fy in offsets)
+                foreach (float fx in offsets)
+                    list[k++] = (fx * slack, fy * slack, s);
+        }
+        return list;
+    }
+
+    internal static float[] BuildCoarseInnerUnit28(float[] normPatch10, out bool valid)
+    {
+        const int n10 = WallpaperVisualSignature.PatchSize;
+        var vec = new float[CoarseVectorStride];
+        float sum = 0f, sq = 0f;
+        int k = 0;
+        for (int y = 0; y < n10; y += 2)
+        {
+            for (int x = 0; x < n10; x += 2)
+            {
+                float iv = normPatch10[y * n10 + x];
+                vec[k++] = iv;
+                sum += iv;
+                sq += iv * iv;
+            }
+        }
+        float iVar = sq - (sum * sum) * 0.04f;
+        if (iVar <= 1e-4f)
+        {
+            valid = false;
+            return vec;
+        }
+        float mean = sum * 0.04f;
+        float invNorm = 1f / MathF.Sqrt(iVar);
+        for (int i = 0; i < 25; i++)
+            vec[i] = (vec[i] - mean) * invNorm;
+        valid = true;
+        return vec;
+    }
+
+    internal static float[] BuildZoomCoarseVectors(byte[] luma32, out uint validMask)
+    {
+        const int n10 = WallpaperVisualSignature.PatchSize;
+        const int n32 = WallpaperVisualSignature.HighResSize;
+        var vectors = new float[ZoomWindows.Length * CoarseVectorStride];
+        uint mask = 0;
+        Span<float> tmp = stackalloc float[25];
+
+        for (int w = 0; w < ZoomWindows.Length; w++)
+        {
+            var (rx, ry, size) = ZoomWindows[w];
+            float sum = 0f, sq = 0f;
+            int k = 0;
+            for (int y = 0; y < n10; y += 2)
+            {
+                float v = ry + (y + 0.5f) / n10 * size;
+                for (int x = 0; x < n10; x += 2)
+                {
+                    float u = rx + (x + 0.5f) / n10 * size;
+                    float val = SampleBilinearByte(luma32, n32, n32, u, v);
+                    tmp[k++] = val;
+                    sum += val;
+                    sq += val * val;
+                }
+            }
+            float cVar = sq - (sum * sum) * 0.04f;
+            if (cVar < 2000f) continue;
+
+            mask |= 1u << w;
+            float mean = sum * 0.04f;
+            float invNorm = 1f / MathF.Sqrt(cVar);
+            int dstBase = w * CoarseVectorStride;
+            for (int i = 0; i < 25; i++)
+                vectors[dstBase + i] = (tmp[i] - mean) * invNorm;
+        }
+
+        validMask = mask;
+        return vectors;
+    }
+
     private static bool MatchesAsCroppedSubwindow(WallpaperVisualSignature outer, WallpaperVisualSignature inner, double aspectRatio)
     {
-        if (inner.LumaStdDev < 12f || outer.LumaStdDev < 12f) return false;
+        if (inner.LumaStdDev < 12f || outer.LumaStdDev < 12f || !inner.HasValidCoarseInner) return false;
 
         Span<float> patchLuma = stackalloc float[WallpaperVisualSignature.PatchSize * WallpaperVisualSignature.PatchSize];
         Span<float> patchNorm = stackalloc float[WallpaperVisualSignature.PatchSize * WallpaperVisualSignature.PatchSize];
@@ -333,22 +433,20 @@ internal static class SimilarWallpaperMatcher
             }
         }
 
-        // 2. Same-aspect zoom / pan crops (84%, 78%, 70% across 3x3 offsets)
-        if (aspectRatio <= 1.25)
+        // 2. Same-aspect zoom / pan crops (84%, 78%, 70% across 3x3 offsets) using precomputed SIMD coarse vectors
+        if (aspectRatio <= 1.25 && outer.ZoomCoarseVectors is { } coarseVectors && outer.ZoomCoarseValidMask != 0)
         {
-            ReadOnlySpan<float> scales = [0.84f, 0.78f, 0.70f];
-            ReadOnlySpan<float> offsets = [0.5f, 0.0f, 1.0f];
-            foreach (float s in scales)
+            uint validMask = outer.ZoomCoarseValidMask;
+            ReadOnlySpan<float> innerUnit = inner.CoarseInnerUnit28;
+            for (int w = 0; w < ZoomWindows.Length; w++)
             {
-                float slack = 1f - s;
-                foreach (float fy in offsets)
-                {
-                    foreach (float fx in offsets)
-                    {
-                        if (EvaluatePatch(outer, inner, fx * slack, fy * slack, s, s, patchLuma, patchNorm))
-                            return true;
-                    }
-                }
+                if (((validMask >> w) & 1u) == 0) continue;
+                float coarseNcc = Dot28(coarseVectors.AsSpan(w * CoarseVectorStride, CoarseVectorStride), innerUnit);
+                if (coarseNcc < 0.72f) continue;
+
+                var win = ZoomWindows[w];
+                if (VerifyPatchFull(outer, inner, win.Rx, win.Ry, win.Size, win.Size, patchLuma, patchNorm))
+                    return true;
             }
         }
 
@@ -361,14 +459,12 @@ internal static class SimilarWallpaperMatcher
         Span<float> patchLuma, Span<float> patchNorm)
     {
         const int n10 = WallpaperVisualSignature.PatchSize;
-        const int n10Sq = n10 * n10;
         const int n32 = WallpaperVisualSignature.HighResSize;
-        const int n16 = WallpaperVisualSignature.LumaSize;
-        const int n8 = WallpaperVisualSignature.ChromaSize;
 
-        // Coarse 5x5 (25-sample) pre-check: rejects >97% of non-matching crop windows in ~1/4 the cost
+        // Coarse 5x5 (25-sample) pre-check using precomputed zero-mean unit inner vector
         float cSum = 0f, cSq = 0f, cDot = 0f;
-        float iSum = 0f, iSq = 0f;
+        float[] innerUnit = inner.CoarseInnerUnit28;
+        int k = 0;
         for (int y = 0; y < n10; y += 2)
         {
             float v = ry + (y + 0.5f) / n10 * rh;
@@ -376,19 +472,29 @@ internal static class SimilarWallpaperMatcher
             {
                 float u = rx + (x + 0.5f) / n10 * rw;
                 float val = SampleBilinearByte(outer.Luma32, n32, n32, u, v);
-                float iv = inner.NormPatch10[y * n10 + x];
                 cSum += val;
                 cSq += val * val;
-                cDot += val * iv;
-                iSum += iv;
-                iSq += iv * iv;
+                cDot += val * innerUnit[k++];
             }
         }
         float cVar = cSq - (cSum * cSum) * 0.04f;
-        float iVar = iSq - (iSum * iSum) * 0.04f;
-        if (cVar < 2000f || iVar <= 1e-4f) return false;
-        float coarseNcc = (cDot - cSum * iSum * 0.04f) / MathF.Sqrt(cVar * iVar);
+        if (cVar < 2000f) return false;
+        float coarseNcc = cDot / MathF.Sqrt(cVar);
         if (coarseNcc < 0.72f) return false;
+
+        return VerifyPatchFull(outer, inner, rx, ry, rw, rh, patchLuma, patchNorm);
+    }
+
+    private static bool VerifyPatchFull(
+        WallpaperVisualSignature outer, WallpaperVisualSignature inner,
+        float rx, float ry, float rw, float rh,
+        Span<float> patchLuma, Span<float> patchNorm)
+    {
+        const int n10 = WallpaperVisualSignature.PatchSize;
+        const int n10Sq = n10 * n10;
+        const int n32 = WallpaperVisualSignature.HighResSize;
+        const int n16 = WallpaperVisualSignature.LumaSize;
+        const int n8 = WallpaperVisualSignature.ChromaSize;
 
         // Full 10x10 verification on candidates passing coarse pre-check
         float mean = 0f;
@@ -543,11 +649,38 @@ internal static class SimilarWallpaperMatcher
         return norm;
     }
 
+    private static float Dot28(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+    {
+        int i = 0;
+        float sum = 0f;
+        if (Vector.IsHardwareAccelerated)
+        {
+            int stride = Vector<float>.Count;
+            var acc = Vector<float>.Zero;
+            for (; i <= CoarseVectorStride - stride; i += stride)
+                acc += new Vector<float>(a.Slice(i, stride)) * new Vector<float>(b.Slice(i, stride));
+            sum = Vector.Dot(acc, Vector<float>.One);
+        }
+        for (; i < 25; i++)
+            sum += a[i] * b[i];
+        return sum;
+    }
+
     private static float ComputeDotMean(float[] a, float[] b)
     {
+        int len = a.Length;
+        int i = 0;
         float sum = 0f;
-        for (int i = 0; i < a.Length; i++) sum += a[i] * b[i];
-        return sum / a.Length;
+        if (Vector.IsHardwareAccelerated)
+        {
+            int stride = Vector<float>.Count;
+            var acc = Vector<float>.Zero;
+            for (; i <= len - stride; i += stride)
+                acc += new Vector<float>(a, i) * new Vector<float>(b, i);
+            sum = Vector.Dot(acc, Vector<float>.One);
+        }
+        for (; i < len; i++) sum += a[i] * b[i];
+        return sum / len;
     }
 
     private static float ComputeChromaDistance(float[] cbA, float[] crA, float[] cbB, float[] crB)
