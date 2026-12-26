@@ -344,8 +344,8 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         try
         {
             Directory.CreateDirectory(_cacheDir);
-            string json = JsonSerializer.Serialize(payload, JsonOpts);
-            File.WriteAllText(tempPath, json);
+            using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 8192))
+                JsonSerializer.Serialize(fs, payload, JsonOpts);
             File.Move(tempPath, _indexPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

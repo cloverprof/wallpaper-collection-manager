@@ -406,6 +406,11 @@ public sealed partial class WorkshopBrowserWindow
         }
         finally
         {
+            if (ReferenceEquals(_searchCts, cts))
+            {
+                _searchCts = null;
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
             if (epoch == _requestEpoch && !_isClosed)
                 SetSearchBusy(false);
         }
@@ -454,6 +459,11 @@ public sealed partial class WorkshopBrowserWindow
         }
         finally
         {
+            if (ReferenceEquals(_searchCts, cts))
+            {
+                _searchCts = null;
+                try { cts.Dispose(); } catch (ObjectDisposedException) { }
+            }
             if (epoch == _requestEpoch && !_isClosed)
                 SetSearchBusy(false);
         }

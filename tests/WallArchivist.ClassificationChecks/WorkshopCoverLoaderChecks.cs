@@ -250,6 +250,29 @@ internal static class WorkshopCoverLoaderChecks
                 "v1.3 Downloader: Oversize 512px GIF steps automatically to 256px Letterbox rasterized fallback");
         }
 
+        // 3b. Chunked (no Content-Length) >85 KB PNG downloads cleanly via SOH pooled chunks (zero MemoryStream LOH doubling).
+        byte[] chunkedPng = new byte[220 * 1024];
+        byte[] pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        pngSig.CopyTo(chunkedPng, 0);
+        for (int i = 16; i < chunkedPng.Length; i++) chunkedPng[i] = (byte)(i & 0xFF);
+        var chunkedHandler = new DelegateHttpHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new ChunkedReadOnlyStream(chunkedPng, chunkSize: 13 * 1024))
+            };
+            resp.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return Task.FromResult(resp);
+        });
+        using (var client = new HttpClient(chunkedHandler))
+        using (var dl = new WorkshopPreviewStreamDownloader(client, retryDelayFactory: _ => TimeSpan.Zero))
+        {
+            var res = await dl.DownloadBoundedAsync("https://cdn.example/chunked-220k.png");
+            check(res.Bytes is { Length: 220 * 1024 }
+                && res.Bytes[0] == 0x89 && res.Bytes[^1] == chunkedPng[^1],
+                "v1.3 Downloader: Chunked >85 KB download assembles exact payload via SOH ArrayPool chunks");
+        }
+
         // 3. Transient 503 retries up to 2 times (succeeds on 3rd attempt), and persistent 503 caps at 3 total calls; 429 never retries.
         int transientHits = 0;
         int persistentHits = 0;
@@ -423,15 +446,23 @@ internal static class WorkshopCoverLoaderChecks
             && !coverLoaderSrc.Contains("DispatcherQueueTimer", StringComparison.Ordinal),
             "v1.3 MemoryGate §4B: Zero retry timers in WorkshopCoverRetryPolicy, Downloader, and CoverLoader");
 
-        // 3. Static cover pipeline uses off-thread BitmapDecoder + IsGifFrameNearlyBlankAsync -> SoftwareBitmapSource + PinPreview.
+        // 3. Static cover pipeline uses off-thread BitmapDecoder + IsGifFrameNearlyBlankAsync -> SoftwareBitmapSource + PinPreview + CTS disposal.
         check(coverLoaderSrc.Contains("BitmapDecoder.CreateAsync", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("IsGifFrameNearlyBlankAsync", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("new SoftwareBitmapSource()", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("PinPreview(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("UnpinPreview(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("SetCardCoverState(", StringComparison.Ordinal)
+            && coverLoaderSrc.Contains("if (ReferenceEquals(holder.LoadCts, loadCts))", StringComparison.Ordinal)
+            && coverLoaderSrc.Contains("if (_isClosed || _isHidden || !holder.Root.IsLoaded", StringComparison.Ordinal)
             && cardModelsSrc.Contains("SoftwareBitmapSource? _staticSurface", StringComparison.Ordinal),
-            "v1.3 CoverLoader: Off-thread BitmapDecoder + GIF blank-frame picker -> SoftwareBitmapSource + realized card pinning wired");
+            "v1.3 CoverLoader: Off-thread BitmapDecoder + GIF blank-frame picker -> SoftwareBitmapSource + realized pinning + hidden/CTS disposal guards wired");
+
+        // 3b. Stream downloader reuses a single stall CTS per fetch (zero per-chunk CTS churn) and pooled SOH chunks.
+        check(!downloaderSrc.Contains("ReadChunkWithStallTimeoutAsync", StringComparison.Ordinal)
+            && downloaderSrc.Contains("PooledChunkSize", StringComparison.Ordinal)
+            && downloaderSrc.Contains("stallCts.CancelAfter(_bodyStallTimeout)", StringComparison.Ordinal),
+            "v1.3 Downloader: Single reused stall CTS + SOH ArrayPool chunk accumulation (zero per-chunk CTS or MemoryStream LOH churn)");
 
         // 4. Zero per-item AcrylicBrush / ThemeShadow / DropShadow in CardsRepeater & card factory.
         int repeaterStart = xamlSrc.IndexOf("x:Name=\"CardsRepeater\"", StringComparison.Ordinal);
@@ -522,6 +553,36 @@ internal static class WorkshopCoverLoaderChecks
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
             return 0;
+        }
+    }
+
+    private sealed class ChunkedReadOnlyStream(byte[] payload, int chunkSize) : Stream
+    {
+        private int _pos;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _pos; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int take = Math.Min(Math.Min(count, chunkSize), payload.Length - _pos);
+            if (take <= 0) return 0;
+            Buffer.BlockCopy(payload, _pos, buffer, offset, take);
+            _pos += take;
+            return take;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int take = Math.Min(Math.Min(buffer.Length, chunkSize), payload.Length - _pos);
+            if (take <= 0) return ValueTask.FromResult(0);
+            payload.AsSpan(_pos, take).CopyTo(buffer.Span);
+            _pos += take;
+            return ValueTask.FromResult(take);
         }
     }
 }

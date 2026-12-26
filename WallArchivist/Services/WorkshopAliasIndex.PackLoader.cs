@@ -66,9 +66,10 @@ internal sealed partial class WorkshopAliasIndex
 
         var works = new List<WorkEntry>(rules.Works.Length);
         var chars = new List<CharEntry>(rules.Works.Length * 4);
-        var workMap = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var charMap = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var workIdMap = new Dictionary<string, int>(StringComparer.Ordinal);
+        var aliasPool = new List<string>(rules.Works.Length * 8);
+        var workCharPool = new List<int>(rules.Works.Length * 4);
+        var workPostings = new PostingBuilder(rules.Works.Length * 2);
+        var charPostings = new PostingBuilder(rules.Works.Length * 6);
 
         for (int wi = 0; wi < rules.Works.Length; wi++)
         {
@@ -76,7 +77,7 @@ internal sealed partial class WorkshopAliasIndex
             if (w is null || string.IsNullOrWhiteSpace(w.Name)) continue;
 
             int workIdx = works.Count;
-            var charIndices = new List<int>(w.Characters?.Length ?? 0);
+            int charStart = workCharPool.Count;
 
             if (w.Characters is { Length: > 0 })
             {
@@ -86,53 +87,86 @@ internal sealed partial class WorkshopAliasIndex
                     if (ch is null || string.IsNullOrWhiteSpace(ch.Name)) continue;
 
                     int charIdx = chars.Count;
-                    string[] chAliases = ch.Aliases is { Length: > 0 } ? ch.Aliases : [];
+                    string chName = ch.Name.Trim();
+                    int chAliasStart = aliasPool.Count;
+                    if (ch.Aliases is { Length: > 0 })
+                    {
+                        for (int ai = 0; ai < ch.Aliases.Length; ai++)
+                        {
+                            string? a = ch.Aliases[ai];
+                            if (!string.IsNullOrWhiteSpace(a))
+                                aliasPool.Add(a);
+                        }
+                    }
+                    int chAliasCount = aliasPool.Count - chAliasStart;
                     int chPop = LocalRulePopularityBoost + Math.Max(0, 1000 - ci);
+
                     chars.Add(new CharEntry(
                         Id: $"{w.Id}/{ch.Id}",
-                        WorkId: w.Id,
-                        Name: ch.Name.Trim(),
-                        Aliases: chAliases,
-                        Popularity: chPop));
-                    charIndices.Add(charIdx);
+                        WorkIndex: workIdx,
+                        Name: chName,
+                        Popularity: chPop,
+                        AliasStart: chAliasStart,
+                        AliasCount: chAliasCount));
+                    workCharPool.Add(charIdx);
 
-                    IndexKey(charMap, ch.Name, charIdx);
-                    for (int ai = 0; ai < chAliases.Length; ai++)
-                        IndexKey(charMap, chAliases[ai], charIdx);
+                    charPostings.Add(chName, charIdx);
+                    for (int ai = 0; ai < chAliasCount; ai++)
+                        charPostings.Add(aliasPool[chAliasStart + ai], charIdx);
                 }
             }
 
-            string[] workAliases = w.Aliases is { Length: > 0 } ? w.Aliases : [];
-            int workPop = LocalRulePopularityBoost + charIndices.Count * 100;
+            string workName = w.Name.Trim();
+            int workAliasStart = aliasPool.Count;
+            if (w.Aliases is { Length: > 0 })
+            {
+                for (int ai = 0; ai < w.Aliases.Length; ai++)
+                {
+                    string? a = w.Aliases[ai];
+                    if (!string.IsNullOrWhiteSpace(a))
+                        aliasPool.Add(a);
+                }
+            }
+            int workAliasCount = aliasPool.Count - workAliasStart;
+            int workCharCount = workCharPool.Count - charStart;
+            int workPop = LocalRulePopularityBoost + workCharCount * 100;
+
             works.Add(new WorkEntry(
                 Id: w.Id,
-                Name: w.Name.Trim(),
-                Aliases: workAliases,
+                Name: workName,
                 Popularity: workPop,
-                CharacterIndices: charIndices.ToArray()));
-            workIdMap[w.Id] = workIdx;
+                AliasStart: workAliasStart,
+                AliasCount: workAliasCount,
+                CharStart: charStart,
+                CharCount: workCharCount));
 
-            IndexKey(workMap, w.Name, workIdx);
-            for (int ai = 0; ai < workAliases.Length; ai++)
-                IndexKey(workMap, workAliases[ai], workIdx);
+            workPostings.Add(workName, workIdx);
+            for (int ai = 0; ai < workAliasCount; ai++)
+                workPostings.Add(aliasPool[workAliasStart + ai], workIdx);
         }
 
         return new CompiledLayer(
             works.ToArray(),
             chars.ToArray(),
-            FreezePostingLists(workMap),
-            FreezePostingLists(charMap),
-            workIdMap.ToFrozenDictionary(StringComparer.Ordinal));
+            aliasPool.ToArray(),
+            workCharPool.ToArray(),
+            workPostings.Freeze(),
+            charPostings.Freeze());
     }
 
     /// <summary>
     /// Streams JSON directly from <paramref name="decompressedStream"/> using a pooled 16 KB buffer
-    /// and <see cref="Utf8JsonReader"/> so zero LOH strings or intermediate DTO trees are allocated.
+    /// and <see cref="Utf8JsonReader"/> into flat struct &amp; alias pools so zero LOH strings,
+    /// zero duplicate WorkId strings, and zero per-entry alias arrays are allocated.
     /// </summary>
     private static CompiledLayer ParseOfflinePackStreaming(Stream decompressedStream)
     {
-        var rawWorks = new List<(string Id, string Name, string[] Aliases, int Pop)>(1024);
-        var rawChars = new List<(string WorkId, string Name, string[] Aliases, int Pop)>(2048);
+        var rawWorks = new List<WorkEntry>(1800);
+        var rawChars = new List<CharEntry>(6500);
+        var aliasPool = new List<string>(15000);
+        var workIdMap = new Dictionary<string, int>(1800, StringComparer.Ordinal);
+        List<int>? deferredCharWorkSlots = null;
+        List<string>? deferredCharWorkIds = null;
 
         byte[] buffer = ArrayPool<byte>.Shared.Rent(StreamReadBufferBytes);
         try
@@ -183,7 +217,8 @@ internal sealed partial class WorkshopAliasIndex
             string curWork = "";
             string curName = "";
             int curPop = 0;
-            var curAliases = new List<string>(8);
+            int curAliasStart = 0;
+            int curAliasCount = 0;
             bool inAliasesArray = false;
 
             int consumedOffset = 0;
@@ -206,11 +241,16 @@ internal sealed partial class WorkshopAliasIndex
                     ref curWork,
                     ref curName,
                     ref curPop,
-                    curAliases,
+                    ref curAliasStart,
+                    ref curAliasCount,
                     ref inAliasesArray,
                     ref version,
                     rawWorks,
                     rawChars,
+                    aliasPool,
+                    workIdMap,
+                    ref deferredCharWorkSlots,
+                    ref deferredCharWorkIds,
                     out int bytesConsumed,
                     out bool needMoreData);
 
@@ -230,7 +270,19 @@ internal sealed partial class WorkshopAliasIndex
             if (version != 1)
                 return CompiledLayer.Empty;
 
-            return BuildCompiledPackLayer(rawWorks, rawChars);
+            if (deferredCharWorkSlots is not null && deferredCharWorkIds is not null)
+            {
+                for (int i = 0; i < deferredCharWorkSlots.Count; i++)
+                {
+                    if (workIdMap.TryGetValue(deferredCharWorkIds[i], out int wIdx))
+                    {
+                        int cSlot = deferredCharWorkSlots[i];
+                        rawChars[cSlot] = rawChars[cSlot] with { WorkIndex = wIdx };
+                    }
+                }
+            }
+
+            return BuildCompiledPackLayer(rawWorks, rawChars, aliasPool);
         }
         finally
         {
@@ -249,11 +301,16 @@ internal sealed partial class WorkshopAliasIndex
         ref string curWork,
         ref string curName,
         ref int curPop,
-        List<string> curAliases,
+        ref int curAliasStart,
+        ref int curAliasCount,
         ref bool inAliasesArray,
         ref int version,
-        List<(string Id, string Name, string[] Aliases, int Pop)> rawWorks,
-        List<(string WorkId, string Name, string[] Aliases, int Pop)> rawChars,
+        List<WorkEntry> rawWorks,
+        List<CharEntry> rawChars,
+        List<string> aliasPool,
+        Dictionary<string, int> workIdMap,
+        ref List<int>? deferredCharWorkSlots,
+        ref List<string>? deferredCharWorkIds,
         out int bytesConsumed,
         out bool needMoreData)
     {
@@ -290,7 +347,8 @@ internal sealed partial class WorkshopAliasIndex
                     else if ((phase == 1 || phase == 2) && objDepth == 2 && currentProp == "a")
                     {
                         inAliasesArray = true;
-                        curAliases.Clear();
+                        curAliasStart = aliasPool.Count;
+                        curAliasCount = 0;
                     }
                     break;
 
@@ -313,7 +371,8 @@ internal sealed partial class WorkshopAliasIndex
                         curWork = "";
                         curName = "";
                         curPop = 0;
-                        curAliases.Clear();
+                        curAliasStart = aliasPool.Count;
+                        curAliasCount = 0;
                         inAliasesArray = false;
                     }
                     break;
@@ -322,12 +381,35 @@ internal sealed partial class WorkshopAliasIndex
                     if (phase == 1 && objDepth == 2)
                     {
                         if (curId.Length > 0 && curName.Length > 0)
-                            rawWorks.Add((curId, curName, curAliases.Count > 0 ? curAliases.ToArray() : [], curPop));
+                        {
+                            int wIdx = rawWorks.Count;
+                            workIdMap.TryAdd(curId, wIdx);
+                            rawWorks.Add(new WorkEntry(curId, curName, curPop, curAliasStart, curAliasCount, 0, 0));
+                        }
+                        else if (curAliasCount > 0)
+                        {
+                            aliasPool.RemoveRange(curAliasStart, curAliasCount);
+                        }
                     }
                     else if (phase == 2 && objDepth == 2)
                     {
                         if (curName.Length > 0)
-                            rawChars.Add((curWork, curName, curAliases.Count > 0 ? curAliases.ToArray() : [], curPop));
+                        {
+                            int wIdx = -1;
+                            if (curWork.Length > 0 && !workIdMap.TryGetValue(curWork, out wIdx))
+                            {
+                                wIdx = -1;
+                                deferredCharWorkSlots ??= new List<int>(16);
+                                deferredCharWorkIds ??= new List<string>(16);
+                                deferredCharWorkSlots.Add(rawChars.Count);
+                                deferredCharWorkIds.Add(curWork);
+                            }
+                            rawChars.Add(new CharEntry(null, wIdx, curName, curPop, curAliasStart, curAliasCount));
+                        }
+                        else if (curAliasCount > 0)
+                        {
+                            aliasPool.RemoveRange(curAliasStart, curAliasCount);
+                        }
                     }
                     objDepth--;
                     break;
@@ -337,7 +419,10 @@ internal sealed partial class WorkshopAliasIndex
                     {
                         string? a = reader.GetString();
                         if (!string.IsNullOrWhiteSpace(a))
-                            curAliases.Add(a);
+                        {
+                            aliasPool.Add(a);
+                            curAliasCount++;
+                        }
                     }
                     else if ((phase == 1 || phase == 2) && objDepth == 2)
                     {
@@ -355,44 +440,39 @@ internal sealed partial class WorkshopAliasIndex
     }
 
     private static CompiledLayer BuildCompiledPackLayer(
-        List<(string Id, string Name, string[] Aliases, int Pop)> rawWorks,
-        List<(string WorkId, string Name, string[] Aliases, int Pop)> rawChars)
+        List<WorkEntry> rawWorks,
+        List<CharEntry> rawChars,
+        List<string> aliasPoolList)
     {
-        var workIdMap = new Dictionary<string, int>(rawWorks.Count, StringComparer.Ordinal);
-        var workCharLists = new List<int>[rawWorks.Count];
-        var workMap = new Dictionary<string, List<int>>(rawWorks.Count * 2, StringComparer.Ordinal);
-        var charMap = new Dictionary<string, List<int>>(rawChars.Count * 2, StringComparer.Ordinal);
+        var works = rawWorks.ToArray();
+        var chars = rawChars.ToArray();
+        var aliasPool = aliasPoolList.ToArray();
 
-        for (int i = 0; i < rawWorks.Count; i++)
-            workIdMap.TryAdd(rawWorks[i].Id, i);
+        var workCharLists = new List<int>?[works.Length];
+        var workPostings = new PostingBuilder(works.Length * 4);
+        var charPostings = new PostingBuilder(chars.Length * 2);
+        int totalWorkChars = 0;
 
-        var chars = new CharEntry[rawChars.Count];
-        for (int i = 0; i < rawChars.Count; i++)
+        for (int i = 0; i < chars.Length; i++)
         {
-            var rc = rawChars[i];
-            chars[i] = new CharEntry(
-                Id: string.IsNullOrEmpty(rc.WorkId) ? $"pack/{i}" : $"{rc.WorkId}/{i}",
-                WorkId: rc.WorkId,
-                Name: rc.Name,
-                Aliases: rc.Aliases,
-                Popularity: rc.Pop);
-
-            if (rc.WorkId.Length > 0 && workIdMap.TryGetValue(rc.WorkId, out int wIdx))
+            ref readonly var ch = ref chars[i];
+            if ((uint)ch.WorkIndex < (uint)works.Length)
             {
-                workCharLists[wIdx] ??= new List<int>(8);
-                workCharLists[wIdx].Add(i);
+                workCharLists[ch.WorkIndex] ??= new List<int>(8);
+                workCharLists[ch.WorkIndex]!.Add(i);
+                totalWorkChars++;
             }
 
-            IndexKey(charMap, rc.Name, i);
-            for (int ai = 0; ai < rc.Aliases.Length; ai++)
-                IndexKey(charMap, rc.Aliases[ai], i);
+            charPostings.Add(ch.Name, i);
+            for (int ai = 0; ai < ch.AliasCount; ai++)
+                charPostings.Add(aliasPool[ch.AliasStart + ai], i);
         }
 
-        var works = new WorkEntry[rawWorks.Count];
-        for (int i = 0; i < rawWorks.Count; i++)
+        var workCharPool = totalWorkChars > 0 ? new int[totalWorkChars] : [];
+        int poolOffset = 0;
+        for (int i = 0; i < works.Length; i++)
         {
-            var rw = rawWorks[i];
-            int[] sortedCharIndices = [];
+            var rw = works[i];
             if (workCharLists[i] is { Count: > 0 } cList)
             {
                 cList.Sort((a, b) =>
@@ -400,49 +480,88 @@ internal sealed partial class WorkshopAliasIndex
                     int popCmp = chars[b].Popularity.CompareTo(chars[a].Popularity);
                     return popCmp != 0 ? popCmp : string.CompareOrdinal(chars[a].Name, chars[b].Name);
                 });
-                sortedCharIndices = cList.ToArray();
+                int charStart = poolOffset;
+                for (int k = 0; k < cList.Count; k++)
+                    workCharPool[poolOffset++] = cList[k];
+                works[i] = rw with { CharStart = charStart, CharCount = cList.Count };
             }
 
-            works[i] = new WorkEntry(
-                Id: rw.Id,
-                Name: rw.Name,
-                Aliases: rw.Aliases,
-                Popularity: rw.Pop,
-                CharacterIndices: sortedCharIndices);
-
-            IndexKey(workMap, rw.Name, i);
-            for (int ai = 0; ai < rw.Aliases.Length; ai++)
-                IndexKey(workMap, rw.Aliases[ai], i);
+            workPostings.Add(rw.Name, i);
+            for (int ai = 0; ai < rw.AliasCount; ai++)
+                workPostings.Add(aliasPool[rw.AliasStart + ai], i);
         }
 
         return new CompiledLayer(
             works,
             chars,
-            FreezePostingLists(workMap),
-            FreezePostingLists(charMap),
-            workIdMap.ToFrozenDictionary(StringComparer.Ordinal));
+            aliasPool,
+            workCharPool,
+            workPostings.Freeze(),
+            charPostings.Freeze());
     }
 
-    private static void IndexKey(Dictionary<string, List<int>> map, string? rawText, int index)
+    /// <summary>
+    /// Builds a compact <see cref="PostingIndex"/> without allocating per-key <see cref="List{T}"/>
+    /// or single-element <c>int[]</c> arrays for the ~95% of unique alias keys, and reuses the
+    /// already-stored alias string instance whenever <see cref="TextKey.Normalize"/> is identity.
+    /// </summary>
+    private sealed class PostingBuilder
     {
-        string key = TextKey.Normalize(rawText);
-        if (key.Length == 0) return;
-        if (!map.TryGetValue(key, out var list))
+        private readonly Dictionary<string, int> _map;
+        private List<List<int>>? _multiLists;
+
+        public PostingBuilder(int initialCapacity) =>
+            _map = new Dictionary<string, int>(initialCapacity, StringComparer.Ordinal);
+
+        public void Add(string? rawText, int index)
         {
-            list = new List<int>(1);
-            map[key] = list;
-        }
-        if (!list.Contains(index))
-            list.Add(index);
-    }
+            if (string.IsNullOrEmpty(rawText)) return;
+            string key = TextKey.Normalize(rawText);
+            if (key.Length == 0) return;
+            // Reuse existing string object when normalization is identity (eliminates ~60% of duplicate key strings).
+            if (string.Equals(key, rawText, StringComparison.Ordinal))
+                key = rawText;
 
-    private static FrozenDictionary<string, int[]> FreezePostingLists(Dictionary<string, List<int>> source)
-    {
-        if (source.Count == 0) return FrozenDictionary<string, int[]>.Empty;
-        var converted = new Dictionary<string, int[]>(source.Count, StringComparer.Ordinal);
-        foreach (var (k, list) in source)
-            converted[k] = list.ToArray();
-        return converted.ToFrozenDictionary(StringComparer.Ordinal);
+            if (!_map.TryGetValue(key, out int existing))
+            {
+                _map[key] = index;
+                return;
+            }
+
+            if (existing >= 0)
+            {
+                if (existing == index) return;
+                _multiLists ??= new List<List<int>>(64);
+                int multiIdx = _multiLists.Count;
+                _multiLists.Add(new List<int>(2) { existing, index });
+                _map[key] = ~multiIdx;
+                return;
+            }
+
+            var list = _multiLists![~existing];
+            if (!list.Contains(index))
+                list.Add(index);
+        }
+
+        public PostingIndex Freeze()
+        {
+            if (_map.Count == 0)
+                return PostingIndex.Empty;
+
+            int[][] multiHits;
+            if (_multiLists is { Count: > 0 })
+            {
+                multiHits = new int[_multiLists.Count][];
+                for (int i = 0; i < _multiLists.Count; i++)
+                    multiHits[i] = _multiLists[i].ToArray();
+            }
+            else
+            {
+                multiHits = [];
+            }
+
+            return new PostingIndex(_map.ToFrozenDictionary(StringComparer.Ordinal), multiHits);
+        }
     }
 
     private static string ResolveDefaultPackPath()

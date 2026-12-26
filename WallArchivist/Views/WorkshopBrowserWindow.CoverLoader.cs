@@ -92,7 +92,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 if (ReferenceEquals(holder.BoundPreview, entry) || ReferenceEquals(holder.Cover.Source, entry.Source))
                 {
-                    holder.HoverGifTimer?.Stop();
+                    holder.CancelAndDisposeHoverGif(restoreStaticCover: false);
                     holder.DetachBoundGifFailedHandler();
                     if (holder.PinnedPreviewId != 0)
                     {
@@ -149,7 +149,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void StartCardPreview(CardHolder holder, WorkshopBrowseItem browseItem)
     {
-        if (_isClosed || !holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating)
+        if (_isClosed || _isHidden || !holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating)
             || holder.LoadCts is not null || holder.BoundPreview is not null)
         {
             return;
@@ -165,7 +165,7 @@ public sealed partial class WorkshopBrowserWindow
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         holder.LoadCts = cts;
         int gen = holder.BindGeneration;
-        _ = LoadCardPreviewAsync(holder, browseItem, gen, cts.Token);
+        _ = LoadCardPreviewAsync(holder, browseItem, gen, cts);
     }
 
     private void RetrySingleCardCover(CardHolder holder)
@@ -227,6 +227,7 @@ public sealed partial class WorkshopBrowserWindow
         holder.HoverGifCts = cts;
         var ct = cts.Token;
         int hideEpoch = Volatile.Read(ref _hideEpoch);
+        bool dispatchedToUi = false;
 
         try
         {
@@ -251,76 +252,101 @@ public sealed partial class WorkshopBrowserWindow
                 return;
             }
 
-            DispatcherQueue.TryEnqueue(async () =>
+            dispatchedToUi = DispatcherQueue.TryEnqueue(async () =>
             {
-                if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || ct.IsCancellationRequested || !holder.Hovered || !holder.Root.IsLoaded
-                    || holder.BindGeneration != gen || _motionMode != WorkshopPreviewMotionMode.HoverOnly
-                    || !CanPreview(browseItem.Item.Rating))
-                {
-                    return;
-                }
-
-                InMemoryRandomAccessStream? stream = null;
                 try
                 {
-                    var bmp = new BitmapImage
+                    if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || ct.IsCancellationRequested || !holder.Hovered || !holder.Root.IsLoaded
+                        || holder.BindGeneration != gen || _motionMode != WorkshopPreviewMotionMode.HoverOnly
+                        || !CanPreview(browseItem.Item.Rating) || !ReferenceEquals(holder.HoverGifCts, cts))
                     {
-                        DecodePixelHeight = 320,
-                        DecodePixelType = DecodePixelType.Physical,
-                        AutoPlay = true
-                    };
-                    stream = new InMemoryRandomAccessStream();
-                    await stream.WriteAsync(gifBytes.AsBuffer());
-                    if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !holder.Hovered || holder.BindGeneration != gen)
-                    {
-                        stream.Dispose();
-                        return;
-                    }
-                    await stream.FlushAsync();
-                    stream.Seek(0);
-                    await bmp.SetSourceAsync(stream);
-                    if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !holder.Hovered || holder.BindGeneration != gen)
-                    {
-                        stream.Dispose();
                         return;
                     }
 
-                    var entry = new BoundedPreviewEntry(stream)
+                    InMemoryRandomAccessStream? stream = null;
+                    try
                     {
-                        Source = bmp,
-                        AnimatedBitmap = bmp,
-                        IsAnimatedGif = true,
-                        SourceIsGif = true,
-                        AccountedBytes = gifBytes.Length
-                    };
-                    stream = null;
-
-                    ExceptionRoutedEventHandler? onFailed = null;
-                    onFailed = (_, _) =>
-                    {
-                        if (onFailed is not null)
+                        var bmp = new BitmapImage
                         {
-                            try { bmp.ImageFailed -= onFailed; } catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                            DecodePixelHeight = 320,
+                            DecodePixelType = DecodePixelType.Physical,
+                            AutoPlay = true
+                        };
+                        stream = new InMemoryRandomAccessStream();
+                        await stream.WriteAsync(gifBytes.AsBuffer());
+                        if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !holder.Hovered || holder.BindGeneration != gen || !ReferenceEquals(holder.HoverGifCts, cts))
+                        {
+                            stream.Dispose();
+                            return;
                         }
-                        if (!_isClosed && ReferenceEquals(holder.HoverGifPreview, entry))
-                            holder.CancelAndDisposeHoverGif(restoreStaticCover: true);
-                    };
-                    bmp.ImageFailed += onFailed;
+                        await stream.FlushAsync();
+                        stream.Seek(0);
+                        await bmp.SetSourceAsync(stream);
+                        if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested || !holder.Hovered || holder.BindGeneration != gen || !ReferenceEquals(holder.HoverGifCts, cts))
+                        {
+                            stream.Dispose();
+                            return;
+                        }
 
-                    holder.HoverGifPreview = entry;
-                    holder.HoverGifFailedHandler = onFailed;
-                    holder.Cover.Source = bmp;
-                    entry.SetPlaying(true);
+                        var entry = new BoundedPreviewEntry(stream)
+                        {
+                            Source = bmp,
+                            AnimatedBitmap = bmp,
+                            IsAnimatedGif = true,
+                            SourceIsGif = true,
+                            AccountedBytes = gifBytes.Length
+                        };
+                        stream = null;
+
+                        ExceptionRoutedEventHandler? onFailed = null;
+                        onFailed = (_, _) =>
+                        {
+                            if (onFailed is not null)
+                            {
+                                try { bmp.ImageFailed -= onFailed; } catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                            }
+                            if (!_isClosed && ReferenceEquals(holder.HoverGifPreview, entry))
+                                holder.CancelAndDisposeHoverGif(restoreStaticCover: true);
+                        };
+                        bmp.ImageFailed += onFailed;
+
+                        holder.HoverGifPreview = entry;
+                        holder.HoverGifFailedHandler = onFailed;
+                        holder.Cover.Source = bmp;
+                        entry.SetPlaying(true);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        stream?.Dispose();
+                        System.Diagnostics.Debug.WriteLine($"WorkshopBrowser hover GIF skipped ({browseItem.Id}): {ex.GetType().Name}");
+                    }
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                finally
                 {
-                    stream?.Dispose();
-                    System.Diagnostics.Debug.WriteLine($"WorkshopBrowser hover GIF skipped ({browseItem.Id}): {ex.GetType().Name}");
+                    if (ReferenceEquals(holder.HoverGifCts, cts))
+                    {
+                        holder.HoverGifCts = null;
+                        try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                    }
                 }
             });
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            if (!dispatchedToUi)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (ReferenceEquals(holder.HoverGifCts, cts))
+                    {
+                        holder.HoverGifCts = null;
+                        try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                    }
+                });
+            }
+        }
     }
 
     private void ApplyMotionModeToRealizedCards()
@@ -362,6 +388,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 holder.CancelPreviewLoad();
                 if (holder.PinnedPreviewId != 0) { UnpinPreview(holder.PinnedPreviewId); holder.PinnedPreviewId = 0; }
+                try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 holder.BoundPreview = null;
                 PurgePreviewEntries([gifItem.Id]);
                 StartCardPreview(holder, gifItem);
@@ -426,78 +453,97 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private async Task LoadCardPreviewAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationToken ct)
+    private async Task LoadCardPreviewAsync(CardHolder holder, WorkshopBrowseItem browseItem, int gen, CancellationTokenSource loadCts)
     {
-        if (_isClosed || ct.IsCancellationRequested || _previewCache is null || _previewDownloader is null) return;
-        ulong id = browseItem.Id;
-        int pageEpoch = _coverPageEpoch;
-        bool hasPreviewUrl = !string.IsNullOrWhiteSpace(browseItem.Item.PreviewUrl);
-
-        var entry = await _previewCache.GetOrLoadAsync(
-            id,
-            token => FetchAndDecodeCardPreviewAsync(browseItem.Item, token),
-            ct);
-
-        if (_isClosed || ct.IsCancellationRequested || holder.BindGeneration != gen)
-            return;
-        if (!holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating))
+        var ct = loadCts.Token;
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        try
         {
-            holder.CancelLoads();
-            return;
-        }
-        if (entry is null)
-        {
-            SetCardCoverState(holder, hasPreviewUrl ? CoverLoadState.Failed : CoverLoadState.NoPreview);
-            if (hasPreviewUrl)
-                RecordCoverOutcome(pageEpoch, succeeded: false);
-            return;
-        }
-        if (!WorkshopPreviewCachePolicy.CanBindPreview(entry.IsDisposed, entry.IsAnimatedGif, ToPlaybackMode(_motionMode)))
-        {
-            holder.CancelPreviewLoad();
-            SetCardCoverState(holder, hasPreviewUrl ? CoverLoadState.Failed : CoverLoadState.NoPreview);
-            return;
-        }
+            if (_isClosed || _isHidden || ct.IsCancellationRequested || _previewCache is null || _previewDownloader is null)
+                return;
 
-        SetCardCoverState(holder, CoverLoadState.Loaded);
-        RecordCoverOutcome(pageEpoch, succeeded: true);
-        holder.BoundPreview = entry;
+            ulong id = browseItem.Id;
+            int pageEpoch = _coverPageEpoch;
+            bool hasPreviewUrl = !string.IsNullOrWhiteSpace(browseItem.Item.PreviewUrl);
 
-        // Pin ALL realized visible cards (both static and animated) so LRU eviction never blanks Row 1.
-        if (holder.PinnedPreviewId != id)
-        {
-            if (holder.PinnedPreviewId != 0)
-                UnpinPreview(holder.PinnedPreviewId);
-            holder.PinnedPreviewId = id;
-            PinPreview(id);
-        }
+            var entry = await _previewCache.GetOrLoadAsync(
+                id,
+                token => FetchAndDecodeCardPreviewAsync(browseItem.Item, token),
+                ct);
 
-        holder.DetachBoundGifFailedHandler();
-        if (entry.IsAnimatedGif && entry.AnimatedBitmap is { } animatedBmp)
-        {
-            ExceptionRoutedEventHandler? onGifFailed = null;
-            onGifFailed = (_, _) =>
+            if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                || ct.IsCancellationRequested || holder.BindGeneration != gen)
             {
-                holder.DetachBoundGifFailedHandler();
-                if (!_isClosed && !_isHidden && ReferenceEquals(holder.BoundPreview, entry) && holder.BindGeneration == gen)
-                {
-                    if (holder.PinnedPreviewId != 0)
-                    {
-                        UnpinPreview(holder.PinnedPreviewId);
-                        holder.PinnedPreviewId = 0;
-                    }
-                    holder.BoundPreview = null;
-                    try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                    SetCardCoverState(holder, CoverLoadState.Failed);
-                }
-            };
-            animatedBmp.ImageFailed += onGifFailed;
-            holder.BoundGifFailedTarget = animatedBmp;
-            holder.BoundGifFailedHandler = onGifFailed;
-            entry.SetPlaying(_motionMode == WorkshopPreviewMotionMode.All);
-        }
+                return;
+            }
+            if (!holder.Root.IsLoaded || !CanPreview(browseItem.Item.Rating))
+            {
+                holder.CancelLoads();
+                return;
+            }
+            if (entry is null)
+            {
+                SetCardCoverState(holder, hasPreviewUrl ? CoverLoadState.Failed : CoverLoadState.NoPreview);
+                if (hasPreviewUrl)
+                    RecordCoverOutcome(pageEpoch, succeeded: false);
+                return;
+            }
+            if (!WorkshopPreviewCachePolicy.CanBindPreview(entry.IsDisposed, entry.IsAnimatedGif, ToPlaybackMode(_motionMode)))
+            {
+                holder.CancelPreviewLoad();
+                SetCardCoverState(holder, hasPreviewUrl ? CoverLoadState.Failed : CoverLoadState.NoPreview);
+                return;
+            }
 
-        holder.Cover.Source = entry.Source;
+            SetCardCoverState(holder, CoverLoadState.Loaded);
+            RecordCoverOutcome(pageEpoch, succeeded: true);
+            holder.BoundPreview = entry;
+
+            // Pin ALL realized visible cards (both static and animated) so LRU eviction never blanks Row 1.
+            if (holder.PinnedPreviewId != id)
+            {
+                if (holder.PinnedPreviewId != 0)
+                    UnpinPreview(holder.PinnedPreviewId);
+                holder.PinnedPreviewId = id;
+                PinPreview(id);
+            }
+
+            holder.DetachBoundGifFailedHandler();
+            if (entry.IsAnimatedGif && entry.AnimatedBitmap is { } animatedBmp)
+            {
+                ExceptionRoutedEventHandler? onGifFailed = null;
+                onGifFailed = (_, _) =>
+                {
+                    holder.DetachBoundGifFailedHandler();
+                    if (!_isClosed && !_isHidden && ReferenceEquals(holder.BoundPreview, entry) && holder.BindGeneration == gen)
+                    {
+                        if (holder.PinnedPreviewId != 0)
+                        {
+                            UnpinPreview(holder.PinnedPreviewId);
+                            holder.PinnedPreviewId = 0;
+                        }
+                        holder.BoundPreview = null;
+                        try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+                        SetCardCoverState(holder, CoverLoadState.Failed);
+                    }
+                };
+                animatedBmp.ImageFailed += onGifFailed;
+                holder.BoundGifFailedTarget = animatedBmp;
+                holder.BoundGifFailedHandler = onGifFailed;
+                entry.SetPlaying(_motionMode == WorkshopPreviewMotionMode.All);
+            }
+
+            holder.Cover.Source = entry.Source;
+        }
+        finally
+        {
+            // Dispose linked CTS immediately on completion so _windowCts does not accumulate dead registrations.
+            if (ReferenceEquals(holder.LoadCts, loadCts))
+            {
+                holder.LoadCts = null;
+                try { loadCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private async Task<WorkshopPreviewLoadResult<BoundedPreviewEntry>?> FetchAndDecodeCardPreviewAsync(
