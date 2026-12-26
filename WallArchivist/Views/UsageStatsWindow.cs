@@ -469,6 +469,8 @@ internal sealed partial class UsageStatsWindow : Window
             RefreshAndRender(keepScroll: false);
             AppWindow.Show();
             WindowMaterialHelper.BringToFront(this);
+            if (!ThemeService.Active.IsHighContrast && _tabButtons.TryGetValue(_activeTab, out var activeTabBtn))
+                activeTabBtn.Focus(FocusState.Pointer);
             return;
         }
         if (_activeTab != tab)
@@ -694,6 +696,8 @@ internal sealed partial class UsageStatsWindow : Window
     private void OnRootLoaded(object sender, RoutedEventArgs e)
     {
         if (_isClosed) return;
+        if (!ThemeService.Active.IsHighContrast && _tabButtons.TryGetValue(_activeTab, out var activeTabBtn))
+            activeTabBtn.Focus(FocusState.Pointer);
         UpdateHeaderActionsRightMargin();
         _tourChrome.UpdateCompactMode(_root.ActualWidth < 820);
         _tourChrome.ScheduleFirstVisitHintIfUnseen();

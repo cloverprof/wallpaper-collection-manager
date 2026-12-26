@@ -280,21 +280,21 @@
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveBgBrush}" />
                                         <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextPrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPointerOver">
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActiveHoverBgBrush}" />
                                         <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextPrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedPressed">
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Background" Value="{StaticResource GlassToolbarActivePressedBgBrush}" />
                                         <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassToolbarActiveBorderBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource PrimaryBrush}" />
+                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextPrimaryBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="CheckedDisabled">

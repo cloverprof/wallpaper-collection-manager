@@ -658,6 +658,7 @@ WallArchivist.ClassificationChecks.WorkshopCoverLoaderChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 WallArchivist.ClassificationChecks.SlopWaveS1BugRegressionChecks.Run(Check);
 WallArchivist.ClassificationChecks.TypographyTokenChecks.Run(Check);
+WallArchivist.ClassificationChecks.EnUiPolishW16Checks.Run(Check);
 WallArchivist.ClassificationChecks.CoreAlgorithmVerificationChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveS7HandlesAndRoClosedChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveS9DcompReuseChecks.Run(Check);

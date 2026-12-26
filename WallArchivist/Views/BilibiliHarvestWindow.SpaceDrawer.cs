@@ -252,9 +252,9 @@ public sealed partial class BilibiliHarvestWindow
             : FormatFileSize(sp.KnownTotalBytes);
         var summaryParts = new List<string>(3)
         {
-            UiText.Format($"待订阅 {exec.PendingSubscriptionCount} 项") + $" ({sizeLine})",
-            UiText.Format($"待移出 {exec.PendingRemovalVideoCount} 条"),
-            UiText.Format($"保留 {exec.KeptVideoCount} 条")
+            UiText.Format($"待订阅 {exec.PendingSubscriptionCount:N0} 项") + $" ({sizeLine})",
+            UiText.Format($"待移出 {exec.PendingRemovalVideoCount:N0} 条"),
+            UiText.Format($"保留 {exec.KeptVideoCount:N0} 条")
         };
         _drawerFooterSummary.Text = string.Join(" · ", summaryParts);
         _drawerExecuteBtn.Content = exec.PendingSubscriptionCount > 0 && exec.PendingRemovalVideoCount > 0

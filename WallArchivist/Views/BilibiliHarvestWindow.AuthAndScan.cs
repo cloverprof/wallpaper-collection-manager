@@ -173,7 +173,8 @@ public sealed partial class BilibiliHarvestWindow
         {
             var raw = BilibiliCompareViewModel.FormatSourceSummary(includeWl, selected.Select(f => f.Title).ToArray());
             int total = _coordinator.CurrentScanTotal;
-            summary = total > 0 ? $"{raw.Summary} · {UiText.Format($"{total} 条")}" : raw.Summary;
+            string formattedTotal = total.ToString("N0", CultureInfo.CurrentCulture);
+            summary = total > 0 ? $"{raw.Summary} · {UiText.Format($"{formattedTotal} 条")}" : raw.Summary;
         }
         SourceSummaryText.Text = summary;
         SourceStatusDot.Fill = _account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge ? _dotExactBrush : _dotPendingBrush;
@@ -201,9 +202,9 @@ public sealed partial class BilibiliHarvestWindow
     {
         string? lockTip = scanningLocked ? UiText.Get("正在扫描，完成后可用（或点右上角取消）") : null;
         ToolTipService.SetToolTip(ExecuteActionsButton, lockTip);
-        ToolTipService.SetToolTip(BatchSelectGroupButton, lockTip);
-        ToolTipService.SetToolTip(BatchDeselectGroupButton, lockTip);
-        ToolTipService.SetToolTip(BatchLookupGroupButton, lockTip);
+        ToolTipService.SetToolTip(BatchSelectGroupButton, lockTip ?? BatchSelectGroupLabel.Text);
+        ToolTipService.SetToolTip(BatchDeselectGroupButton, lockTip ?? BatchDeselectGroupLabel.Text);
+        ToolTipService.SetToolTip(BatchLookupGroupButton, lockTip ?? BatchLookupGroupLabel.Text);
         if (_wsCleanupCheck is not null)
             ToolTipService.SetToolTip(_wsCleanupCheck, lockTip);
         if (_wsSkipButton is not null)

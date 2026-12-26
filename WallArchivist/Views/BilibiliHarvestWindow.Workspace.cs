@@ -80,6 +80,8 @@ public sealed partial class BilibiliHarvestWindow
         {
             Content = UiText.Get("打开视频") + " ↗",
             FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
             Padding = new Thickness(4, 2, 4, 2),
             VerticalAlignment = VerticalAlignment.Top
         };
@@ -282,6 +284,7 @@ public sealed partial class BilibiliHarvestWindow
         _wsSourceTitle.Foreground = _textPrimaryBrush;
         _wsSourceCreator.Foreground = _textSecondaryBrush;
         _wsStatusNote.Foreground = _textSecondaryBrush;
+        _wsOpenVideoBtn.Foreground = _textPrimaryBrush;
         _wsSourceTitle.Text = string.IsNullOrWhiteSpace(snap.Video.Title) ? snap.ItemKey : snap.Video.Title;
         string creator = string.IsNullOrWhiteSpace(snap.Video.OwnerName) ? snap.Video.SourceName : $"{snap.Video.OwnerName} · {snap.Video.SourceName}";
         _wsSourceCreator.Text = creator;

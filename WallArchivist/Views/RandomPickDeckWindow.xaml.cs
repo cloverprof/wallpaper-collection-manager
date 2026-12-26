@@ -518,6 +518,8 @@ public sealed partial class RandomPickDeckWindow : Window
         PkVsBadge.Background = _cardBrush;
 
         WindowTitleText.Foreground = _textPrimaryBrush;
+        ScopeBadgeText.Foreground = _textPrimaryBrush;
+        PkProgressBadgeText.Foreground = _textPrimaryBrush;
         BatchSizeLabel.Foreground = _textSecondaryBrush;
         PkSubtitleText.Foreground = _textSecondaryBrush;
         EmptyStateIcon.Foreground = _textSecondaryBrush;
@@ -538,7 +540,7 @@ public sealed partial class RandomPickDeckWindow : Window
             Root,
             "DeckTextShadowHost",
             readability,
-            [WindowTitleText, FooterHintText, FooterStatsText, PkWinnerHeading, PkRunnerUpText, EmptyStateTitle, EmptyStateSubtitle]);
+            [WindowTitleText, ScopeBadgeText, FooterHintText, FooterStatsText, PkWinnerHeading, PkRunnerUpText, EmptyStateTitle, EmptyStateSubtitle]);
         if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "DeckTextShadowHost") is { } shadowHost)
             Grid.SetRowSpan(shadowHost, 5);
 
@@ -597,15 +599,15 @@ public sealed partial class RandomPickDeckWindow : Window
 
         DeckModeButton.Background = !_isPkMode ? selectionBrush : transparent;
         DeckModeButton.BorderBrush = !_isPkMode ? primaryBrush : transparent;
-        DeckModeButton.Foreground = !_isPkMode ? primaryBrush : _textSecondaryBrush;
+        DeckModeButton.Foreground = !_isPkMode ? _textPrimaryBrush : _textSecondaryBrush;
         PkModeButton.Background = _isPkMode ? selectionBrush : transparent;
         PkModeButton.BorderBrush = _isPkMode ? primaryBrush : transparent;
-        PkModeButton.Foreground = _isPkMode ? primaryBrush : _textSecondaryBrush;
+        PkModeButton.Foreground = _isPkMode ? _textPrimaryBrush : _textSecondaryBrush;
 
         UnplayedFirstToggle.IsChecked = _unplayedFirst;
         UnplayedFirstToggle.Background = _unplayedFirst ? selectionBrush : transparent;
         UnplayedFirstToggle.BorderBrush = _unplayedFirst ? primaryBrush : borderBrush;
-        UnplayedFirstToggle.Foreground = _unplayedFirst ? primaryBrush : _textPrimaryBrush;
+        UnplayedFirstToggle.Foreground = _textPrimaryBrush;
 
         foreach (var btn in BatchButtons())
         {
@@ -613,7 +615,8 @@ public sealed partial class RandomPickDeckWindow : Window
             btn.IsChecked = active;
             btn.Background = active ? selectionBrush : transparent;
             btn.BorderBrush = active ? primaryBrush : transparent;
-            btn.Foreground = active ? primaryBrush : _textPrimaryBrush;
+            btn.Foreground = _textPrimaryBrush;
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
         bool isCustom = !RandomPickDeckService.SupportedBatchSizes.Contains(_batchSize);
         if (CustomBatchSizeBox is not null)

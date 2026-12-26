@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Input;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -92,7 +93,11 @@ public sealed partial class ThemeCropperDialog : Window
     private bool _chromeReady;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private TextShadowHelper? _textShadowHelper;
     private readonly SolidColorBrush _subtleCardBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _textPrimaryBrush = new(Colors.White);
+    private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(242, 218, 227, 240));
+    private readonly SolidColorBrush _helperTextBrush = new(Color.FromArgb(248, 236, 242, 252));
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -221,6 +226,8 @@ public sealed partial class ThemeCropperDialog : Window
             }
             _result.TrySetResult(null);
             RestoreOwner();
+            try { _textShadowHelper?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            _textShadowHelper = null;
             Stage.ReleaseCursor();
             FullImage.Source = RailImage.Source = BannerImage.Source = null;
             WindowMaterialHelper.Detach(this, ref _backdrop);
@@ -334,13 +341,43 @@ public sealed partial class ThemeCropperDialog : Window
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         WindowMaterialHelper.SetBrushColor(_subtleCardBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
+        WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
+        var helperColor = themes.IsHighContrast
+            ? palette.TextPrimary
+            : palette.IsTranslucent
+                ? (palette.IsLight ? new ArgbColor(250, 28, 38, 52) : new ArgbColor(246, 235, 241, 250))
+                : palette.TextSecondary;
+        WindowMaterialHelper.SetBrushColor(_helperTextBrush, helperColor);
+
         TargetSwitchCard.Background = _subtleCardBrush;
         AutoChip.Background = _subtleCardBrush;
+        TitleText.Foreground = _textPrimaryBrush;
+        SourceText.Foreground = _helperTextBrush;
+        HintText.Foreground = _helperTextBrush;
+        RailCaption.Foreground = _helperTextBrush;
+        PreviewTitle.Foreground = _textPrimaryBrush;
+        PreviewHint.Foreground = _helperTextBrush;
+        AutoChipText.Foreground = _textPrimaryBrush;
+        StageCaption.Foreground = _helperTextBrush;
+        Readout.Foreground = _textPrimaryBrush;
+
         SyncTargetSegmentVisuals();
         var scrimPeak = ResolveCoverBadgeColor();
         BannerScrimStop0.Color = scrimPeak;
         BannerScrimStop1.Color = Windows.UI.Color.FromArgb((byte)Math.Round(scrimPeak.A * 0.27), scrimPeak.R, scrimPeak.G, scrimPeak.B);
         BannerScrimStop2.Color = Windows.UI.Color.FromArgb(0, scrimPeak.R, scrimPeak.G, scrimPeak.B);
+
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(themes, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            Root,
+            "CropperTextShadowHost",
+            readability,
+            [TitleText, SourceText, HintText, RailCaption, PreviewTitle, PreviewHint, StageCaption, Readout]);
+        if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "CropperTextShadowHost") is { } shadowHost)
+            Grid.SetRowSpan(shadowHost, 4);
+
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _tourChrome?.UpdateTheme(WindowMaterialHelper.ToWinUiColor(palette.TextPrimary), ThemeService.Brush("PrimaryBrush"));
         return true;
@@ -465,14 +502,15 @@ public sealed partial class ThemeCropperDialog : Window
     {
         var selection = ThemeService.Brush("SelectionBrush");
         var primary = ThemeService.Brush("PrimaryBrush");
-        var secondary = ThemeService.Brush("TextSecondaryBrush");
         bool rail = _target == RailIndex;
         RailTarget.Background = rail ? selection : _transparentBrush;
         RailTarget.BorderBrush = rail ? primary : _transparentBrush;
-        RailTarget.Foreground = rail ? primary : secondary;
+        RailTarget.Foreground = rail ? _textPrimaryBrush : _helperTextBrush;
+        RailTarget.FontWeight = rail ? FontWeights.SemiBold : FontWeights.Normal;
         BannerTarget.Background = !rail ? selection : _transparentBrush;
         BannerTarget.BorderBrush = !rail ? primary : _transparentBrush;
-        BannerTarget.Foreground = !rail ? primary : secondary;
+        BannerTarget.Foreground = !rail ? _textPrimaryBrush : _helperTextBrush;
+        BannerTarget.FontWeight = !rail ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
     private void LayoutStage()

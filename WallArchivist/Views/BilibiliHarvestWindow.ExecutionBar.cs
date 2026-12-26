@@ -13,8 +13,8 @@ public sealed partial class BilibiliHarvestWindow
         var exec = _coordinator.GetExecutionSummary();
         var sp = exec.SpaceSummary;
 
-        FooterCountText.Text = UiText.Format($"待订阅 {exec.PendingSubscriptionCount} 项");
-        FooterBreakdownText.Text = UiText.Format($"场景 {sp.SceneCount} · 视频 {sp.VideoCount} · 网页 {sp.WebCount}");
+        FooterCountText.Text = UiText.Format($"待订阅 {exec.PendingSubscriptionCount:N0} 项");
+        FooterBreakdownText.Text = UiText.Format($"场景 {sp.SceneCount:N0} · 视频 {sp.VideoCount:N0} · 网页 {sp.WebCount:N0}");
 
         if (sp.UniqueItemCount == 0)
             FooterSizeText.Text = UiText.Format($"共 {"0 MB"}");
@@ -49,7 +49,7 @@ public sealed partial class BilibiliHarvestWindow
             ToolTipService.SetToolTip(SpaceSummaryTrigger, null);
         }
 
-        FooterRemovalText.Text = UiText.Format($"待移出 {exec.PendingRemovalVideoCount} 条") + " · " + UiText.Format($"保留 {exec.KeptVideoCount} 条");
+        FooterRemovalText.Text = UiText.Format($"待移出 {exec.PendingRemovalVideoCount:N0} 条") + " · " + UiText.Format($"保留 {exec.KeptVideoCount:N0} 条");
         FooterUndoButton.Visibility = _coordinator.CanUndo ? Visibility.Visible : Visibility.Collapsed;
         FooterUndoButton.IsEnabled = _coordinator.CanUndo && !_isScanning && !_isExecuting;
         FooterExportButton.IsEnabled = _coordinator.Items.Count > 0 && !_isScanning && !_isExecuting;

@@ -16,7 +16,7 @@
                 <Setter Property="FontWeight" Value="SemiBold" />
             </Style>
             <Style x:Key="FlatActionBtnStyle" TargetType="Button">
-                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="Padding" Value="6,4" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="BorderThickness" Value="0" />
@@ -60,6 +60,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <Ellipse x:Name="SourceStatusDot" Width="7" Height="7" VerticalAlignment="Center" />
                         <TextBlock x:Name="SourceSummaryText" FontSize="13" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="260" />
                         <FontIcon x:Name="ToggleSourceChevron" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
                     </StackPanel>
@@ -180,13 +181,22 @@
                             </Grid.ColumnDefinitions>
                             <Button x:Name="BatchSelectGroupButton" Grid.Column="0" Style="{StaticResource FlatActionBtnStyle}"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchSelectGroupButton_Click" />
+                                    Click="BatchSelectGroupButton_Click">
+                                <TextBlock x:Name="BatchSelectGroupLabel" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
                             <Button x:Name="BatchDeselectGroupButton" Grid.Column="1" Style="{StaticResource FlatActionBtnStyle}"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchDeselectGroupButton_Click" />
+                                    Click="BatchDeselectGroupButton_Click">
+                                <TextBlock x:Name="BatchDeselectGroupLabel" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
                             <Button x:Name="BatchLookupGroupButton" Grid.Column="2" Style="{StaticResource FlatActionBtnStyle}"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchLookupGroupButton_Click" />
+                                    Click="BatchLookupGroupButton_Click">
+                                <TextBlock x:Name="BatchLookupGroupLabel" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
                         </Grid>
                     </Border>
                 </Grid>

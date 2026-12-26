@@ -397,9 +397,15 @@ public sealed partial class BilibiliHarvestWindow : Window
         FooterUndoLabel.Text = UiText.Get("撤销");
         ExecuteActionsLabel.Text = UiText.Get("查看并执行");
         RailSearchBox.PlaceholderText = UiText.Get("搜索本组视频");
-        BatchSelectGroupButton.Content = UiText.Get("全选本组");
-        BatchDeselectGroupButton.Content = UiText.Get("全不选");
-        BatchLookupGroupButton.Content = UiText.Get("批量查找");
+        BatchSelectGroupLabel.Text = UiText.Get("全选本组");
+        BatchDeselectGroupLabel.Text = UiText.Get("全不选");
+        BatchLookupGroupLabel.Text = UiText.Get("批量查找");
+        ToolTipService.SetToolTip(BatchSelectGroupButton, BatchSelectGroupLabel.Text);
+        ToolTipService.SetToolTip(BatchDeselectGroupButton, BatchDeselectGroupLabel.Text);
+        ToolTipService.SetToolTip(BatchLookupGroupButton, BatchLookupGroupLabel.Text);
+        AutomationProperties.SetName(BatchSelectGroupButton, BatchSelectGroupLabel.Text);
+        AutomationProperties.SetName(BatchDeselectGroupButton, BatchDeselectGroupLabel.Text);
+        AutomationProperties.SetName(BatchLookupGroupButton, BatchLookupGroupLabel.Text);
         ToolTipService.SetToolTip(FooterExportButton, UiText.Get("导出报告"));
         ToolTipService.SetToolTip(FooterUndoButton, UiText.Get("撤销上一步操作 (Ctrl+Z)"));
         ToolTipService.SetToolTip(ToggleSourcePanelButton, UiText.Get("展开或收起来源与扫描设置"));
