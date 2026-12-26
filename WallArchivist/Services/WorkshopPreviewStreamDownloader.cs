@@ -131,6 +131,7 @@ internal static class WorkshopPreviewFormatHelper
 internal sealed class WorkshopPreviewStreamDownloader : IDisposable
 {
     private const int ReadBufferSize = 16 * 1024;
+    private const int PooledChunkSize = 64 * 1024; // Strictly below 85,000 B LOH threshold.
     private static readonly TimeSpan ChannelPreferenceTtl = TimeSpan.FromMinutes(5);
     private static readonly Lazy<HttpClient> SharedProxyClient = new(() => CreateDefaultClient(useProxy: true));
     private static readonly Lazy<HttpClient> SharedDirectClient = new(() => CreateDefaultClient(useProxy: false));
@@ -416,41 +417,80 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(reqToken).ConfigureAwait(false);
-            byte[] rented = ArrayPool<byte>.Shared.Rent(ReadBufferSize);
+            bool hasStallTimeout = _bodyStallTimeout > TimeSpan.Zero && _bodyStallTimeout != Timeout.InfiniteTimeSpan;
+            using var stallCts = hasStallTimeout ? CancellationTokenSource.CreateLinkedTokenSource(reqToken) : null;
+            var readToken = stallCts?.Token ?? reqToken;
+
+            byte[] rented = ArrayPool<byte>.Shared.Rent(ReadBufferSize + WorkshopPreviewFormatHelper.MagicHeaderLength);
+            int headerScratchOffset = ReadBufferSize;
             byte[]? exactBuffer = null;
             int exactOffset = 0;
-            MemoryStream? ms = null;
-            byte[] headerScratch = new byte[WorkshopPreviewFormatHelper.MagicHeaderLength];
+            List<(byte[] Buffer, int Length)>? pooledChunks = null;
+            byte[]? activeChunk = null;
+            int activeChunkFilled = 0;
+            int pooledTotalBytes = 0;
             int headerFilled = 0;
             bool headerValidated = false;
             bool isGif = headerIndicatesGif;
             int activeCap = headerClearlyStatic ? maxStatic : maxGif;
             int declaredLength = contentLength is > 0 and <= int.MaxValue ? (int)contentLength.Value : -1;
 
+            void AppendToPooledChunks(byte[] src, int srcOffset, int count)
+            {
+                pooledChunks ??= new List<(byte[] Buffer, int Length)>(4);
+                int remaining = count;
+                int offset = srcOffset;
+                while (remaining > 0)
+                {
+                    if (activeChunk is null)
+                    {
+                        activeChunk = ArrayPool<byte>.Shared.Rent(PooledChunkSize);
+                        activeChunkFilled = 0;
+                    }
+                    int capacity = Math.Min(PooledChunkSize, activeChunk.Length);
+                    int space = capacity - activeChunkFilled;
+                    int copy = Math.Min(space, remaining);
+                    Buffer.BlockCopy(src, offset, activeChunk, activeChunkFilled, copy);
+                    activeChunkFilled += copy;
+                    offset += copy;
+                    remaining -= copy;
+                    pooledTotalBytes += copy;
+                    if (activeChunkFilled == capacity)
+                    {
+                        pooledChunks.Add((activeChunk, activeChunkFilled));
+                        activeChunk = null;
+                        activeChunkFilled = 0;
+                    }
+                }
+            }
+
             try
             {
                 while (true)
                 {
-                    int read = await ReadChunkWithStallTimeoutAsync(stream, rented, reqToken).ConfigureAwait(false);
+                    if (stallCts is not null)
+                        stallCts.CancelAfter(_bodyStallTimeout);
+                    int read = await stream.ReadAsync(rented.AsMemory(0, ReadBufferSize), readToken).ConfigureAwait(false);
                     if (read == 0) break;
 
                     // Fill initial 12-byte magic header before committing any large buffer allocation.
                     if (!headerValidated)
                     {
                         int toCopy = Math.Min(WorkshopPreviewFormatHelper.MagicHeaderLength - headerFilled, read);
-                        Buffer.BlockCopy(rented, 0, headerScratch, headerFilled, toCopy);
+                        Buffer.BlockCopy(rented, 0, rented, headerScratchOffset + headerFilled, toCopy);
                         headerFilled += toCopy;
 
                         if (headerFilled >= WorkshopPreviewFormatHelper.MagicHeaderLength)
                         {
-                            if (!WorkshopPreviewFormatHelper.IsValidImageHeader(headerScratch))
+                            ReadOnlySpan<byte> headerSpan = rented.AsSpan(headerScratchOffset, WorkshopPreviewFormatHelper.MagicHeaderLength);
+                            if (!WorkshopPreviewFormatHelper.IsValidImageHeader(headerSpan))
                             {
                                 return new(null, false, false, contentLength,
                                     "Invalid image header.", url, usedFallback, response.StatusCode, InvalidImageHeader: true);
                             }
 
                             headerValidated = true;
-                            isGif = headerIndicatesGif || WorkshopPreviewFormatHelper.IsGifBytes(headerScratch);
+                            isGif = headerIndicatesGif || WorkshopPreviewFormatHelper.IsGifBytes(headerSpan);
                             activeCap = isGif ? maxGif : maxStatic;
 
                             if (declaredLength > activeCap)
@@ -473,7 +513,7 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
                                 if (totalFirst <= declaredLength)
                                 {
                                     exactBuffer = new byte[declaredLength];
-                                    Buffer.BlockCopy(headerScratch, 0, exactBuffer, 0, headerFilled);
+                                    Buffer.BlockCopy(rented, headerScratchOffset, exactBuffer, 0, headerFilled);
                                     if (read > toCopy)
                                         Buffer.BlockCopy(rented, toCopy, exactBuffer, headerFilled, read - toCopy);
                                     exactOffset = totalFirst;
@@ -481,10 +521,9 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
                                 }
                             }
 
-                            ms = new MemoryStream(declaredLength > 0 ? Math.Min(declaredLength, activeCap) : 16 * 1024);
-                            ms.Write(headerScratch, 0, headerFilled);
+                            AppendToPooledChunks(rented, headerScratchOffset, headerFilled);
                             if (read > toCopy)
-                                ms.Write(rented, toCopy, read - toCopy);
+                                AppendToPooledChunks(rented, toCopy, read - toCopy);
                             continue;
                         }
 
@@ -508,22 +547,20 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
                             continue;
                         }
 
-                        // Server sent more bytes than Content-Length: spill safely into MemoryStream.
-                        ms = new MemoryStream(Math.Min(activeCap, exactOffset + read));
-                        ms.Write(exactBuffer, 0, exactOffset);
+                        // Server sent more bytes than Content-Length: spill safely into SOH pooled chunks.
+                        AppendToPooledChunks(exactBuffer, 0, exactOffset);
                         exactBuffer = null;
-                        ms.Write(rented, 0, read);
+                        AppendToPooledChunks(rented, 0, read);
                         continue;
                     }
 
-                    ms ??= new MemoryStream(16 * 1024);
-                    if (ms.Length + read > activeCap)
+                    if (pooledTotalBytes + read > activeCap)
                     {
                         Interlocked.Increment(ref _rejectedOversizeCount);
                         return new(null, isGif, true, contentLength,
                             $"Stream exceeded {activeCap} byte limit.", url, usedFallback, response.StatusCode);
                     }
-                    ms.Write(rented, 0, read);
+                    AppendToPooledChunks(rented, 0, read);
                 }
 
                 if (!headerValidated)
@@ -541,19 +578,21 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
                         ? exactBuffer
                         : exactBuffer.AsSpan(0, exactOffset).ToArray();
                 }
-                else if (ms is not null && ms.Length > 0)
+                else if (pooledTotalBytes > 0)
                 {
-                    if (ms.TryGetBuffer(out ArraySegment<byte> seg)
-                        && seg.Array is not null
-                        && seg.Offset == 0
-                        && seg.Count == seg.Array.Length)
+                    resultBytes = new byte[pooledTotalBytes];
+                    int dstOffset = 0;
+                    if (pooledChunks is not null)
                     {
-                        resultBytes = seg.Array;
+                        for (int i = 0; i < pooledChunks.Count; i++)
+                        {
+                            var (buf, len) = pooledChunks[i];
+                            Buffer.BlockCopy(buf, 0, resultBytes, dstOffset, len);
+                            dstOffset += len;
+                        }
                     }
-                    else
-                    {
-                        resultBytes = ms.ToArray();
-                    }
+                    if (activeChunk is not null && activeChunkFilled > 0)
+                        Buffer.BlockCopy(activeChunk, 0, resultBytes, dstOffset, activeChunkFilled);
                 }
                 else
                 {
@@ -572,7 +611,13 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
             }
             finally
             {
-                ms?.Dispose();
+                if (activeChunk is not null)
+                    ArrayPool<byte>.Shared.Return(activeChunk);
+                if (pooledChunks is not null)
+                {
+                    for (int i = 0; i < pooledChunks.Count; i++)
+                        ArrayPool<byte>.Shared.Return(pooledChunks[i].Buffer);
+                }
                 ArrayPool<byte>.Shared.Return(rented);
             }
         }
@@ -588,17 +633,6 @@ internal sealed class WorkshopPreviewStreamDownloader : IDisposable
         {
             return new(null, false, false, null, ex.Message, url, usedFallback);
         }
-    }
-
-    private async ValueTask<int> ReadChunkWithStallTimeoutAsync(Stream stream, byte[] rented, CancellationToken reqToken)
-    {
-        if (_bodyStallTimeout > TimeSpan.Zero && _bodyStallTimeout != Timeout.InfiniteTimeSpan)
-        {
-            using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(reqToken);
-            stallCts.CancelAfter(_bodyStallTimeout);
-            return await stream.ReadAsync(rented.AsMemory(0, ReadBufferSize), stallCts.Token).ConfigureAwait(false);
-        }
-        return await stream.ReadAsync(rented.AsMemory(0, ReadBufferSize), reqToken).ConfigureAwait(false);
     }
 
     public void Dispose()

@@ -242,9 +242,24 @@ internal static class WorkshopAliasChecks
             $"AliasPack Asset: Compressed size ({fileBytes:N0} B) stays cleanly within compact desktop budget");
 
         var index = new WorkshopAliasIndex(packFilePath: packPath);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        long heapBefore = GC.GetTotalMemory(forceFullCollection: true);
+
         var frierenWork = index.Resolve("葬送的芙莉莲");
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        long heapAfter = GC.GetTotalMemory(forceFullCollection: true);
+        long residentBytes = Math.Max(0, heapAfter - heapBefore);
+        GC.KeepAlive(index);
+
         check(index.OfflineWorkCount >= 1000 && index.OfflineCharacterCount >= 4000,
-            $"AliasPack Asset: Stream-loaded {index.OfflineWorkCount:N0} works and {index.OfflineCharacterCount:N0} characters");
+            $"AliasPack Asset: Stream-loaded {index.OfflineWorkCount:N0} works and {index.OfflineCharacterCount:N0} characters (resident ~{residentBytes / 1024.0:F0} KB)");
+        Console.WriteLine($"  [AliasPack] Resident heap: {residentBytes / (1024.0 * 1024.0):F2} MB ({residentBytes:N0} B) for {index.OfflineWorkCount:N0} works / {index.OfflineCharacterCount:N0} chars");
+        check(residentBytes < 4L * 1024 * 1024,
+            $"AliasPack MemoryGate §4A: Compact PostingIndex resident heap ({residentBytes / (1024.0 * 1024.0):F2} MB) stays strictly under 4.0 MB");
         check(frierenWork.IsExactMatch && frierenWork.IsWorkMatch
             && frierenWork.Aliases.Any(a => a.Script == WorkshopAliasScript.Latin)
             && frierenWork.Aliases.Any(a => a.Script == WorkshopAliasScript.Kana)
@@ -613,6 +628,54 @@ internal static class WorkshopAliasChecks
         var hugeRes = hugeClient.LookupAsync("OversizeTest").GetAwaiter().GetResult();
         check(!hugeRes.HasSuggestions,
             "OnlineAliasClient Payload Cap: Rejects >256 KB rogue responses silently");
+
+        // Large valid multi-chunk JSON (~140 KB, >85 KB LOH threshold) parses cleanly via pooled SOH ReadOnlySequence<byte>.
+        var padding = new string('x', 135 * 1024);
+        string largeValidJson = $$"""
+        {
+          "data": {
+            "works": {
+              "media": [
+                {
+                  "id": 999,
+                  "title": { "romaji": "ChunkedWork", "english": "Chunked Work", "native": "チャンク作品" },
+                  "synonyms": ["{{padding}}"],
+                  "characters": { "edges": [] }
+                }
+              ]
+            },
+            "chars": { "characters": [] }
+          }
+        }
+        """;
+        var largeHandler = new MockHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(largeValidJson, Encoding.UTF8, "application/json")
+        }));
+        using var largeHttp = new HttpClient(largeHandler);
+        using var largeClient = new WorkshopOnlineAliasClient(httpClientOverride: largeHttp, bangumiMinSpacing: TimeSpan.Zero);
+        var largeRes = largeClient.LookupAsync("ChunkedWork").GetAwaiter().GetResult();
+        check(largeRes.IsWorkMatch && largeRes.Aliases.Any(a => a.DisplayText == "チャンク作品"),
+            "OnlineAliasClient PooledSequence: Parses >85 KB multi-segment JSON cleanly via SOH ArrayPool segments");
+
+        // Concurrent Dispose() while LookupAsync is in-flight absorbs ObjectDisposedException cleanly.
+        var inFlightGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseResp = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposeHandler = new MockHttpHandler(async (_, ct) =>
+        {
+            inFlightGate.TrySetResult(true);
+            await releaseResp.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+        });
+        using var disposeHttp = new HttpClient(disposeHandler);
+        var racingClient = new WorkshopOnlineAliasClient(httpClientOverride: disposeHttp, bangumiMinSpacing: TimeSpan.Zero);
+        var racingTask = racingClient.LookupAsync("RaceQuery");
+        inFlightGate.Task.Wait(TimeSpan.FromSeconds(2));
+        racingClient.Dispose();
+        releaseResp.TrySetResult(true);
+        var raceResult = racingTask.GetAwaiter().GetResult();
+        check(!raceResult.HasSuggestions,
+            "OnlineAliasClient DisposeSafety: Concurrent Dispose() during in-flight LookupAsync completes without ObjectDisposedException");
     }
 
     private static void CheckMultiAliasCoordinatorRrfAndMetricMerge(Action<bool, string> check)
@@ -874,19 +937,24 @@ internal static class WorkshopAliasChecks
         //    - Cards.cs stays under 1,000-line ceiling and untouched by alias logic
         int cardsLines = File.ReadAllLines(wsCardsPath).Length;
         int aliasesLines = File.ReadAllLines(wsAliasesPath).Length;
-        check(cardsLines < 1000 && aliasesLines < 1000,
-            $"AliasUI FileCeiling: Cards.cs ({cardsLines} lines) and Aliases.cs ({aliasesLines} lines) stay well below 1,000 lines");
+        string servicesDir = Path.Combine(dir.FullName, "WallArchivist", "Services");
+        int onlineClientLines = File.ReadAllLines(Path.Combine(servicesDir, "WorkshopOnlineAliasClient.cs")).Length;
+        int onlineParsersLines = File.ReadAllLines(Path.Combine(servicesDir, "WorkshopOnlineAliasClient.Parsers.cs")).Length;
+        check(cardsLines < 1000 && aliasesLines < 1000 && onlineClientLines < 1000 && onlineParsersLines < 1000,
+            $"AliasUI FileCeiling: Cards.cs ({cardsLines}), Aliases.cs ({aliasesLines}), OnlineClient.cs ({onlineClientLines}), Parsers.cs ({onlineParsersLines}) all < 1,000 lines");
 
         check(wsXamlCs.Contains("CleanupAliasesForHide();", StringComparison.Ordinal)
             && wsXamlCs.Contains("DisposeAliasesOnClose();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("_onlineAliasDebounceTimer.Tick -= OnOnlineAliasDebounceTick;", StringComparison.Ordinal)
+            && wsAliasesCs.Contains("btn.Click -= OnAliasChipButtonClick;", StringComparison.Ordinal)
+            && wsAliasesCs.Contains("btn.Tag = null;", StringComparison.Ordinal)
             && wsAliasesCs.Contains("TrimMemory(releaseOfflinePack:", StringComparison.Ordinal)
             && wsAliasesCs.Contains("AliasChipsHost.Children.Clear();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("WorkCharacterChipsHost.Children.Clear();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("EmptyAliasRescueChipsHost.Children.Clear();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("_onlineAliasClient?.ClearCache();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("_onlineAliasClient?.Dispose();", StringComparison.Ordinal),
-            "AliasUI MemoryGate: HideForReuse & Window_Closed cancel CTS, unsubscribe debounce timer, clear chip trees & invoke TrimMemory()");
+            "AliasUI MemoryGate: HideForReuse & Window_Closed cancel CTS, unsubscribe debounce & chip Click handlers, clear chip trees & invoke TrimMemory()");
 
         check(!wsAliasesCs.Contains("AcrylicBrush", StringComparison.Ordinal)
             && !wsAliasesCs.Contains("ThemeShadow", StringComparison.Ordinal)

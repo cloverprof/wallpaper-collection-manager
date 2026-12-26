@@ -205,23 +205,37 @@ public sealed partial class WorkshopBrowserWindow
 
         // First-ever search: decompress Assets/WorkshopAliasPack.json.gz on thread-pool (zero UI jank).
         int hideEpoch = Volatile.Read(ref _hideEpoch);
-        _ = Task.Run(() => GetOrCreateAliasIndex().Resolve(searchTerms, localRules))
-            .ContinueWith(t =>
+        _ = ResolveLocalAliasOffThreadAsync(searchTerms, localRules, epoch, hideEpoch);
+    }
+
+    private async Task ResolveLocalAliasOffThreadAsync(
+        string searchTerms,
+        ClassificationRules? localRules,
+        int epoch,
+        int hideEpoch)
+    {
+        try
+        {
+            var resolved = await Task.Run(() => GetOrCreateAliasIndex().Resolve(searchTerms, localRules)).ConfigureAwait(false);
+            if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || epoch != _aliasRequestEpoch)
+                return;
+
+            DispatcherQueue.TryEnqueue(() =>
             {
-                if (t.IsFaulted || t.IsCanceled || _isClosed || _isHidden) return;
-                var resolved = t.Result;
-                DispatcherQueue.TryEnqueue(() =>
+                if (_isClosed || _isHidden
+                    || Volatile.Read(ref _hideEpoch) != hideEpoch
+                    || epoch != _aliasRequestEpoch
+                    || !string.Equals(_aliasResolvedForQuery, searchTerms, StringComparison.Ordinal))
                 {
-                    if (_isClosed || _isHidden
-                        || Volatile.Read(ref _hideEpoch) != hideEpoch
-                        || epoch != _aliasRequestEpoch
-                        || !string.Equals(_aliasResolvedForQuery, searchTerms, StringComparison.Ordinal))
-                    {
-                        return;
-                    }
-                    ApplyLocalAliasResolution(searchTerms, resolved, epoch);
-                });
-            }, TaskScheduler.Default);
+                    return;
+                }
+                ApplyLocalAliasResolution(searchTerms, resolved, epoch);
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"WorkshopBrowserWindow local alias resolve skipped: {ex.Message}");
+        }
     }
 
     private void ApplyLocalAliasResolution(string searchTerms, WorkshopAliasResolution resolution, int epoch)
@@ -343,6 +357,17 @@ public sealed partial class WorkshopBrowserWindow
                 if (_isClosed || epoch != _aliasRequestEpoch) return;
                 _isOnlineAliasLoading = false;
                 RenderSmartAliasStrip();
+            });
+        }
+        finally
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ReferenceEquals(_onlineAliasCts, cts))
+                {
+                    _onlineAliasCts = null;
+                    try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                }
             });
         }
     }
@@ -507,11 +532,12 @@ public sealed partial class WorkshopBrowserWindow
             Background = isIncludedInMultiSearch ? _tabActiveBgBrush : _panelSubtleBrush,
             BorderBrush = isIncludedInMultiSearch ? _accentBrush : _borderHairlineBrush,
             Foreground = isIncludedInMultiSearch ? _accentBrush : _textPrimaryBrush,
-            Content = content
+            Content = content,
+            Tag = aliasText
         };
         ToolTipService.SetToolTip(btn, UiText.Format($"点击按此别名搜索：{aliasText}"));
         AutomationProperties.SetName(btn, aliasText);
-        btn.Click += (_, _) => OnAliasChipClicked(aliasText);
+        btn.Click += OnAliasChipButtonClick;
         return btn;
     }
 
@@ -523,7 +549,8 @@ public sealed partial class WorkshopBrowserWindow
             Background = _panelSubtleBrush,
             BorderBrush = _borderHairlineBrush,
             Foreground = _textPrimaryBrush,
-            Content = character.DisplayName
+            Content = character.DisplayName,
+            Tag = character
         };
         string baseTip = UiText.Format($"点击搜索角色：{character.DisplayName}");
         string tip = character.Aliases.Length > 0
@@ -531,11 +558,7 @@ public sealed partial class WorkshopBrowserWindow
             : baseTip;
         ToolTipService.SetToolTip(btn, tip);
         AutomationProperties.SetName(btn, character.DisplayName);
-        btn.Click += (_, _) =>
-        {
-            if (closeOverflowFlyout) WorkCharactersOverflowFlyout.Hide();
-            OnWorkCharacterChipClicked(character);
-        };
+        btn.Click += closeOverflowFlyout ? OnWorkCharacterOverflowButtonClick : OnWorkCharacterChipButtonClick;
         return btn;
     }
 
@@ -580,16 +603,32 @@ public sealed partial class WorkshopBrowserWindow
             BorderThickness = new Thickness(1),
             Background = _panelSubtleBrush,
             BorderBrush = _borderHairlineBrush,
-            Content = row
+            Content = row,
+            Tag = character
         };
         ToolTipService.SetToolTip(btn, UiText.Get("点击切换到此角色并展开其多语种别名"));
         AutomationProperties.SetName(btn, character.DisplayName);
-        btn.Click += (_, _) =>
-        {
-            WorkCharactersOverflowFlyout.Hide();
-            OnWorkCharacterChipClicked(character);
-        };
+        btn.Click += OnWorkCharacterOverflowButtonClick;
         return btn;
+    }
+
+    private void OnAliasChipButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string aliasText })
+            OnAliasChipClicked(aliasText);
+    }
+
+    private void OnWorkCharacterChipButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: WorkshopWorkCharacterSummary character })
+            OnWorkCharacterChipClicked(character);
+    }
+
+    private void OnWorkCharacterOverflowButtonClick(object sender, RoutedEventArgs e)
+    {
+        WorkCharactersOverflowFlyout.Hide();
+        if (sender is Button { Tag: WorkshopWorkCharacterSummary character })
+            OnWorkCharacterChipClicked(character);
     }
 
     private void MultiAliasToggleButton_Click(object sender, RoutedEventArgs e)
@@ -769,6 +808,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void ClearEmptyStateAliasRescue()
     {
+        DetachChipButtons(EmptyAliasRescueChipsHost);
         EmptyAliasRescueChipsHost.Children.Clear();
         EmptyAliasMultiSearchButton.Visibility = Visibility.Collapsed;
         EmptyAliasRescueCard.Visibility = Visibility.Collapsed;
@@ -776,9 +816,26 @@ public sealed partial class WorkshopBrowserWindow
 
     private void ClearAliasChipVisualTrees()
     {
+        DetachChipButtons(AliasChipsHost);
+        DetachChipButtons(WorkCharacterChipsHost);
+        DetachChipButtons(WorkCharactersOverflowHost);
         AliasChipsHost.Children.Clear();
         WorkCharacterChipsHost.Children.Clear();
         WorkCharactersOverflowHost.Children.Clear();
+    }
+
+    private void DetachChipButtons(Panel host)
+    {
+        for (int i = 0; i < host.Children.Count; i++)
+        {
+            if (host.Children[i] is Button btn)
+            {
+                btn.Click -= OnAliasChipButtonClick;
+                btn.Click -= OnWorkCharacterChipButtonClick;
+                btn.Click -= OnWorkCharacterOverflowButtonClick;
+                btn.Tag = null;
+            }
+        }
     }
 
     private void CleanupAliasesForHide()
