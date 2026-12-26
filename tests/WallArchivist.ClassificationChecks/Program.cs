@@ -653,6 +653,7 @@ WallArchivist.ClassificationChecks.W33SimilarScannerPerfChecks.Run(Check);
 WallArchivist.ClassificationChecks.W35LocalVisionWicChecks.Run(Check);
 WallArchivist.ClassificationChecks.W46SecondaryWindowLeakChecks.Run(Check);
 WallArchivist.ClassificationChecks.WorkshopCoverLoaderChecks.Run(Check);
+WallArchivist.ClassificationChecks.WorkshopAliasChecks.Run(Check);
 WallArchivist.ClassificationChecks.GuideAndLocalizationChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 

@@ -29,6 +29,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
 | `tinyclip_vit8m_uint8.onnx` | 24,281,512 | `10921310ddef06557ec1598d1260470a0a4db53f70ffe0deb60b946dcad6d27a` | [wkcn/TinyCLIP](https://github.com/wkcn/TinyCLIP) / [onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX) | 离线多模态图像特征提取 / Offline image feature extraction | MIT License |
 | `visual-scenery-bank.json` | 35,223 | `d040231c8387a2fab72ea0fd4c3ce7b50772d2203b9eaa57126389964fde3f7d` | 基于 TinyCLIP-ViT-8M 预计算（512 维 FP16，24 组景色向量）/ Precomputed FP16 scenery vectors | 离线本地景色初筛 / Offline local scenery pre-classification | MIT License |
 | `visual-vibe-bank.json` | 38,210 | `28184467dc404b1fb7ea749dd4e76a89da6db6320228ab1243ef4b5c268280b6` | 基于 TinyCLIP-ViT-8M 预计算（512 维 FP16，12 组氛围 + 14 组场面画风向量）/ Precomputed FP16 mood & style vectors | 离线本地氛围与画风分类 / Offline mood & style classification | MIT License |
+| `WorkshopAliasPack.json.gz` | 256,612 | `ba1793ede1c1537d6dff32b7914094395c8540505a11d84238389ca6789d222f` | 由 `scripts/build-alias-pack.py` 离线编译自 [DominikDoom/a1111-sd-webui-tagcomplete](https://github.com/DominikDoom/a1111-sd-webui-tagcomplete) (`tags/danbooru.csv`, MIT)、[ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table](https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table) (`tag.sqlite`, MIT)、[byzod/a1111-sd-webui-tagcomplete-CN](https://github.com/byzod/a1111-sd-webui-tagcomplete-CN) (`tags/Tags-zh-full-pack.csv`, MIT) 与 [bangumi-data/bangumi-data](https://github.com/bangumi-data/bangumi-data) (`dist/data.json`, CC BY 4.0) | 创意工坊离线多语言别名与作品→角色词典（首次搜索按需流式懒加载，冷启动零占用）/ Offline multilingual Workshop alias & Work→Character index (lazy-loaded on first search) | MIT License & CC BY 4.0 |
 
 ## 3. 可选原生折射模块、格式标准与构建工具 (Optional Native Module, Format Standards & Tooling)
 
@@ -43,7 +44,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
 | **FFmpeg (`ffmpeg` / `ffprobe`)** | [ffmpeg.org](https://ffmpeg.org/) | **不随包分发**。仅在用户本机 `PATH` 中存在时由高清导出器可选调用以加速视频壁纸定位与抽帧，缺失时自动回退至 Windows 内置 `MediaComposition` / Not bundled; optionally invoked on user `PATH` for fast-seek video export with inbox `MediaComposition` fallback | LGPL / GPL |
 | **Inno Setup 6** | [jrsoftware/issrc](https://github.com/jrsoftware/issrc) | Windows 标准安装程序（`WallArchivist-Setup-*-win-x64.exe`）打包编译工具（`installer/WallArchivist.iss`） | Inno Setup License |
 | **Rust Toolchain** | [rust-lang/rust](https://github.com/rust-lang/rust) | 可选构建期工具链，用于编译 `native/WallGlass/Build.ps1` / Optional build-time toolchain for `wall_glass.dll` | MIT / Apache-2.0 |
-| **Python 3 Standard Library** | [python.org](https://www.python.org/) | 发布同步与社区投稿脚本（`scripts/fetch-community-mail.py`、`scripts/sync-quark-release.py`），零第三方 pip 依赖 / Release & community automation scripts (stdlib only) | PSF License |
+| **Python 3 Standard Library** | [python.org](https://www.python.org/) | 发布同步、社区投稿与离线别名词典编译脚本（`scripts/fetch-community-mail.py`、`scripts/sync-quark-release.py`、`scripts/build-alias-pack.py`），零第三方 pip 依赖 / Release, community, and offline alias-pack compiler scripts (stdlib only) | PSF License |
 
 ## 4. Windows 内置平台 API 与生态集成 (Windows Inbox APIs & Ecosystem Integrations)
 
@@ -53,6 +54,7 @@ This document lists all open-source runtimes, bundled offline vision models, opt
   - **Steam & Steam Workshop** (Valve Corporation)：本地创意工坊目录扫描、在线检索、合集与收藏解析及订阅管理。`ISteamUGC` 接口仅在运行时动态加载用户本机已安装的 Wallpaper Engine 目录下的 `bin\steam_api64.dll`（不随包分发 Steamworks SDK 二进制）与本地 Steam 客户端通信；可选的 Steam Web API（`api.steampowered.com`）密钥由用户自行提供，仅通过 Windows DPAPI `CurrentUser` 作用域加密保存于本地（`workshop.webapi-key.dpapi`）。
   - **Steamcommunity 302**（羽翼城 / Dogfight360）：仅在创意工坊网络或图片 CDN 异常诊断提示中提供官方博客参考外链 [`https://www.dogfight360.com/blog/18682/`](https://www.dogfight360.com/blog/18682/)，不内嵌、不随包分发任何第三方二进制。
   - **Bilibili**：经用户主动授权的扫码登录、稍后再看与公开收藏夹 API 调用，用于壁纸条目检索与核对。
+  - **Bangumi 番组计划 (`api.bgm.tv`)** 与 **AniList (`graphql.anilist.co`)**：仅在用户启用创意工坊在线别名与角色联想且离线词典未精确命中时按需发起的无密钥公开只读查询（受本地有界 LRU 内存缓存、3.5 秒超时与 429 熔断保护，不附带、不重新分发原始数据库转储）。
   - Steam、Steam Workshop、Wallpaper Engine、Windows、Bilibili 以及各动漫/游戏作品名称与商标均归各自权利人所有。WallArchivist 为独立的第三方社区工具，与上述平台或厂商无官方隶属关系。
 
 ## 5. 内置视觉素材、主题资源与社区贡献 (Bundled Visual Assets & Community Credits)
