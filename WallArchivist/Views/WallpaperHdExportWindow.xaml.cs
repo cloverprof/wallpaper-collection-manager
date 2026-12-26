@@ -1572,8 +1572,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ct.ThrowIfCancellationRequested();
         string fullSrc = Path.GetFullPath(imagePath);
         using var inputStream = await ThemeArtwork.OpenNativeReadStreamAsync(fullSrc, ct);
-        var decoder = await BitmapDecoder.CreateAsync(inputStream).AsTask(ct);
-        var frame = await decoder.GetFrameAsync(0).AsTask(ct);
+        ct.ThrowIfCancellationRequested();
+        var decoder = await BitmapDecoder.CreateAsync(inputStream);
+        ct.ThrowIfCancellationRequested();
+        var frame = await decoder.GetFrameAsync(0);
+        ct.ThrowIfCancellationRequested();
         int srcW = (int)frame.OrientedPixelWidth;
         int srcH = (int)frame.OrientedPixelHeight;
         if (srcW <= 0 || srcH <= 0)
@@ -1594,12 +1597,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 InterpolationMode = BitmapInterpolationMode.Fant
             },
             ExifOrientationMode.RespectExifOrientation,
-            ColorManagementMode.ColorManageToSRgb).AsTask(ct);
+            ColorManagementMode.ColorManageToSRgb);
 
         ct.ThrowIfCancellationRequested();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output).AsTask(ct);
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, (uint)outW, (uint)outH, 96, 96, pixelData.DetachPixelData());
-        await encoder.FlushAsync().AsTask(ct);
+        await encoder.FlushAsync();
+        ct.ThrowIfCancellationRequested();
     }
 
     private static async Task EncodeBgraToPngStreamAsync(
@@ -1614,7 +1618,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ct.ThrowIfCancellationRequested();
         int outW = targetWidth > 0 ? targetWidth : srcWidth;
         int outH = targetHeight > 0 ? targetHeight : srcHeight;
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output).AsTask(ct);
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+        ct.ThrowIfCancellationRequested();
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, (uint)srcWidth, (uint)srcHeight, 96, 96, bgraPixels);
         if (outW != srcWidth || outH != srcHeight)
         {
@@ -1622,7 +1627,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
             encoder.BitmapTransform.ScaledHeight = (uint)outH;
             encoder.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant;
         }
-        await encoder.FlushAsync().AsTask(ct);
+        await encoder.FlushAsync();
+        ct.ThrowIfCancellationRequested();
     }
 
     private void CancelCaptureButton_Click(object sender, RoutedEventArgs e)

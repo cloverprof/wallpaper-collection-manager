@@ -830,12 +830,18 @@ public sealed partial class WorkshopBrowserWindow
             InterpolationMode = BitmapInterpolationMode.Linear
         };
 
-        return await chosen.GetSoftwareBitmapAsync(
+        var softwareBitmap = await chosen.GetSoftwareBitmapAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
             transform,
             ExifOrientationMode.RespectExifOrientation,
-            ColorManagementMode.DoNotColorManage);
+            ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+        if (ct.IsCancellationRequested)
+        {
+            softwareBitmap.Dispose();
+            return null;
+        }
+        return softwareBitmap;
     }
 
     private static async Task<bool> IsGifFrameNearlyBlankAsync(BitmapFrame frame)

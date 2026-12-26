@@ -226,14 +226,17 @@ internal static class ReviewSetVisuals
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var fileStream = await ThemeArtwork.OpenNativeReadStreamAsync(fullPath, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!NativeImageStreamGuard.IsReadableSize(fileStream.Size))
                 return null;
 
             var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, fileStream)
-                .AsTask(cancellationToken).ConfigureAwait(false);
+                .AsTask().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (decoder.FrameCount == 0) return null;
 
-            var frame = await decoder.GetFrameAsync(0).AsTask(cancellationToken).ConfigureAwait(false);
+            var frame = await decoder.GetFrameAsync(0).AsTask().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (frame.PixelWidth == 0 || frame.PixelHeight == 0) return null;
 
             double scale = Math.Min(1.0, (double)Math.Max(32, maxWidth) / Math.Max(1u, frame.PixelWidth));
@@ -245,12 +248,18 @@ internal static class ReviewSetVisuals
                 ScaledHeight = outH,
                 InterpolationMode = BitmapInterpolationMode.Linear
             };
-            return await frame.GetSoftwareBitmapAsync(
+            var sb = await frame.GetSoftwareBitmapAsync(
                 BitmapPixelFormat.Bgra8,
                 BitmapAlphaMode.Premultiplied,
                 transform,
                 ExifOrientationMode.IgnoreExifOrientation,
-                ColorManagementMode.DoNotColorManage).AsTask(cancellationToken).ConfigureAwait(false);
+                ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                sb.Dispose();
+                return null;
+            }
+            return sb;
         }, cancellationToken);
 
         if (softwareBitmap is null || cancellationToken.IsCancellationRequested)

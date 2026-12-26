@@ -1017,8 +1017,10 @@ internal sealed partial class UsageStatsWindow : Window
         if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, (ulong)MaxGifBytes)) return null;
 
         using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+        token.ThrowIfCancellationRequested();
         if (!NativeImageStreamGuard.IsReadableSize(ras.Size, (ulong)MaxGifBytes)) return null;
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
+        token.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
 
         uint scaledW = Math.Max(1u, Math.Min((uint)Math.Max(1, targetWidth), decoder.PixelWidth));
@@ -1029,13 +1031,14 @@ internal sealed partial class UsageStatsWindow : Window
             ScaledHeight = scaledH,
             InterpolationMode = BitmapInterpolationMode.Fant
         };
-        var frame = await decoder.GetFrameAsync(0).AsTask(token);
+        var frame = await decoder.GetFrameAsync(0);
+        token.ThrowIfCancellationRequested();
         var pixels = await frame.GetPixelDataAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
             transform,
             ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage).AsTask(token);
+            ColorManagementMode.DoNotColorManage);
 
         byte[] bgra = pixels.DetachPixelData();
         if (token.IsCancellationRequested) return null;

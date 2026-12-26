@@ -102,7 +102,8 @@ internal static class ScreenshotOcrService
             ct.ThrowIfCancellationRequested();
             if (stream.Size == 0 || stream.Size > (ulong)MaxImageFileBytes)
                 return null;
-            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask();
+            ct.ThrowIfCancellationRequested();
             if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return null;
 
             uint w = decoder.PixelWidth;
@@ -124,7 +125,7 @@ internal static class ScreenshotOcrService
                 BitmapAlphaMode.Straight,
                 transform,
                 ExifOrientationMode.RespectExifOrientation,
-                ColorManagementMode.DoNotColorManage).AsTask(ct);
+                ColorManagementMode.DoNotColorManage).AsTask();
 
             ct.ThrowIfCancellationRequested();
             return new DecodedImageBuffer(pixelProvider.DetachPixelData(), (int)w, (int)h);

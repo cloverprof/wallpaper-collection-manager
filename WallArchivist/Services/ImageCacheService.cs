@@ -414,10 +414,13 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             return null;
 
         // Native WinRT StorageFile stream avoids FileStream.AsRandomAccessStream() managed callbacks.
+        // Never forward cancellationToken into BitmapDecoder/GetPixelDataAsync .AsTask(token):
+        // Windows.Graphics.dll+0x57586 AVs on NULL IPixelDataProvider if GetPixelDataAsync.Cancel() fires mid-decode.
         using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         var decoder = IsGifPath(fullPath)
-            ? await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask(cancellationToken).ConfigureAwait(false)
-            : await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
+            ? await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask().ConfigureAwait(false)
+            : await BitmapDecoder.CreateAsync(stream).AsTask().ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         uint srcW = decoder.PixelWidth;
         uint srcH = decoder.PixelHeight;
@@ -435,7 +438,8 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             BitmapAlphaMode.Straight,
             transform,
             ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage).AsTask(cancellationToken).ConfigureAwait(false);
+            ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         byte[] data = pixels.DetachPixelData();
         return CardLayoutSpec.ComputeBottomLeftRegionStats(
             data,
@@ -584,7 +588,8 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         // Use a native WinRT StorageFile stream instead of FileStream.AsRandomAccessStream() so
         // WindowsCodecs reads directly from the OS handle without per-read SHCore -> CoreCLR -> ComWrappers callbacks.
         using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(path, cancellationToken).ConfigureAwait(false);
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, stream).AsTask().ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0) return null;
 
@@ -615,12 +620,18 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             ScaledHeight = (uint)Math.Max(1, Math.Round(chosen.PixelHeight * scale)),
             InterpolationMode = BitmapInterpolationMode.Linear
         };
-        return await chosen.GetSoftwareBitmapAsync(
+        var softwareBitmap = await chosen.GetSoftwareBitmapAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
             transform,
             ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage);
+            ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            softwareBitmap.Dispose();
+            return null;
+        }
+        return softwareBitmap;
     }
 
     private static async Task<bool> IsNearlyBlankAsync(BitmapFrame frame)

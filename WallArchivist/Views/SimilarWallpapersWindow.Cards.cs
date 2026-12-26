@@ -482,21 +482,23 @@ public sealed partial class SimilarWallpapersWindow
             uint outW;
             using (var fileStream = await ThemeArtwork.OpenNativeReadStreamAsync(fullPath, cancellationToken))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!NativeImageStreamGuard.IsReadableSize(fileStream.Size))
                 {
                     if (!_isClosed && renderGeneration == _renderGeneration)
                         placeholder.Visibility = Visibility.Visible;
                     return;
                 }
-                var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, fileStream)
-                    .AsTask(cancellationToken);
+                var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, fileStream);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0)
                 {
                     if (!_isClosed && renderGeneration == _renderGeneration)
                         placeholder.Visibility = Visibility.Visible;
                     return;
                 }
-                var frame = await decoder.GetFrameAsync(0).AsTask(cancellationToken);
+                var frame = await decoder.GetFrameAsync(0);
+                cancellationToken.ThrowIfCancellationRequested();
                 double scale = Math.Min(1.0, (double)CoverDecodeWidthPx / Math.Max(1u, frame.PixelWidth));
                 outW = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
                 uint outH = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
@@ -510,11 +512,11 @@ public sealed partial class SimilarWallpapersWindow
                         InterpolationMode = BitmapInterpolationMode.Fant
                     },
                     ExifOrientationMode.IgnoreExifOrientation,
-                    ColorManagementMode.DoNotColorManage).AsTask(cancellationToken);
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, encodeStream)
-                    .AsTask(cancellationToken);
+                    ColorManagementMode.DoNotColorManage);
+                cancellationToken.ThrowIfCancellationRequested();
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, encodeStream);
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, outW, outH, 96, 96, pixels.DetachPixelData());
-                await encoder.FlushAsync().AsTask(cancellationToken);
+                await encoder.FlushAsync();
             }
 
             if (_isClosed || cancellationToken.IsCancellationRequested || renderGeneration != _renderGeneration)
@@ -527,7 +529,7 @@ public sealed partial class SimilarWallpapersWindow
                 DecodePixelWidth = (int)Math.Min(CoverDecodeWidthPx, outW),
                 DecodePixelType = DecodePixelType.Physical
             };
-            await bmp.SetSourceAsync(encodeStream).AsTask(cancellationToken);
+            await bmp.SetSourceAsync(encodeStream);
             if (_isClosed || cancellationToken.IsCancellationRequested || renderGeneration != _renderGeneration)
                 return;
 

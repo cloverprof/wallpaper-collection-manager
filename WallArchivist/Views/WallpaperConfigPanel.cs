@@ -970,19 +970,22 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             var fi = new FileInfo(path);
             if (!fi.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)fi.Length, maxGifBytes)) return;
             using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+            if (token.IsCancellationRequested || _disposed || _hidden || generation != _thumbLoadGeneration) return;
             if (!NativeImageStreamGuard.IsReadableSize(ras.Size, maxGifBytes)) return;
-            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+            var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
+            if (token.IsCancellationRequested || _disposed || _hidden || generation != _thumbLoadGeneration) return;
             if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return;
 
             uint scaledW = Math.Max(1u, Math.Min(80u, decoder.PixelWidth));
             uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
-            var frame = await decoder.GetFrameAsync(0).AsTask(token);
+            var frame = await decoder.GetFrameAsync(0);
+            if (token.IsCancellationRequested || _disposed || _hidden || generation != _thumbLoadGeneration) return;
             var pixels = await frame.GetPixelDataAsync(
                 BitmapPixelFormat.Bgra8,
                 BitmapAlphaMode.Premultiplied,
                 new BitmapTransform { ScaledWidth = scaledW, ScaledHeight = scaledH, InterpolationMode = BitmapInterpolationMode.Fant },
                 ExifOrientationMode.IgnoreExifOrientation,
-                ColorManagementMode.DoNotColorManage).AsTask(token);
+                ColorManagementMode.DoNotColorManage);
             byte[] bgra = pixels.DetachPixelData();
             if (token.IsCancellationRequested || _disposed || _hidden || generation != _thumbLoadGeneration) return;
 

@@ -330,16 +330,19 @@ internal sealed partial class WallpaperNamingDialog
             return null;
 
         using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token);
+        token.ThrowIfCancellationRequested();
         if (!NativeImageStreamGuard.IsReadableSize(ras.Size, MaxPreviewGifBytes))
             return null;
 
-        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras).AsTask(token);
+        var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, ras);
+        token.ThrowIfCancellationRequested();
         if (decoder.FrameCount == 0 || decoder.PixelWidth == 0 || decoder.PixelHeight == 0)
             return null;
 
         uint scaledW = Math.Max(1u, Math.Min((uint)Math.Max(1, targetWidth), decoder.PixelWidth));
         uint scaledH = Math.Max(1u, (uint)Math.Round(decoder.PixelHeight * ((double)scaledW / decoder.PixelWidth)));
-        var frame = await decoder.GetFrameAsync(0).AsTask(token);
+        var frame = await decoder.GetFrameAsync(0);
+        token.ThrowIfCancellationRequested();
         var pixels = await frame.GetPixelDataAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
@@ -350,7 +353,7 @@ internal sealed partial class WallpaperNamingDialog
                 InterpolationMode = BitmapInterpolationMode.Fant
             },
             ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage).AsTask(token);
+            ColorManagementMode.DoNotColorManage);
 
         byte[] bgra = pixels.DetachPixelData();
         if (token.IsCancellationRequested)

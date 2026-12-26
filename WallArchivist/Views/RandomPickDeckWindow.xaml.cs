@@ -766,8 +766,10 @@ public sealed partial class RandomPickDeckWindow : Window
             {
                 token.ThrowIfCancellationRequested();
                 using var ras = await ThemeArtwork.OpenNativeReadStreamAsync(path, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 if (!NativeImageStreamGuard.IsReadableSize(ras.Size, NativeImageStreamGuard.PreviewMaxImageBytes)) return (null, 0u, 0u);
-                var decoder = await BitmapDecoder.CreateAsync(ras).AsTask(token).ConfigureAwait(false);
+                var decoder = await BitmapDecoder.CreateAsync(ras).AsTask().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0) return (null, 0u, 0u);
 
                 uint targetW = Math.Min((uint)maxWidth, decoder.PixelWidth);
@@ -783,7 +785,8 @@ public sealed partial class RandomPickDeckWindow : Window
                     BitmapAlphaMode.Premultiplied,
                     transform,
                     ExifOrientationMode.RespectExifOrientation,
-                    ColorManagementMode.ColorManageToSRgb).AsTask(token).ConfigureAwait(false);
+                    ColorManagementMode.ColorManageToSRgb).AsTask().ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 return (pixelData.DetachPixelData(), targetW, targetH);
             }, token);
 
