@@ -746,7 +746,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ToggleButton x:Name="MultiAliasToggleButton" Grid.Column="0"
+                                    <ToggleButton x:Name="MultiAliasToggleButton" Grid.Column="0" CornerRadius="5"
                                                   Style="{StaticResource GlassPillToggleStyle}"
                                                   Height="26" Padding="9,0" FontSize="11.5"
                                                   Visibility="Collapsed"
@@ -771,6 +771,8 @@
                                                 Click="OnlineAliasLookupButton_Click" />
                                     </StackPanel>
                                 </Grid>
+                                <TextBlock x:Name="AliasPreviewText" Visibility="Collapsed" FontSize="12"
+                                           Margin="3,0" TextTrimming="CharacterEllipsis" />
 
                                 <!-- Row B: Work -> Character quick-pick pills + overflow flyout when > 6 characters -->
                                 <Grid x:Name="WorkCharactersRowGrid" ColumnSpacing="6" Visibility="Collapsed">

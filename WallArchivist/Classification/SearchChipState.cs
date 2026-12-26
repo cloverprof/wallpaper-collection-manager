@@ -53,9 +53,12 @@ internal sealed class SearchChipState
     public bool AddCommitted(string? raw)
     {
         bool changed = false;
-        foreach (string token in SplitInputTokens(raw))
+        // A union is one chip: removing or de-duplicating its operators changes its meaning.
+        var tokens = raw is not null && SearchSyntax.Branches(raw, 2).Count > 1
+            ? [raw.Trim()] : SplitInputTokens(raw);
+        foreach (string token in tokens)
         {
-            if (IsEmptyFieldPrefix(token) || WallpaperSearchQuery.Parse(token).IsEmpty)
+            if (IsEmptyFieldPrefix(token) || WallpaperSearchQuery.Parse(token, expandAliases: false).IsEmpty)
                 continue;
             string key = NormalizeDedupeKey(token);
             if (_committedKeys.Add(key))

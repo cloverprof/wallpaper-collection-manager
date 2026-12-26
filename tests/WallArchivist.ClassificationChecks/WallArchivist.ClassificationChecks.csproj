@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\WallArchivist\Services\WorkshopAlias*.cs" Link="%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.22.0" />
   </ItemGroup>
   <ItemGroup>
@@ -121,9 +122,6 @@
     <Compile Include="..\..\WallArchivist\Services\NativeImageStreamGuard.cs" Link="NativeImageStreamGuard.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopDownloadQueue.cs" Link="WorkshopDownloadQueue.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopFilterPresets.cs" Link="WorkshopFilterPresets.cs" />
-    <Compile Include="..\..\WallArchivist\Services\WorkshopAliasModels.cs" Link="WorkshopAliasModels.cs" />
-    <Compile Include="..\..\WallArchivist\Services\WorkshopAliasIndex.cs" Link="WorkshopAliasIndex.cs" />
-    <Compile Include="..\..\WallArchivist\Services\WorkshopAliasIndex.PackLoader.cs" Link="WorkshopAliasIndex.PackLoader.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopOnlineAliasClient.cs" Link="WorkshopOnlineAliasClient.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopOnlineAliasClient.Parsers.cs" Link="WorkshopOnlineAliasClient.Parsers.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopMultiAliasSearchCoordinator.cs" Link="WorkshopMultiAliasSearchCoordinator.cs" />

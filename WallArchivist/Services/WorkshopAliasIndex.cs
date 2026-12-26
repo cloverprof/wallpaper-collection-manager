@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.IO;
 using System.Text.RegularExpressions;
 using WallArchivist.Classification;
@@ -9,7 +8,7 @@ namespace WallArchivist.Services;
 /// Zero-cold-start, lazily loaded offline multilingual alias and Work &lt;-&gt; Character index.
 /// Merges live <see cref="ClassificationRules"/> (Layer 1A) on top of the compact gzipped offline
 /// dictionary <c>Assets/WorkshopAliasPack.json.gz</c> (Layer 1B) using streaming <see cref="Utf8JsonReader"/>
-/// parsing and flat <see cref="FrozenDictionary{TKey,TValue}"/> posting lists with zero LOH churn on lookups.
+/// parsing and sorted posting lists with zero LOH churn on lookups.
 /// </summary>
 internal sealed partial class WorkshopAliasIndex
 {
@@ -20,7 +19,7 @@ internal sealed partial class WorkshopAliasIndex
     private const int LocalRulePopularityBoost = 1_000_000;
     private const int StreamReadBufferBytes = 16 * 1024;
     private const int MaxStreamBufferBytes = 64 * 1024; // Strictly below 85,000 B LOH threshold.
-    private const int MaxPrefixScanMatches = 3;
+    internal const int MaxSearchTerms = 4;
 
     private static readonly Lazy<WorkshopAliasIndex> SharedInstance =
         new(() => new WorkshopAliasIndex(), LazyThreadSafetyMode.ExecutionAndPublication);
@@ -31,7 +30,8 @@ internal sealed partial class WorkshopAliasIndex
 
     private static readonly HashSet<string> WhitelistedShortLatinTerms = new(StringComparer.Ordinal)
     {
-        "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em"
+        "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em",
+        "ba", "gi", "ff", "re", "dq", "sa", "op", "eva", "hsr", "zzz", "fgo", "nikke", "ys"
     };
 
     private static readonly string[] NoisyTokenSubstrings =
@@ -56,43 +56,6 @@ internal sealed partial class WorkshopAliasIndex
         int Popularity,
         int AliasStart,
         int AliasCount);
-
-    /// <summary>
-    /// Compact posting index eliminating ~95% of heap int[] allocations:
-    /// values &gt;= 0 encode a direct single-hit index; values &lt; 0 index into <see cref="MultiHits"/> via ~value.
-    /// </summary>
-    private readonly struct PostingIndex
-    {
-        public static readonly PostingIndex Empty = new(FrozenDictionary<string, int>.Empty, []);
-
-        public FrozenDictionary<string, int> Map { get; }
-        public int[][] MultiHits { get; }
-
-        public PostingIndex(FrozenDictionary<string, int> map, int[][] multiHits)
-        {
-            Map = map;
-            MultiHits = multiHits;
-        }
-
-        public bool TryGet(string key, out int singleIndex, out int[]? multiIndices)
-        {
-            if (!Map.TryGetValue(key, out int encoded))
-            {
-                singleIndex = -1;
-                multiIndices = null;
-                return false;
-            }
-            if (encoded >= 0)
-            {
-                singleIndex = encoded;
-                multiIndices = null;
-                return true;
-            }
-            singleIndex = -1;
-            multiIndices = MultiHits[~encoded];
-            return true;
-        }
-    }
 
     private sealed class CompiledLayer
     {
@@ -198,7 +161,7 @@ internal sealed partial class WorkshopAliasIndex
     public WorkshopAliasResolution Resolve(
         string? rawQuery,
         ClassificationRules? localRules = null,
-        int maxMultiSearchTerms = DefaultMaxMultiSearchTerms,
+        int? maxMultiSearchTerms = null,
         int maxAliases = DefaultMaxAliases,
         int maxRelatedCharacters = DefaultMaxRelatedCharacters)
     {
@@ -206,10 +169,20 @@ internal sealed partial class WorkshopAliasIndex
         if (trimmed.Length == 0)
             return WorkshopAliasResolution.Empty(trimmed);
 
-        // Skip pasted Workshop IDs / URLs immediately.
-        if (WorkshopSubscriptions.ParseWorkshopIds(trimmed).Ids.Length > 0)
+        if (WorkshopIdOrUrl().IsMatch(trimmed))
             return WorkshopAliasResolution.Empty(trimmed);
 
+        return ExpandQuery(trimmed, localRules ?? _localRulesProvider?.Invoke(),
+            maxMultiSearchTerms, maxAliases, maxRelatedCharacters);
+    }
+
+    [GeneratedRegex(@"(?:\b\d{9,12}\b|steamcommunity\.com/|steam://)", RegexOptions.IgnoreCase)]
+    private static partial Regex WorkshopIdOrUrl();
+
+    internal WorkshopAliasResolution ResolveEntity(string trimmed, ClassificationRules? localRules,
+        int maxMultiSearchTerms = 1, int maxAliases = DefaultMaxAliases, int maxRelatedCharacters = 0,
+        bool allowPrefix = false, bool includeWork = false, bool allowToken = true)
+    {
         string normalized = TextKey.Normalize(trimmed);
         if (normalized.Length == 0)
             return WorkshopAliasResolution.Empty(trimmed);
@@ -218,30 +191,21 @@ internal sealed partial class WorkshopAliasIndex
         if (normalized.Length == 1 && char.IsAscii(normalized[0]))
             return WorkshopAliasResolution.Empty(trimmed);
 
-        var localLayer = EnsureLocalLayer(localRules ?? _localRulesProvider?.Invoke());
+        var localLayer = EnsureLocalLayer(localRules);
         var offlineLayer = EnsureOfflinePackLoaded();
 
-        // 1. Exact O(1) lookup across local overlay (Layer 1A) and offline pack (Layer 1B).
-        bool exactLocalWork = localLayer.WorkKeyToIndices.TryGet(normalized, out int localWorkSingle, out int[]? localWorkHits);
-        bool exactOfflineWork = offlineLayer.WorkKeyToIndices.TryGet(normalized, out int offlineWorkSingle, out int[]? offlineWorkHits);
-        bool exactLocalChar = localLayer.CharKeyToIndices.TryGet(normalized, out int localCharSingle, out int[]? localCharHits);
-        bool exactOfflineChar = offlineLayer.CharKeyToIndices.TryGet(normalized, out int offlineCharSingle, out int[]? offlineCharHits);
+        // Exact hits across either layer always outrank a compact key, name token or prefix.
+        var hits = Lookup(localLayer, offlineLayer, normalized, LookupKind.Exact);
+        if (!hits.Any)
+            hits = Lookup(localLayer, offlineLayer, TextKey.CompactKey(normalized), LookupKind.Compact);
+        if (!hits.Any && allowToken && IsNameToken(normalized))
+            hits = Lookup(localLayer, offlineLayer, normalized, LookupKind.Token);
+        bool isExact = hits.Any;
+        if (!isExact && allowPrefix && CanPrefixFallback(normalized))
+            hits = Lookup(localLayer, offlineLayer, normalized, LookupKind.Prefix);
 
-        bool isExact = exactLocalWork || exactOfflineWork || exactLocalChar || exactOfflineChar;
-
-        // 2. Bounded prefix fallback only when exact lookup misses and query has enough signal.
-        if (!isExact && CanPrefixFallback(normalized))
-        {
-            localWorkHits = FindPrefixMatches(localLayer.WorkKeyToIndices, normalized, MaxPrefixScanMatches);
-            offlineWorkHits = FindPrefixMatches(offlineLayer.WorkKeyToIndices, normalized, MaxPrefixScanMatches);
-            localCharHits = FindPrefixMatches(localLayer.CharKeyToIndices, normalized, MaxPrefixScanMatches);
-            offlineCharHits = FindPrefixMatches(offlineLayer.CharKeyToIndices, normalized, MaxPrefixScanMatches);
-        }
-
-        bool hasWorkMatch = localWorkSingle >= 0 || offlineWorkSingle >= 0
-            || (localWorkHits is { Length: > 0 }) || (offlineWorkHits is { Length: > 0 });
-        bool hasCharMatch = localCharSingle >= 0 || offlineCharSingle >= 0
-            || (localCharHits is { Length: > 0 }) || (offlineCharHits is { Length: > 0 });
+        bool hasWorkMatch = hits.LocalWork >= 0 || hits.PackWork >= 0;
+        bool hasCharMatch = hits.LocalChar >= 0 || hits.PackChar >= 0;
 
         if (!hasWorkMatch && !hasCharMatch)
         {
@@ -262,13 +226,13 @@ internal sealed partial class WorkshopAliasIndex
         // prioritize Work if it is an exact local/offline work match with characters, while ALSO collecting
         // character aliases so both cross-script aliases AND Work -> Character pills appear!
         var aliasTerms = new List<WorkshopAliasTerm>(maxAliases);
-        var seenAliasKeys = new HashSet<string>(StringComparer.Ordinal) { normalized };
+        var seenAliasKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { trimmed };
         var sourceMask = 0;
 
-        WorkEntry? bestLocalWork = SelectBestWork(localLayer, localWorkSingle, localWorkHits);
-        WorkEntry? bestOfflineWork = SelectBestWork(offlineLayer, offlineWorkSingle, offlineWorkHits);
-        CharEntry? bestLocalChar = SelectBestChar(localLayer, localCharSingle, localCharHits);
-        CharEntry? bestOfflineChar = SelectBestChar(offlineLayer, offlineCharSingle, offlineCharHits);
+        WorkEntry? bestLocalWork = hits.LocalWork < 0 ? null : localLayer.Works[hits.LocalWork];
+        WorkEntry? bestOfflineWork = hits.PackWork < 0 ? null : offlineLayer.Works[hits.PackWork];
+        CharEntry? bestLocalChar = hits.LocalChar < 0 ? null : localLayer.Characters[hits.LocalChar];
+        CharEntry? bestOfflineChar = hits.PackChar < 0 ? null : offlineLayer.Characters[hits.PackChar];
 
         // Cross-link local work <-> offline work so local curated rules get offline JP/EN aliases & characters too!
         if (bestLocalWork is { } lw && bestOfflineWork is null)
@@ -282,53 +246,39 @@ internal sealed partial class WorkshopAliasIndex
         else if (bestOfflineChar is { } oc && bestLocalChar is null)
             bestLocalChar = FindCounterpartChar(offlineLayer, oc, localLayer);
 
-        bool treatAsWorkMatch = hasWorkMatch
-            && (!hasCharMatch
-                || (exactLocalWork || exactOfflineWork) && !(exactLocalChar && !exactLocalWork));
-
-        if (hasCharMatch && !treatAsWorkMatch)
+        // A local grouping can list every member as a keyword (e.g. VOCALOID). An exact
+        // pack character takes precedence unless the pack also recognizes the work itself.
+        bool treatAsWorkMatch = hasWorkMatch && (!hasCharMatch || hits.PackWork >= 0
+            || (hits.PackChar < 0 && hits.LocalWork >= 0));
+        if (treatAsWorkMatch)
         {
-            if (bestLocalChar is { } bLocalChar)
-            {
-                sourceMask |= 1;
-                AppendAliases(aliasTerms, seenAliasKeys, bLocalChar.Name, localLayer.GetCharAliases(bLocalChar), WorkshopAliasSource.LocalRules, maxAliases);
-            }
-            if (bestOfflineChar is { } bOffChar)
-            {
-                sourceMask |= 2;
-                AppendAliases(aliasTerms, seenAliasKeys, bOffChar.Name, offlineLayer.GetCharAliases(bOffChar), WorkshopAliasSource.OfflinePack, maxAliases);
-            }
-        }
-        else
-        {
-            if (bestLocalWork is { } bLocalWork)
-            {
-                sourceMask |= 1;
-                AppendAliases(aliasTerms, seenAliasKeys, bLocalWork.Name, localLayer.GetWorkAliases(bLocalWork), WorkshopAliasSource.LocalRules, maxAliases);
-            }
             if (bestOfflineWork is { } bOffWork)
             {
                 sourceMask |= 2;
                 AppendAliases(aliasTerms, seenAliasKeys, bOffWork.Name, offlineLayer.GetWorkAliases(bOffWork), WorkshopAliasSource.OfflinePack, maxAliases);
             }
-            // If a character also matched (e.g. protagonist sharing title name), append any extra character aliases.
-            if (bestLocalChar is { } bLocalChar2)
+            if (bestLocalWork is { } bLocalWork)
             {
                 sourceMask |= 1;
-                AppendAliases(aliasTerms, seenAliasKeys, bLocalChar2.Name, localLayer.GetCharAliases(bLocalChar2), WorkshopAliasSource.LocalRules, maxAliases);
+                AppendAliases(aliasTerms, seenAliasKeys, bLocalWork.Name, localLayer.GetWorkAliases(bLocalWork), WorkshopAliasSource.LocalRules, maxAliases);
             }
-            if (bestOfflineChar is { } bOffChar2)
-            {
-                sourceMask |= 2;
-                AppendAliases(aliasTerms, seenAliasKeys, bOffChar2.Name, offlineLayer.GetCharAliases(bOffChar2), WorkshopAliasSource.OfflinePack, maxAliases);
-            }
+        }
+        if (bestOfflineChar is { } bOffChar)
+        {
+            sourceMask |= 2;
+            AppendAliases(aliasTerms, seenAliasKeys, bOffChar.Name, offlineLayer.GetCharAliases(bOffChar), WorkshopAliasSource.OfflinePack, maxAliases);
+        }
+        if (bestLocalChar is { } bLocalChar)
+        {
+            sourceMask |= 1;
+            AppendAliases(aliasTerms, seenAliasKeys, bLocalChar.Name, localLayer.GetCharAliases(bLocalChar), WorkshopAliasSource.LocalRules, maxAliases);
         }
 
         // Resolve matched work (either direct work match or inferred parent work of a character)
         WorkshopWorkSummary? matchedWork = null;
         IReadOnlyList<WorkshopWorkCharacterSummary> relatedChars = [];
 
-        if (bestLocalWork is not null || bestOfflineWork is not null)
+        if (includeWork && (bestLocalWork is not null || bestOfflineWork is not null))
         {
             matchedWork = BuildWorkSummary(localLayer, bestLocalWork, offlineLayer, bestOfflineWork);
             if (treatAsWorkMatch)
@@ -339,12 +289,12 @@ internal sealed partial class WorkshopAliasIndex
                     Math.Clamp(maxRelatedCharacters, 0, 64));
             }
         }
-        else if (bestLocalChar is { } infLocalChar && (uint)infLocalChar.WorkIndex < (uint)localLayer.Works.Length)
+        else if (includeWork && bestLocalChar is { } infLocalChar && (uint)infLocalChar.WorkIndex < (uint)localLayer.Works.Length)
         {
             var w = localLayer.Works[infLocalChar.WorkIndex];
             matchedWork = BuildWorkSummary(localLayer, w, offlineLayer, FindCounterpartWork(localLayer, w, offlineLayer));
         }
-        else if (bestOfflineChar is { } infOffChar && (uint)infOffChar.WorkIndex < (uint)offlineLayer.Works.Length)
+        else if (includeWork && bestOfflineChar is { } infOffChar && (uint)infOffChar.WorkIndex < (uint)offlineLayer.Works.Length)
         {
             var w = offlineLayer.Works[infOffChar.WorkIndex];
             matchedWork = BuildWorkSummary(localLayer, FindCounterpartWork(offlineLayer, w, localLayer), offlineLayer, w);
@@ -358,7 +308,7 @@ internal sealed partial class WorkshopAliasIndex
             _ => WorkshopAliasSource.LocalRules
         };
 
-        string[] multiTerms = SelectMultiSearchTerms(
+        string[] multiTerms = maxMultiSearchTerms == 1 ? [trimmed] : SelectMultiSearchTerms(
             trimmed,
             aliasTerms.Select(static a => a.DisplayText),
             maxMultiSearchTerms);
@@ -455,7 +405,7 @@ internal sealed partial class WorkshopAliasIndex
         int maxTerms = DefaultMaxMultiSearchTerms)
     {
         string trimmed = (rawQuery ?? "").Trim();
-        int cap = Math.Clamp(maxTerms, 1, WorkshopMultiAliasSearchCoordinator.MaxParallelAliases);
+        int cap = Math.Clamp(maxTerms, 1, MaxSearchTerms);
         if (trimmed.Length == 0)
             return [];
 
@@ -608,116 +558,16 @@ internal sealed partial class WorkshopAliasIndex
         return false;
     }
 
-    private static int[]? FindPrefixMatches(PostingIndex postings, string prefix, int limit)
+    private static WorkEntry? FindCounterpartWork(CompiledLayer layer, in WorkEntry work, CompiledLayer target)
     {
-        var map = postings.Map;
-        if (map.Count == 0) return null;
-        List<int>? matches = null;
-        HashSet<int>? seen = null;
-        int cap = limit * 2;
-
-        foreach (var kv in map)
-        {
-            string key = kv.Key;
-            if (key.Length > prefix.Length && key.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                matches ??= new List<int>(cap);
-                seen ??= new HashSet<int>();
-                int encoded = kv.Value;
-                if (encoded >= 0)
-                {
-                    if (seen.Add(encoded))
-                    {
-                        matches.Add(encoded);
-                        if (matches.Count >= cap)
-                            return matches.ToArray();
-                    }
-                }
-                else
-                {
-                    int[] indices = postings.MultiHits[~encoded];
-                    for (int i = 0; i < indices.Length; i++)
-                    {
-                        if (seen.Add(indices[i]))
-                        {
-                            matches.Add(indices[i]);
-                            if (matches.Count >= cap)
-                                return matches.ToArray();
-                        }
-                    }
-                }
-            }
-        }
-
-        return matches?.ToArray();
+        int i = target.WorkKeyToIndices.FindCounterpart(work.Name, layer.GetWorkAliases(work));
+        return i < 0 ? null : target.Works[i];
     }
 
-    private static WorkEntry? SelectBestWork(CompiledLayer layer, int singleIndex, int[]? indices)
+    private static CharEntry? FindCounterpartChar(CompiledLayer layer, in CharEntry ch, CompiledLayer target)
     {
-        if (singleIndex >= 0)
-            return (uint)singleIndex < (uint)layer.Works.Length ? layer.Works[singleIndex] : null;
-        if (indices is null || indices.Length == 0) return null;
-        WorkEntry? best = null;
-        for (int i = 0; i < indices.Length; i++)
-        {
-            int idx = indices[i];
-            if ((uint)idx >= (uint)layer.Works.Length) continue;
-            var cand = layer.Works[idx];
-            if (best is null || cand.Popularity > best.Value.Popularity)
-                best = cand;
-        }
-        return best;
-    }
-
-    private static CharEntry? SelectBestChar(CompiledLayer layer, int singleIndex, int[]? indices)
-    {
-        if (singleIndex >= 0)
-            return (uint)singleIndex < (uint)layer.Characters.Length ? layer.Characters[singleIndex] : null;
-        if (indices is null || indices.Length == 0) return null;
-        CharEntry? best = null;
-        for (int i = 0; i < indices.Length; i++)
-        {
-            int idx = indices[i];
-            if ((uint)idx >= (uint)layer.Characters.Length) continue;
-            var cand = layer.Characters[idx];
-            if (best is null || cand.Popularity > best.Value.Popularity)
-                best = cand;
-        }
-        return best;
-    }
-
-    private static WorkEntry? FindCounterpartWork(CompiledLayer sourceLayer, in WorkEntry source, CompiledLayer target)
-    {
-        if (target.Works.Length == 0) return null;
-        string nameKey = TextKey.Normalize(source.Name);
-        if (nameKey.Length > 0 && target.WorkKeyToIndices.TryGet(nameKey, out int single, out int[]? hits))
-            return SelectBestWork(target, single, hits);
-
-        var aliases = sourceLayer.GetWorkAliases(source);
-        for (int i = 0; i < aliases.Length; i++)
-        {
-            string key = TextKey.Normalize(aliases[i]);
-            if (key.Length > 0 && target.WorkKeyToIndices.TryGet(key, out int aSingle, out int[]? aliasHits))
-                return SelectBestWork(target, aSingle, aliasHits);
-        }
-        return null;
-    }
-
-    private static CharEntry? FindCounterpartChar(CompiledLayer sourceLayer, in CharEntry source, CompiledLayer target)
-    {
-        if (target.Characters.Length == 0) return null;
-        string nameKey = TextKey.Normalize(source.Name);
-        if (nameKey.Length > 0 && target.CharKeyToIndices.TryGet(nameKey, out int single, out int[]? hits))
-            return SelectBestChar(target, single, hits);
-
-        var aliases = sourceLayer.GetCharAliases(source);
-        for (int i = 0; i < aliases.Length; i++)
-        {
-            string key = TextKey.Normalize(aliases[i]);
-            if (key.Length > 0 && target.CharKeyToIndices.TryGet(key, out int aSingle, out int[]? aliasHits))
-                return SelectBestChar(target, aSingle, aliasHits);
-        }
-        return null;
+        int i = target.CharKeyToIndices.FindCounterpart(ch.Name, layer.GetCharAliases(ch));
+        return i < 0 ? null : target.Characters[i];
     }
 
     private static void AppendAliases(
@@ -744,7 +594,7 @@ internal sealed partial class WorkshopAliasIndex
         string? cleaned = CleanSearchAlias(raw);
         if (cleaned is null) return;
         string key = TextKey.Normalize(cleaned);
-        if (key.Length == 0 || !seenKeys.Add(key)) return;
+        if (key.Length == 0 || !seenKeys.Add(cleaned)) return;
         target.Add(new WorkshopAliasTerm(cleaned, key, source, ClassifyScript(cleaned)));
     }
 

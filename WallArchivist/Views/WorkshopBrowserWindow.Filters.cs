@@ -894,7 +894,7 @@ public sealed partial class WorkshopBrowserWindow
 
             _hideLocallyInstalled = q.HideLocallyInstalled;
             HideInstalledToggle.IsChecked = _hideLocallyInstalled;
-            SearchInput.Text = q.SearchText;
+            SearchInput.Text = WorkshopSsrParser.BuildCombinedSearchText(q.SearchText, q.ExcludedTerms);
             _selectedTypes.Clear();
             foreach (string t in q.WallpaperTypes) _selectedTypes.Add(t);
             foreach (var (tag, cb) in _typeChecks) cb.IsChecked = _selectedTypes.Contains(tag);

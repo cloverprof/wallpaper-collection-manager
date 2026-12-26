@@ -253,16 +253,9 @@ public sealed partial class WorkshopBrowserWindow
     private static (string Terms, string[] Excluded) ParseSearchAndExcludedTerms(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return ("", []);
-        var keep = new List<string>();
-        var exclude = new List<string>();
-        foreach (string token in raw.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (token.Length > 1 && token[0] == '-' && token[1] != '-')
-                exclude.Add(token[1..]);
-            else
-                keep.Add(token);
-        }
-        return (string.Join(" ", keep), exclude.ToArray());
+        // In a union each exclusion belongs to its own branch.
+        if (SearchSyntax.Branches(raw, 2).Count > 1) return (raw, []);
+        return WorkshopInputParser.ParseSearchTerms(raw);
     }
 
     private async Task ExecuteBrowseAsync(WorkshopSearchQuery query, bool pushHistory, double restoreScrollOffset = 0)
@@ -309,16 +302,28 @@ public sealed partial class WorkshopBrowserWindow
                 }
             }
 
+            if (query.Mode == WorkshopBrowseMode.Items && normalizedSearch.Length > 0)
+            {
+                if (_aliasResolvedForQuery != normalizedSearch)
+                    OnSearchTextChangedForAliases(SearchInput.Text);
+                int aliasEpoch = _aliasRequestEpoch;
+                await _pendingLocalLookup.WaitAsync(timeoutCts.Token);
+                if (_isClosed || cts.IsCancellationRequested || epoch != _requestEpoch || aliasEpoch != _aliasRequestEpoch) return;
+            }
+
             string querySig = BuildQuerySignature(query);
             if (!string.Equals(_lastQuerySignature, querySig, StringComparison.Ordinal))
             {
                 _lastQuerySignature = querySig;
+                _submittedTerms = null;
+                _aliasHistory.Clear();
                 _cursorByPage.Clear();
-                _multiAliasCursorsByPage.Clear();
             }
 
+            if (query.NormalizedPage == 1) _submittedTerms = null;
+
             if (pushHistory && !string.IsNullOrWhiteSpace(query.SearchText))
-                _presetsStore?.RecordRecentSearch(query.SearchText, query.Mode);
+                _presetsStore?.RecordRecentSearch(WorkshopSsrParser.BuildCombinedSearchText(query.SearchText, query.ExcludedTerms), query.Mode);
 
             var effectiveQuery = query;
             if (_hasSavedApiKey && query.Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.Collections)
@@ -745,9 +750,7 @@ public sealed partial class WorkshopBrowserWindow
     private string BuildQuerySignature(WorkshopSearchQuery q) => string.Join("|",
         q.Mode,
         q.SearchText,
-        _multiAliasModeActive && _currentAliasResolution is { CanMultiAliasSearch: true }
-            ? string.Join("+", _currentAliasResolution.MultiSearchTerms)
-            : "",
+        _autoAliases,
         string.Join(",", q.ExcludedTerms),
         string.Join(",", q.RequiredTags),
         string.Join(",", q.ExcludedTags),
@@ -755,6 +758,8 @@ public sealed partial class WorkshopBrowserWindow
         string.Join(",", q.Resolution?.Tags ?? []),
         q.RatingFilter,
         q.Sort,
+        q.FileSize,
+        q.HideLocallyInstalled,
         q.TrendDays,
         q.CreatedRange?.AfterUtc?.ToUnixTimeSeconds() ?? 0,
         q.CreatedRange?.BeforeUtc?.ToUnixTimeSeconds() ?? 0,

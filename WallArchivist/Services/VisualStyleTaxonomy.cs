@@ -135,7 +135,7 @@ internal static class VisualStyleTaxonomy
                 string localized = UiText.Get(def.Name);
                 if (localized.Contains(rawValue, StringComparison.OrdinalIgnoreCase)) return true;
                 if (normalizedValue.Length > 0
-                    && TextKey.Normalize(localized).Contains(normalizedValue, StringComparison.Ordinal))
+                    && TextKey.ContainsNormalized(localized, normalizedValue))
                     return true;
             }
         }

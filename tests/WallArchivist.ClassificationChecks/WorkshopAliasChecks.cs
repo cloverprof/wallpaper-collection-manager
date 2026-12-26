@@ -9,7 +9,7 @@ using WallArchivist.Services;
 
 namespace WallArchivist.ClassificationChecks;
 
-internal static class WorkshopAliasChecks
+internal static partial class WorkshopAliasChecks
 {
     public static void Run(Action<bool, string> check)
     {
@@ -17,6 +17,7 @@ internal static class WorkshopAliasChecks
         CheckOfflinePackRealAssetLookupAndZeroLohHotPath(check);
         CheckLocalRulesOverlayAndWorkToCharacterExpansion(check);
         CheckScriptDiverseMultiSearchSelection(check);
+        CheckSearchV2(check);
         CheckOnlineClientSharedHttpClientAndBoundedLruTtl(check);
         CheckOnlineClientBangumiAndAniListParsingAndBridge(check);
         CheckOnlineClientRateLimitAndOversizeSafety(check);

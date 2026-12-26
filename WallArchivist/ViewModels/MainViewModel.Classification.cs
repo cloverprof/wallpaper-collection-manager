@@ -640,7 +640,7 @@ public partial class MainViewModel
             ? effectiveRatings != WallpaperRatingFilter.All
             : (applyCategoryAndRating && !generalSceneryOnly && effectiveRatings != WallpaperRatingFilter.All);
 
-        var query = WallpaperSearchQuery.Parse(isSmart ? smartQuery!.ToSearchQuery() : SearchText);
+        var query = WallpaperSearchQuery.Parse(isSmart ? smartQuery!.ToSearchQuery() : SearchText, _classificationRules);
         var filters = isSmart
             ? (smartQuery!.ClassificationOpen ? smartQuery.Folders.Select(f => f.Key).ToArray() : [])
             : (useFolderFilters ? _classificationFilters : []);
@@ -736,7 +736,7 @@ public partial class MainViewModel
                             wallpaper,
                             index,
                             prefBuffer!,
-                            PreferenceKey,
+                            SearchPreferenceKey,
                             HasWallpaperTagOverrides(wallpaper),
                             isWeFav,
                             IsApprovedOf(wallpaper),
@@ -757,7 +757,7 @@ public partial class MainViewModel
                             wallpaper,
                             null,
                             prefBuffer!,
-                            PreferenceKey,
+                            SearchPreferenceKey,
                             HasWallpaperTagOverrides(wallpaper),
                             workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
                             IsApprovedOf(wallpaper),
@@ -1306,6 +1306,9 @@ public partial class MainViewModel
     }
 
     // Keep saved folder, cover, and filter keys from WallpaperDock profiles.
+    // The query checks display text in place. Only the legacy favorite ID differs.
+    private static string SearchPreferenceKey(string label) => label == LocalFavoriteLabel ? "wallpaperdock 收藏" : "";
+
     private static string PreferenceKey(string label) => label == LocalFavoriteLabel ? "wallpaperdock 收藏" : TextKey.Normalize(label);
 
     public sealed record AiExportSummary(int EntryCount, int BatchFiles, int ContactSheets, string ExportPath, string? CompanionFolder);

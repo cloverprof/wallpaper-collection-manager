@@ -340,7 +340,16 @@ public sealed class ClassificationIndex
         FrequentKeywords = TitleKeywords.Collect(_entries.Values.Select(entry => entry.Title));
     }
 
+    internal bool MatchesText(string key, string term, bool word) =>
+        _entries.TryGetValue(key, out var entry) && MatchesSearch(entry, term, word);
+
+    internal bool HasWork(string key) =>
+        _entries.TryGetValue(key, out var entry) && HasKind(entry.Tags, FacetKind.Work);
+
     public IEnumerable<ClassificationTag> GetTags(string key) =>
+        _entries.TryGetValue(key, out var entry) ? entry.Tags : [];
+
+    internal ReadOnlySpan<ClassificationTag> SearchTags(string key) =>
         _entries.TryGetValue(key, out var entry) ? entry.Tags : [];
 
     internal IEnumerable<ClassificationTag> GetAutomaticTags(string key) =>
@@ -503,25 +512,25 @@ public sealed class ClassificationIndex
         return map.Values.ToArray();
     }
 
-    private static bool MatchesSearch(Entry entry, string normalizedSearch)
+    private static bool MatchesSearch(Entry entry, string normalizedSearch, bool word = false)
     {
         if (normalizedSearch.Length == 0) return true;
-        if (entry.Title.Length > 0 && entry.Title.Contains(normalizedSearch, StringComparison.Ordinal)) return true;
-        if (entry.Alias.Length > 0 && entry.Alias.Contains(normalizedSearch, StringComparison.Ordinal)) return true;
+        if (entry.Title.Length > 0 && TextKey.ContainsNormalized(entry.Title, normalizedSearch, word)) return true;
+        if (entry.Alias.Length > 0 && TextKey.ContainsNormalized(entry.Alias, normalizedSearch, word)) return true;
         var tags = entry.Tags;
         for (int i = 0; i < tags.Length; i++)
         {
             var tag = tags[i];
-            if (tag.Name.Length > 0 && TextKey.Normalize(tag.Name).Contains(normalizedSearch, StringComparison.Ordinal))
+            if (tag.Name.Length > 0 && TextKey.ContainsNormalized(tag.Name, normalizedSearch, word))
                 return true;
             if (tag.SearchAliases is { Count: > 0 } aliases)
             {
                 for (int j = 0; j < aliases.Count; j++)
-                    if (aliases[j].Length > 0 && aliases[j].Contains(normalizedSearch, StringComparison.Ordinal))
+                    if (aliases[j].Length > 0 && TextKey.ContainsNormalized(aliases[j], normalizedSearch, word))
                         return true;
             }
             if (tag.Key.Kind is FacetKind.Author or FacetKind.Type && tag.Key.Id.Length > 0
-                && TextKey.Normalize(tag.Key.Id).Contains(normalizedSearch, StringComparison.Ordinal))
+                && TextKey.ContainsNormalized(tag.Key.Id, normalizedSearch, word))
                 return true;
         }
         return false;

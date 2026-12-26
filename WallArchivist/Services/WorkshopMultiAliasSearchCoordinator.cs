@@ -13,7 +13,7 @@ namespace WallArchivist.Services;
 internal sealed class WorkshopMultiAliasSearchCoordinator
 {
     public const int DefaultParallelAliases = 3;
-    public const int MaxParallelAliases = 4;
+    public const int MaxParallelAliases = WorkshopAliasIndex.MaxSearchTerms;
     public const int DefaultMaxDegreeOfParallelism = 3;
     public const int NativeCircuitMaxAliases = 2;
     public const double RrfConstantK = 20.0;
@@ -428,3 +428,16 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
         return result.ToArray();
     }
 }
+
+/// <summary>
+/// Result of executing a bounded parallel multi-alias Workshop search and merging/deduplicating pages.
+/// </summary>
+internal sealed record WorkshopMultiAliasPage(
+    WorkshopBrowsePage Page,
+    IReadOnlyList<string> ExecutedTerms,
+    IReadOnlyList<string> FailedTerms,
+    IReadOnlyDictionary<ulong, string[]> MatchedAliasesByItemId,
+    IReadOnlyDictionary<string, string>? NextCursorsByAlias,
+    bool WasDowngradedForRateLimit,
+    bool WasDowngradedForNativeCircuit,
+    bool HitRateLimitMidFlight);

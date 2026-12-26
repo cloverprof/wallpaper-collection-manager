@@ -150,15 +150,17 @@ internal sealed record VisualStyleEntry
 
     internal bool MatchesFacet(FacetKind kind, string rawValue, string normalizedValue) => kind switch
     {
-        FacetKind.ColorTone => MatchesAny(ColorTones.Length > 0 ? ColorTones : [VisualStyleTaxonomy.UnclassifiedId], kind, rawValue, normalizedValue),
+        FacetKind.ColorTone => MatchesAny(ColorTones, kind, rawValue, normalizedValue),
         FacetKind.Brightness => VisualStyleTaxonomy.MatchesQuery(kind, Brightness, rawValue, normalizedValue),
         FacetKind.Complexity => VisualStyleTaxonomy.MatchesQuery(kind, Complexity, rawValue, normalizedValue),
-        FacetKind.StyleScale => MatchesAny(StyleScales.Length > 0 ? StyleScales : [VisualStyleTaxonomy.UnclassifiedId], kind, rawValue, normalizedValue),
+        FacetKind.StyleScale => MatchesAny(StyleScales, kind, rawValue, normalizedValue),
         _ => false
     };
 
     private static bool MatchesAny(string[] ids, FacetKind kind, string rawValue, string normalizedValue)
     {
+        if (ids.Length == 0)
+            return VisualStyleTaxonomy.MatchesQuery(kind, VisualStyleTaxonomy.UnclassifiedId, rawValue, normalizedValue);
         for (int i = 0; i < ids.Length; i++)
         {
             if (VisualStyleTaxonomy.MatchesQuery(kind, ids[i], rawValue, normalizedValue))

@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Collections.Frozen;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json;
@@ -110,9 +109,9 @@ internal sealed partial class WorkshopAliasIndex
                         AliasCount: chAliasCount));
                     workCharPool.Add(charIdx);
 
-                    charPostings.Add(chName, charIdx);
+                    charPostings.Add(chName, charIdx, chPop);
                     for (int ai = 0; ai < chAliasCount; ai++)
-                        charPostings.Add(aliasPool[chAliasStart + ai], charIdx);
+                        charPostings.Add(aliasPool[chAliasStart + ai], charIdx, chPop);
                 }
             }
 
@@ -140,9 +139,9 @@ internal sealed partial class WorkshopAliasIndex
                 CharStart: charStart,
                 CharCount: workCharCount));
 
-            workPostings.Add(workName, workIdx);
+            workPostings.Add(workName, workIdx, workPop);
             for (int ai = 0; ai < workAliasCount; ai++)
-                workPostings.Add(aliasPool[workAliasStart + ai], workIdx);
+                workPostings.Add(aliasPool[workAliasStart + ai], workIdx, workPop);
         }
 
         return new CompiledLayer(
@@ -463,9 +462,9 @@ internal sealed partial class WorkshopAliasIndex
                 totalWorkChars++;
             }
 
-            charPostings.Add(ch.Name, i);
+            charPostings.Add(ch.Name, i, ch.Popularity);
             for (int ai = 0; ai < ch.AliasCount; ai++)
-                charPostings.Add(aliasPool[ch.AliasStart + ai], i);
+                charPostings.Add(aliasPool[ch.AliasStart + ai], i, ch.Popularity);
         }
 
         var workCharPool = totalWorkChars > 0 ? new int[totalWorkChars] : [];
@@ -486,9 +485,9 @@ internal sealed partial class WorkshopAliasIndex
                 works[i] = rw with { CharStart = charStart, CharCount = cList.Count };
             }
 
-            workPostings.Add(rw.Name, i);
+            workPostings.Add(rw.Name, i, rw.Popularity);
             for (int ai = 0; ai < rw.AliasCount; ai++)
-                workPostings.Add(aliasPool[rw.AliasStart + ai], i);
+                workPostings.Add(aliasPool[rw.AliasStart + ai], i, rw.Popularity);
         }
 
         return new CompiledLayer(
@@ -498,70 +497,6 @@ internal sealed partial class WorkshopAliasIndex
             workCharPool,
             workPostings.Freeze(),
             charPostings.Freeze());
-    }
-
-    /// <summary>
-    /// Builds a compact <see cref="PostingIndex"/> without allocating per-key <see cref="List{T}"/>
-    /// or single-element <c>int[]</c> arrays for the ~95% of unique alias keys, and reuses the
-    /// already-stored alias string instance whenever <see cref="TextKey.Normalize"/> is identity.
-    /// </summary>
-    private sealed class PostingBuilder
-    {
-        private readonly Dictionary<string, int> _map;
-        private List<List<int>>? _multiLists;
-
-        public PostingBuilder(int initialCapacity) =>
-            _map = new Dictionary<string, int>(initialCapacity, StringComparer.Ordinal);
-
-        public void Add(string? rawText, int index)
-        {
-            if (string.IsNullOrEmpty(rawText)) return;
-            string key = TextKey.Normalize(rawText);
-            if (key.Length == 0) return;
-            // Reuse existing string object when normalization is identity (eliminates ~60% of duplicate key strings).
-            if (string.Equals(key, rawText, StringComparison.Ordinal))
-                key = rawText;
-
-            if (!_map.TryGetValue(key, out int existing))
-            {
-                _map[key] = index;
-                return;
-            }
-
-            if (existing >= 0)
-            {
-                if (existing == index) return;
-                _multiLists ??= new List<List<int>>(64);
-                int multiIdx = _multiLists.Count;
-                _multiLists.Add(new List<int>(2) { existing, index });
-                _map[key] = ~multiIdx;
-                return;
-            }
-
-            var list = _multiLists![~existing];
-            if (!list.Contains(index))
-                list.Add(index);
-        }
-
-        public PostingIndex Freeze()
-        {
-            if (_map.Count == 0)
-                return PostingIndex.Empty;
-
-            int[][] multiHits;
-            if (_multiLists is { Count: > 0 })
-            {
-                multiHits = new int[_multiLists.Count][];
-                for (int i = 0; i < _multiLists.Count; i++)
-                    multiHits[i] = _multiLists[i].ToArray();
-            }
-            else
-            {
-                multiHits = [];
-            }
-
-            return new PostingIndex(_map.ToFrozenDictionary(StringComparer.Ordinal), multiHits);
-        }
     }
 
     private static string ResolveDefaultPackPath()

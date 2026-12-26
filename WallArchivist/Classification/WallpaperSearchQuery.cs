@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using WallArchivist.Services;
 
@@ -40,7 +39,22 @@ internal sealed record SearchClause(
     string RawValue,
     string NormalizedValue,
     long? SizeBytes = null,
-    SizeCompareOp SizeOp = SizeCompareOp.None);
+    SizeCompareOp SizeOp = SizeCompareOp.None)
+{
+    public int Branch { get; init; }
+    public bool IsVariant { get; init; }
+    public bool NeedsWordBoundary => (IsVariant || Alternatives.Length > 0)
+        && NormalizedValue.Length is 2 or 3 && char.IsAsciiLetter(NormalizedValue[0]);
+
+    public bool Contains(string? text) => text is not null
+        && ((!NeedsWordBoundary && text.Contains(RawValue, StringComparison.OrdinalIgnoreCase))
+            || TextKey.ContainsNormalized(text, NormalizedValue, NeedsWordBoundary));
+
+    public SearchClause[] Alternatives { get; init; } = [];
+    public SearchClause[] OriginalWords { get; init; } = [];
+    public ArchiveRating? Rating { get; } = Field == SearchField.Rating
+        ? WallpaperContentRatings.ParseArchiveRatingAlias(RawValue) : null;
+}
 
 internal readonly record struct WallpaperSearchContext(
     WallpaperInfo Wallpaper,
@@ -93,30 +107,74 @@ internal sealed class WallpaperSearchQuery
         }
     }
 
-    public static WallpaperSearchQuery Parse(string? raw)
+    public static WallpaperSearchQuery Parse(string? raw, ClassificationRules? rules = null, bool expandAliases = true)
     {
         if (string.IsNullOrWhiteSpace(raw)) return Empty;
-
-        var tokens = Tokenize(raw);
-        if (tokens.Count == 0) return Empty;
-
-        var clauses = new List<SearchClause>(tokens.Count);
-        foreach (string token in tokens)
+        var clauses = new List<SearchClause>();
+        int branch = 0;
+        foreach (var tokens in SearchSyntax.Branches(raw))
         {
-            if (TryParseClause(token, out var clause))
-                clauses.Add(clause);
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                string token = tokens[i];
+                if (!TryParseClause(token.Replace("\"", ""), out var clause)) continue;
+                if (expandAliases && clause.Field is SearchField.Any or SearchField.Work or SearchField.Character)
+                {
+                    int length = !clause.Negated && clause.Field == SearchField.Any && !token.Contains('"')
+                        ? WorkshopAliasIndex.SpanLength(tokens, i) : 1;
+                    for (; length > 0; length--)
+                    {
+                        string text = length == 1 ? clause.RawValue : string.Join(" ", tokens, i, length);
+                        if (text.Length < 2 || text.All(char.IsAsciiDigit)) continue;
+                        var entity = WorkshopAliasIndex.Shared.ResolveEntity(text, rules,
+                            allowToken: length == 1 && !token.Contains('"'));
+                        if (!entity.HasSuggestions) continue;
+                        var words = length == 1 ? [] : tokens[i..(i + length)].Select(word =>
+                            new SearchClause(false, SearchField.Any, word, TextKey.Normalize(word))).ToArray();
+                        clause = clause with
+                        {
+                            RawValue = text,
+                            NormalizedValue = entity.NormalizedQuery,
+                            OriginalWords = words,
+                            Alternatives = entity.Aliases
+                                .Select(a => new SearchClause(false, clause.Field, a.DisplayText, a.NormalizedKey) { IsVariant = true }).ToArray()
+                        };
+                        i += length - 1;
+                        break;
+                    }
+                }
+                clauses.Add(clause with { Branch = branch });
+            }
+            branch++;
         }
-        return clauses.Count == 0 ? Empty : new WallpaperSearchQuery(clauses);
+        return clauses.Count == 0 ? Empty : new WallpaperSearchQuery(clauses.ToArray());
     }
 
     public bool Matches(in WallpaperSearchContext ctx)
     {
-        foreach (var clause in Clauses)
+        // Clauses in one branch are ANDed. A failed clause skips directly to the next branch.
+        int i = 0;
+        while (i < Clauses.Count)
         {
-            bool hit = MatchClause(clause, ctx);
-            if (clause.Negated ? hit : !hit) return false;
+            var clause = Clauses[i++];
+            if (MatchesAnySpelling(clause, ctx) == clause.Negated)
+            {
+                while (i < Clauses.Count && Clauses[i].Branch == clause.Branch) i++;
+                if (i == Clauses.Count) return false;
+            }
+            else if (i == Clauses.Count || Clauses[i].Branch != clause.Branch) return true;
         }
         return true;
+    }
+
+    private static bool MatchesAnySpelling(SearchClause clause, in WallpaperSearchContext ctx)
+    {
+        if (MatchClause(clause, ctx)) return true;
+        foreach (var variant in clause.Alternatives)
+            if (MatchClause(variant, ctx)) return true;
+        foreach (var word in clause.OriginalWords)
+            if (!MatchClause(word, ctx)) return false;
+        return clause.OriginalWords.Length > 0;
     }
 
     private static bool MatchClause(SearchClause clause, in WallpaperSearchContext ctx)
@@ -129,32 +187,26 @@ internal sealed class WallpaperSearchQuery
         {
             case SearchField.Any:
             {
-                if (wp.Title?.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase) == true) return true;
-                if (wp.CustomDisplayName?.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase) == true) return true;
+                if (clause.Contains(wp.Title) || clause.Contains(wp.CustomDisplayName)) return true;
                 if (wp.WorkshopId is { Length: > 0 } wid && wid.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)) return true;
                 if (clause.NormalizedValue.Length == 0) return false;
-                if (index is not null && path is not null && index.Matches(path, [], clause.NormalizedValue)) return true;
-                if (TextKey.Normalize(wp.CustomDisplayName).Contains(clause.NormalizedValue, StringComparison.Ordinal)) return true;
-                foreach (var pref in ctx.Preferences)
+                if (index is not null && path is not null && index.MatchesText(path, clause.NormalizedValue, clause.NeedsWordBoundary)) return true;
+                for (int i = 0; i < ctx.Preferences.Count; i++)
                 {
-                    if (TextKey.Normalize(pref).Contains(clause.NormalizedValue, StringComparison.Ordinal)
-                        || ctx.PreferenceKey(pref).Contains(clause.NormalizedValue, StringComparison.Ordinal))
+                    string pref = ctx.Preferences[i];
+                    if (clause.Contains(pref) || clause.Contains(ctx.PreferenceKey(pref)))
                         return true;
                 }
                 return false;
             }
             case SearchField.Type:
             {
-                string canonical = NormalizeTypeAlias(clause.RawValue);
-                string wpType = (wp.WallpaperType ?? "").Trim().ToLowerInvariant();
-                if (wpType.Length == 0) return canonical == "unknown";
-                return wpType == canonical || wpType.Contains(canonical, StringComparison.OrdinalIgnoreCase);
+                var wpType = wp.WallpaperType.AsSpan().Trim();
+                if (wpType.IsEmpty) return clause.RawValue == "unknown";
+                return wpType.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase);
             }
             case SearchField.Rating:
-            {
-                var wanted = WallpaperContentRatings.ParseArchiveRatingAlias(clause.RawValue);
-                return wanted is not null && wp.EffectiveArchiveRating == wanted.Value;
-            }
+                return clause.Rating is { } wanted && wp.EffectiveArchiveRating == wanted;
             case SearchField.WorkshopId:
             {
                 string id = wp.WorkshopId ?? "";
@@ -177,14 +229,7 @@ internal sealed class WallpaperSearchQuery
                     || MatchFacet(index, path, FacetKind.Work, clause)
                     || MatchFacet(index, path, FacetKind.Character, clause);
             case SearchField.Group:
-            {
-                if (wp.Groups is { Count: > 0 } groups
-                    && groups.Any(g => g.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)
-                        || (clause.NormalizedValue.Length > 0 && TextKey.Normalize(g).Contains(clause.NormalizedValue, StringComparison.Ordinal))))
-                    return true;
-                return ctx.Preferences.Any(p => p.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)
-                    || (clause.NormalizedValue.Length > 0 && TextKey.Normalize(p).Contains(clause.NormalizedValue, StringComparison.Ordinal)));
-            }
+                return MatchesGroup(wp.Groups, clause) || MatchesGroup(ctx.Preferences, clause);
             case SearchField.State:
                 return MatchState(clause.RawValue, ctx);
             case SearchField.Size:
@@ -212,6 +257,15 @@ internal sealed class WallpaperSearchQuery
         }
     }
 
+    private static bool MatchesGroup(IReadOnlyList<string>? groups, SearchClause clause)
+    {
+        if (groups is null) return false;
+        for (int i = 0; i < groups.Count; i++)
+            if (groups[i].Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)
+                || TextKey.ContainsNormalized(groups[i], clause.NormalizedValue)) return true;
+        return false;
+    }
+
     private static bool MatchVisualFacet(in WallpaperSearchContext ctx, FacetKind kind, SearchClause clause)
     {
         if (ctx.VisualStyle is { } style && style.MatchesFacet(kind, clause.RawValue, clause.NormalizedValue))
@@ -222,25 +276,15 @@ internal sealed class WallpaperSearchQuery
     private static bool MatchFacet(ClassificationIndex? index, string? path, FacetKind kind, SearchClause clause)
     {
         if (index is null || path is null) return false;
-        var tags = index.GetTags(path);
+        var tags = index.SearchTags(path);
         foreach (var tag in tags)
         {
             if (tag.Key.Kind != kind || tag.Key.Id.Length == 0) continue;
-            if (tag.Name.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)
-                || tag.Key.Id.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (clause.NormalizedValue.Length > 0)
+            if (clause.Contains(tag.Name) || clause.Contains(tag.Key.Id)) return true;
+            if (clause.NormalizedValue.Length > 0 && tag.SearchAliases is { Count: > 0 } aliases)
             {
-                if (TextKey.Normalize(tag.Name).Contains(clause.NormalizedValue, StringComparison.Ordinal))
-                    return true;
-                if (tag.SearchAliases is { Count: > 0 })
-                {
-                    foreach (var alias in tag.SearchAliases)
-                    {
-                        if (alias.Contains(clause.NormalizedValue, StringComparison.Ordinal))
-                            return true;
-                    }
-                }
+                for (int i = 0; i < aliases.Count; i++)
+                    if (clause.Contains(aliases[i])) return true;
             }
         }
         return false;
@@ -248,14 +292,13 @@ internal sealed class WallpaperSearchQuery
 
     private static bool MatchState(string raw, in WallpaperSearchContext ctx)
     {
-        string key = raw.Trim().ToLowerInvariant();
-        return key switch
+        return raw switch
         {
             "fav" or "favorite" or "favorites" or "收藏" or "已收藏" =>
                 ctx.Wallpaper.IsFavorite || ctx.IsWorkshopFavorite,
             "unclassified" or "unknown" or "nowork" or "未分类" or "未归类" or "待确认" =>
                 ctx.Index is null || ctx.Wallpaper.ProjectJsonPath is not { Length: > 0 } p
-                || !ctx.Index.GetTags(p).Any(t => t.Key.Kind == FacetKind.Work && t.Key.Id.Length > 0),
+                || !ctx.Index.HasWork(p),
             "missing-char" or "missingchar" or "nochar" or "缺角色" =>
                 ctx.Index is not null && ctx.Wallpaper.ProjectJsonPath is { Length: > 0 } p2
                 && ctx.Index.IsMissingCharacter(p2, null),
@@ -279,35 +322,6 @@ internal sealed class WallpaperSearchQuery
                 ctx.HasThemeOverride,
             _ => false
         };
-    }
-
-    private static List<string> Tokenize(string raw)
-    {
-        var tokens = new List<string>();
-        var current = new StringBuilder();
-        bool inQuotes = false;
-
-        for (int i = 0; i < raw.Length; i++)
-        {
-            char ch = raw[i];
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-                continue;
-            }
-            if (!inQuotes && char.IsWhiteSpace(ch))
-            {
-                if (current.Length > 0)
-                {
-                    tokens.Add(current.ToString());
-                    current.Clear();
-                }
-                continue;
-            }
-            current.Append(ch);
-        }
-        if (current.Length > 0) tokens.Add(current.ToString());
-        return tokens;
     }
 
     private static bool TryParseClause(string token, out SearchClause clause)
@@ -348,6 +362,8 @@ internal sealed class WallpaperSearchQuery
                     }
                     return false;
                 }
+                if (field == SearchField.Type) value = NormalizeTypeAlias(value);
+                if (field == SearchField.State) value = value.ToLowerInvariant();
                 clause = new SearchClause(negated, field, value, TextKey.Normalize(value));
                 return true;
             }
@@ -389,7 +405,7 @@ internal sealed class WallpaperSearchQuery
             "tag" or "标签" => SearchField.Tag,
             "group" or "分组" => SearchField.Group,
             "id" or "wid" or "工坊" => SearchField.WorkshopId,
-            "is" or "has" or "状态" => SearchField.State,
+            "is" or "has" or "state" or "状态" => SearchField.State,
             "size" or "大小" => SearchField.Size,
             "tone" or "color" or "colortone" or "色调" or "颜色" => SearchField.ColorTone,
             "brightness" or "luma" or "light" or "明暗" or "亮度" => SearchField.Brightness,

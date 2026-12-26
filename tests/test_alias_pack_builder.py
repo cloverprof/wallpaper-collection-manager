@@ -25,6 +25,9 @@ class AliasPackBuilderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = load_builder_module()
+        cls.assets = REPO_ROOT / "WallArchivist" / "Assets"
+        cls.payload = (cls.assets / "WorkshopAliasPack.json.gz").read_bytes()
+        cls.data = json.loads(gzip.decompress(cls.payload))
 
     def test_split_cn_preserves_slash_and_semicolon_titles(self):
         self.assertEqual(
@@ -95,12 +98,59 @@ class AliasPackBuilderTests(unittest.TestCase):
             reloaded = json.loads(gzip.decompress(out.read_bytes()).decode("utf-8"))
             self.assertEqual(reloaded, pack)
 
+    def test_curated_names_kana_and_short_forms(self):
+        cases = {
+            "初音未来": {"初音", "初音ミク", "Hatsune Miku", "Miku"},
+            "芙莉莲": {"Frieren", "フリーレン"},
+            "博丽灵梦": {"博麗霊夢", "Reimu", "灵梦"},
+            "雾雨魔理沙": {"霧雨魔理沙", "Marisa", "魔理沙"},
+            "雷电将军": {"Raiden Shogun", "雷電将軍"},
+            "芙宁娜": {"Furina", "フリーナ"},
+            "守岸人": {"Shorekeeper", "ショアキーパー"},
+            "蔚蓝档案": {"BA", "ブルーアーカイブ"},
+            "崩坏:星穹铁道": {"崩铁", "星穹铁道", "HSR", "崩壊:スターレイル"},
+            "孤独摇滚": {"Bocchi", "ぼっち・ざ・ろっく"},
+            "赛博朋克": {"Cyberpunk 2077", "边缘行者", "Edgerunners"},
+        }
+        for name, aliases in cases.items():
+            self.assertTrue(any(row["n"] == name and aliases.issubset(row["a"])
+                                for row in self.data["w"] + self.data["c"]), name)
+
+    def test_overlay_is_reproducible_offline(self):
+        rules = json.loads((self.assets / "ClassificationRules.json").read_text(encoding="utf-8-sig"))
+        fresh = {"v": 1, "w": [{"id": "genshin_impact", "n": "原神", "a": []}],
+                 "c": [{"n": "雷电将军", "a": ["Raiden Shogun"]}]}
+        self.mod.enrich_pack(fresh, rules)
+        self.assertEqual(fresh["c"][0]["w"], "genshin_impact")
+        self.assertIn("雷電将軍", fresh["c"][0]["a"])
+        self.assertIn("GI", fresh["w"][0]["a"])
+        enriched = self.mod.enrich_pack(json.loads(gzip.decompress(self.payload)), rules)
+        self.assertEqual(enriched, self.data)
+        with TemporaryDirectory() as td:
+            path = Path(td) / "snapshot.gz"
+            self.mod.write_pack_gz(enriched, path)
+            first = path.read_bytes()
+            self.mod.write_pack_gz(enriched, path)
+            self.assertEqual(first, path.read_bytes())
+
+    def test_whitelist_and_pack_hygiene(self):
+        for alias in "ba gi ff re dq sa op eva hsr zzz fgo nikke".split():
+            self.assertEqual(self.mod.clean_alias_text(alias), alias)
+        self.assertIsNone(self.mod.clean_alias_text("xx"))
+        works = {row["id"] for row in self.data["w"]}
+        for row in self.data["c"]:
+            if "w" in row:
+                self.assertIn(row["w"], works)
+        for row in self.data["w"] + self.data["c"]:
+            for text in [row["n"], *row["a"]]:
+                self.assertFalse(any(noise in text.lower() for noise in self.mod.NOISY_ALIAS_SUBSTRINGS), text)
+
     def test_bundled_pack_asset_is_valid_and_compact(self):
         pack_path = REPO_ROOT / "WallArchivist" / "Assets" / "WorkshopAliasPack.json.gz"
         self.assertTrue(pack_path.exists(), "WorkshopAliasPack.json.gz must exist in WallArchivist/Assets")
         size = pack_path.stat().st_size
         self.assertGreater(size, 50_000)
-        self.assertLess(size, 500_000)
+        self.assertLess(size, 420_000)
         data = json.loads(gzip.decompress(pack_path.read_bytes()).decode("utf-8"))
         self.assertEqual(data["v"], 1)
         self.assertGreaterEqual(len(data["w"]), 1000)

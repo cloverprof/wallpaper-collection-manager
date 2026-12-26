@@ -27,7 +27,13 @@ public sealed partial class WorkshopBrowserWindow
     private WorkshopMultiAliasSearchCoordinator? _multiAliasCoordinator;
 
     private bool _enableOnlineAliasExpansion = true;
-    private bool _multiAliasModeActive;
+    private static string AutoAliasPreferencePath =>
+        System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, "workshop-auto-alias.txt");
+
+    private bool _autoAliases = true;
+    private Task _pendingLocalLookup = Task.CompletedTask;
+    private readonly WorkshopAliasPageHistory _aliasHistory = new();
+    private IReadOnlyList<string>? _submittedTerms;
     private bool _isOnlineAliasLoading;
     private bool _onlineAttemptedForCurrentQuery;
     private string _aliasResolvedForQuery = "";
@@ -38,11 +44,11 @@ public sealed partial class WorkshopBrowserWindow
     private WorkshopMultiAliasPage? _lastMultiAliasPage;
     private CancellationTokenSource? _onlineAliasCts;
     private DispatcherTimer? _onlineAliasDebounceTimer;
-    private readonly Dictionary<uint, Dictionary<string, string>> _multiAliasCursorsByPage = [];
 
     private void InitializeSmartAliasExpansion()
     {
-        _enableOnlineAliasExpansion = LoadOnlineAliasPreference();
+        _enableOnlineAliasExpansion = LoadAliasPreference(OnlineAliasPreferencePath);
+        _autoAliases = LoadAliasPreference(AutoAliasPreferencePath);
         _suppressUiEvents = true;
         try
         {
@@ -57,7 +63,7 @@ public sealed partial class WorkshopBrowserWindow
     private void ApplyAliasLocalizedText()
     {
         SettingsOnlineAliasCheck.Content = UiText.Get("在线别名与角色联想 (Bangumi / AniList)");
-        SettingsOnlineAliasNote.Text = UiText.Get("离线词典始终零延迟本地生效；开启后可在未命中时联网补充 Bangumi / AniList 跨语种别名，超时自动静默忽略。");
+        SettingsOnlineAliasNote.Text = UiText.Get("优先使用本地词典。缺少中、英、日文名称时，可从 Bangumi 或 AniList 补充。");
         AutomationProperties.SetName(SettingsOnlineAliasCheck, UiText.Get("在线别名与角色联想 (Bangumi / AniList)"));
         OnlineAliasStatusText.Text = UiText.Get("正在联网查别名…");
         OnlineAliasLookupButton.Content = UiText.Get("在线查别名");
@@ -72,6 +78,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         SmartAliasStrip.Background = _panelSubtleBrush;
         SmartAliasStrip.BorderBrush = _borderHairlineBrush;
+        AliasPreviewText.Foreground = _textSecondaryBrush;
         WorkCharactersIcon.Foreground = _textSecondaryBrush;
         WorkCharactersLabel.Foreground = _textSecondaryBrush;
         OnlineAliasStatusText.Foreground = _textSecondaryBrush;
@@ -92,7 +99,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_suppressUiEvents || _isClosed) return;
         _enableOnlineAliasExpansion = SettingsOnlineAliasCheck.IsChecked == true;
-        SaveOnlineAliasPreference(_enableOnlineAliasExpansion);
+        SaveAliasPreference(OnlineAliasPreferencePath, _enableOnlineAliasExpansion);
 
         if (!_enableOnlineAliasExpansion)
         {
@@ -103,17 +110,17 @@ public sealed partial class WorkshopBrowserWindow
         else if (!string.IsNullOrWhiteSpace(_aliasResolvedForQuery))
         {
             RenderSmartAliasStrip();
-            if (_currentAliasResolution is null || !_currentAliasResolution.IsExactMatch)
+            if (_currentAliasResolution is { NeedsOnlineEnrichment: true })
                 ScheduleOnlineAliasLookup(_aliasResolvedForQuery, _aliasRequestEpoch);
         }
     }
 
-    private static bool LoadOnlineAliasPreference()
+    private static bool LoadAliasPreference(string path)
     {
         try
         {
-            if (!File.Exists(OnlineAliasPreferencePath)) return true;
-            string raw = File.ReadAllText(OnlineAliasPreferencePath).Trim();
+            if (!File.Exists(path)) return true;
+            string raw = File.ReadAllText(path).Trim();
             return !string.Equals(raw, "0", StringComparison.Ordinal)
                 && !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
         }
@@ -123,11 +130,11 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private static void SaveOnlineAliasPreference(bool enabled)
+    private static void SaveAliasPreference(string path, bool enabled)
     {
         try
         {
-            ClassificationStore.WriteAtomic(OnlineAliasPreferencePath, enabled ? "1" : "0");
+            ClassificationStore.WriteAtomic(path, enabled ? "1" : "0");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -164,11 +171,12 @@ public sealed partial class WorkshopBrowserWindow
 
         if (resetMultiAlias)
         {
-            _multiAliasModeActive = false;
+            _submittedTerms = null;
+            _aliasHistory.Clear();
             _lastMultiAliasPage = null;
-            _multiAliasCursorsByPage.Clear();
         }
 
+        _pendingLocalLookup = Task.CompletedTask;
         string trimmedRaw = (rawText ?? "").Trim();
         var (searchTerms, _) = ParseSearchAndExcludedTerms(trimmedRaw);
         int epoch = Interlocked.Increment(ref _aliasRequestEpoch);
@@ -182,8 +190,8 @@ public sealed partial class WorkshopBrowserWindow
             || (searchTerms.Length == 1 && char.IsAscii(searchTerms[0])))
         {
             _aliasResolvedForQuery = "";
-        _pendingOnlineAliasQuery = "";
-        _pendingOnlineAliasEpoch = 0;
+            _pendingOnlineAliasQuery = "";
+            _pendingOnlineAliasEpoch = 0;
             _currentAliasResolution = null;
             RenderSmartAliasStrip();
             ClearEmptyStateAliasRescue();
@@ -197,7 +205,6 @@ public sealed partial class WorkshopBrowserWindow
 
         if (warmPackReady)
         {
-            // Strictly 0ms O(1) lookup once offline pack is warm.
             var resolution = GetOrCreateAliasIndex().Resolve(searchTerms, localRules);
             ApplyLocalAliasResolution(searchTerms, resolution, epoch);
             return;
@@ -205,7 +212,8 @@ public sealed partial class WorkshopBrowserWindow
 
         // First-ever search: decompress Assets/WorkshopAliasPack.json.gz on thread-pool (zero UI jank).
         int hideEpoch = Volatile.Read(ref _hideEpoch);
-        _ = ResolveLocalAliasOffThreadAsync(searchTerms, localRules, epoch, hideEpoch);
+        _currentAliasResolution = null;
+        _pendingLocalLookup = ResolveLocalAliasOffThreadAsync(searchTerms, localRules, epoch, hideEpoch);
     }
 
     private async Task ResolveLocalAliasOffThreadAsync(
@@ -216,21 +224,9 @@ public sealed partial class WorkshopBrowserWindow
     {
         try
         {
-            var resolved = await Task.Run(() => GetOrCreateAliasIndex().Resolve(searchTerms, localRules)).ConfigureAwait(false);
-            if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || epoch != _aliasRequestEpoch)
-                return;
-
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_isClosed || _isHidden
-                    || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || epoch != _aliasRequestEpoch
-                    || !string.Equals(_aliasResolvedForQuery, searchTerms, StringComparison.Ordinal))
-                {
-                    return;
-                }
-                ApplyLocalAliasResolution(searchTerms, resolved, epoch);
-            });
+            var resolved = await Task.Run(() => GetOrCreateAliasIndex().Resolve(searchTerms, localRules));
+            if (_isClosed || _isHidden || _hideEpoch != hideEpoch || epoch != _aliasRequestEpoch) return;
+            ApplyLocalAliasResolution(searchTerms, resolved, epoch);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -241,12 +237,6 @@ public sealed partial class WorkshopBrowserWindow
     private void ApplyLocalAliasResolution(string searchTerms, WorkshopAliasResolution resolution, int epoch)
     {
         _currentAliasResolution = resolution;
-        if (_multiAliasModeActive && !resolution.CanMultiAliasSearch)
-        {
-            _multiAliasModeActive = false;
-            _multiAliasCursorsByPage.Clear();
-        }
-
         RenderSmartAliasStrip();
         if (EmptyStatePanel.Visibility == Visibility.Visible && _lastEmptyDiagnostic is null)
             UpdateEmptyStateAliasRescue();
@@ -254,7 +244,7 @@ public sealed partial class WorkshopBrowserWindow
         // Trigger async Bangumi / AniList enrichment after debounce only on local miss or sparse local aliases.
         bool shouldFetchOnline = _enableOnlineAliasExpansion
             && searchTerms.Length >= 2
-            && (!resolution.IsExactMatch || (!resolution.HasSuggestions || (resolution.Aliases.Count <= 1 && !resolution.IsWorkMatch)));
+            && resolution.NeedsOnlineEnrichment;
 
         if (shouldFetchOnline)
             ScheduleOnlineAliasLookup(searchTerms, epoch);
@@ -318,7 +308,8 @@ public sealed partial class WorkshopBrowserWindow
 
         try
         {
-            var online = await GetOrCreateOnlineAliasClient().LookupAsync(query, cts.Token).ConfigureAwait(false);
+            string target = _currentAliasResolution?.CompoundLookup ?? query;
+            var online = await GetOrCreateOnlineAliasClient().LookupAsync(target, cts.Token).ConfigureAwait(false);
             if (_isClosed || _isHidden || cts.IsCancellationRequested
                 || Volatile.Read(ref _hideEpoch) != hideEpoch
                 || epoch != _aliasRequestEpoch)
@@ -340,7 +331,9 @@ public sealed partial class WorkshopBrowserWindow
                 if (online.HasSuggestions)
                 {
                     var baseline = _currentAliasResolution ?? WorkshopAliasResolution.Empty(query);
-                    _currentAliasResolution = WorkshopAliasIndex.MergeResolutions(baseline, online);
+                    _currentAliasResolution = baseline.IsCompound
+                        ? GetOrCreateAliasIndex().ExpandQuery(query, ResolveLocalClassificationRules(), online: online)
+                        : WorkshopAliasIndex.MergeResolutions(baseline, online);
                 }
 
                 RenderSmartAliasStrip();
@@ -400,7 +393,7 @@ public sealed partial class WorkshopBrowserWindow
             && !_isOnlineAliasLoading
             && !_onlineAttemptedForCurrentQuery
             && res is { HasSuggestions: true }
-            && res.Aliases.Count <= 1
+            && res.NeedsOnlineEnrichment
             && _aliasResolvedForQuery.Length >= 2;
 
         if (!hasAliases && !hasChars && !_isOnlineAliasLoading)
@@ -411,20 +404,25 @@ public sealed partial class WorkshopBrowserWindow
 
         // Row A: Multi-Alias Toggle + cross-script alias chips + online indicator.
         bool showAliasRow = hasAliases || _isOnlineAliasLoading || showOnlineManualButton;
+        AliasPreviewText.Visibility = Visibility.Collapsed;
         AliasRowGrid.Visibility = showAliasRow ? Visibility.Visible : Visibility.Collapsed;
 
         if (showAliasRow)
         {
-            bool canMulti = res is { CanMultiAliasSearch: true };
+            bool canMulti = res is { CanMultiAliasSearch: true, HasScriptVariants: true };
+            var preview = _submittedTerms ?? res?.SearchTerms(_autoAliases) ?? [];
+            int limit = WorkshopSubscriptions.IsHttpRateLimited ? 1
+                : WorkshopSubscriptions.IsHttpBrowseCircuitOpen ? 2 : WorkshopAliasIndex.MaxSearchTerms;
+            AliasPreviewText.Visibility = preview.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            AliasPreviewText.Text = string.Join(" · ", preview.Take(limit));
             MultiAliasToggleButton.Visibility = canMulti ? Visibility.Visible : Visibility.Collapsed;
             if (canMulti && res is not null)
             {
                 _suppressUiEvents = true;
-                try { MultiAliasToggleButton.IsChecked = _multiAliasModeActive; }
+                try { MultiAliasToggleButton.IsChecked = _autoAliases; }
                 finally { _suppressUiEvents = false; }
 
-                int termCount = res.MultiSearchTerms.Count;
-                MultiAliasToggleLabel.Text = UiText.Format($"多别名并搜 ({termCount})");
+                MultiAliasToggleLabel.Text = UiText.Get("自动并搜别名");
                 string termList = string.Join(" · ", res.MultiSearchTerms);
                 ToolTipService.SetToolTip(MultiAliasToggleButton, UiText.Format($"并行搜索并去重：{termList}"));
                 AutomationProperties.SetName(MultiAliasToggleButton, MultiAliasToggleLabel.Text);
@@ -432,8 +430,8 @@ public sealed partial class WorkshopBrowserWindow
 
             if (hasAliases && res is not null)
             {
-                HashSet<string>? activeMultiSet = _multiAliasModeActive && res.CanMultiAliasSearch
-                    ? new HashSet<string>(res.MultiSearchTerms, StringComparer.OrdinalIgnoreCase)
+                HashSet<string>? activeMultiSet = preview.Count > 1 && limit > 1
+                    ? new HashSet<string>(preview.Take(limit), StringComparer.OrdinalIgnoreCase)
                     : null;
 
                 int count = Math.Min(res.Aliases.Count, MaxRenderedAliasChips);
@@ -644,8 +642,9 @@ public sealed partial class WorkshopBrowserWindow
             return;
         }
 
-        _multiAliasModeActive = nextState;
-        _multiAliasCursorsByPage.Clear();
+        _autoAliases = nextState;
+        SaveAliasPreference(AutoAliasPreferencePath, nextState);
+        _submittedTerms = null;
         RenderSmartAliasStrip();
         CancelDebouncedSearch();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
@@ -669,9 +668,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         CancelDebouncedSearch();
         var (_, excludedTerms) = ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "");
-        string combined = excludedTerms.Length > 0
-            ? $"{newSearchTerm} {string.Join(" ", excludedTerms.Select(static t => "-" + t))}"
-            : newSearchTerm;
+        string combined = WorkshopSsrParser.BuildCombinedSearchText(newSearchTerm, excludedTerms);
 
         _suppressUiEvents = true;
         try
@@ -691,14 +688,11 @@ public sealed partial class WorkshopBrowserWindow
     private bool TryGetActiveMultiAliasTerms(string? querySearchText, out IReadOnlyList<string> terms)
     {
         terms = [];
-        if (!_multiAliasModeActive || _currentMode != WorkshopBrowseMode.Items)
-            return false;
-        if (_currentAliasResolution is not { CanMultiAliasSearch: true } res)
-            return false;
-        if (!string.Equals(res.RawQuery, (querySearchText ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+        if (_currentMode != WorkshopBrowseMode.Items || _currentAliasResolution is not { } res
+            || !string.Equals(res.RawQuery, querySearchText?.Trim(), StringComparison.OrdinalIgnoreCase))
             return false;
 
-        terms = res.MultiSearchTerms;
+        terms = _submittedTerms ??= res.SearchTerms(_autoAliases);
         return terms.Count >= 2;
     }
 
@@ -707,23 +701,21 @@ public sealed partial class WorkshopBrowserWindow
         IReadOnlyList<string> aliasTerms,
         CancellationToken ct)
     {
-        _multiAliasCursorsByPage.TryGetValue(effectiveQuery.NormalizedPage, out var pageCursors);
+        var pageCursors = _aliasHistory.CursorsFor(effectiveQuery.NormalizedPage);
+        int epoch = _aliasRequestEpoch;
         var multiPage = await GetOrCreateMultiAliasCoordinator()
             .SearchAsync(effectiveQuery, aliasTerms, pageCursors, ct);
 
+        ct.ThrowIfCancellationRequested();
+        if (epoch != _aliasRequestEpoch) return multiPage.Page;
+        multiPage = _aliasHistory.Accept(multiPage);
         _lastMultiAliasPage = multiPage;
-        if (multiPage.NextCursorsByAlias is { Count: > 0 })
-        {
-            _multiAliasCursorsByPage[multiPage.Page.Page + 1u] =
-                new Dictionary<string, string>(multiPage.NextCursorsByAlias, StringComparer.OrdinalIgnoreCase);
-        }
-
         return multiPage.Page;
     }
 
     private void ApplyMultiAliasStatusSummary(WorkshopMultiAliasPage? multiPage)
     {
-        if (multiPage is null || !_multiAliasModeActive) return;
+        if (multiPage is null) return;
 
         int executedCount = multiPage.ExecutedTerms.Count;
         int dedupedVisible = _visibleItems.Count;
@@ -765,7 +757,7 @@ public sealed partial class WorkshopBrowserWindow
             return;
         }
 
-        bool showMultiCta = res.CanMultiAliasSearch && !_multiAliasModeActive;
+        bool showMultiCta = res.CanMultiAliasSearch && res.HasScriptVariants && !_autoAliases;
         if (showMultiCta)
         {
             string previewTerms = string.Join(" · ", res.MultiSearchTerms.Skip(1).Take(2));
@@ -799,8 +791,9 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_isClosed || _currentAliasResolution is not { CanMultiAliasSearch: true }) return;
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _multiAliasModeActive = true;
-        _multiAliasCursorsByPage.Clear();
+        _autoAliases = true;
+        SaveAliasPreference(AutoAliasPreferencePath, true);
+        _submittedTerms = null;
         RenderSmartAliasStrip();
         CancelDebouncedSearch();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
@@ -844,13 +837,13 @@ public sealed partial class WorkshopBrowserWindow
         CancelOnlineAliasLookup();
         _isOnlineAliasLoading = false;
         _onlineAttemptedForCurrentQuery = false;
-        _multiAliasModeActive = false;
+        _submittedTerms = null;
+        _aliasHistory.Clear();
         _currentAliasResolution = null;
         _lastMultiAliasPage = null;
         _aliasResolvedForQuery = "";
         _pendingOnlineAliasQuery = "";
         _pendingOnlineAliasEpoch = 0;
-        _multiAliasCursorsByPage.Clear();
         WorkCharactersOverflowFlyout.Hide();
         ClearAliasChipVisualTrees();
         ClearEmptyStateAliasRescue();

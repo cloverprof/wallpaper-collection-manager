@@ -70,7 +70,7 @@ NOISY_ALIAS_SUBSTRINGS: Tuple[str, ...] = (
     "parody",
     "r18",
     "r-18",
-    "nsfw",
+    "nsfw", "4k", "8k", "porn", "色情",
     "hentai",
     "eroge",
     "doujin",
@@ -90,7 +90,8 @@ NOISY_ALIAS_SUBSTRINGS: Tuple[str, ...] = (
 
 # Short 2-char Latin/alphanumeric iconic character names that SHOULD be kept.
 WHITELISTED_SHORT_ALIASES: Set[str] = {
-    "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em", "l",
+    "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em", "ys",
+    "ba", "gi", "ff", "re", "dq", "sa", "op", "eva", "hsr", "zzz", "fgo", "nikke",
 }
 
 # Common suffixes in Danbooru character tags that are costume/variant qualifiers rather than work IDs.
@@ -660,6 +661,109 @@ def build_pack(
     }
 
 
+# Preserve source IDs and popularity. Prefer familiar search spellings to long subtitles.
+WORK_ALIASES = {
+    "genshin_impact": ["Genshin Impact", "Genshin", "げんしん", "GI", "Yuanshen", "YS"],
+    "touhou": ["Touhou Project", "東方Project", "とうほう"],
+    "blue_archive": ["Blue Archive", "ブルーアーカイブ", "BA", "ブルアカ"],
+    "honkai:_star_rail": ["Honkai: Star Rail", "崩壊：スターレイル", "崩铁", "星穹铁道", "HSR", "Star Rail"],
+    "zenless_zone_zero": ["Zenless Zone Zero", "ゼンレスゾーンゼロ", "ZZZ", "ゼンゼロ"],
+    "wuthering_waves": ["Wuthering Waves", "鳴潮", "めいちょう", "WuWa", "Mingchao"],
+    "arknights": ["Arknights", "アークナイツ"],
+    "azur_lane": ["Azur Lane", "アズールレーン"],
+    "bocchi_the_rock!": ["Bocchi the Rock", "ぼっち・ざ・ろっく", "Bocchi", "ぼざろ"],
+    "sousou_no_frieren": ["Frieren", "フリーレン", "芙莉莲", "葬送のフリーレン", "Sousou no Frieren", "FLL"],
+    "fate/grand_order": ["FGO", "命运冠位指定", "フェイト・グランドオーダー"],
+    "re:zero_kara_hajimeru_isekai_seikatsu": ["Re:Zero", "リゼロ", "从零开始的异世界生活"],
+    "cyberpunk_(series)": ["Cyberpunk 2077", "赛博朋克", "サイバーパンク", "边缘行者", "Edgerunners"],
+    "cyberpunk:_edgerunners": ["Edgerunners", "边缘行者", "サイバーパンク エッジランナーズ"],
+    "k-on!": ["K-On!", "けいおん!"],
+    "final_fantasy": ["Final Fantasy", "ファイナルファンタジー", "FF"],
+    "resident_evil": ["Resident Evil", "バイオハザード", "RE"],
+    "dragon_quest": ["Dragon Quest", "ドラゴンクエスト", "DQ"],
+    "one_piece": ["One Piece", "ワンピース", "OP"],
+    "sword_art_online": ["Sword Art Online", "ソードアート・オンライン", "SAO", "SA"],
+    "goddess_of_victory:_nikke": ["NIKKE", "勝利の女神"],
+}
+
+# Key by the original name and verify the Latin alias before linking a homonym.
+CHAR_ALIASES = {
+    "初音未来": (None, ["Hatsune Miku", "初音ミク", "初音", "Miku", "ミク", "Chuyin Weilai"]),
+    "镜音铃": (None, ["Kagamine Rin", "鏡音リン"]),
+    "镜音连": (None, ["Kagamine Len", "鏡音レン"]),
+    "博丽灵梦": ("touhou", ["Hakurei Reimu", "博麗霊夢", "灵梦", "Reimu", "はくれいれいむ"]),
+    "雾雨魔理沙": ("touhou", ["Kirisame Marisa", "霧雨魔理沙", "魔理沙", "Marisa", "きりさめまりさ"]),
+    "琪露诺": ("touhou", ["Cirno", "チルノ"]),
+    "十六夜咲夜": ("touhou", ["Izayoi Sakuya", "咲夜", "Sakuya", "いざよいさくや"]),
+    "芙兰朵露·斯卡蕾特": ("touhou", ["Flandre Scarlet", "フランドール・スカーレット", "Flandre"]),
+    "蕾米莉亚·斯卡蕾特": ("touhou", ["Remilia Scarlet", "レミリア・スカーレット", "Remilia"]),
+    "雷电将军": ("genshin_impact", ["Raiden Shogun", "雷電将軍", "雷电影", "Raiden Ei", "らいでんしょうぐん"]),
+    "芙宁娜": ("genshin_impact", ["Furina", "フリーナ", "芙芙"]),
+    "派蒙": ("genshin_impact", ["Paimon", "パイモン"]),
+    "纳西妲": ("genshin_impact", ["Nahida", "ナヒーダ"]),
+    "守岸人": ("wuthering_waves", ["Shorekeeper", "ショアキーパー"]),
+    "芙莉莲": ("sousou_no_frieren", ["Frieren", "フリーレン", "芙莉蓮", "Fulilian"]),
+    "菲伦": ("sousou_no_frieren", ["Fern", "フェルン", "菲倫"]),
+    "后藤一里": ("bocchi_the_rock!", ["Gotoh Hitori", "後藤ひとり", "波奇", "ぼっち"]),
+    "山田凉": ("bocchi_the_rock!", ["Yamada Ryo", "山田リョウ"]),
+    "喜多郁代": ("bocchi_the_rock!", ["Kita Ikuyo", "きたいくよ"]),
+    "伊地知虹夏": ("bocchi_the_rock!", ["Ijichi Nijika", "いじちにじか"]),
+    "雷姆": ("re:zero_kara_hajimeru_isekai_seikatsu", ["Rem", "レム", "蕾姆"]),
+    "阿尔托莉雅·潘德拉贡": ("fate/grand_order", ["Artoria Pendragon", "Saber", "阿尔托莉雅", "セイバー", "アルトリア・ペンドラゴン"]),
+    "流萤": ("honkai:_star_rail", ["Firefly", "ホタル"]),
+    "卡芙卡": ("honkai:_star_rail", ["Kafka", "カフカ"]),
+}
+
+
+def enrich_pack(pack, rules):
+    """Apply the same deterministic overlay to a cached v1 snapshot or a fresh build."""
+    if pack["v"] != PACK_SCHEMA_VERSION:
+        raise ValueError("Expected v1 alias pack")
+    works = {w["id"]: w for w in pack["w"]}
+    for work_id, aliases in WORK_ALIASES.items():
+        if work_id not in works:
+            continue
+        work = works[work_id]
+        if work_id == "bocchi_the_rock!":
+            work["n"] = "孤独摇滚"
+        if work_id == "cyberpunk_(series)":
+            work["n"] = "赛博朋克"
+        bad = {"one_piece": {"一拳超人"}, "fate/grand_order": {"命运", "大订单"}}
+        original = [a for a in work["a"] if a not in bad.get(work_id, ())]
+        work["a"] = dedupe_aliases(work["n"], [*aliases, *original])
+
+    # Reuse native spellings only for unambiguous work and character identities.
+    local = {}
+    by_name = {}
+    for w in works.values():
+        by_name.setdefault(w["n"], []).append(w["id"])
+    for work in rules["works"]:
+        ids = by_name.get(work["name"], [])
+        if len(ids) != 1:
+            continue
+        for char in work.get("characters", []):
+            local.setdefault(char["name"], []).append((ids[0], char.get("aliases", [])))
+
+    for char in pack["c"]:
+        name = char["n"]
+        extras = []
+        if name in CHAR_ALIASES:
+            work_id, aliases = CHAR_ALIASES[name]
+            if aliases[0] in char["a"]:
+                extras.extend(aliases)
+                if work_id in works:
+                    char["w"] = work_id
+        matches = local.get(name, [])
+        if len(matches) == 1:
+            work_id, aliases = matches[0]
+            if char.get("w", work_id) == work_id and set(aliases).intersection(char["a"]):
+                char["w"] = work_id
+                extras.extend(a for a in aliases if RE_KANA.search(a))
+        if extras:
+            char["a"] = dedupe_aliases(name, [*extras, *char["a"]])
+    return pack
+
+
 def write_pack_gz(pack: Dict[str, object], output_path: Path) -> Tuple[int, int]:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     raw_json = json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -684,7 +788,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--max-chars", type=int, default=6500)
     parser.add_argument("--min-work-posts", type=int, default=300)
     parser.add_argument("--min-char-posts", type=int, default=250)
+    parser.add_argument("--base-pack", type=Path, help="Re-enrich an existing v1 pack offline")
     args = parser.parse_args(argv)
+    rules_path = Path(__file__).resolve().parents[1] / "WallArchivist/Assets/ClassificationRules.json"
+    rules = json.loads(rules_path.read_text(encoding="utf-8-sig"))
+    if args.base_pack:
+        pack = json.loads(gzip.decompress(args.base_pack.read_bytes()))
+        print(write_pack_gz(enrich_pack(pack, rules), args.output))
+        return 0
 
     def get_source(key: str, filename: str) -> bytes:
         if args.cache_dir is not None:
@@ -725,7 +836,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         min_work_posts=args.min_work_posts,
         min_char_posts=args.min_char_posts,
     )
-    raw_bytes, gz_bytes = write_pack_gz(pack, args.output)
+    raw_bytes, gz_bytes = write_pack_gz(enrich_pack(pack, rules), args.output)
     linked_chars = sum(1 for c in pack["c"] if "w" in c)
     print(
         f"Built {args.output}: {len(pack['w']):,} works, {len(pack['c']):,} chars "

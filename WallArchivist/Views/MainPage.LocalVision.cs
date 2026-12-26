@@ -368,7 +368,7 @@ public sealed partial class MainPage
             && _folderPath.Grouping is { } kind
             && VisualStyleTaxonomy.IsVisualFacet(kind))
             return true;
-        return WallpaperSearchQuery.Parse(ViewModel.SearchText).UsesVisualStyle;
+        return WallpaperSearchQuery.Parse(ViewModel.SearchText, expandAliases: false).UsesVisualStyle;
     }
 
     private async Task OpenVisualVibeScanDialogAsync()

@@ -68,6 +68,22 @@ internal sealed record WorkshopAliasResolution(
     WorkshopWorkSummary? MatchedWork,
     IReadOnlyList<WorkshopWorkCharacterSummary> RelatedCharacters)
 {
+    public IReadOnlyList<string> ExplicitTerms { get; init; } = [];
+    public bool IsCompound { get; init; }
+    public string? CompoundLookup { get; init; }
+    public bool HasCompoundVariants { get; init; }
+    public bool HasScriptVariants => IsCompound ? HasCompoundVariants
+        : Aliases.Any(a => a.Script != WorkshopAliasIndex.ClassifyScript(RawQuery));
+    public bool NeedsOnlineEnrichment => IsCompound ? CompoundLookup is not null
+        : !IsExactMatch || !Covers(WorkshopAliasScript.Han) || !Covers(WorkshopAliasScript.Latin)
+            || !Covers(WorkshopAliasScript.Kana);
+
+    private bool Covers(WorkshopAliasScript script) =>
+        WorkshopAliasIndex.ClassifyScript(RawQuery) == script || Aliases.Any(a => a.Script == script);
+
+    public IReadOnlyList<string> SearchTerms(bool automatic) =>
+        automatic && (HasScriptVariants || ExplicitTerms.Count > 0) ? MultiSearchTerms : ExplicitTerms;
+
     public bool HasSuggestions => Aliases.Count > 0 || RelatedCharacters.Count > 0;
 
     public bool CanMultiAliasSearch => MultiSearchTerms.Count >= 2;
@@ -84,16 +100,3 @@ internal sealed record WorkshopAliasResolution(
             MatchedWork: null,
             RelatedCharacters: []);
 }
-
-/// <summary>
-/// Result of executing a bounded parallel multi-alias Workshop search and merging/deduplicating pages.
-/// </summary>
-internal sealed record WorkshopMultiAliasPage(
-    WorkshopBrowsePage Page,
-    IReadOnlyList<string> ExecutedTerms,
-    IReadOnlyList<string> FailedTerms,
-    IReadOnlyDictionary<ulong, string[]> MatchedAliasesByItemId,
-    IReadOnlyDictionary<string, string>? NextCursorsByAlias,
-    bool WasDowngradedForRateLimit,
-    bool WasDowngradedForNativeCircuit,
-    bool HitRateLimitMidFlight);
