@@ -2,7 +2,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using WallArchivist.Classification;
 using WallArchivist.Services;
-using Windows.Graphics.Imaging;
 
 namespace WallArchivist.ViewModels;
 
@@ -50,11 +49,10 @@ public partial class MainViewModel
     {
         var candidates = CollectVisualVibeCandidates();
 
-        var report = await Task.Run(() => VisualVibeScanner.ScanAsync(
+        var report = await Task.Run(() => VisualVibeScanner.ScanWithWicAsync(
             candidates,
             _visualStyleIndex,
             VisualVibeClassifier.Shared,
-            (previewPath, token) => DecodePreviewForVisualScanAsync(previewPath, token),
             forceRescan,
             progress,
             cancellationToken), cancellationToken);
@@ -123,62 +121,54 @@ public partial class MainViewModel
         await Task.Run(async () =>
         {
             var classifier = LocalVisualClassifier.Shared;
-            foreach (var wp in candidates)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                completed++;
-
-                try
+            await WicVisualFrameDecoder.RunBoundedPipelineAsync(
+                candidates,
+                static wp => wp.PreviewPath,
+                onDecoded: (wp, bgra, w, h) =>
                 {
-                    if (string.IsNullOrWhiteSpace(wp.PreviewPath) || !File.Exists(wp.PreviewPath))
+                    completed++;
+                    try
                     {
-                        skippedUnreadable++;
-                        continue;
-                    }
+                        var result = classifier.ClassifyBgra(bgra, w, h);
+                        if (result.SuppressedByAnchor)
+                            suppressedByAnchor++;
 
-                    var decoded = await DecodePreviewForVisualScanAsync(wp.PreviewPath, cancellationToken).ConfigureAwait(false);
-                    if (decoded is null)
-                    {
-                        skippedUnreadable++;
-                        continue;
-                    }
-
-                    var (w, h, bgra) = decoded.Value;
-                    var result = classifier.ClassifyBgra(bgra, w, h);
-                    if (result.SuppressedByAnchor)
-                        suppressedByAnchor++;
-
-                    if (result.Accepted.Count > 0)
-                    {
-                        var validMatches = result.Accepted
-                            .Where(m => validScenery.Contains(m.SceneryId))
-                            .ToArray();
-                        if (validMatches.Length > 0 && wp.WorkshopId is { Length: > 0 } wid && wp.ProjectJsonPath is { Length: > 0 } projPath)
+                        if (result.Accepted.Count > 0)
                         {
-                            string clue = LocalVisualClassifier.FormatEvidenceClue(validMatches, sceneryNames);
-                            suggestions.Add(new LocalVisualSuggestion(
-                                wid,
-                                projPath,
-                                wp.DisplayName,
-                                validMatches.Select(m => m.SceneryId).ToArray(),
-                                validMatches,
-                                clue));
+                            var validMatches = result.Accepted
+                                .Where(m => validScenery.Contains(m.SceneryId))
+                                .ToArray();
+                            if (validMatches.Length > 0 && wp.WorkshopId is { Length: > 0 } wid && wp.ProjectJsonPath is { Length: > 0 } projPath)
+                            {
+                                string clue = LocalVisualClassifier.FormatEvidenceClue(validMatches, sceneryNames);
+                                suggestions.Add(new LocalVisualSuggestion(
+                                    wid,
+                                    projPath,
+                                    wp.DisplayName,
+                                    validMatches.Select(m => m.SceneryId).ToArray(),
+                                    validMatches,
+                                    clue));
+                            }
                         }
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException)
-                {
-                    skippedUnreadable++;
-                    System.Diagnostics.Debug.WriteLine($"Local visual scan skipped {wp.WorkshopId}: {ex.Message}");
-                }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidDataException)
+                    {
+                        skippedUnreadable++;
+                        System.Diagnostics.Debug.WriteLine($"Local visual scan skipped {wp.WorkshopId}: {ex.Message}");
+                    }
 
-                if (completed == candidates.Count || (completed & 3) == 0)
-                    progress?.Report(new LocalVisualScanProgress(completed, candidates.Count, suggestions.Count));
-            }
+                    if (completed == candidates.Count || (completed & 3) == 0)
+                        progress?.Report(new LocalVisualScanProgress(completed, candidates.Count, suggestions.Count));
+                },
+                onSkipped: _ =>
+                {
+                    completed++;
+                    skippedUnreadable++;
+                    if (completed == candidates.Count || (completed & 3) == 0)
+                        progress?.Report(new LocalVisualScanProgress(completed, candidates.Count, suggestions.Count));
+                },
+                cancellationToken: cancellationToken,
+                maxBuffered: 6).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
 
         sw.Stop();
@@ -249,45 +239,5 @@ public partial class MainViewModel
             return false;
 
         return true;
-    }
-
-    private static async Task<(int Width, int Height, byte[] Bgra)?> DecodePreviewForVisualScanAsync(string previewPath, CancellationToken cancellationToken = default)
-    {
-        using var stream = await ThemeArtwork.OpenNativeReadStreamAsync(previewPath, cancellationToken).ConfigureAwait(false);
-        if (!NativeImageStreamGuard.IsReadableSize(stream.Size, NativeImageStreamGuard.PreviewMaxImageBytes)) return null;
-        var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(cancellationToken).ConfigureAwait(false);
-        var frame = await decoder.GetFrameAsync(0).AsTask(cancellationToken).ConfigureAwait(false);
-        uint ow = frame.OrientedPixelWidth, oh = frame.OrientedPixelHeight;
-        if (ow < 16 || oh < 16) return null;
-
-        // Scale shortest edge directly to 224px and center-crop inside WIC so DetachPixelData()
-        // allocates a single compact 224x224 frame (~200 KB vs ~590 KB) and triggers the 1:1 fast path.
-        const uint target = 224u;
-        uint minRaw = Math.Min(frame.PixelWidth, frame.PixelHeight);
-        double scale = (double)target / Math.Max(1u, minRaw);
-        uint sw = Math.Max(target, (uint)Math.Round(frame.PixelWidth * scale));
-        uint sh = Math.Max(target, (uint)Math.Round(frame.PixelHeight * scale));
-        // BitmapTransform.Bounds operates in post-EXIF-orientation coordinates, while ScaledWidth/Height
-        // operate in unrotated pixel coordinates.
-        bool rotated = frame.OrientedPixelWidth != frame.PixelWidth;
-        uint orientedSw = rotated ? sh : sw;
-        uint orientedSh = rotated ? sw : sh;
-        uint ox = orientedSw > target ? (orientedSw - target) / 2 : 0;
-        uint oy = orientedSh > target ? (orientedSh - target) / 2 : 0;
-
-        var transform = new BitmapTransform
-        {
-            ScaledWidth = sw,
-            ScaledHeight = sh,
-            InterpolationMode = BitmapInterpolationMode.Linear,
-            Bounds = new BitmapBounds { X = ox, Y = oy, Width = target, Height = target }
-        };
-        var px = await frame.GetPixelDataAsync(
-            BitmapPixelFormat.Bgra8,
-            BitmapAlphaMode.Ignore,
-            transform,
-            ExifOrientationMode.RespectExifOrientation,
-            ColorManagementMode.ColorManageToSRgb);
-        return ((int)target, (int)target, px.DetachPixelData());
     }
 }
