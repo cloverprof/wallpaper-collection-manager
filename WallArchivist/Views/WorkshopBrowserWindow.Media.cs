@@ -199,10 +199,10 @@ public sealed partial class WorkshopBrowserWindow
             var bitmap = await DecodeStillAsync(dl.Bytes, 680);
             if (!CanShowMedia(id, token) || generation != _heroGeneration || _detailHeroImage is null) return;
 
-            long accounted = dl.Bytes.Length + 4L * bitmap.PixelWidth * bitmap.PixelHeight;
+            long accounted = 4L * Math.Max(1, bitmap.PixelWidth) * Math.Max(1, bitmap.PixelHeight);
             var entry = new BoundedPreviewEntry(null)
             {
-                Bitmap = bitmap, IsAnimatedGif = false, AccountedBytes = accounted
+                Source = bitmap, IsAnimatedGif = false, AccountedBytes = accounted
             };
             _detailHeroItemId = id;
             _detailHeroAspect = bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0

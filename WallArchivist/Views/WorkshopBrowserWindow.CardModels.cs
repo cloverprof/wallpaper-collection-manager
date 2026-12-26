@@ -19,24 +19,30 @@ public sealed partial class WorkshopBrowserWindow
 
     private sealed class BoundedPreviewEntry : IDisposable
     {
-        public required BitmapImage Bitmap { get; init; }
+        public required ImageSource Source { get; init; }
+        public BitmapImage? AnimatedBitmap { get; init; }
         public required bool IsAnimatedGif { get; init; }
         public bool SourceIsGif { get; init; }
         public required long AccountedBytes { get; init; }
         private int _disposed;
         public InMemoryRandomAccessStream? BackingStream { get; private set; }
+        private SoftwareBitmapSource? _staticSurface;
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0 || (IsAnimatedGif && BackingStream is null);
 
-        public BoundedPreviewEntry(InMemoryRandomAccessStream? stream) => BackingStream = stream;
+        public BoundedPreviewEntry(InMemoryRandomAccessStream? stream, SoftwareBitmapSource? staticSurface = null)
+        {
+            BackingStream = stream;
+            _staticSurface = staticSurface;
+        }
 
         public void SetPlaying(bool play)
         {
-            if (!IsAnimatedGif) return;
+            if (!IsAnimatedGif || AnimatedBitmap is null) return;
             try
             {
-                Bitmap.AutoPlay = play;
-                if (play) Bitmap.Play();
-                else Bitmap.Stop();
+                AnimatedBitmap.AutoPlay = play;
+                if (play) AnimatedBitmap.Play();
+                else AnimatedBitmap.Stop();
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
@@ -52,9 +58,18 @@ public sealed partial class WorkshopBrowserWindow
             Interlocked.Exchange(ref _disposed, 1);
             var stream = BackingStream;
             BackingStream = null;
-            if (stream is null) return;
-            try { stream.Dispose(); }
-            catch (ObjectDisposedException) { }
+            if (stream is not null)
+            {
+                try { stream.Dispose(); }
+                catch (ObjectDisposedException) { }
+            }
+            var surface = _staticSurface;
+            _staticSurface = null;
+            if (surface is not null)
+            {
+                try { surface.Dispose(); }
+                catch (Exception ex) when (ex is ObjectDisposedException or COMException or InvalidOperationException) { }
+            }
         }
     }
 
@@ -62,6 +77,9 @@ public sealed partial class WorkshopBrowserWindow
     {
         public required Border Root { get; init; }
         public required Image Cover { get; init; }
+        public required Border CoverLoadingPlate { get; init; }
+        public required StackPanel CoverRetryOverlay { get; init; }
+        public required Button CoverRetryButton { get; init; }
         public required FontIcon CoverFallbackIcon { get; init; }
         public required Border PrivacyScrim { get; init; }
         public required Border StatusBadge { get; init; }
@@ -85,13 +103,29 @@ public sealed partial class WorkshopBrowserWindow
         public WorkshopBrowseItem? BoundItem { get; set; }
         public BoundedPreviewEntry? BoundPreview { get; set; }
         public BoundedPreviewEntry? HoverGifPreview { get; set; }
-        public ulong PinnedGifId { get; set; }
+        public ExceptionRoutedEventHandler? HoverGifFailedHandler { get; set; }
+        public BitmapImage? BoundGifFailedTarget { get; set; }
+        public ExceptionRoutedEventHandler? BoundGifFailedHandler { get; set; }
+        public ulong PinnedPreviewId { get; set; }
         public CancellationTokenSource? LoadCts { get; set; }
         public CancellationTokenSource? HoverGifCts { get; set; }
         public CancellationTokenSource? AuthorCts { get; set; }
         public DispatcherTimer? HoverGifTimer { get; set; }
         public EventHandler<object>? HoverGifTickHandler { get; set; }
         public int BindGeneration { get; set; }
+
+        public void DetachBoundGifFailedHandler()
+        {
+            var target = BoundGifFailedTarget;
+            var handler = BoundGifFailedHandler;
+            BoundGifFailedTarget = null;
+            BoundGifFailedHandler = null;
+            if (target is not null && handler is not null)
+            {
+                try { target.ImageFailed -= handler; }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
+        }
 
         public void CancelAndDisposeHoverGif(bool restoreStaticCover = true)
         {
@@ -103,12 +137,19 @@ public sealed partial class WorkshopBrowserWindow
                 HoverGifCts = null;
             }
             var hover = HoverGifPreview;
+            var handler = HoverGifFailedHandler;
             HoverGifPreview = null;
+            HoverGifFailedHandler = null;
             if (hover is not null)
             {
+                if (hover.AnimatedBitmap is not null && handler is not null)
+                {
+                    try { hover.AnimatedBitmap.ImageFailed -= handler; }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                }
                 if (restoreStaticCover)
                 {
-                    try { Cover.Source = BoundPreview?.Bitmap; }
+                    try { Cover.Source = BoundPreview?.Source; }
                     catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 }
                 hover.StopAndDispose();
@@ -131,6 +172,7 @@ public sealed partial class WorkshopBrowserWindow
         public void CancelPreviewLoad()
         {
             CancelAndDisposeHoverGif(restoreStaticCover: false);
+            DetachBoundGifFailedHandler();
             if (LoadCts is not null)
             {
                 try { LoadCts.Cancel(); } catch (ObjectDisposedException) { }

@@ -159,6 +159,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private readonly SolidColorBrush _cardHoverBrush = new();
     private readonly SolidColorBrush _specStripBrush = new();
     private readonly SolidColorBrush _coverFallbackBrush = new();
+    private readonly SolidColorBrush _coverLoadingBrush = new();
     private readonly SolidColorBrush _textPrimaryBrush = new();
     private readonly SolidColorBrush _textSecondaryBrush = new();
     private readonly SolidColorBrush _borderHairlineBrush = new();
@@ -363,9 +364,11 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(ApiKeyPasswordBox, UiText.Get("个人 Steam Web API Key（可选）"));
         AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
-        HideInstalledToggle.Content = UiText.Get("隐藏已在库中");
+        HideInstalledLabel.Text = UiText.Get("隐藏已在库中");
+        AutomationProperties.SetName(HideInstalledToggle, HideInstalledLabel.Text);
         ToolTipService.SetToolTip(HideInstalledToggle, UiText.Get("隐藏本地已订阅或已在库中的工坊作品。"));
-        PrivacyBlurToggle.Content = UiText.Get("遮罩非全年龄");
+        PrivacyBlurLabel.Text = UiText.Get("遮罩非全年龄");
+        AutomationProperties.SetName(PrivacyBlurToggle, PrivacyBlurLabel.Text);
         ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("开启后非全年龄封面默认模糊锁住；允许 R-18 时若仍见遮罩，请关闭此开关。"));
         PrivacyBlurToggle.IsChecked = _maskSensitive;
 
@@ -414,7 +417,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
         ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 仅看全年龄）"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
-        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("隐藏未分级及非全年龄的封面和详情预览。关闭后会显示当前分级允许的图片。"));
 
         AutomationProperties.SetName(ExploreModeButton, ExploreModeLabel.Text);
         AutomationProperties.SetName(LinksModeButton, LinksModeLabel.Text);
@@ -467,6 +469,13 @@ public sealed partial class WorkshopBrowserWindow : Window
         WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_specStripBrush, Surface(palette.SpecStrip, 108, 206, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190, darkLiveGlass));
+        WindowMaterialHelper.SetBrushColor(
+            _coverLoadingBrush,
+            theme.IsHighContrast
+                ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle)
+                : light
+                    ? Color.FromArgb(0x28, 0x0F, 0x17, 0x2A)
+                    : Color.FromArgb(0x34, 0x12, 0x19, 0x26));
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         WindowMaterialHelper.SetBrushColor(_tabActiveBgBrush, palette.TabActiveBackground);
@@ -579,8 +588,6 @@ public sealed partial class WorkshopBrowserWindow : Window
             DensityToggleButton.Foreground = _textPrimaryBrush;
             ShortcutsHelpButton.Foreground = _textPrimaryBrush;
             SettingsButton.Foreground = _textPrimaryBrush;
-            HideInstalledToggle.Foreground = _textSecondaryBrush;
-            PrivacyBlurToggle.Foreground = _textSecondaryBrush;
             QuickSelectPageButton.Foreground = _textSecondaryBrush;
             PrevPageButton.Foreground = _textPrimaryBrush;
             NextPageButton.Foreground = _textPrimaryBrush;
@@ -617,8 +624,6 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         // Lift bottom status/pagination text foregrounds on bright desktop wallpapers in dark live glass
         var statusInk = darkLiveGlass && !theme.IsHighContrast ? _textPrimaryBrush : _textSecondaryBrush;
-        HideInstalledToggle.Foreground = statusInk;
-        PrivacyBlurToggle.Foreground = statusInk;
         QuickSelectPageButton.Foreground = statusInk;
         PagePrefixText.Foreground = statusInk;
         ResultSummaryText.Foreground = statusInk;

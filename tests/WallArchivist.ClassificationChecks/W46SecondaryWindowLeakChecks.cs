@@ -121,13 +121,16 @@ internal static class W46SecondaryWindowLeakChecks
 
         string wsXamlCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
         string wsCardsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
+        string wsCoverLoaderPath = Path.Combine(viewsDir, "WorkshopBrowserWindow.CoverLoader.cs");
+        string wsCoverLoaderCs = File.Exists(wsCoverLoaderPath) ? File.ReadAllText(wsCoverLoaderPath) : "";
+        string wsCardsCombined = wsCardsCs + "\n" + wsCoverLoaderCs;
         string wsCardModelsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CardModels.cs"));
         string wsQueueCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
         string wsNavCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Navigation.cs"));
         string wsDiagCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Diagnostics.cs"));
         string wsMainCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.WorkshopSubscribe.cs"));
 
-        check(wsCardsCs.Contains("decodedFrameBytes * 6L", StringComparison.Ordinal)
+        check(wsCardsCombined.Contains("decodedFrameBytes * 6L", StringComparison.Ordinal)
             && wsCardsCs.Contains("holder.DisposeHoverGifTimer();", StringComparison.Ordinal)
             && wsCardModelsCs.Contains("public void DisposeHoverGifTimer()", StringComparison.Ordinal)
             && wsQueueCs.Contains("_queuePollTimer.Tick -= OnQueuePollTimerTick;", StringComparison.Ordinal)
@@ -190,8 +193,8 @@ internal static class W46SecondaryWindowLeakChecks
             && authorResolverCs.Contains("public void CancelPending()", StringComparison.Ordinal)
             && wsXamlCs.Contains("_authorResolver?.CancelPending();", StringComparison.Ordinal)
             && wsXamlCs.Contains("Interlocked.Increment(ref _hideEpoch);", StringComparison.Ordinal)
-            && wsCardsCs.Contains("_motionMode == WorkshopPreviewMotionMode.All", StringComparison.Ordinal)
-            && wsCardsCs.Contains("LoadHoverGifOnDemandAsync", StringComparison.Ordinal)
+            && wsCardsCombined.Contains("_motionMode == WorkshopPreviewMotionMode.All", StringComparison.Ordinal)
+            && wsCardsCombined.Contains("LoadHoverGifOnDemandAsync", StringComparison.Ordinal)
             && clearHideBody.Length > 0
             && !clearHideBody.Contains("_cardFactory?.Clear()", StringComparison.Ordinal)
             && !clearHideBody.Contains("CardsRepeater.ItemsSource = null", StringComparison.Ordinal),
