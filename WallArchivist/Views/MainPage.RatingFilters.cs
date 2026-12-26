@@ -97,6 +97,9 @@ public sealed partial class MainPage
         ApplyPublicMode(PublicModeToggle.IsChecked == true);
     }
 
+    internal bool IsPublicModeActive =>
+        ViewModel.GeneralSceneryOnly || ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
+
     internal void TogglePublicMode(bool showToast = false)
     {
         if (ViewModel.IsLoading) return;

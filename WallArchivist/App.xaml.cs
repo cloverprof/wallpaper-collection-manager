@@ -155,6 +155,31 @@ namespace WallArchivist
                 page.StepBackPreviousWallpaper();
         }
 
+        internal bool IsPublicModeActiveFromTray()
+        {
+            if (_cleanedUp) return false;
+            if (window?.Content is Frame { Content: MainPage page })
+                return page.IsPublicModeActive;
+            var vm = Services.GetService(typeof(MainViewModel)) as MainViewModel;
+            return vm is not null && (vm.GeneralSceneryOnly || vm.AgeRatings == WallpaperRatingFilter.Everyone);
+        }
+
+        internal void TogglePublicModeFromTray()
+        {
+            if (_cleanedUp) return;
+            if (window?.Content is Frame { Content: MainPage page })
+            {
+                page.TogglePublicMode(showToast: true);
+                return;
+            }
+            if (Services.GetService(typeof(MainViewModel)) is MainViewModel vm && !vm.IsLoading && !vm.GeneralSceneryOnly)
+            {
+                vm.AgeRatings = vm.AgeRatings == WallpaperRatingFilter.Everyone
+                    ? WallpaperRatingFilter.All
+                    : WallpaperRatingFilter.Everyone;
+            }
+        }
+
         private async Task PickRandomWallpaperHeadlessAsync(MainViewModel vm)
         {
             try
