@@ -147,10 +147,56 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
+    private sealed class RefCountedDecodedFrame(
+        SoftwareBitmap bitmap,
+        int width,
+        int height,
+        int sourceWidth,
+        int sourceHeight)
+    {
+        private int _refCount = 1;
+        public SoftwareBitmap Bitmap { get; } = bitmap;
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+        public int SourceWidth { get; } = sourceWidth;
+        public int SourceHeight { get; } = sourceHeight;
+
+        public DecodedFrameLease? TryAcquireLease()
+        {
+            while (true)
+            {
+                int current = Volatile.Read(ref _refCount);
+                if (current <= 0) return null;
+                if (Interlocked.CompareExchange(ref _refCount, current + 1, current) == current)
+                    return new DecodedFrameLease(this);
+            }
+        }
+
+        public void ReleaseRef()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+            {
+                try { Bitmap.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private sealed class DecodedFrameLease(RefCountedDecodedFrame frame) : IDisposable
+    {
+        private RefCountedDecodedFrame? _frame = frame;
+        public SoftwareBitmap Bitmap => _frame!.Bitmap;
+        public int Width => _frame!.Width;
+        public int Height => _frame!.Height;
+        public int SourceWidth => _frame!.SourceWidth;
+        public int SourceHeight => _frame!.SourceHeight;
+
+        public void Dispose() => Interlocked.Exchange(ref _frame, null)?.ReleaseRef();
+    }
+
     private sealed class SingleFlightDecodeEntry
     {
         public required CancellationTokenSource Cts { get; init; }
-        public required Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> Task { get; init; }
+        public required Task<RefCountedDecodedFrame?> Task { get; init; }
         public int Waiters;
     }
 
@@ -182,6 +228,7 @@ public sealed partial class BilibiliHarvestWindow
     private void ClearDecodedImagesForHide()
     {
         _decodedCache.Clear();
+        _pendingAssetReady.Clear();
         lock (_singleFlightDecodes)
         {
             foreach (var entry in _singleFlightDecodes.Values)
@@ -198,6 +245,7 @@ public sealed partial class BilibiliHarvestWindow
         if (Interlocked.Exchange(ref _imagePipelineDisposed, 1) != 0)
             return;
         BilibiliImagePipeline.Shared.AssetReady -= OnImageAssetReady;
+        _pendingAssetReady.Clear();
         _decodedCache.Clear();
         lock (_singleFlightDecodes)
         {
@@ -234,7 +282,7 @@ public sealed partial class BilibiliHarvestWindow
         return 1;
     }
 
-    private async Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> DecodeSingleFlightAsync(
+    private async Task<DecodedFrameLease?> DecodeSingleFlightAsync(
         string cacheKey,
         byte[] imageBytes,
         DecodeTarget target,
@@ -262,7 +310,8 @@ public sealed partial class BilibiliHarvestWindow
 
         try
         {
-            return await entry.Task.WaitAsync(ct);
+            var frame = await entry.Task.WaitAsync(ct);
+            return frame?.TryAcquireLease();
         }
         finally
         {
@@ -282,13 +331,17 @@ public sealed partial class BilibiliHarvestWindow
                 try { entry.Cts.Cancel(); } catch (ObjectDisposedException) { }
                 if (entry.Task.IsCompleted)
                 {
+                    if (entry.Task.IsCompletedSuccessfully)
+                        entry.Task.Result?.ReleaseRef();
                     try { entry.Cts.Dispose(); } catch (ObjectDisposedException) { }
                 }
                 else
                 {
                     _ = entry.Task.ContinueWith(
-                        static (_, state) =>
+                        static (t, state) =>
                         {
+                            if (t.IsCompletedSuccessfully)
+                                t.Result?.ReleaseRef();
                             try { ((CancellationTokenSource)state!).Dispose(); } catch (ObjectDisposedException) { }
                         },
                         entry.Cts,
@@ -300,7 +353,7 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private async Task<(byte[] Pixels, int Width, int Height, int SourceWidth, int SourceHeight)?> RunDecodedWorkerAsync(
+    private async Task<RefCountedDecodedFrame?> RunDecodedWorkerAsync(
         byte[] imageBytes,
         DecodeTarget target,
         CancellationToken ct)
@@ -346,21 +399,20 @@ public sealed partial class BilibiliHarvestWindow
     private WriteableBitmap CreateBitmapOnUiThread(
         string cacheKey,
         string logicalKey,
-        byte[] pixels,
+        SoftwareBitmap softwareBitmap,
         int width,
         int height,
         int sourceWidth,
         int sourceHeight)
     {
         var bmp = new WriteableBitmap(width, height);
-        using (var stream = bmp.PixelBuffer.AsStream())
-            stream.Write(pixels, 0, pixels.Length);
+        softwareBitmap.CopyToBuffer(bmp.PixelBuffer);
         bmp.Invalidate();
         _decodedCache.Put(cacheKey, logicalKey, bmp, width, height, sourceWidth, sourceHeight);
         return bmp;
     }
 
-    private static async Task<(byte[] BgraPixels, int Width, int Height, int SourceWidth, int SourceHeight)?> DecodeSingleFrameAsync(
+    private static async Task<RefCountedDecodedFrame?> DecodeSingleFrameAsync(
         byte[] imageBytes,
         DecodeTarget target,
         CancellationToken ct)
@@ -400,7 +452,7 @@ public sealed partial class BilibiliHarvestWindow
         if (scaledW == 0 || scaledH == 0)
             return null;
 
-        var pixelData = await chosen.GetPixelDataAsync(
+        var softwareBitmap = await chosen.GetSoftwareBitmapAsync(
             BitmapPixelFormat.Bgra8,
             BitmapAlphaMode.Premultiplied,
             new BitmapTransform
@@ -410,12 +462,20 @@ public sealed partial class BilibiliHarvestWindow
                 InterpolationMode = BitmapInterpolationMode.Linear
             },
             ExifOrientationMode.RespectExifOrientation,
-            ColorManagementMode.DoNotColorManage);
+            ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
 
-        byte[] bgra = pixelData.DetachPixelData();
-        return bgra.Length == scaledW * scaledH * 4
-            ? (bgra, (int)scaledW, (int)scaledH, (int)chosen.PixelWidth, (int)chosen.PixelHeight)
-            : null;
+        if (ct.IsCancellationRequested || softwareBitmap.PixelWidth <= 0 || softwareBitmap.PixelHeight <= 0)
+        {
+            softwareBitmap.Dispose();
+            return null;
+        }
+
+        return new RefCountedDecodedFrame(
+            softwareBitmap,
+            softwareBitmap.PixelWidth,
+            softwareBitmap.PixelHeight,
+            (int)chosen.PixelWidth,
+            (int)chosen.PixelHeight);
     }
 
     private static async Task<bool> IsGifFrameNearlyBlankAsync(BitmapFrame frame)

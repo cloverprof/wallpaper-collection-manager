@@ -122,9 +122,12 @@ internal sealed class BilibiliImagePipeline : IDisposable
     /// Fast magic-byte validation rejecting HTML error pages, JSON payloads, or truncated blobs before decoding/caching.
     /// Supports JPEG, PNG, GIF, WebP, BMP, AVIF/HEIF (ftyp).
     /// </summary>
-    public static bool IsValidImageHeader(byte[]? data)
+    public static bool IsValidImageHeader(byte[]? data) =>
+        data is not null && IsValidImageHeader(data.AsSpan());
+
+    public static bool IsValidImageHeader(ReadOnlySpan<byte> data)
     {
-        if (data is not { Length: >= 12 }) return false;
+        if (data.Length < 12) return false;
         // JPEG: FF D8 FF
         if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) return true;
         // PNG: 89 50 4E 47 0D 0A 1A 0A
@@ -396,7 +399,10 @@ internal sealed class BilibiliImagePipeline : IDisposable
                 if (resp.Content.Headers.ContentLength is { } cl && cl > maxBytes)
                     return new HttpFetchOutcome(null, IsPermanentForUrl: true);
 
-                byte[]? body = await ReadBodyWithStallTimeoutAsync(resp.Content, maxBytes, _bodyStallTimeout, reqCts.Token).ConfigureAwait(false);
+                var (body, invalidHeader) = await ReadBodyCoreAsync(
+                    resp.Content, maxBytes, _bodyStallTimeout, reqCts.Token, validateImageHeaderEarly: true).ConfigureAwait(false);
+                if (invalidHeader)
+                    return new HttpFetchOutcome(null, IsPermanentForUrl: true);
                 if (body is null)
                     return new HttpFetchOutcome(null, IsPermanentForUrl: false);
 
@@ -432,45 +438,168 @@ internal sealed class BilibiliImagePipeline : IDisposable
 
     /// <summary>
     /// Reads an HTTP response body with BOTH total deadline (<paramref name="totalCt"/>) and
-    /// per-read no-data stall timeout (<paramref name="stallTimeout"/>) so ResponseHeadersRead can NEVER hang!
+    /// per-read no-data stall timeout (<paramref name="stallTimeout"/>) using a single reused stall CTS,
+    /// early 12-byte magic-header validation, single-allocation known-Content-Length fast path, and
+    /// SOH <see cref="ArrayPool{T}"/> 64 KiB chunk accumulation (zero MemoryStream LOH doubling).
     /// </summary>
     internal static async Task<byte[]?> ReadBodyWithStallTimeoutAsync(
         HttpContent content,
         int maxBytes,
         TimeSpan stallTimeout,
-        CancellationToken totalCt)
+        CancellationToken totalCt,
+        bool validateImageHeaderEarly = false)
     {
+        var (bytes, _) = await ReadBodyCoreAsync(content, maxBytes, stallTimeout, totalCt, validateImageHeaderEarly).ConfigureAwait(false);
+        return bytes;
+    }
+
+    internal static async Task<(byte[]? Bytes, bool InvalidHeader)> ReadBodyCoreAsync(
+        HttpContent content,
+        int maxBytes,
+        TimeSpan stallTimeout,
+        CancellationToken totalCt,
+        bool validateImageHeaderEarly = false)
+    {
+        const int readChunkSize = 16 * 1024;
+        const int pooledChunkSize = 64 * 1024; // Strictly below 85,000 B LOH threshold.
+        const int magicLength = 12;
+
+        long declaredLength = content.Headers.ContentLength ?? -1;
+        if (declaredLength > maxBytes)
+            return (null, false);
+
         await using var stream = await content.ReadAsStreamAsync(totalCt).ConfigureAwait(false);
-        using var ms = new MemoryStream();
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        using var stallCts = stallTimeout > TimeSpan.Zero
+            ? CancellationTokenSource.CreateLinkedTokenSource(totalCt)
+            : null;
+        CancellationToken readToken = stallCts?.Token ?? totalCt;
+
+        byte[] readBuf = ArrayPool<byte>.Shared.Rent(readChunkSize + magicLength);
+        List<(byte[] Buffer, int Length)>? pooledChunks = null;
+        byte[]? activeChunk = null;
+        int activeChunkFilled = 0;
+        int pooledTotal = 0;
+        byte[]? exactBuffer = null;
+        int exactOffset = 0;
+        bool headerReady = !validateImageHeaderEarly;
+        int headerFilled = 0;
+
+        void AppendPooled(byte[] src, int offset, int count)
+        {
+            while (count > 0)
+            {
+                activeChunk ??= ArrayPool<byte>.Shared.Rent(pooledChunkSize);
+                int space = pooledChunkSize - activeChunkFilled;
+                int copy = Math.Min(space, count);
+                Buffer.BlockCopy(src, offset, activeChunk, activeChunkFilled, copy);
+                activeChunkFilled += copy;
+                offset += copy;
+                count -= copy;
+                pooledTotal += copy;
+                if (activeChunkFilled == pooledChunkSize)
+                {
+                    pooledChunks ??= [];
+                    pooledChunks.Add((activeChunk, activeChunkFilled));
+                    activeChunk = null;
+                    activeChunkFilled = 0;
+                }
+            }
+        }
+
+        void AppendBytes(byte[] src, int offset, int count)
+        {
+            if (exactBuffer is not null)
+            {
+                if (exactOffset + count <= exactBuffer.Length)
+                {
+                    Buffer.BlockCopy(src, offset, exactBuffer, exactOffset, count);
+                    exactOffset += count;
+                    return;
+                }
+                AppendPooled(exactBuffer, 0, exactOffset);
+                exactBuffer = null;
+            }
+            AppendPooled(src, offset, count);
+        }
+
         try
         {
-            int total = 0;
+            if (headerReady && declaredLength > 0 && declaredLength <= maxBytes)
+                exactBuffer = new byte[declaredLength];
+
             while (true)
             {
-                int read;
-                if (stallTimeout > TimeSpan.Zero)
+                stallCts?.CancelAfter(stallTimeout);
+                int read = await stream.ReadAsync(readBuf.AsMemory(0, readChunkSize), readToken).ConfigureAwait(false);
+                if (read <= 0) break;
+
+                if (!headerReady)
                 {
-                    using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(totalCt);
-                    stallCts.CancelAfter(stallTimeout);
-                    read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), stallCts.Token).ConfigureAwait(false);
-                }
-                else
-                {
-                    read = await stream.ReadAsync(buffer.AsMemory(0, 16 * 1024), totalCt).ConfigureAwait(false);
+                    int take = Math.Min(magicLength - headerFilled, read);
+                    Buffer.BlockCopy(readBuf, 0, readBuf, readChunkSize + headerFilled, take);
+                    headerFilled += take;
+                    if (headerFilled < magicLength)
+                        continue;
+
+                    if (!IsValidImageHeader(readBuf.AsSpan(readChunkSize, magicLength)))
+                        return (null, true);
+
+                    headerReady = true;
+                    if (declaredLength >= magicLength && declaredLength <= maxBytes)
+                        exactBuffer = new byte[declaredLength];
+
+                    int initialTotal = headerFilled + (read - take);
+                    if (initialTotal > maxBytes)
+                        return (null, false);
+                    AppendBytes(readBuf, readChunkSize, headerFilled);
+                    if (read > take)
+                        AppendBytes(readBuf, take, read - take);
+                    continue;
                 }
 
-                if (read <= 0) break;
-                total += read;
-                if (total > maxBytes)
-                    return null;
-                ms.Write(buffer, 0, read);
+                int currentTotal = exactBuffer is not null ? exactOffset : pooledTotal;
+                if (currentTotal + read > maxBytes)
+                    return (null, false);
+                AppendBytes(readBuf, 0, read);
             }
-            return ms.Length > 0 ? ms.ToArray() : null;
+
+            if (!headerReady)
+                return (null, headerFilled > 0);
+
+            if (exactBuffer is not null)
+            {
+                if (exactOffset == 0) return (null, false);
+                return (exactOffset == exactBuffer.Length
+                    ? exactBuffer
+                    : exactBuffer.AsSpan(0, exactOffset).ToArray(), false);
+            }
+
+            if (pooledTotal == 0) return (null, false);
+            byte[] result = new byte[pooledTotal];
+            int dst = 0;
+            if (pooledChunks is not null)
+            {
+                for (int i = 0; i < pooledChunks.Count; i++)
+                {
+                    var (buf, len) = pooledChunks[i];
+                    Buffer.BlockCopy(buf, 0, result, dst, len);
+                    dst += len;
+                }
+            }
+            if (activeChunk is not null && activeChunkFilled > 0)
+                Buffer.BlockCopy(activeChunk, 0, result, dst, activeChunkFilled);
+            return (result, false);
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            if (activeChunk is not null)
+                ArrayPool<byte>.Shared.Return(activeChunk);
+            if (pooledChunks is not null)
+            {
+                for (int i = 0; i < pooledChunks.Count; i++)
+                    ArrayPool<byte>.Shared.Return(pooledChunks[i].Buffer);
+            }
+            ArrayPool<byte>.Shared.Return(readBuf);
         }
     }
 

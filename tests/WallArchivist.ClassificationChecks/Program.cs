@@ -665,6 +665,7 @@ WallArchivist.ClassificationChecks.WaveS9DcompReuseChecks.Run(Check);
 WallArchivist.ClassificationChecks.WicImagingCancelRaceChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM8SearchAndDpiChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM10IntegrityChecks.Run(Check);
+WallArchivist.ClassificationChecks.V14PerfResponsivenessChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM12ResilienceChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM14TrayAndRelayChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
