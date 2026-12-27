@@ -135,15 +135,21 @@ internal static class CommunityCli
         int? revision = int.TryParse(revText, out int r) && r > 0 ? r : null;
 
         string manifestPath = Path.Combine(communityDir, "manifest.json");
-        if (revision is null && File.Exists(manifestPath))
+        if (revision is null)
         {
             try
             {
                 var prev = JsonSerializer.Deserialize<CommunityPackManifest>(
                     File.ReadAllText(manifestPath, Encoding.UTF8), ClassificationRules.JsonOptions);
-                if (prev is not null) revision = prev.Revision + 1;
+                if (prev is null || prev.Revision is <= 0 or int.MaxValue)
+                    throw new InvalidDataException("Expected a positive revision that can be incremented.");
+                revision = prev.Revision + 1;
             }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                revision = 1;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Console.Error.WriteLine($"Failed to read existing manifest.json at '{manifestPath}': {ex.Message}");
                 return 1;

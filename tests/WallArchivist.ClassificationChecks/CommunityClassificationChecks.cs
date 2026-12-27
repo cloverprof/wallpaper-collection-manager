@@ -371,6 +371,36 @@ internal static class CommunityClassificationChecks
             check(CommunityClassification.ComputeSha256(report.PackJson) == report.Manifest.Sha256
                 && report.Manifest.ItemCount == 3 && report.Manifest.Version == "2026.12.12.9",
                 "Manifest SHA-256 and counts match serialized community pack");
+
+            string manifest = Path.Combine(tempDir.FullName, "manifest.json");
+            string pack = Path.Combine(tempDir.FullName, report.Manifest.PackFile);
+            File.WriteAllText(pack, "previous pack");
+            string[] invalidManifests = ["{", "null", "{}", """{"revision":0}""", """{"revision":-1}""", """{"revision":2147483647}"""];
+            var (stdout, stderr) = (Console.Out, Console.Error);
+            using var output = new StringWriter();
+            try
+            {
+                Console.SetOut(output);
+                Console.SetError(output);
+                foreach (string invalid in invalidManifests)
+                {
+                    File.WriteAllText(manifest, invalid);
+                    check(CommunityCli.TryHandle(["--build-community", tempDir.FullName], out int code)
+                        && code == 1 && File.ReadAllText(manifest) == invalid && File.ReadAllText(pack) == "previous pack",
+                        $"Community build refuses to overwrite an invalid or exhausted revision ({invalid})");
+                }
+
+                File.WriteAllText(manifest, CommunityClassification.SerializeCanonical(report.Manifest));
+                check(CommunityCli.TryHandle(["--build-community", tempDir.FullName], out int success)
+                    && success == 0
+                    && JsonSerializer.Deserialize<CommunityPackManifest>(File.ReadAllText(manifest), ClassificationRules.JsonOptions)?.Revision == 10,
+                    $"Community build advances revision 9 to 10. {output}");
+            }
+            finally
+            {
+                Console.SetOut(stdout);
+                Console.SetError(stderr);
+            }
         }
         finally
         {
