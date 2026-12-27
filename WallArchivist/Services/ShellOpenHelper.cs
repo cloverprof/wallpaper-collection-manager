@@ -20,9 +20,7 @@ internal static class ShellOpenHelper
         {
             string? directory = Directory.Exists(path)
                 ? path
-                : File.Exists(path)
-                    ? Path.GetDirectoryName(path)
-                    : Path.GetDirectoryName(path);
+                : Path.GetDirectoryName(path);
 
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 return false;

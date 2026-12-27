@@ -16,11 +16,9 @@ public interface IImageCacheService
     byte? TryGetBottomLuma(string? imagePath);
     Task<byte?> SampleBottomLumaAsync(string? imagePath, CancellationToken cancellationToken = default);
     Task<ImageSource?> GetThumbnailAsync(string? imagePath, CancellationToken cancellationToken = default);
-    Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame);
     bool SetPaused(bool paused);
     bool SetLowMemory(bool enabled);
     bool SetCardDecodeTarget(int decodeHeight, CardAspectRatio aspectRatio);
-    void ReleaseClearedResources();
     void Shutdown();
 }
 
@@ -126,12 +124,6 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
     }
 
     public void Dispose() => Shutdown();
-
-    public void ReleaseClearedResources()
-    {
-        // WriteableBitmap and BitmapImage are non-IClosable ImageSources; native backing memory
-        // is freed deterministically when GC finalizes disconnected RCWs.
-    }
 
     public bool SetPaused(bool paused)
     {
@@ -577,10 +569,6 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             if (acquired) _gifDecodeSlots.Release();
         }
     }
-
-    public Task<WriteableBitmap?> GetGifFallbackAsync(BitmapImage firstFrame) =>
-        // All .gif previews now decode directly to a single visible frame via GetThumbnailAsync.
-        Task.FromResult<WriteableBitmap?>(null);
 
     private static async Task<SoftwareBitmap?> ReadSingleGifSoftwareBitmapAsync(string path, int maxHeight, CancellationToken cancellationToken)
     {

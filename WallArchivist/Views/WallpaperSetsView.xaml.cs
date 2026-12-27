@@ -1042,12 +1042,10 @@ public sealed partial class WallpaperSetsView : UserControl
         SetDirectoryList.IsItemClickEnabled = !selecting;
         SetDirectoryList.SelectionMode = selecting ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
         if (_page == Page.Directory && !_folderId.HasValue) RefreshDirectory();
-        UpdatePlaylistSelection();
+        UpdateMultiSelectBarState();
     }
 
-    private void SetDirectorySelection_Changed(object sender, SelectionChangedEventArgs e) => UpdatePlaylistSelection();
-
-    private void UpdatePlaylistSelection() => UpdateMultiSelectBarState();
+    private void SetDirectorySelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateMultiSelectBarState();
 
     private void SelectAllSetRows_Click(object sender, RoutedEventArgs e)
     {

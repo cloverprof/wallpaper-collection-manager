@@ -291,7 +291,7 @@ public sealed partial class MainPage
                     await ViewModel.CheckNewSubscriptionsAsync();
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     System.Diagnostics.Debug.WriteLine($"Post-workshop-browser refresh skipped: {ex.Message}");
                 }
@@ -387,7 +387,7 @@ public sealed partial class MainPage
                 if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
                 {
                     try { await ViewModel.CheckNewSubscriptionsAsync(); }
-                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Post-dialog refresh skipped: {ex.Message}"); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Post-dialog refresh skipped: {ex.Message}"); }
                     UpdateUI();
                 }
                 else if (dialog.LibraryRefreshed)

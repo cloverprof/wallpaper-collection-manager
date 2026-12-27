@@ -62,15 +62,14 @@ internal static class HdExportChecks
         check(PkgTexUnpacker.DecodeEntryPreviewBgra(pkgV1, infoV1.Entries[2]) is null,
             "DecodeEntryPreviewBgra returns null for non-visual audio entries");
 
-        // Selective extraction with duplicate basenames + TEX->PNG conversion + progress callback
+        // Selective extraction with duplicate basenames + TEX->PNG conversion
         string extractDir = Path.Combine(root, "extracted");
-        int progressCalls = 0;
         var extractResult = PkgTexUnpacker.ExtractEntriesAsync(
             pkgV1,
             [infoV1.Entries[0], infoV1.Entries[1], infoV1.Entries[2]],
             extractDir,
             convertTexToPng: true,
-            progress: new Progress<PkgExtractProgress>(_ => Interlocked.Increment(ref progressCalls))).GetAwaiter().GetResult();
+            progress: null).GetAwaiter().GetResult();
 
         check(extractResult.ExtractedCount == 3 && extractResult.FailedCount == 0 && extractResult.OutputFiles.Count == 3,
             "ExtractEntriesAsync extracts all selected entries cleanly");

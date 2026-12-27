@@ -543,7 +543,7 @@ public sealed partial class MainPage
 
         var configBtn = MakeMiniAction("\uE790", UiText.Get("壁纸配置") + " (C)", (_, _) => TriggerQuickLookConfig(), out _);
         var exportBtn = MakeMiniAction("\uE896", UiText.Get("导出图像 / 解包素材…") + " (E)", (_, _) => TriggerQuickLookExport(), out _);
-        var tagBtn = MakeMiniAction("\uE8EC", UiText.Get("编辑标签") + " (T)", (_, _) => TriggerQuickLookTagEditor(), out _);
+        var tagBtn = MakeMiniAction("\uE8EC", UiText.Get("编辑标签") + " (T)", (_, _) => _ = TriggerQuickLookTagEditorAsync(), out _);
         _quickLookFavBtn = MakeMiniAction("\uE734", UiText.Get("收藏") + " (F)", (_, _) => ToggleQuickLookFavorite(), out _quickLookFavIcon);
         _quickLookMiniActionButtons = [configBtn, exportBtn, tagBtn, _quickLookFavBtn];
 
@@ -825,7 +825,9 @@ public sealed partial class MainPage
                     : (lowMemory ? 960 : 1440)
             };
 
-            await bmp.SetSourceAsync(stream).AsTask(token);
+            // Do not forward CancellationToken to WinRT SetSourceAsync: cancelling IAsyncAction exits the
+            // `using var stream` scope while XAML's native decoder may still be unwinding the stream.
+            await bmp.SetSourceAsync(stream);
             if (token.IsCancellationRequested || gen != _quickLookGeneration || _quickLookImage is null || !CanTouchUi)
                 return;
             _quickLookImage.Source = bmp;
@@ -907,7 +909,7 @@ public sealed partial class MainPage
                 break;
             case VirtualKey.T when !ctrl:
                 e.Handled = true;
-                TriggerQuickLookTagEditor();
+                _ = TriggerQuickLookTagEditorAsync();
                 break;
             case VirtualKey.F when !ctrl:
                 e.Handled = true;
@@ -938,7 +940,7 @@ public sealed partial class MainPage
         OpenHdExportWindow(wp);
     }
 
-    private async void TriggerQuickLookTagEditor()
+    private async Task TriggerQuickLookTagEditorAsync()
     {
         if (_quickLookWallpaper is not { } wp || XamlRoot is not { } root) return;
         CloseQuickLookImmediate();

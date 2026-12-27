@@ -102,7 +102,6 @@ public sealed partial class WorkshopBrowserWindow
         public required TextBlock TitleText { get; init; }
         public required TextBlock MetaText { get; init; }
         public required TextBlock AuthorText { get; init; }
-        public required TextBlock StatsText { get; init; }
         public WorkshopBrowseItem? BoundItem { get; set; }
         public BoundedPreviewEntry? BoundPreview { get; set; }
         public BoundedPreviewEntry? HoverGifPreview { get; set; }

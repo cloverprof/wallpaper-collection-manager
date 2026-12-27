@@ -671,8 +671,6 @@ public sealed partial class WorkshopBrowserWindow
         return new WorkshopDateRange(after, before);
     }
 
-    private WorkshopDateRange? BuildUpdatedDateRange() => null;
-
     private void OnRatingCheckChanged(CheckBox source, WallpaperRatingFilter flag, bool isChecked)
     {
         if (_suppressUiEvents || _isClosed) return;

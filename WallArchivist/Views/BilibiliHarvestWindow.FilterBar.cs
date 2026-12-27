@@ -167,7 +167,7 @@ public sealed partial class BilibiliHarvestWindow
         _compSummaryText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
         _compSelectAllBtn = CreateGlassGhostButton(padH: 12);
         ToolTipService.SetToolTip(_compSelectAllBtn, UiText.Get("为当前合集中尚未选定的条目自动选择推荐版本。"));
-        _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = SelectAllCompilationEntriesAsync(c); };
+        _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) SelectAllCompilationEntries(c); };
         _compDeselectAllBtn = CreateGlassGhostButton(UiText.Get("全不选"), padH: 12);
         ToolTipService.SetToolTip(_compDeselectAllBtn, UiText.Get("清空当前合集内所有已选版本。"));
         _compDeselectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) DeselectAllCompilationEntries(c); };

@@ -513,11 +513,7 @@ internal static class ScreenshotVisualScorer
                     conf = ScreenshotMatchConfidence.Review;
                     reviewNote = UiText.Get("OCR 提取的编号与截图标题差异较大，请人工核对封面");
                 }
-                else if (c.IsExactIdMatch && cleanedTitle.IdSource is ScreenshotIdSourceKind.ExplicitWorkshopUrl or ScreenshotIdSourceKind.ExplicitLabeledId)
-                {
-                    conf = ScreenshotMatchConfidence.High;
-                }
-                else if (c.IsExactIdMatch && !c.HasTitleConflict)
+                else if (c.IsExactIdMatch)
                 {
                     conf = ScreenshotMatchConfidence.High;
                 }

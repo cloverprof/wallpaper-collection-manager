@@ -470,18 +470,19 @@ public sealed partial class WallpaperItem : UserControl
         var duration = TimeSpan.FromMilliseconds(transitionMs);
         visual.Opacity = 0f;
 
-        var fade = compositor.CreateScalarKeyFrameAnimation();
+        using var fade = compositor.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0f, 0f);
         fade.InsertKeyFrame(1f, 1f, easing);
         fade.Duration = duration;
 
         // Hold outgoing layer opaque while incoming ramps to ~85% (zero dark dip on same-aspect covers),
         // then smoothly dissolve any exposed letterbox edges on mixed-aspect Uniform covers.
-        ScalarKeyFrameAnimation? outgoingFade = null;
-        if (outgoingVisual is not null)
+        using ScalarKeyFrameAnimation? outgoingFade = outgoingVisual is not null
+            ? compositor.CreateScalarKeyFrameAnimation()
+            : null;
+        if (outgoingVisual is not null && outgoingFade is not null)
         {
             outgoingVisual.Opacity = 1f;
-            outgoingFade = compositor.CreateScalarKeyFrameAnimation();
             outgoingFade.InsertKeyFrame(0f, 1f);
             outgoingFade.InsertKeyFrame(0.55f, 1f);
             outgoingFade.InsertKeyFrame(1f, 0f, easing);

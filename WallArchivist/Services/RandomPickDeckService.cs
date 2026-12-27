@@ -595,18 +595,24 @@ public sealed class RandomPickDeckService
         if (takeCount <= 0 || bucket.Count == 0) return;
 
         int remainingToTake = Math.Min(takeCount, bucket.Count);
+        int remaining = bucket.Count;
+        var weights = new double[remaining];
+        double totalWeight = 0;
+        for (int i = 0; i < remaining; i++)
+        {
+            double w = ComputeWeight(bucket[i], unplayedFirst, now);
+            weights[i] = w;
+            totalWeight += w;
+        }
+
         for (int pick = 0; pick < remainingToTake; pick++)
         {
-            double totalWeight = 0;
-            for (int i = 0; i < bucket.Count; i++)
-                totalWeight += ComputeWeight(bucket[i], unplayedFirst, now);
-
             double roll = Math.Clamp(nextDouble(), 0.0, 0.999999999) * totalWeight;
             double acc = 0;
-            int selectedIndex = bucket.Count - 1;
-            for (int i = 0; i < bucket.Count; i++)
+            int selectedIndex = remaining - 1;
+            for (int i = 0; i < remaining; i++)
             {
-                acc += ComputeWeight(bucket[i], unplayedFirst, now);
+                acc += weights[i];
                 if (roll < acc)
                 {
                     selectedIndex = i;
@@ -615,7 +621,18 @@ public sealed class RandomPickDeckService
             }
 
             var chosen = bucket[selectedIndex];
+            totalWeight -= weights[selectedIndex];
             bucket.RemoveAt(selectedIndex);
+            remaining--;
+            if (selectedIndex < remaining)
+                Array.Copy(weights, selectedIndex + 1, weights, selectedIndex, remaining - selectedIndex);
+            if (totalWeight <= 0 && remaining > 0)
+            {
+                totalWeight = 0;
+                for (int i = 0; i < remaining; i++)
+                    totalWeight += weights[i];
+            }
+
             string key = WallpaperUsageHistoryStore.NormalizeKey(chosen.ProjectJsonPath);
             if (excludedKeys.Add(key))
             {

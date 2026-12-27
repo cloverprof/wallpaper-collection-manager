@@ -794,11 +794,17 @@ internal sealed partial class UsageStatsWindow
         try
         {
             Directory.CreateDirectory(path);
-            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SetVaultStatus(UiText.Format($"无法打开目录：{ex.Message}"), isError: true);
+            RenderActiveTab(keepScroll: true);
+            return;
+        }
+
+        if (!ShellOpenHelper.TryOpenFolderOrSelectFile(path, out string? error))
+        {
+            SetVaultStatus(UiText.Format($"无法打开目录：{error ?? path}"), isError: true);
             RenderActiveTab(keepScroll: true);
         }
     }

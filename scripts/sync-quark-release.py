@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,11 +18,14 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 UPLOAD_DIR = REPO_ROOT.parent / "WallArchivist-Upload"
+_ENV_CLI = os.environ.get("QUARK_DRIVE_CLI", "").strip()
 QUARK_CLI_CANDIDATES = (
+    *([Path(_ENV_CLI)] if _ENV_CLI else []),
     Path.home() / ".gemini" / "config" / "skills" / "quarkclouddrive" / "scripts" / "quark-drive.cjs",
     Path.home() / ".codex" / "skills" / "quarkclouddrive" / "scripts" / "quark-drive.cjs",
 )
 QUARK_CLI = next((p for p in QUARK_CLI_CANDIDATES if p.exists()), QUARK_CLI_CANDIDATES[0])
+CLI_TIMEOUT_SECONDS = 300
 
 PUBLIC_FOLDER_NAME = "WallArchivist"
 ARCHIVE_FOLDER_NAME = "WallArchivist-旧版归档"
@@ -37,6 +41,7 @@ def run_cli(*args: str) -> dict:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=CLI_TIMEOUT_SECONDS,
         check=False,
     )
     lines = [line.strip() for line in proc.stdout.splitlines() if line.strip().startswith("{")]
@@ -49,8 +54,10 @@ def run_cli(*args: str) -> dict:
                 break
         except json.JSONDecodeError:
             continue
+    if proc.returncode != 0:
+        raise RuntimeError(f"Quark CLI exited {proc.returncode}: {proc.stderr or proc.stdout}")
     if result is None:
-        raise RuntimeError(f"Quark CLI failed ({proc.returncode}): {proc.stderr or proc.stdout}")
+        raise RuntimeError(f"Quark CLI returned no JSON result: {proc.stderr or proc.stdout}")
     if result.get("code") != 0:
         raise RuntimeError(f"Quark CLI error ({result.get('code')}): {result.get('msg')}")
     return result

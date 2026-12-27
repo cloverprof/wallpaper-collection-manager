@@ -117,7 +117,7 @@ internal static class LibraryHealthScanner
                 cancellation.ThrowIfCancellationRequested();
                 string fullDir;
                 try { fullDir = Path.GetFullPath(dir); }
-                catch { continue; }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
                 if (scannedDirs.Add(fullDir))
                     dirList.Add(fullDir);
             }

@@ -822,7 +822,4 @@ internal static class WorkshopQueryTypeMapper
         }
         return reasons;
     }
-
-    public static string FormatShortWorkshopId(ulong workshopId) =>
-        workshopId.ToString(CultureInfo.InvariantCulture);
 }

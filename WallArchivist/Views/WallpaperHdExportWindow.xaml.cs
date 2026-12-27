@@ -934,6 +934,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
             if (!TryGetWindowToken(out var ct)) return;
             var frame = await Task.Run(() =>
             {
+                var info = new FileInfo(imagePath);
+                if (!info.Exists || !NativeImageStreamGuard.IsReadableSize((ulong)info.Length))
+                    return null;
                 byte[] bytes = File.ReadAllBytes(imagePath);
                 return WicImageCodec.TryDecodeImageBytesToBgra(bytes, bytes.Length, maxEdgeOrNull: PreviewMaxEdge, out var decoded)
                     ? decoded
@@ -953,7 +956,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
                 displayW: _nativeWidth > 0 ? _nativeWidth : frame.Width,
                 displayH: _nativeHeight > 0 ? _nativeHeight : frame.Height);
         }
+        catch (OperationCanceledException) { }
         catch (ObjectDisposedException) when (_isClosed) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Debug.WriteLine($"HdExport image preview skipped: {ex.Message}");
+        }
     }
 
     private async Task InitializeVideoAsync(string videoPath)

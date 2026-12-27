@@ -22,7 +22,6 @@ public sealed partial class WorkshopBrowserWindow
         System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, "workshop-online-alias.txt");
 
     // Strictly lazy handles: 0 bytes / 0 ms at cold app startup and Workshop open before searching.
-    private WorkshopAliasIndex? _customAliasIndex;
     private WorkshopOnlineAliasClient? _onlineAliasClient;
     private WorkshopMultiAliasSearchCoordinator? _multiAliasCoordinator;
 
@@ -156,8 +155,7 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private WorkshopAliasIndex GetOrCreateAliasIndex() =>
-        _customAliasIndex ?? WorkshopAliasIndex.Shared;
+    private static WorkshopAliasIndex GetOrCreateAliasIndex() => WorkshopAliasIndex.Shared;
 
     private WorkshopOnlineAliasClient GetOrCreateOnlineAliasClient() =>
         _onlineAliasClient ??= new WorkshopOnlineAliasClient();
@@ -200,8 +198,7 @@ public sealed partial class WorkshopBrowserWindow
 
         _aliasResolvedForQuery = searchTerms;
         var localRules = ResolveLocalClassificationRules();
-        bool warmPackReady = _customAliasIndex is { IsOfflinePackLoaded: true }
-            || (WorkshopAliasIndex.IsSharedCreated && WorkshopAliasIndex.Shared.IsOfflinePackLoaded);
+        bool warmPackReady = WorkshopAliasIndex.IsSharedCreated && WorkshopAliasIndex.Shared.IsOfflinePackLoaded;
 
         if (warmPackReady)
         {
@@ -872,7 +869,6 @@ public sealed partial class WorkshopBrowserWindow
         _onlineAliasClient?.ClearCache();
         // Release compiled offline alias pack during hidden idle to keep G2-REUSE idle WS lean;
         // ResolveLocalAliasOffThreadAsync reloads it lazily off-thread on the next search.
-        _customAliasIndex?.TrimMemory(releaseOfflinePack: true);
         if (WorkshopAliasIndex.IsSharedCreated)
             WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: true);
     }
@@ -889,8 +885,6 @@ public sealed partial class WorkshopBrowserWindow
         _onlineAliasClient?.Dispose();
         _onlineAliasClient = null;
         _multiAliasCoordinator = null;
-        _customAliasIndex?.TrimMemory(releaseOfflinePack: true);
-        _customAliasIndex = null;
         if (WorkshopAliasIndex.IsSharedCreated)
             WorkshopAliasIndex.Shared.TrimMemory(releaseOfflinePack: true);
     }

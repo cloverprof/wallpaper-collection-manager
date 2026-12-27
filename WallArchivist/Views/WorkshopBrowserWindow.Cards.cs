@@ -273,7 +273,6 @@ public sealed partial class WorkshopBrowserWindow
             HorizontalAlignment = HorizontalAlignment.Right
         };
         Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
-        var statsText = new TextBlock { Visibility = Visibility.Collapsed };
 
         var infoBottom = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
         infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -337,8 +336,7 @@ public sealed partial class WorkshopBrowserWindow
             SelectPlate = selectPlate,
             TitleText = titleText,
             MetaText = metaText,
-            AuthorText = authorText,
-            StatsText = statsText
+            AuthorText = authorText
         };
         cardBorder.Tag = holder;
         cardBorder.Loaded += (_, _) =>
@@ -433,7 +431,6 @@ public sealed partial class WorkshopBrowserWindow
         if (typeText.Length > 0) metaParts.Add(typeText);
         if (item.FileSizeBytes > 0) metaParts.Add(WallpaperDiskSize.FormatCompact(item.FileSizeBytes));
         holder.MetaText.Text = string.Join(" · ", metaParts);
-        holder.StatsText.Text = "";
 
         ApplyCardStateVisuals(holder, browseItem);
 

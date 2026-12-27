@@ -133,7 +133,7 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
             }
 
             byte[] data = File.ReadAllBytes(filePath);
-            if (data.Length == 0 || data.Length > MaxEntryBytes || !BilibiliImagePipeline.IsValidImageHeader(data))
+            if (data.Length == 0 || data.Length > MaxEntryBytes || !WorkshopPreviewFormatHelper.IsValidImageHeader(data))
             {
                 Invalidate(workshopId, updatedUnix, sizeTier);
                 return false;
@@ -155,7 +155,7 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         if (workshopId == 0
             || verifiedBytes is not { Length: > 0 and <= MaxEntryBytes }
             || Volatile.Read(ref _disposed)
-            || !BilibiliImagePipeline.IsValidImageHeader(verifiedBytes))
+            || !WorkshopPreviewFormatHelper.IsValidImageHeader(verifiedBytes))
         {
             return false;
         }

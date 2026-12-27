@@ -383,7 +383,6 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
 internal sealed class WallpaperShareImportDialog : ContentDialog
 {
     private readonly MainViewModel _viewModel;
-    private readonly IWallpaperService? _wallpaperService;
     private readonly string? _engineExecutable;
     private readonly WallpaperSharePack _pack;
     private readonly Action _onLibraryUpdated;
@@ -439,7 +438,6 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         Action onWallpaperSetsUpdated)
     {
         _viewModel = viewModel;
-        _wallpaperService = wallpaperService;
         _engineExecutable = wallpaperService?.GetWallpaperEnginePath();
         _pack = pack;
         _onLibraryUpdated = onLibraryUpdated;

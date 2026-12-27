@@ -46,9 +46,9 @@ namespace WallArchivist.Services
                     return Color.FromArgb(255, red, green, blue);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
             {
-                Console.WriteLine($"Error parsing scheme color: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error parsing scheme color: {ex.Message}");
             }
 
             return Color.FromArgb(255, 65, 105, 225); // RoyalBlue
@@ -70,12 +70,11 @@ namespace WallArchivist.Services
                 else
                     App.Current.Resources.Add("PrimaryColor", color);
 
-                // Update primary brush instance so UI updates immediately
-                var primaryBrush = new SolidColorBrush(color);
-                if (App.Current.Resources.ContainsKey("PrimaryBrush"))
-                    App.Current.Resources["PrimaryBrush"] = primaryBrush;
+                // Update primary brush in place when already present to avoid per-update allocations
+                if (App.Current.Resources.TryGetValue("PrimaryBrush", out var existingPrimary) && existingPrimary is SolidColorBrush primaryBrush)
+                    primaryBrush.Color = color;
                 else
-                    App.Current.Resources.Add("PrimaryBrush", primaryBrush);
+                    App.Current.Resources["PrimaryBrush"] = new SolidColorBrush(color);
 
                 // Keep SystemAccentColor for compatibility with other code
                 if (App.Current.Resources.ContainsKey("SystemAccentColor"))
@@ -93,18 +92,17 @@ namespace WallArchivist.Services
 
                 if (Math.Max(contrastWhite, contrastBlack) < 4.5)
                 {
-                    // If neither white nor black meets WCAG 4.5:1, log a warning.
-                    Console.WriteLine($"Warning: accent color contrast ({Math.Max(contrastWhite, contrastBlack):F2}) < 4.5 with both white and black.");
+                    System.Diagnostics.Debug.WriteLine($"Warning: accent color contrast ({Math.Max(contrastWhite, contrastBlack):F2}) < 4.5 with both white and black.");
                 }
 
-                if (App.Current.Resources.ContainsKey("PrimaryActionForegroundBrush"))
-                    App.Current.Resources["PrimaryActionForegroundBrush"] = new SolidColorBrush(chosen);
+                if (App.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var existingFg) && existingFg is SolidColorBrush fgBrush)
+                    fgBrush.Color = chosen;
                 else
-                    App.Current.Resources.Add("PrimaryActionForegroundBrush", new SolidColorBrush(chosen));
+                    App.Current.Resources["PrimaryActionForegroundBrush"] = new SolidColorBrush(chosen);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Console.WriteLine($"Error updating accent color: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine($"Error updating accent color: {ex.Message}");
             }
         }
 

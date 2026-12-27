@@ -252,7 +252,6 @@ public sealed class SessionStateStore : IDisposable
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private readonly string _profileDirectory;
     private readonly string _filePath;
     private readonly int _debounceMs;
     private readonly object _stateGate = new();
@@ -271,8 +270,7 @@ public sealed class SessionStateStore : IDisposable
     internal SessionStateStore(string profileDirectory, int debounceMs = DefaultDebounceMs)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profileDirectory);
-        _profileDirectory = Path.GetFullPath(profileDirectory);
-        _filePath = Path.Combine(_profileDirectory, FileName);
+        _filePath = Path.Combine(Path.GetFullPath(profileDirectory), FileName);
         _debounceMs = Math.Clamp(debounceMs, 10, 10_000);
         _debounceTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
     }

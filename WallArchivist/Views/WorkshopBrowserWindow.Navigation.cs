@@ -246,7 +246,7 @@ public sealed partial class WorkshopBrowserWindow
             Sort = _currentSort,
             TrendDays = _selectedTrendDays,
             CreatedRange = BuildCreatedDateRange(),
-            UpdatedRange = BuildUpdatedDateRange(),
+            UpdatedRange = null,
             Mode = _currentMode,
             AuthorSteamId = _currentAuthorSteamId,
             CollectionId = _currentCollectionId,

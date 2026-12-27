@@ -1795,22 +1795,18 @@ public sealed partial class MainPage
         if (restoreGalleryAnchor) WallpaperList.LayoutUpdated += RestoreGalleryPosition;
         InvalidateFilterStrip();
         RefreshPinnedSavedViews(force: true);
-        if (resized)
+        if (resized && prefs.LowMemory)
         {
-            cache.ReleaseClearedResources();
-            if (prefs.LowMemory)
+            themes.ReleaseArtworkCache();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                themes.ReleaseArtworkCache();
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                if (!CanTouchUi || App.Current.IsExiting) return;
+                _ = Task.Run(() =>
                 {
-                    if (!CanTouchUi || App.Current.IsExiting) return;
-                    _ = Task.Run(() =>
-                    {
-                        if (!App.Current.IsExiting)
-                            App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
-                    });
+                    if (!App.Current.IsExiting)
+                        App.ReclaimMemory(compactLoh: true, trimWorkingSet: false);
                 });
-            }
+            });
         }
         _lastScene = prefs.Scene;
         _lastThemeMode = themes.Mode;

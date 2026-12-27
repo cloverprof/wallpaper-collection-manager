@@ -871,8 +871,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         if (parsed.Ids.Length == 0)
         {
             _linksCountText.Text = UiText.Get("尚未检测到工坊 ID");
-            _parseLinksButton.IsEnabled = !_isBusy && false;
-            _directSubscribeButton.IsEnabled = !_isBusy && false;
+            _parseLinksButton.IsEnabled = false;
+            _directSubscribeButton.IsEnabled = false;
             return;
         }
         int installedCount = parsed.Ids.Count(id => _viewModel.FindInstalledWallpaperByWorkshopId(id) is not null);

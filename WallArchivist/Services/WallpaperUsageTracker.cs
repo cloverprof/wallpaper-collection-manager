@@ -270,7 +270,6 @@ public sealed class WallpaperUsageTracker : IDisposable
     private const int MaxStoreBytes = 16 * 1024 * 1024;
     private static readonly TimeSpan PendingSourceTtl = TimeSpan.FromSeconds(15);
 
-    private readonly string _profileDirectory;
     private readonly string _filePath;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly bool _useSyntheticClock;
@@ -318,7 +317,6 @@ public sealed class WallpaperUsageTracker : IDisposable
         Func<(string? File, string? Monitor)>? desktopProbe = null,
         double? maxActiveStepSeconds = null)
     {
-        _profileDirectory = profileDirectory;
         _filePath = Path.Combine(profileDirectory, FileName);
         _useSyntheticClock = utcNow is not null;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);

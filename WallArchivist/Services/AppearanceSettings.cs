@@ -706,13 +706,10 @@ internal static class TextReadabilityMath
         bool allowShadow = !lowMemory;
         bool lockWhiteInk = preferWhiteOnDarkGlass || darkMode;
         bool lockDarkInk = !lockWhiteInk && preferDarkOnLight;
-        double brightZoneMin = darkMode ? DarkModeBrightZoneMinLuma : BrightZoneMinLuma;
-        double brightZoneMaxStdDev = darkMode ? DarkModeCalmMaxStdDev : CalmMaxStdDev;
-        bool darkModeCalmNearWhite = mean > brightZoneMin && stddev < brightZoneMaxStdDev;
 
         if (normalizedMode == TextReadabilityMode.AlwaysShadow)
         {
-            bool useDarkInk = !lockWhiteInk && (lockDarkInk || (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold));
+            bool useDarkInk = !lockWhiteInk && (lockDarkInk || mean > InkFlipThreshold);
             ArgbColor shadowColor = useDarkInk ? LightShadowColor : DarkShadowColor;
             float shadowOpacity = allowShadow ? (useDarkInk ? AlwaysShadowLightOpacity : AlwaysShadowDarkOpacity) : 0f;
             return new TextReadabilityDecision(
@@ -733,11 +730,11 @@ internal static class TextReadabilityMath
 
         // Zone 2: Uniform bright / white -> dark charcoal ink, zero shadow.
         // Never flip to dark ink in Dark Mode (strict single-polarity rule: zero mixed black/white chrome).
-        if (!lockWhiteInk && darkModeCalmNearWhite && !isLowOpacityTranslucent)
+        if (!lockWhiteInk && mean > BrightZoneMinLuma && stddev < CalmMaxStdDev && !isLowOpacityTranslucent)
             return new TextReadabilityDecision(true, false, LightShadowColor, 0f, 0f);
 
         // Zone 3: Mid-gray dead zone, warm pastel in Dark Mode, high-contrast busy art, or low-opacity glass.
-        bool zone3DarkInk = !lockWhiteInk && (lockDarkInk || (darkMode ? darkModeCalmNearWhite : mean > InkFlipThreshold));
+        bool zone3DarkInk = !lockWhiteInk && (lockDarkInk || mean > InkFlipThreshold);
         ArgbColor zone3Shadow = zone3DarkInk ? LightShadowColor : DarkShadowColor;
         return new TextReadabilityDecision(
             zone3DarkInk,

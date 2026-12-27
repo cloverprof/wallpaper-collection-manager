@@ -362,7 +362,7 @@ internal sealed record WallpaperSharePack(
         if (wallpaperSetTree is not null)
         {
             var allowedKeys = exportedIdSet.Select(id => $"workshop:{id}").ToHashSet(StringComparer.OrdinalIgnoreCase);
-            prunedSet = PruneSetTree(wallpaperSetTree, allowedKeys, isRoot: true);
+            prunedSet = PruneSetTree(wallpaperSetTree, allowedKeys);
         }
 
         string cleanTitle = string.IsNullOrWhiteSpace(title) ? UiText.Get("壁纸分享包") : title.Trim();
@@ -485,7 +485,7 @@ internal sealed record WallpaperSharePack(
 
         if (WallpaperSet is not null)
         {
-            var pruned = PruneSetTree(WallpaperSet, allowedKeys, isRoot: true);
+            var pruned = PruneSetTree(WallpaperSet, allowedKeys);
             if (pruned is not null)
             {
                 var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -599,19 +599,17 @@ internal sealed record WallpaperSharePack(
             MatchTitle: false);
     }
 
-    private static WallpaperSetImport? PruneSetTree(WallpaperSetImport node, HashSet<string> allowedKeys, bool isRoot)
+    private static WallpaperSetImport? PruneSetTree(WallpaperSetImport node, HashSet<string> allowedKeys)
     {
         var keptWallpapers = (node.Wallpapers ?? [])
             .Where(w => w is not null && allowedKeys.Contains(w.Key))
             .DistinctBy(w => w.Key, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var keptChildren = (node.Children ?? [])
-            .Select(child => PruneSetTree(child, allowedKeys, isRoot: false))
+            .Select(child => PruneSetTree(child, allowedKeys))
             .OfType<WallpaperSetImport>()
             .ToArray();
-        if (!isRoot && keptWallpapers.Length == 0 && keptChildren.Length == 0)
-            return null;
-        if (isRoot && keptWallpapers.Length == 0 && keptChildren.Length == 0)
+        if (keptWallpapers.Length == 0 && keptChildren.Length == 0)
             return null;
         return new WallpaperSetImport(node.Name, keptWallpapers, keptChildren);
     }

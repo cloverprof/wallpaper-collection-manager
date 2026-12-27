@@ -291,8 +291,8 @@ internal static class RandomPickDeckChecks
             picks++;
         }
 
-        check(picks == 7 && pk8.TotalMatchesPlayed == 7 && pk8.Winner is not null && pk8.RunnerUp is not null,
-            "8-card PK bracket crowns champion and runner-up in exactly 7 picks");
+        check(picks == 7 && seenPairs.Count == 7 && pk8.TotalMatchesPlayed == 7 && pk8.Winner is not null && pk8.RunnerUp is not null,
+            "8-card PK bracket crowns champion and runner-up in exactly 7 unique matchups");
         check(!string.Equals(pk8.Winner!.ProjectJsonPath, pk8.RunnerUp!.ProjectJsonPath, StringComparison.OrdinalIgnoreCase),
             "Champion and runner-up are distinct wallpapers");
 

@@ -636,8 +636,6 @@ internal static class WorkshopSsrParser
                             numChildren = (uint)Math.Min(uint.MaxValue, rawNumChildren);
                         else if (childIds.Length > 0)
                             numChildren = (uint)childIds.Length;
-                        if (!isCollection && fileType == WorkshopFileTypeCollection)
-                            isCollection = true;
 
                         var additionalPreviews = ReadAdditionalPreviews(entry);
 

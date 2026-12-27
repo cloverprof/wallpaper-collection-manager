@@ -318,8 +318,6 @@ public sealed partial class WallpaperItem
     {
         // Normal/dark covers stay completely transparent; bright bottom-left text zones get a full-width
         // top-feathered dark gradient scrim so white text stays legible without floating corner boxes.
-        if (_coverBottomLuma is >= 200)
-            return CleanBrightCoverScrimBrush;
         if (_coverBottomLuma is { } packed)
         {
             var (mean, isBusy) = CardLayoutSpec.UnpackRegionLuma(packed);

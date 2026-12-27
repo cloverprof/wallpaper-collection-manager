@@ -1,6 +1,3 @@
-using System.IO;
-using System.Net;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -45,10 +42,8 @@ internal sealed partial class WorkshopSubscribeDialog
         }
     }
 
-    private static readonly HttpClient SystemPreviewClient = CreatePreviewClient(useProxy: true);
-    private static readonly HttpClient DirectPreviewClient = CreatePreviewClient(useProxy: false);
-
     private const int MaxPreviewCacheCount = 80;
+    private readonly WorkshopPreviewStreamDownloader _previewDownloader = new();
     private readonly Dictionary<ulong, CachedPreviewEntry> _previewCache = new();
     private readonly Dictionary<ulong, Task<CachedPreviewEntry?>> _inflightPreviews = new();
     private readonly Dictionary<ulong, List<WeakReference<Image>>> _boundPreviewImages = new();
@@ -133,6 +128,7 @@ internal sealed partial class WorkshopSubscribeDialog
         _previewGateDisposed = true;
         try { _previewGate.Dispose(); }
         catch (ObjectDisposedException) { }
+        _previewDownloader.Dispose();
     }
 
     private bool TryGetCachedBitmap(ulong itemId, out BitmapImage bitmap)
@@ -210,8 +206,7 @@ internal sealed partial class WorkshopSubscribeDialog
         byte[]? data = preloadedBytes is { Length: > 0 } ? preloadedBytes : null;
         if (data is null)
         {
-            string url = WorkshopSubscriptions.BuildCardPreviewUrl(item.PreviewUrl, 512);
-            if (string.IsNullOrEmpty(url)) return null;
+            if (string.IsNullOrWhiteSpace(item.PreviewUrl)) return null;
 
             bool acquired = false;
             try
@@ -220,7 +215,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 await _previewGate.WaitAsync(ct);
                 acquired = true;
                 if (_dialogClosed || ct.IsCancellationRequested) return null;
-                data = await DownloadPreviewBytesAsync(url, ct);
+                data = await DownloadPreviewBytesAsync(item.PreviewUrl, ct);
             }
             catch (OperationCanceledException)
             {
@@ -242,7 +237,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         if (_dialogClosed || ct.IsCancellationRequested || data is null || data.Length == 0) return null;
 
-        bool isGif = IsGifBytes(data);
+        bool isGif = WorkshopPreviewFormatHelper.IsGifBytes(data);
         if (isGif) _animatedPreviewIds.Add(item.Id);
 
         InMemoryRandomAccessStream? retainedStream = null;
@@ -363,41 +358,6 @@ internal sealed partial class WorkshopSubscribeDialog
         _previewCacheOrder.Clear();
     }
 
-    private static async Task<byte[]?> DownloadPreviewBytesAsync(string url, CancellationToken ct)
-    {
-        try
-        {
-            using var resp = await SystemPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
-            if (resp.IsSuccessStatusCode)
-                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop preview proxy fetch failed ({url}): {ex.Message}");
-        }
-
-        try
-        {
-            using var resp = await DirectPreviewClient.GetAsync(url, ct).ConfigureAwait(false);
-            if (resp.IsSuccessStatusCode)
-                return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop preview direct fetch failed ({url}): {ex.Message}");
-        }
-        return null;
-    }
-
-    private static HttpClient CreatePreviewClient(bool useProxy) => new(new HttpClientHandler
-    {
-        UseCookies = false,
-        UseProxy = useProxy,
-        Proxy = useProxy ? HttpClient.DefaultProxy : null,
-        AutomaticDecompression = DecompressionMethods.All
-    }) { Timeout = TimeSpan.FromSeconds(10) };
-
-    private static bool IsGifBytes(byte[] data) =>
-        data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F'
-        && data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a';
+    private async Task<byte[]?> DownloadPreviewBytesAsync(string url, CancellationToken ct) =>
+        (await _previewDownloader.DownloadCardPreviewAsync(url, ct).ConfigureAwait(false)).Bytes;
 }

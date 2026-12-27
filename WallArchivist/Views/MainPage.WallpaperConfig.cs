@@ -392,11 +392,9 @@ public sealed partial class MainPage
 
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
-        Color target = !palette.IsLight && (signature.Material.LiveGlassAttached || palette.Panel.A == 0)
-            ? WindowMaterialHelper.ToWinUiColor(palette.Panel)
-            : palette.IsLight
-                ? Color.FromArgb(Math.Clamp(palette.Panel.A, (byte)160, (byte)232), 244, 246, 250)
-                : WindowMaterialHelper.ToWinUiColor(palette.Panel);
+        Color target = palette.IsLight
+            ? Color.FromArgb(Math.Clamp(palette.Panel.A, (byte)160, (byte)232), 244, 246, 250)
+            : WindowMaterialHelper.ToWinUiColor(palette.Panel);
         if (WallpaperConfigSidebarHost.Background is SolidColorBrush existing && !ReferenceEquals(existing, ThemeService.Brush("SideBrush")))
             existing.Color = target;
         else

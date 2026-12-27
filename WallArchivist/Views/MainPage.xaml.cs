@@ -1242,7 +1242,6 @@ namespace WallArchivist.Views
                 ReleaseBackdropComposition();
                 ThemeService.Active.ReleaseArtworkCache();
                 RefreshRealizedCards(clearImages: true);
-                imageCache.ReleaseClearedResources();
             }
             else
             {

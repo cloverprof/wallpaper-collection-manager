@@ -143,8 +143,8 @@ internal static class W9HardeningAndTestsChecks
         // W10.1 guards
         string wpLayout = File.ReadAllText(Path.Combine(viewsDir, "WallpaperItem.Layout.cs"));
         check(wpLayout.Contains("CleanBrightCoverScrimBrush", StringComparison.Ordinal)
-            && wpLayout.Contains("_coverBottomLuma is >= 200", StringComparison.Ordinal),
-            "W10.1: WallpaperItem applies luminance-gated CleanBrightCoverScrimBrush only when _coverBottomLuma >= 200");
+            && wpLayout.Contains("CardLayoutSpec.BrightCoverShadowBoostThreshold", StringComparison.Ordinal),
+            "W10.1: WallpaperItem applies luminance-gated CleanBrightCoverScrimBrush via BrightCoverShadowBoostThreshold");
 
         check(!File.Exists(Path.Combine(viewsDir, "EnginePlaylistEditorDialog.xaml"))
             && !File.Exists(Path.Combine(viewsDir, "EnginePlaylistEditorDialog.xaml.cs")),

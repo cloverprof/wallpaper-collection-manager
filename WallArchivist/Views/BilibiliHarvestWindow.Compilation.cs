@@ -562,7 +562,7 @@ public sealed partial class BilibiliHarvestWindow
             lookupBtn.Content = UiText.Get("找其他版本");
     }
 
-    private async Task SelectAllCompilationEntriesAsync(BilibiliHarvestItem item)
+    private void SelectAllCompilationEntries(BilibiliHarvestItem item)
     {
         var entries = _coordinator.EnsureCompilationEntries(item);
         foreach (var entry in entries)
@@ -573,7 +573,6 @@ public sealed partial class BilibiliHarvestWindow
                 _coordinator.SelectCompilationVersion(item.Key, entry.EntryId, best.Item.Id);
         }
         AfterItemMutated(item);
-        await Task.CompletedTask;
     }
 
     private void DeselectAllCompilationEntries(BilibiliHarvestItem item)

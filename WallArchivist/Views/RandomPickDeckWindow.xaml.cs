@@ -132,7 +132,7 @@ public sealed partial class RandomPickDeckWindow : Window
         Closed += Window_Closed;
 
         UpdateModeVisuals();
-        UpdateBatchSizeButtons();
+        UpdateToggleStyles();
         UpdateScopeBadge();
         UpdateScopeButtonVisual();
 
@@ -627,8 +627,6 @@ public sealed partial class RandomPickDeckWindow : Window
     }
 
     private ToggleButton[] BatchButtons() => [Batch3Button, Batch6Button, Batch9Button, Batch12Button];
-
-    private void UpdateBatchSizeButtons() => UpdateToggleStyles();
 
     private void UpdatePrimaryActionLabel()
     {
@@ -1753,7 +1751,7 @@ public sealed partial class RandomPickDeckWindow : Window
         string raw = CustomBatchSizeBox.Text?.Trim() ?? "";
         if (raw.Length == 0)
         {
-            UpdateBatchSizeButtons();
+            UpdateToggleStyles();
             return;
         }
         if (int.TryParse(raw, out int parsed) && parsed >= RandomPickDeckService.MinBatchSize)
@@ -1762,7 +1760,7 @@ public sealed partial class RandomPickDeckWindow : Window
         }
         else
         {
-            UpdateBatchSizeButtons();
+            UpdateToggleStyles();
         }
     }
 
@@ -1771,12 +1769,12 @@ public sealed partial class RandomPickDeckWindow : Window
         int normalized = RandomPickDeckService.NormalizeBatchSize(nextSize);
         if (normalized == _batchSize)
         {
-            UpdateBatchSizeButtons();
+            UpdateToggleStyles();
             return;
         }
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _batchSize = normalized;
-        UpdateBatchSizeButtons();
+        UpdateToggleStyles();
         if (!_isPkMode && _currentPool.Count > 0)
         {
             _appliedFeedbackText = "";

@@ -30,16 +30,18 @@ internal static partial class WicImagingCancelRaceChecks
             var sb = await f.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8).AsTask(token);
             var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream).AsTask(ct);
             await enc.FlushAsync().AsTask(ct);
+            await bmp.SetSourceAsync(stream).AsTask(token);
             """;
         int[] positiveHits = FindCanceledWinRtImagingCalls(positiveSample);
-        check(positiveHits.Length == 6
+        check(positiveHits.Length == 7
             && positiveHits[0] == 4
             && positiveHits[1] == 5
             && positiveHits[2] == 7
             && positiveHits[3] == 11
             && positiveHits[4] == 12
-            && positiveHits[5] == 13,
-            $"WIC cancel-race scanner catches all 6 forbidden .AsTask(token) patterns (found [{string.Join(",", positiveHits)}])");
+            && positiveHits[5] == 13
+            && positiveHits[6] == 14,
+            $"WIC/SetSource cancel-race scanner catches all 7 forbidden .AsTask(token) patterns (found [{string.Join(",", positiveHits)}])");
 
         const string safeSample = """"
             string raw = """
@@ -53,6 +55,7 @@ internal static partial class WicImagingCancelRaceChecks
             var sb = await f.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8).AsTask().ConfigureAwait(false);
             var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream).AsTask().ConfigureAwait(false);
             await enc.FlushAsync().AsTask().ConfigureAwait(false);
+            await bmp.SetSourceAsync(stream);
             """";
         check(FindCanceledWinRtImagingCalls(safeSample).Length == 0,
             "WIC cancel-race scanner allows parameterless .AsTask() and ignores raw strings");
@@ -92,7 +95,8 @@ internal static partial class WicImagingCancelRaceChecks
             "Views/UsageStatsWindow.cs",
             "Views/WallpaperHdExportWindow.xaml.cs",
             "Views/WallpaperNamingDialog.Preview.cs",
-            "Views/WallpaperSetsView.Visuals.cs"
+            "Views/WallpaperSetsView.Visuals.cs",
+            "Views/MainPage.QuickLook.cs"
         ];
         foreach (string site in guardedSites)
         {
@@ -174,6 +178,6 @@ internal static partial class WicImagingCancelRaceChecks
         return line;
     }
 
-    [GeneratedRegex(@"(?:BitmapDecoder\s*\.\s*CreateAsync|BitmapEncoder\s*\.\s*CreateAsync|\.\s*GetFrameAsync|\.\s*GetPixelDataAsync|\.\s*GetSoftwareBitmapAsync|\.\s*FlushAsync)\s*\(", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:BitmapDecoder\s*\.\s*CreateAsync|BitmapEncoder\s*\.\s*CreateAsync|\.\s*GetFrameAsync|\.\s*GetPixelDataAsync|\.\s*GetSoftwareBitmapAsync|\.\s*FlushAsync|\.\s*SetSourceAsync)\s*\(", RegexOptions.CultureInvariant)]
     private static partial Regex WinRtImagingCallStartPattern();
 }

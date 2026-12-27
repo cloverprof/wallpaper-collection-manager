@@ -24,8 +24,9 @@ internal static class SteamWorkshopCatalog
     private static readonly SemaphoreSlim SingleAuthorGate = new(2, 2);
     private static long _authorRateLimitedUntilTickMs;
 
-    private static HttpClient CreateClient(bool useProxy) => new(new HttpClientHandler
+    private static HttpClient CreateClient(bool useProxy) => new(new SocketsHttpHandler
     {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
         UseCookies = false,
         UseProxy = useProxy,
         Proxy = useProxy ? HttpClient.DefaultProxy : null,

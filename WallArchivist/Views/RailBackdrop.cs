@@ -384,7 +384,6 @@ internal sealed class RailBackdrop
         bool backdropAvailable = !themes.RailOverlayOpaque && (translucent || themes.RailBackdropActive);
         bool light = themes.Mode == ElementTheme.Light;
         var railReadability = themes.RailReadability;
-        bool darkInk = light;
         var normalized = prefs.Normalize();
         var rail = RailTransparencyMath.Compute(backdropAvailable, themes.Finish, normalized);
         var tint = themes.CanvasColor;
@@ -398,7 +397,7 @@ internal sealed class RailBackdrop
         bool liveGlass = themes.Glass.Attached;
         var look = (backdropAvailable, light, liveGlass, tint, luma, themes.Finish, normalized.Surface,
             normalized.RailFollowWindowMaterial, normalized.RailTranslucent, normalized.RailSurface, normalized.RailArtworkOpacity,
-            darkInk, railReadability.UseShadow);
+            light, railReadability.UseShadow);
         if (_look == look) return;
         _look = look;
         var compositor = ElementCompositionPreview.GetElementVisual(_host).Compositor;
@@ -412,16 +411,14 @@ internal sealed class RailBackdrop
             _scrimBrush.ColorStops.Clear();
             // When Zone 2 chose dark charcoal ink on calm bright white opaque artwork (zero shadow), keep
             // the scrim ultra-gentle so the white wallpaper stays crisp and unmuddied.
-            double brightMin = light ? TextReadabilityMath.BrightZoneMinLuma : TextReadabilityMath.DarkModeBrightZoneMinLuma;
-            bool calmBrightDarkInk = darkInk && !railReadability.UseShadow && !rail.IsTranslucent
-                && themes.CurrentReadabilityStats.Rail.MeanLuma > brightMin;
+            bool calmBrightDarkInk = light && !railReadability.UseShadow && !rail.IsTranslucent
+                && themes.CurrentReadabilityStats.Rail.MeanLuma > TextReadabilityMath.BrightZoneMinLuma;
             double scrimScale = calmBrightDarkInk
                 ? Math.Min(rail.ScrimScale, 0.22)
                 : light && rail.IsTranslucent
                     ? Math.Max(rail.ScrimScale, liveGlass ? 0.84 : 0.72)
                     : rail.ScrimScale;
-            bool scrimLight = light;
-            foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(scrimLight, luma, rail.IsTranslucent, scrimScale))
+            foreach (var (pos, alpha) in RailTransparencyMath.ScrimProfile(light, luma, rail.IsTranslucent, scrimScale))
                 _scrimBrush.ColorStops.Add(compositor.CreateColorGradientStop(pos,
                     Color.FromArgb((byte)Math.Round(alpha * 255), tint.R, tint.G, tint.B)));
             return;

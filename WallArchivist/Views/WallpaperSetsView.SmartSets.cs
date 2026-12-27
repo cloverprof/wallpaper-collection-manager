@@ -482,15 +482,7 @@ public sealed partial class WallpaperSetsView
             var dialog = SetDialog(UiText.Get("移出此集"),
                 new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
                 UiText.Get("移除"), ContentDialogButton.Close);
-            try
-            {
-                if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                SetStatus(UiText.Format($"无法保存壁纸集。{ex.Message}"));
-                return;
-            }
+            if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
         }
 
         int removedItems = 0;

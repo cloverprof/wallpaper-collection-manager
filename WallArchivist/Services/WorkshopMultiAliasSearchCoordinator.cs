@@ -29,14 +29,12 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
         public WorkshopBrowseItem Item;
         public double RrfScore;
         public readonly List<string> MatchedAliases;
-        public int FirstAliasIndex;
 
-        public MergedCandidate(WorkshopBrowseItem item, double initialScore, string alias, int aliasIndex)
+        public MergedCandidate(WorkshopBrowseItem item, double initialScore, string alias)
         {
             Item = item;
             RrfScore = initialScore;
             MatchedAliases = new List<string>(2) { alias };
-            FirstAliasIndex = aliasIndex;
         }
     }
 
@@ -281,7 +279,7 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
                 }
                 else
                 {
-                    mergedById[item.Id] = new MergedCandidate(item, contribution, outcome.AliasTerm, outcome.AliasIndex);
+                    mergedById[item.Id] = new MergedCandidate(item, contribution, outcome.AliasTerm);
                 }
             }
         }
