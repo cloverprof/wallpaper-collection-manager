@@ -4,6 +4,17 @@
 
 （暂无）
 
+## [1.3.0](https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.3.0) - 2026-12-27
+
+### Search v2 跨语种多词检索、Cuvii 整数排版、7/7 长稳压测与底层重构（Wave S1 – S18）
+
+- **Search v2 多词与跨语种联想检索**：同时覆盖内置创意工坊浏览器与本地壁纸库，支持空格 `AND`、`OR`（`|`）、`"精确短语"`与 `-排除` 组合查询；内置 `258 KB` 压缩离线别名包（覆盖 `1,800` 作品 / `6,500` 角色，本地热路径 `0 B` 分配与确定性倒排索引），输中文自动展开英文/日文假名/罗马音变体；工坊新增 `SmartAliasStrip` 跨语种联想条、作品→角色联动胶囊、持久化「自动并搜别名」开关与零命中救援，并彻底消除封面加载黑块/空白卡片。
+- **Cuvii 整数排版、深色全透玻璃与高 DPI / 英文全量收口**：建立 `11–28` 整数阶梯字号令牌、CJK 安全行高与全站 `:N0` / 等宽 `Tabular` 计数器（覆盖统计 KPI、导出分辨率、Studio 数值、B 站计数与工坊分页）；移除暗色实时液态玻璃残留底板下限实现真 `surface = 0` 通透观感，加固亮封面文字对比；完成 125% 高 DPI 弹窗适配、排行标签去重、焦点框清理，以及 Wave S16 英文（`en-US`）全窗口 100% 翻译与防截断收口。
+- **7/7 长稳压测全绿与非破坏性 DComp/LiveGlass 休眠复用**：将 `WallpaperHdExportWindow` 纳入单例复用（全部 6 扇重型副窗统一 `HideForReuse`），改用非破坏性 `SuspendForHide` 休眠并缓存 `FrostedBackdrop` / `GlassUnderlay` 消除反复重建句柄泄漏；3 轮全副窗复开压测（W9）实现 **7/7 门禁全绿**：冷启工作集 `16.65 MB`、复用静置 `60.63 MB`、每轮私有内存 `-2.68 MB/轮`、内核句柄 **`-5.5/轮`**（`Composition 63→63`、`Mutant` / `ALPC` / `Section` 零增长）、`0.55 s` 干净退出、`0` 崩溃。
+- **原生崩溃加固、核心算法验证与 SLOP/LOH 瘦身**：根治 Windows 11 `Windows.Graphics.dll+0x57586` WinRT WIC 异步取消原生访问冲突及工坊快速重开 `RO_E_CLOSED` 异常；隔离 `--profile` 自动备份路径并加固导出取消令牌与公共场合分级锁；补齐核心检索、分类与图像算法行为/对抗测试；清理冗余包装、重复代码与 LOH 分配，跨玻璃/WIC/视觉/缓存模块累计净减 **`-2,925` 行**。
+
+升级请保留整个资料库和程序旁的路径文件。详见 [使用指南](docs/User-Guide.md)。[比较 1.2.0 与 1.3.0](https://github.com/cloverprof/wallpaper-collection-manager/compare/v1.2.0...v1.3.0)
+
 ## [1.2.0](https://github.com/cloverprof/wallpaper-collection-manager/releases/tag/v1.2.0) - 2026-12-26
 
 ### 公共场合全链路联动、扫描提速、副窗零泄漏长稳与深浅/英文细节收口（W17.1 – W49）

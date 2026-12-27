@@ -144,3 +144,7 @@ Logs/
 *.local.json
 COLLAB.local.md
 community/.mail-inbox.local.json
+
+# 本地代理交接与并行工作树（仅限本机，不提交至仓库）
+.agent-handoff/
+.worktrees/
