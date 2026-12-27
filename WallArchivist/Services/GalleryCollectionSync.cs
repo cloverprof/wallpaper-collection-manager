@@ -104,12 +104,10 @@ internal static class GalleryCollectionSync
         }
 
         // Build unique key index for next list; duplicate keys fall back cleanly to bulk reset.
-        var nextKeys = new string[nextCount];
         var nextKeyToIndex = new Dictionary<string, int>(nextCount, keyComparer);
         for (int i = 0; i < nextCount; i++)
         {
             string key = getKey(next[i]);
-            nextKeys[i] = key;
             if (!nextKeyToIndex.TryAdd(key, i))
                 return new GalleryCollectionSyncResult(RequiresReset: true, 0, 0, 0, 0);
         }
@@ -139,7 +137,8 @@ internal static class GalleryCollectionSync
 
         int estimatedRemovals = curCount - keptCount;
         int estimatedInsertions = nextCount - keptCount;
-        int estimatedMoves = keptCount - ComputeLisLength(keptNextPositions);
+        var (lisLength, inLis) = ComputeLisMembership(keptNextPositions);
+        int estimatedMoves = keptCount - lisLength;
         if (estimatedRemovals + estimatedInsertions + estimatedMoves > maxIncrementalOps)
             return new GalleryCollectionSyncResult(RequiresReset: true, estimatedRemovals, estimatedInsertions, estimatedMoves, 0);
 
@@ -160,59 +159,86 @@ internal static class GalleryCollectionSync
         if (estimatedRemovals + estimatedInsertions + estimatedMoves + estimatedReplaces > maxIncrementalOps)
             return new GalleryCollectionSyncResult(RequiresReset: true, estimatedRemovals, estimatedInsertions, estimatedMoves, estimatedReplaces);
 
-        // Execute bounded 2-phase incremental mutation on target + targetStamps.
+        // Execute bounded LIS-guided incremental mutation on target + targetStamps:
+        // Phase 1: Remove deleted items (reverse order to keep indices stable).
+        // Phase 2: Move ONLY non-LIS surviving items into their sorted position relative to anchored
+        //          (LIS + already-placed) items, guaranteeing at most (keptCount - lisLength) Move ops.
+        // Phase 3: Insert new items and replace items whose visual stamp changed.
         int removed = 0;
         int inserted = 0;
         int moved = 0;
         int replaced = 0;
 
-        var activeKeys = new List<string>(currentKeys);
         for (int i = curCount - 1; i >= 0; i--)
         {
-            if (!nextKeyToIndex.ContainsKey(activeKeys[i]))
+            if (!nextKeyToIndex.ContainsKey(currentKeys[i]))
             {
                 target.RemoveAt(i);
                 targetStamps.RemoveAt(i);
-                activeKeys.RemoveAt(i);
                 removed++;
+            }
+        }
+
+        var activeNextIdx = new List<int>(nextCount);
+        activeNextIdx.AddRange(keptNextPositions);
+
+        if (estimatedMoves > 0)
+        {
+            var isPlaced = new List<bool>(keptCount);
+            var unplacedTargets = new List<int>(estimatedMoves);
+            for (int k = 0; k < keptCount; k++)
+            {
+                bool anchored = inLis[k];
+                isPlaced.Add(anchored);
+                if (!anchored)
+                    unplacedTargets.Add(keptNextPositions[k]);
+            }
+
+            for (int u = 0; u < unplacedTargets.Count; u++)
+            {
+                int targetNextIdx = unplacedTargets[u];
+                int curIdx = activeNextIdx.IndexOf(targetNextIdx);
+                if (curIdx < 0) continue;
+
+                // All anchored items are in strictly increasing targetNextIdx order; find the first
+                // anchored item whose target index is greater than targetNextIdx.
+                int destAnchorIdx = activeNextIdx.Count;
+                for (int j = 0; j < activeNextIdx.Count; j++)
+                {
+                    if (isPlaced[j] && activeNextIdx[j] > targetNextIdx)
+                    {
+                        destAnchorIdx = j;
+                        break;
+                    }
+                }
+
+                int newIndex = curIdx < destAnchorIdx ? destAnchorIdx - 1 : destAnchorIdx;
+                if (newIndex != curIdx)
+                {
+                    target.Move(curIdx, newIndex);
+
+                    TStamp movedStamp = targetStamps[curIdx];
+                    targetStamps.RemoveAt(curIdx);
+                    targetStamps.Insert(newIndex, movedStamp);
+
+                    activeNextIdx.RemoveAt(curIdx);
+                    activeNextIdx.Insert(newIndex, targetNextIdx);
+
+                    isPlaced.RemoveAt(curIdx);
+                    isPlaced.Insert(newIndex, true);
+                    moved++;
+                }
+                else
+                {
+                    isPlaced[curIdx] = true;
+                }
             }
         }
 
         for (int i = 0; i < nextCount; i++)
         {
-            string nk = nextKeys[i];
-            if (i < target.Count && keyComparer.Equals(activeKeys[i], nk))
+            if (i < activeNextIdx.Count && activeNextIdx[i] == i)
             {
-                if (!stampComparer.Equals(targetStamps[i], nextStamps[i]))
-                {
-                    target[i] = next[i];
-                    targetStamps[i] = nextStamps[i];
-                    replaced++;
-                }
-                continue;
-            }
-
-            int existingIdx = -1;
-            for (int j = i + 1; j < activeKeys.Count; j++)
-            {
-                if (keyComparer.Equals(activeKeys[j], nk))
-                {
-                    existingIdx = j;
-                    break;
-                }
-            }
-
-            if (existingIdx >= 0)
-            {
-                target.Move(existingIdx, i);
-                TStamp movedStamp = targetStamps[existingIdx];
-                targetStamps.RemoveAt(existingIdx);
-                targetStamps.Insert(i, movedStamp);
-                string movedKey = activeKeys[existingIdx];
-                activeKeys.RemoveAt(existingIdx);
-                activeKeys.Insert(i, movedKey);
-                moved++;
-
                 if (!stampComparer.Equals(targetStamps[i], nextStamps[i]))
                 {
                     target[i] = next[i];
@@ -224,7 +250,7 @@ internal static class GalleryCollectionSync
             {
                 target.Insert(i, next[i]);
                 targetStamps.Insert(i, nextStamps[i]);
-                activeKeys.Insert(i, nk);
+                activeNextIdx.Insert(i, i);
                 inserted++;
             }
         }
@@ -232,20 +258,42 @@ internal static class GalleryCollectionSync
         return new GalleryCollectionSyncResult(RequiresReset: false, removed, inserted, moved, replaced);
     }
 
-    private static int ComputeLisLength(List<int> values)
+    private static (int Length, bool[] InLis) ComputeLisMembership(List<int> values)
     {
-        if (values.Count <= 1) return values.Count;
-        var tails = new List<int>(Math.Min(values.Count, 32));
-        for (int i = 0; i < values.Count; i++)
+        int n = values.Count;
+        var inLis = new bool[n];
+        if (n == 0) return (0, inLis);
+        if (n == 1)
+        {
+            inLis[0] = true;
+            return (1, inLis);
+        }
+
+        var tailValues = new List<int>(Math.Min(n, 32));
+        var tailIndices = new List<int>(Math.Min(n, 32));
+        var prev = new int[n];
+
+        for (int i = 0; i < n; i++)
         {
             int v = values[i];
-            int idx = tails.BinarySearch(v);
-            if (idx < 0) idx = ~idx;
-            if (idx == tails.Count)
-                tails.Add(v);
+            int pos = tailValues.BinarySearch(v);
+            if (pos < 0) pos = ~pos;
+            prev[i] = pos > 0 ? tailIndices[pos - 1] : -1;
+            if (pos == tailValues.Count)
+            {
+                tailValues.Add(v);
+                tailIndices.Add(i);
+            }
             else
-                tails[idx] = v;
+            {
+                tailValues[pos] = v;
+                tailIndices[pos] = i;
+            }
         }
-        return tails.Count;
+
+        for (int cur = tailIndices[^1]; cur >= 0; cur = prev[cur])
+            inLis[cur] = true;
+
+        return (tailValues.Count, inLis);
     }
 }
