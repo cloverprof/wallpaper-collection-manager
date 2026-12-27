@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Windowing;
+using System.Collections.ObjectModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading.Tasks;
 using WallArchivist.Classification;
@@ -30,6 +31,8 @@ namespace WallArchivist.Views
         private TextBlock? _playbackStatusText;
 
         private GridView? _wallpaperList;
+        private ObservableCollection<WallpaperGalleryEntry>? _galleryItems;
+        private readonly List<GalleryEntryStamp> _galleryStamps = [];
         private WallpaperGalleryEntry? _modeChangeAnchor;
         private WallpaperSetsView? _wallpaperSetsView;
 
@@ -156,6 +159,8 @@ namespace WallArchivist.Views
                 else imageCache.SetPaused(true);
             }
             ClearRealizedGalleryImages();
+            _galleryItems = null;
+            _galleryStamps.Clear();
             try { WallpaperList.ItemsSource = null; }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
             _wallpaperSetsView?.ClearResourcesForShutdown();
@@ -419,19 +424,27 @@ namespace WallArchivist.Views
             var selected = (_isBatchMode || (_tagOrganizer.IsActive && _tagOrganizer.Mode == TagOrganizerMode.MultiSelect))
                 ? WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToArray()
                 : [];
-            WallpaperList.ItemsSource = entries;
+            MemoryTrimHelper.NotifyForegroundActivity();
+            bool didResetGallery = SyncGalleryEntries(entries);
             if (galleryHasFoldersChanged && ThemeService.Active.Current.CardInfoLayout == CardInfoLayout.Footer)
                 SyncRealizedFolderFooterState(hasFolders);
-            if (selected.Length > 0)
+            if (selected.Length > 0 && (didResetGallery || WallpaperList.SelectedItems.Count != selected.Length))
             {
                 _restoringBatchSelection = true;
                 try
                 {
                     var folders = selected.Select(entry => entry.Folder?.Key).OfType<FacetKey>().ToHashSet();
                     var selection = selected.Where(entry => entry.Folder is null).Select(entry => entry.Wallpaper).ToHashSet();
-                    foreach (var entry in entries)
-                        if (entry.Folder is { } folder ? folders.Contains(folder.Key) : selection.Contains(entry.Wallpaper))
+                    var alreadySelected = didResetGallery
+                        ? null
+                        : WallpaperList.SelectedItems.OfType<WallpaperGalleryEntry>().ToHashSet();
+                    var activeEntries = _galleryItems is not null ? (IReadOnlyList<WallpaperGalleryEntry>)_galleryItems : entries;
+                    foreach (var entry in activeEntries)
+                    {
+                        bool shouldSelect = entry.Folder is { } folder ? folders.Contains(folder.Key) : selection.Contains(entry.Wallpaper);
+                        if (shouldSelect && (alreadySelected is null || !alreadySelected.Contains(entry)))
                             WallpaperList.SelectedItems.Add(entry);
+                    }
                 }
                 finally { _restoringBatchSelection = false; }
             }
@@ -1541,6 +1554,102 @@ namespace WallArchivist.Views
             {
                 ShowToastNotification(UiText.Get("切换批量操作失败"), ex.Message);
             }
+        }
+
+        private readonly record struct GalleryEntryStamp(
+            string Name,
+            string? DisplayTitle,
+            string? DiskSizeLabel,
+            string? SortBadge,
+            bool IsPinned,
+            FacetOption? Folder,
+            string? PreviewPath,
+            ArchiveRating EffectiveRating,
+            bool IsFavorite,
+            string? WallpaperType,
+            int SingleCategoryHash,
+            int CoversHash);
+
+        private static string BuildGalleryEntryKey(WallpaperGalleryEntry entry)
+        {
+            if (entry.Folder is { } folder)
+                return $"folder:{(int)folder.Key.Kind}:{folder.Key.Id}";
+            if (entry.Wallpaper?.ProjectJsonPath is { Length: > 0 } path)
+                return $"wall:{path}";
+            return $"name:{entry.Name}";
+        }
+
+        private static GalleryEntryStamp CaptureGalleryEntryStamp(WallpaperGalleryEntry entry)
+        {
+            var singleHash = new HashCode();
+            if (entry.SingleCategories is { Count: > 0 } singles)
+            {
+                singleHash.Add(singles.Count);
+                for (int i = 0; i < singles.Count; i++)
+                {
+                    singleHash.Add(singles[i].Key);
+                    singleHash.Add(singles[i].Name, StringComparer.Ordinal);
+                }
+            }
+
+            var coversHash = new HashCode();
+            if (entry.Covers is { Count: > 0 } covers)
+            {
+                coversHash.Add(covers.Count);
+                for (int i = 0; i < covers.Count; i++)
+                    coversHash.Add(covers[i].PreviewPath, StringComparer.OrdinalIgnoreCase);
+            }
+
+            var wp = entry.Wallpaper;
+            return new GalleryEntryStamp(
+                Name: entry.Name,
+                DisplayTitle: entry.DisplayTitle,
+                DiskSizeLabel: entry.DiskSizeLabel,
+                SortBadge: entry.SortBadge,
+                IsPinned: entry.IsPinned,
+                Folder: entry.Folder,
+                PreviewPath: wp?.PreviewPath,
+                EffectiveRating: wp?.EffectiveArchiveRating ?? ArchiveRating.Unknown,
+                IsFavorite: wp?.IsFavorite ?? false,
+                WallpaperType: wp?.WallpaperType,
+                SingleCategoryHash: singleHash.ToHashCode(),
+                CoversHash: coversHash.ToHashCode());
+        }
+
+        /// <summary>
+        /// Syncs <see cref="WallpaperList"/> incrementally when the entry set overlaps cleanly,
+        /// preserving realized containers, decoded covers, and scroll position without full GridView
+        /// re-inflation; falls back to a single bulk reset for disjoint views or massive churn.
+        /// </summary>
+        private bool SyncGalleryEntries(WallpaperGalleryEntry[] entries)
+        {
+            if (_galleryItems is null || !ReferenceEquals(WallpaperList.ItemsSource, _galleryItems))
+            {
+                _galleryItems = new ObservableCollection<WallpaperGalleryEntry>(entries);
+                _galleryStamps.Clear();
+                _galleryStamps.EnsureCapacity(entries.Length);
+                for (int i = 0; i < entries.Length; i++)
+                    _galleryStamps.Add(CaptureGalleryEntryStamp(entries[i]));
+                WallpaperList.ItemsSource = _galleryItems;
+                return true;
+            }
+
+            var sync = GalleryCollectionSync.Sync(
+                _galleryItems,
+                _galleryStamps,
+                entries,
+                BuildGalleryEntryKey,
+                CaptureGalleryEntryStamp);
+            if (!sync.RequiresReset)
+                return false;
+
+            _galleryItems = new ObservableCollection<WallpaperGalleryEntry>(entries);
+            _galleryStamps.Clear();
+            _galleryStamps.EnsureCapacity(entries.Length);
+            for (int i = 0; i < entries.Length; i++)
+                _galleryStamps.Add(CaptureGalleryEntryStamp(entries[i]));
+            WallpaperList.ItemsSource = _galleryItems;
+            return true;
         }
 
         private void SetEmptyRecovery(string label, Action action)
