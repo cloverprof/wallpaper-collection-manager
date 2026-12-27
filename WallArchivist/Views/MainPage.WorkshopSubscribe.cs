@@ -17,7 +17,7 @@ public sealed partial class MainPage
     };
 
     private WorkshopBrowserWindow? _workshopBrowserWindow;
-    private Grid? _imageDropOverlay;
+    private (Grid Root, SolidColorBrush Scrim, SolidColorBrush Card)? _imageDropOverlay;
 
     private void InitializeMainImageDropAndPaste()
     {
@@ -38,20 +38,15 @@ public sealed partial class MainPage
     {
         if (_imageDropOverlay is null)
         {
-            var theme = ThemeService.Active;
-            var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
-            var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
-            bool light = palette.IsLight;
-            byte scrimAlpha = palette.IsTranslucent && !light && !theme.IsHighContrast
-                ? (byte)Math.Round(palette.Panel.A * 0.65)
-                : (light ? (byte)0x66 : (byte)0x88);
+            var scrim = new SolidColorBrush();
+            var cardBackground = new SolidColorBrush();
             var card = new Border
             {
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(28, 20, 28, 20),
                 BorderThickness = new Thickness(1.5),
                 BorderBrush = ThemeService.Brush("PrimaryBrush"),
-                Background = new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(palette.Card)),
+                Background = cardBackground,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new StackPanel
@@ -71,28 +66,39 @@ public sealed partial class MainPage
                     }
                 }
             };
-            _imageDropOverlay = new Grid
+            var overlay = new Grid
             {
-                RequestedTheme = theme.Mode,
-                Background = new SolidColorBrush(light
-                    ? Color.FromArgb(scrimAlpha, 0xEE, 0xF2, 0xF8)
-                    : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B)),
+                Background = scrim,
                 IsHitTestVisible = false,
                 Children = { card }
             };
-            Canvas.SetZIndex(_imageDropOverlay, 940);
-            MainGrid.Children.Add(_imageDropOverlay);
+            _imageDropOverlay = (overlay, scrim, cardBackground);
+            ApplyImageDropTheme(ThemeService.Active);
+            Canvas.SetZIndex(overlay, 940);
+            MainGrid.Children.Add(overlay);
         }
-        _imageDropOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ApplyImageDropTheme(ThemeService theme)
+    {
+        if (_imageDropOverlay is not { } overlay) return;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        byte scrimAlpha = palette.IsTranslucent && !palette.IsLight && !theme.IsHighContrast
+            ? (byte)Math.Round(palette.Panel.A * 0.65)
+            : (palette.IsLight ? (byte)0x66 : (byte)0x88);
+        overlay.Root.RequestedTheme = theme.Mode;
+        WindowMaterialHelper.SetBrushColor(overlay.Card, palette.Card);
+        WindowMaterialHelper.SetBrushColor(overlay.Scrim, palette.IsLight
+            ? Color.FromArgb(scrimAlpha, 0xEE, 0xF2, 0xF8)
+            : Color.FromArgb(scrimAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
     }
 
     private void HideImageDropOverlay()
     {
-        if (_imageDropOverlay is not null)
-        {
-            MainGrid.Children.Remove(_imageDropOverlay);
-            _imageDropOverlay = null;
-        }
+        if (_imageDropOverlay is not { } overlay) return;
+        MainGrid.Children.Remove(overlay.Root);
+        _imageDropOverlay = null;
     }
 
     private void MainGrid_ImageDragOver(object sender, DragEventArgs e)

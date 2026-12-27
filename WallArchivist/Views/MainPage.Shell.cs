@@ -1732,6 +1732,7 @@ public sealed partial class MainPage
         Horizon.Opacity = showArt ? 1d : 0d;
         WashTail.Opacity = showArt ? 1d : 0d;
         PaintWindow(themes);
+        ApplyImageDropTheme(themes);
         var art = showArt ? prefs.Scene switch
         {
             "city" => "Grate", "camp" => "Fabric", "prism" => "Flare", "gilt" => "Gold", _ => null
