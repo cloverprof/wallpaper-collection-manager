@@ -441,6 +441,22 @@ internal readonly record struct DesktopGlassStepDecision(
 }
 
 /// <summary>
+/// Deterministic watch-timer polling cadence for <see cref="DesktopGlass"/>.
+/// Uses responsive foreground polling while backing off cleanly when a window is not in the foreground.
+/// </summary>
+internal static class DesktopGlassWatchPolicy
+{
+    internal const int StartingForegroundIntervalMs = 400;
+    internal const int StartingBackgroundIntervalMs = 1600;
+    internal const int RunningForegroundIntervalMs = 2400;
+    internal const int RunningBackgroundIntervalMs = 4800;
+
+    internal static int ComputeIntervalMs(int status, bool isForeground) => status <= 0
+        ? (isForeground ? StartingForegroundIntervalMs : StartingBackgroundIntervalMs)
+        : (isForeground ? RunningForegroundIntervalMs : RunningBackgroundIntervalMs);
+}
+
+/// <summary>
 /// Pure state machine behind DesktopGlass tracking dedup cache, attachment, capture status,
 /// non-destructive hide/yield suspension, foreground timeout counting, and failure latch for
 /// offline regression testing.

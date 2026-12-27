@@ -93,7 +93,8 @@ internal sealed class DesktopGlass
                 }
             }
             if (!isNewWindow && !wasSuspended) return true;
-            EnsureWatchStarted(_state.Status == 0 ? 400 : 2400);
+            bool isForeground = GetForegroundWindow() == handle;
+            EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground));
             return true;
         }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -111,8 +112,18 @@ internal sealed class DesktopGlass
             _watch = new DispatcherTimer();
             _watch.Tick += OnWatchTick;
         }
-        _watch.Interval = TimeSpan.FromMilliseconds(intervalMs);
-        _watch.Start();
+        SetWatchInterval(intervalMs);
+        if (!_watch.IsEnabled)
+            _watch.Start();
+    }
+
+    private void SetWatchInterval(int intervalMs)
+    {
+        if (_watch is null) return;
+        var desired = TimeSpan.FromMilliseconds(intervalMs);
+        // Assigning DispatcherTimer.Interval unconditionally resets WinUI's timer even when equal.
+        if (_watch.Interval != desired)
+            _watch.Interval = desired;
     }
 
     private void OnWatchTick(object? sender, object e) => Check();
@@ -141,16 +152,9 @@ internal sealed class DesktopGlass
             Changed?.Invoke();
             return;
         }
-        if (!handled)
-        {
-            if (state == 0 && _watch is not null) _watch.Interval = TimeSpan.FromMilliseconds(isForeground ? 400 : 1600);
-            return;
-        }
-        if (statusChanged)
-        {
-            if (_watch is not null) _watch.Interval = TimeSpan.FromMilliseconds(state == 0 ? 400 : 2400);
+        SetWatchInterval(DesktopGlassWatchPolicy.ComputeIntervalMs(state, isForeground));
+        if (handled && statusChanged)
             Changed?.Invoke();
-        }
     }
 
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();

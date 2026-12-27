@@ -82,6 +82,7 @@ public sealed partial class ThemeService : IThemeService
     private bool _hidden;
     private bool _ready;
     private bool _secondaryGlassYield;
+    private (bool Extended, bool DarkCaptionInk, Color Bg, Color Fg)? _lastCaptionState;
 
     internal bool SecondaryLiveGlassYielded => _secondaryGlassYield;
 
@@ -867,7 +868,12 @@ public sealed partial class ThemeService : IThemeService
         var side = highContrast ? CanvasColor : Mix(CanvasColor, surface, .55);
         void Paint(Color color, params string[] keys)
         {
-            foreach (var key in keys) Brush(key).Color = color;
+            foreach (var key in keys)
+            {
+                var brush = Brush(key);
+                if (brush.Color != color)
+                    brush.Color = color;
+            }
         }
 
         ApplyFinish(highContrast, day, preserveProcessFreeze);
@@ -913,11 +919,14 @@ public sealed partial class ThemeService : IThemeService
                         TextReadabilityMath.DarkInkHeading.G, TextReadabilityMath.DarkInkHeading.B)
                     : Microsoft.UI.Colors.White)
                 : Brush("TextPrimaryBrush").Color;
+            var captionState = (extended, darkCaptionInk, bg, fg);
+            if (_lastCaptionState == captionState) return;
             title.BackgroundColor = title.ButtonBackgroundColor = title.InactiveBackgroundColor = title.ButtonInactiveBackgroundColor = bg;
             title.ForegroundColor = title.ButtonForegroundColor = title.ButtonHoverForegroundColor = title.ButtonPressedForegroundColor = fg;
             title.InactiveForegroundColor = title.ButtonInactiveForegroundColor = Color.FromArgb(196, fg.R, fg.G, fg.B);
             title.ButtonHoverBackgroundColor = darkCaptionInk ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(40, fg.R, fg.G, fg.B);
             title.ButtonPressedBackgroundColor = darkCaptionInk ? Color.FromArgb(48, 0, 0, 0) : Color.FromArgb(66, fg.R, fg.G, fg.B);
+            _lastCaptionState = captionState;
         }
         catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)
         {
@@ -936,6 +945,7 @@ public sealed partial class ThemeService : IThemeService
         DetachSystemBackdrop();
         _cachedFrosted = null;
         _cachedUnderlay = null;
+        _lastCaptionState = null;
         Glass.Stop();
     }
 

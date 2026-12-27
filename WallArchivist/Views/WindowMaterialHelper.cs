@@ -115,6 +115,7 @@ internal static class WindowMaterialHelper
     private static bool RegisterActiveLiveGlassSecondary(nint hwnd)
     {
         if (hwnd == 0) return false;
+        if (ActiveLiveGlassSecondaryWindows.Contains(hwnd)) return true;
         PruneDeadSecondaryGlassOwners();
         ActiveLiveGlassSecondaryWindows.Add(hwnd);
         return true;
@@ -237,10 +238,16 @@ internal static class WindowMaterialHelper
 
         if (cached.StartPoint != start) cached.StartPoint = start;
         if (cached.EndPoint != end) cached.EndPoint = end;
-        cached.GradientStops[0].Color = Color.FromArgb(peak, r, g, b);
-        cached.GradientStops[1].Color = Color.FromArgb(mid, r, g, b);
-        cached.GradientStops[2].Color = Color.FromArgb(0, r, g, b);
+        SetGradientStopColor(cached.GradientStops[0], Color.FromArgb(peak, r, g, b));
+        SetGradientStopColor(cached.GradientStops[1], Color.FromArgb(mid, r, g, b));
+        SetGradientStopColor(cached.GradientStops[2], Color.FromArgb(0, r, g, b));
         return cached;
+    }
+
+    private static void SetGradientStopColor(GradientStop stop, Color color)
+    {
+        if (stop.Color != color)
+            stop.Color = color;
     }
 
     internal static ArgbColor ToArgb(Color color) => new(color.A, color.R, color.G, color.B);
@@ -317,9 +324,9 @@ internal static class WindowMaterialHelper
             return cached;
         }
 
-        cached.GradientStops[0].Color = Color.FromArgb(top, 255, 255, 255);
-        cached.GradientStops[1].Color = Color.FromArgb(mid, 255, 255, 255);
-        cached.GradientStops[2].Color = Color.FromArgb(bottom, 255, 255, 255);
+        SetGradientStopColor(cached.GradientStops[0], Color.FromArgb(top, 255, 255, 255));
+        SetGradientStopColor(cached.GradientStops[1], Color.FromArgb(mid, 255, 255, 255));
+        SetGradientStopColor(cached.GradientStops[2], Color.FromArgb(bottom, 255, 255, 255));
         return cached;
     }
 
@@ -349,7 +356,7 @@ internal static class WindowMaterialHelper
 
         bool light = theme.Mode == ElementTheme.Light;
         var finish = theme.Finish;
-        nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        nint hwnd = cache.Hwnd != 0 ? cache.Hwnd : WinRT.Interop.WindowNative.GetWindowHandle(window);
         cache.Hwnd = hwnd;
         bool wantsLiveGlass = enableLiveGlass
             && finish == WindowFinish.Glass
@@ -606,6 +613,7 @@ internal static class WindowMaterialHelper
             cache.CachedUnderlay = null;
             cache.LastSignature = null;
             cache.LastTitleBarForeground = null;
+            cache.Hwnd = 0;
         }
 
         if (hwnd == 0)

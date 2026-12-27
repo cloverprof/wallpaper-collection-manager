@@ -16,12 +16,16 @@ public sealed partial class MainPage
     private CompositionVisualSurface? _rimRightSurface;
     private ContainerVisual? _rimRoot;
     private int _bend;
+    private Vector2 _lastRimSize;
+    private int _lastRimBend = -1;
     private CompositionVisualSurface? _bannerSurface;
     private CompositionSurfaceBrush? _bannerSourceBrush;
     private CompositionLinearGradientBrush? _bannerGradient;
     private CompositionMaskBrush? _bannerMask;
     private SpriteVisual? _bannerVisual;
     private bool _glassCaption;
+    private bool? _lastBannerBlend;
+    private Vector2 _lastBannerSize;
     private SolidColorBrush? _mainGridTintBrush;
     private LinearGradientBrush? _paneGlazeBrush;
     private LinearGradientBrush? _glassTrimBgBrush;
@@ -51,8 +55,9 @@ public sealed partial class MainPage
         {
             var (offset, alpha) = stops[i];
             var stop = cached.GradientStops[i];
-            stop.Offset = offset;
-            stop.Color = Color.FromArgb((byte)alpha, color.R, color.G, color.B);
+            var nextColor = Color.FromArgb((byte)alpha, color.R, color.G, color.B);
+            if (stop.Offset != offset) stop.Offset = offset;
+            if (stop.Color != nextColor) stop.Color = nextColor;
         }
         return cached;
     }
@@ -84,8 +89,9 @@ public sealed partial class MainPage
         {
             var c = FolderChromeReadabilityMath.CompositeWashColor(bgRgb, bgAlphas[i], stops[i].Alpha);
             var stop = cached.GradientStops[i];
-            stop.Offset = stops[i].Offset;
-            stop.Color = Color.FromArgb(c.A, c.R, c.G, c.B);
+            var nextColor = Color.FromArgb(c.A, c.R, c.G, c.B);
+            if (stop.Offset != stops[i].Offset) stop.Offset = stops[i].Offset;
+            if (stop.Color != nextColor) stop.Color = nextColor;
         }
         return cached;
     }
@@ -121,6 +127,8 @@ public sealed partial class MainPage
             _bannerSourceBrush = null;
             _bannerSurface = null;
         }
+        _lastBannerBlend = null;
+        _lastBannerSize = default;
         if (_rimRoot is not null)
         {
             ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
@@ -134,6 +142,8 @@ public sealed partial class MainPage
             _rimRoot = null;
             _rims.Clear();
         }
+        _lastRimSize = default;
+        _lastRimBend = -1;
     }
 
     private void PaintWindow(ThemeService theme)
@@ -357,13 +367,19 @@ public sealed partial class MainPage
             _bannerGradient = null;
             _bannerSourceBrush = null;
             _bannerSurface = null;
+            _lastBannerSize = default;
         }
         // Zero XAML opacity culls the source subtree before Composition can sample it.
-        ElementCompositionPreview.GetElementVisual(BannerLayer).Opacity = blend ? 0 : 1;
+        if (_lastBannerBlend != blend)
+        {
+            ElementCompositionPreview.GetElementVisual(BannerLayer).Opacity = blend ? 0 : 1;
+            _lastBannerBlend = blend;
+        }
         if (!blend) return;
         if (_bannerVisual is null)
         {
             _glassCaption = caption;
+            _lastBannerSize = default;
             var source = ElementCompositionPreview.GetElementVisual(BannerSource);
             var compositor = source.Compositor;
             _bannerSurface = compositor.CreateVisualSurface();
@@ -389,7 +405,11 @@ public sealed partial class MainPage
             ElementCompositionPreview.SetElementChildVisual(BannerBlend, _bannerVisual);
         }
         var size = new Vector2((float)BannerSource.ActualWidth, (float)BannerSource.ActualHeight);
-        if (size.X > 0 && size.Y > 0) _bannerSurface!.SourceSize = _bannerVisual.Size = size;
+        if (size.X > 0 && size.Y > 0 && size != _lastBannerSize)
+        {
+            _bannerSurface!.SourceSize = _bannerVisual.Size = size;
+            _lastBannerSize = size;
+        }
     }
 
     // Use 2 shared edge VisualSurfaces (left & right strips of ArtHost) sampled across 6 refracted bands
@@ -398,6 +418,8 @@ public sealed partial class MainPage
     {
         if (_bend == 0)
         {
+            _lastRimSize = default;
+            _lastRimBend = 0;
             if (_rimRoot is null) return;
             ElementCompositionPreview.SetElementChildVisual(GlassLens, null);
             _rimRoot.Children.RemoveAll();
@@ -413,6 +435,8 @@ public sealed partial class MainPage
         }
         var size = new Vector2((float)ArtHost.ActualWidth, (float)ArtHost.ActualHeight);
         if (size.X < 80 || size.Y < 30) return;
+        if (_rimRoot is not null && _lastRimBend == _bend && _lastRimSize == size)
+            return;
         const int bands = 6;
         if (_rimRoot is null)
         {
@@ -462,6 +486,8 @@ public sealed partial class MainPage
             sprite.Offset = new(right ? size.X - x - width : x, 0, 0);
             sprite.Opacity = .88f * distance;
         }
+        _lastRimSize = size;
+        _lastRimBend = _bend;
     }
 
     private sealed partial class AppearanceEditor
