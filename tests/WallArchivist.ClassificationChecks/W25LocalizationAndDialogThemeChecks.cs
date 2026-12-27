@@ -15,7 +15,7 @@ internal static class W25LocalizationAndDialogThemeChecks
 
     public static void Run(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W25: Located repository root for localization & ContentDialog theme guards");
         if (repoRoot is null) return;
 
@@ -197,17 +197,5 @@ internal static class W25LocalizationAndDialogThemeChecks
                 count++;
         }
         return count;
-    }
-
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
     }
 }

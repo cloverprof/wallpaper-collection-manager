@@ -1,4 +1,5 @@
 using WallArchivist.Classification;
+using WallArchivist.ClassificationChecks;
 using WallArchivist.Services;
 
 internal static class AppearanceChecks
@@ -567,7 +568,7 @@ internal static class AppearanceChecks
 
         // Verify zero #070B12 scrim, zero 64x32 feathered scrim brush, zero R18Badge pill, zero FolderIcon,
         // and confirm reusable behind-text Composition DropShadow + GetAlphaMask() with Unloaded cleanup.
-        string? repoRoot = FindRepoRootForCardChecks();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         if (repoRoot is not null)
         {
             string itemXaml = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "WallpaperItem.xaml"));
@@ -701,7 +702,7 @@ internal static class AppearanceChecks
             "Applying a theme preset preserves user's local rotation pattern, transition duration, interval, and toggle");
 
         // Source-level regression guards for timer wiring, transition plumbing, preview cleanup, and guardrails.
-        string? repoRoot = FindRepoRootForCardChecks();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         if (repoRoot is not null)
         {
             string coversCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.Covers.cs"));
@@ -718,17 +719,5 @@ internal static class AppearanceChecks
                   && appearanceCs.Contains("timer.Tick -= RotationPreviewTimer_Tick", StringComparison.Ordinal),
                 "Covers timer reacts live to ThemeChanged, uses cached grid columns, passes CoverTransitionMs, and releases preview timer");
         }
-    }
-
-    private static string? FindRepoRootForCardChecks()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
     }
 }

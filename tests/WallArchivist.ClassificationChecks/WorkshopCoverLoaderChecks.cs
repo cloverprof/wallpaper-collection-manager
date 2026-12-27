@@ -488,7 +488,7 @@ internal static class WorkshopCoverLoaderChecks
 
     private static void TestStaticMemoryAndChromeGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "v1.3 StaticGuard: Located WallArchivist repo root");
         if (repoRoot is null) return;
 
@@ -600,18 +600,6 @@ internal static class WorkshopCoverLoaderChecks
         byte[] data = new byte[length];
         Encoding.ASCII.GetBytes("GIF89a").CopyTo(data, 0);
         return data;
-    }
-
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
     }
 
     private sealed class DummyCardSurface(ulong id)

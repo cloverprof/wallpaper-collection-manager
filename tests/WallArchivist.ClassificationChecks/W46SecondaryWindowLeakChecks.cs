@@ -109,7 +109,7 @@ internal static class W46SecondaryWindowLeakChecks
 
     private static void CheckSecondaryWindowReuseAndCleanupGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W46: Located repository root for secondary-window leak guards");
         if (repoRoot is null) return;
 
@@ -248,17 +248,5 @@ internal static class W46SecondaryWindowLeakChecks
         check(gifGateDisposeCount == 1
             && statsCs.Contains("ObjectDisposedException", StringComparison.Ordinal),
             "v1.3 W6 UsageStats: _gifDecodeGate is disposed only once in OnWindowClosed (never in HideForReuse or RenderActiveTab)");
-    }
-
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
     }
 }

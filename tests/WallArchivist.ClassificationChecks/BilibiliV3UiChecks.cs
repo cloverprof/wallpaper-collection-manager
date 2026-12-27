@@ -75,9 +75,7 @@ internal static class BilibiliV3UiChecks
 
     private static void RunStaticRedlineAndArchitectureChecks(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "BilibiliHarvestWindow.xaml");
         check(dir is not null, "Locate repo root for V3 static UI checks");
         if (dir is null) return;
 
@@ -197,9 +195,7 @@ internal static class BilibiliV3UiChecks
 
     private static void RunLocalizationChecks(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
         if (dir is null) return;
 
         string jsonPath = Path.Combine(dir.FullName, "WallArchivist", "Assets", "UiText.json");

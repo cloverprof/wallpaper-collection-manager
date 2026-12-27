@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using WallArchivist.ClassificationChecks;
 using WallArchivist.Services;
 
 internal static class WorkshopControllerChecks
@@ -31,9 +32,7 @@ internal static class WorkshopControllerChecks
         check(WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams == 10,
             "Wave W4.0: DefaultMaxActiveGifStreams is capped at 10 (reduced from 24)");
 
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "WallArchivist.csproj");
         check(dir is not null, "Wave W4.0: Located WallArchivist repository root");
         if (dir is null) return;
 

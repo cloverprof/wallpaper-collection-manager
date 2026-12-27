@@ -893,9 +893,7 @@ internal static partial class WorkshopAliasChecks
 
     private static void CheckAliasUiWiringAndMemoryGateGuards(Action<bool, string> check)
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-            dir = dir.Parent;
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "WallArchivist.csproj");
         check(dir is not null, "AliasUI Guard: Located repository root");
         if (dir is null) return;
 

@@ -189,7 +189,7 @@ internal static class W11FlagshipUxChecks
 
     private static void CheckW11SourceGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W11: Located repo root for flagship UX guards");
         if (repoRoot is null) return;
 
@@ -416,17 +416,5 @@ internal static class W11FlagshipUxChecks
         check(organizerSrc.Contains("ClearWallpaperListSelectionSafely()", StringComparison.Ordinal)
             && organizerSrc.Contains("COMException", StringComparison.Ordinal),
             "W13 W5: MainPage.TagOrganizer guards WallpaperList.SelectedItems.Clear() against detach COMException");
-    }
-
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "WallArchivist", "WallArchivist.csproj")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return null;
     }
 }
