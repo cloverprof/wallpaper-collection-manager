@@ -15,8 +15,52 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
+    private readonly record struct WorkshopVisibleCardStamp(
+        ulong Id,
+        string? Title,
+        string? PreviewUrl,
+        string? WallpaperType,
+        long FileSizeBytes,
+        WallpaperContentRating Rating,
+        int ApprovalPercent,
+        bool IsInstalledOnSteam,
+        bool IsSubscribedOnSteam,
+        ulong OwnerSteamId,
+        string? CreatorName,
+        bool IsCollection,
+        uint? NumChildren);
+
     private readonly HashSet<CardHolder> _realizedCards = [];
+    private readonly List<WorkshopVisibleCardStamp> _visibleItemStamps = [];
     private BrowserCardFactory? _cardFactory;
+
+    private static string BuildVisibleCardKey(WorkshopBrowseItem item) =>
+        item.Id.ToString(CultureInfo.InvariantCulture);
+
+    private static WorkshopVisibleCardStamp CaptureVisibleCardStamp(WorkshopBrowseItem browseItem)
+    {
+        var item = browseItem.Item;
+        return new WorkshopVisibleCardStamp(
+            browseItem.Id,
+            item.Title,
+            item.PreviewUrl,
+            item.WallpaperType,
+            item.FileSizeBytes,
+            item.Rating,
+            item.ApprovalPercent,
+            item.IsInstalledOnSteam,
+            item.IsSubscribedOnSteam,
+            browseItem.OwnerSteamId,
+            browseItem.CreatorName,
+            browseItem.IsCollection,
+            browseItem.NumChildren);
+    }
+
+    private void ClearVisibleItems()
+    {
+        _visibleItems.Clear();
+        _visibleItemStamps.Clear();
+    }
 
     private void InitializeCardsRepeater()
     {
@@ -426,11 +470,11 @@ public sealed partial class WorkshopBrowserWindow
         string tip = item.ApprovalPercent > 0 ? $"{holder.TitleText.Text} · {item.ApprovalPercent}%" : holder.TitleText.Text;
         ToolTipService.SetToolTip(holder.TitleText, tip);
 
-        var metaParts = new List<string>(2);
         string typeText = LocalizedTypeName(item.WallpaperType);
-        if (typeText.Length > 0) metaParts.Add(typeText);
-        if (item.FileSizeBytes > 0) metaParts.Add(WallpaperDiskSize.FormatCompact(item.FileSizeBytes));
-        holder.MetaText.Text = string.Join(" · ", metaParts);
+        string sizeText = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : "";
+        holder.MetaText.Text = typeText.Length > 0 && sizeText.Length > 0
+            ? $"{typeText} · {sizeText}"
+            : (typeText.Length > 0 ? typeText : sizeText);
 
         ApplyCardStateVisuals(holder, browseItem);
 
@@ -611,9 +655,25 @@ public sealed partial class WorkshopBrowserWindow
         // Cancel stale off-page downloads immediately so fresh searches never queue behind abandoned Explore/previous-page fetches.
         _previewCache?.CancelInFlightExcept(activeIds);
 
-        _visibleItems.Clear();
-        foreach (var item in filtered)
-            _visibleItems.Add(item);
+        // Sync _visibleItems incrementally via LIS-guided diff so local filter toggles
+        // (HideInstalled, rating, size) keep surviving realized cards & decoded covers intact.
+        var sync = GalleryCollectionSync.Sync(
+            _visibleItems,
+            _visibleItemStamps,
+            filtered,
+            BuildVisibleCardKey,
+            CaptureVisibleCardStamp);
+        if (sync.RequiresReset)
+        {
+            _visibleItems.Clear();
+            _visibleItemStamps.Clear();
+            _visibleItemStamps.EnsureCapacity(filtered.Count);
+            foreach (var item in filtered)
+            {
+                _visibleItems.Add(item);
+                _visibleItemStamps.Add(CaptureVisibleCardStamp(item));
+            }
+        }
 
         if (_visibleItems.Count == 0)
         {
@@ -748,7 +808,7 @@ public sealed partial class WorkshopBrowserWindow
         _cardFactory?.ClearPooledCoverSources();
         // Clearing _visibleItems lets ItemsRepeater recycle realized cards back into _cardFactory._pool
         // so reopen reuses existing XAML/DComp card subtrees instead of creating ~30 brand-new WinRT trees.
-        _visibleItems.Clear();
+        ClearVisibleItems();
         _pinnedPreviewCounts.Clear();
         _previewCache?.Clear();
         _realizedCards.Clear();

@@ -29,9 +29,14 @@ public sealed partial class BilibiliHarvestWindow
         public int BoundItemIndex = int.MinValue;
         public string? BoundItemKey;
         public bool HasDuplicateCue;
+        public bool? LastIsSelected;
+        public Visibility LastVisibility = Visibility.Visible;
+        public double LastSubStatusOpacity = double.NaN;
     }
 
     private readonly List<WheelSlotView> _wheelSlots = new(MinWheelPoolSize);
+    private readonly Dictionary<int, WheelSlotView> _wheelSlotByIndex = new(MaxWheelPoolSize);
+    private readonly List<WheelSlotView> _wheelFreeSlots = new(MaxWheelPoolSize);
     private readonly RectangleGeometry _wheelClipGeometry = new();
     private readonly TranslateTransform _wheelSelectionTranslate = new();
     private double _wheelHeight = 420;
@@ -461,7 +466,12 @@ public sealed partial class BilibiliHarvestWindow
             ApplyWheelStateGlyph(slot, item);
             ApplyWheelSubStatus(slot, item);
             bool isSelected = Math.Abs(slot.BoundItemIndex - _wheelVisualIndex) < 0.45;
-            slot.SubStatus.Opacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
+            double nextSubOpacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
+            if (slot.LastSubStatusOpacity != nextSubOpacity)
+            {
+                slot.SubStatus.Opacity = nextSubOpacity;
+                slot.LastSubStatusOpacity = nextSubOpacity;
+            }
         }
     }
 
@@ -476,7 +486,11 @@ public sealed partial class BilibiliHarvestWindow
             for (int s = 0; s < _wheelSlots.Count; s++)
             {
                 var sl = _wheelSlots[s];
-                sl.Root.Visibility = Visibility.Collapsed;
+                if (sl.LastVisibility != Visibility.Collapsed)
+                {
+                    sl.Root.Visibility = Visibility.Collapsed;
+                    sl.LastVisibility = Visibility.Collapsed;
+                }
                 sl.BoundItemIndex = int.MinValue;
                 sl.BoundItemKey = null;
                 sl.Cover.CancelPending();
@@ -502,27 +516,24 @@ public sealed partial class BilibiliHarvestWindow
         int neededCount = Math.Max(0, lastItem - firstItem + 1);
         EnsureWheelPoolCapacity(neededCount);
 
-        // Recycle slots by item.Key so already-visible rows keep their decoded BitmapImage without flickering!
-        var neededIndices = new HashSet<int>(neededCount);
-        for (int idx = firstItem; idx <= lastItem; idx++)
-            neededIndices.Add(idx);
-
-        var slotByItemIndex = new Dictionary<int, WheelSlotView>(neededCount);
-        var freeSlots = new List<WheelSlotView>(_wheelSlots.Count);
+        // Recycle slots by item.Key using reusable scratch collections (0 per-frame heap allocations).
+        _wheelSlotByIndex.Clear();
+        _wheelFreeSlots.Clear();
         for (int s = 0; s < _wheelSlots.Count; s++)
         {
             var sl = _wheelSlots[s];
-            if (sl.BoundItemIndex >= 0
-                && neededIndices.Contains(sl.BoundItemIndex)
-                && sl.BoundItemIndex < count
-                && string.Equals(sl.BoundItemKey, _currentBucketItems[sl.BoundItemIndex].Key, StringComparison.Ordinal)
-                && !slotByItemIndex.ContainsKey(sl.BoundItemIndex))
+            int boundIdx = sl.BoundItemIndex;
+            if (boundIdx >= firstItem
+                && boundIdx <= lastItem
+                && boundIdx < count
+                && string.Equals(sl.BoundItemKey, _currentBucketItems[boundIdx].Key, StringComparison.Ordinal)
+                && !_wheelSlotByIndex.ContainsKey(boundIdx))
             {
-                slotByItemIndex[sl.BoundItemIndex] = sl;
+                _wheelSlotByIndex[boundIdx] = sl;
             }
             else
             {
-                freeSlots.Add(sl);
+                _wheelFreeSlots.Add(sl);
             }
         }
 
@@ -531,16 +542,21 @@ public sealed partial class BilibiliHarvestWindow
 
         for (int itemIdx = firstItem; itemIdx <= lastItem; itemIdx++)
         {
-            if (!slotByItemIndex.TryGetValue(itemIdx, out var slot))
+            if (!_wheelSlotByIndex.TryGetValue(itemIdx, out var slot))
             {
-                if (freeCursor >= freeSlots.Count) break;
-                slot = freeSlots[freeCursor++];
+                if (freeCursor >= _wheelFreeSlots.Count) break;
+                slot = _wheelFreeSlots[freeCursor++];
             }
 
             var item = _currentBucketItems[itemIdx];
             var xf = BilibiliComparisonLayout.ComputeV3BoundedWheelTransform(
                 window, _wheelVisualIndex, itemIdx, viewportH);
-            slot.Root.Visibility = xf.Opacity <= 0.01 ? Visibility.Collapsed : Visibility.Visible;
+            var nextVis = xf.Opacity <= 0.01 ? Visibility.Collapsed : Visibility.Visible;
+            if (slot.LastVisibility != nextVis)
+            {
+                slot.Root.Visibility = nextVis;
+                slot.LastVisibility = nextVis;
+            }
             slot.Translate.X = xf.TranslateX;
             slot.Translate.Y = xf.TranslateY;
             slot.Scale.ScaleX = xf.Scale;
@@ -548,8 +564,12 @@ public sealed partial class BilibiliHarvestWindow
             slot.Root.Opacity = xf.Opacity;
 
             bool isSelected = Math.Abs(itemIdx - _wheelVisualIndex) < 0.45;
-            slot.Title.MaxLines = isSelected ? 2 : 1;
-            slot.Title.FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal;
+            if (slot.LastIsSelected != isSelected)
+            {
+                slot.LastIsSelected = isSelected;
+                slot.Title.MaxLines = isSelected ? 2 : 1;
+                slot.Title.FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal;
+            }
 
             bool rebound = slot.BoundItemIndex != itemIdx || !string.Equals(slot.BoundItemKey, item.Key, StringComparison.Ordinal);
             if (rebound)
@@ -560,7 +580,12 @@ public sealed partial class BilibiliHarvestWindow
                 ApplyWheelSubStatus(slot, item);
                 ApplyWheelStateGlyph(slot, item);
             }
-            slot.SubStatus.Opacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
+            double nextSubOpacity = (isSelected || slot.HasDuplicateCue) ? 1.0 : 0.0;
+            if (slot.LastSubStatusOpacity != nextSubOpacity)
+            {
+                slot.SubStatus.Opacity = nextSubOpacity;
+                slot.LastSubStatusOpacity = nextSubOpacity;
+            }
 
             // Cover binding: cache-only during active rapid scroll, full decode on settle/idle.
             if (item.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper)
@@ -594,14 +619,20 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         // Hide any remaining unused pooled slots.
-        for (int f = freeCursor; f < freeSlots.Count; f++)
+        for (int f = freeCursor; f < _wheelFreeSlots.Count; f++)
         {
-            var sl = freeSlots[f];
-            sl.Root.Visibility = Visibility.Collapsed;
+            var sl = _wheelFreeSlots[f];
+            if (sl.LastVisibility != Visibility.Collapsed)
+            {
+                sl.Root.Visibility = Visibility.Collapsed;
+                sl.LastVisibility = Visibility.Collapsed;
+            }
             sl.BoundItemIndex = int.MinValue;
             sl.BoundItemKey = null;
             sl.Cover.CancelPending();
         }
+        _wheelSlotByIndex.Clear();
+        _wheelFreeSlots.Clear();
     }
 
     private void ApplyWheelStateGlyph(WheelSlotView slot, BilibiliHarvestItem item)

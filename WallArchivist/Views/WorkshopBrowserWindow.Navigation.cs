@@ -415,7 +415,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 _currentPageData = null;
                 _rawPageItems.Clear();
-                _visibleItems.Clear();
+                ClearVisibleItems();
                 bool userCanceled = cts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
                 ClearEmptyStateAliasRescue();
@@ -474,7 +474,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 _currentPageData = null;
                 _rawPageItems.Clear();
-                _visibleItems.Clear();
+                ClearVisibleItems();
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey);
                 ClearEmptyStateAliasRescue();
                 ShowErrorEmptyState(diag, RunWebOnlyRetryAsync);

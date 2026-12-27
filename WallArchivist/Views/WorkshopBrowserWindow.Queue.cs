@@ -183,22 +183,64 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
+    private int _diskSpaceProbeEpoch;
+
     private void UpdateDiskSpaceSummary()
     {
-        _freeBytes = null;
-        DiskSpaceText.Text = "";
+        int epoch = Interlocked.Increment(ref _diskSpaceProbeEpoch);
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        string? root;
         try
         {
-            string? root = _options.GetDownloadDriveRoot?.Invoke();
-            if (string.IsNullOrWhiteSpace(root)) return;
-            var drive = new DriveInfo(root);
-            if (!drive.IsReady) return;
-            long available = drive.AvailableFreeSpace;
-            _freeBytes = available;
-            string free = WallpaperDiskSize.FormatCompact(available);
-            DiskSpaceText.Text = UiText.Format($"可用空间 {free}");
+            root = _options.GetDownloadDriveRoot?.Invoke();
         }
-        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            root = null;
+        }
+
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            _freeBytes = null;
+            DiskSpaceText.Text = "";
+            return;
+        }
+
+        var dispatcher = DispatcherQueue;
+        _ = Task.Run(() =>
+        {
+            long? available = null;
+            try
+            {
+                var drive = new DriveInfo(root);
+                if (drive.IsReady)
+                    available = drive.AvailableFreeSpace;
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+            {
+                available = null;
+            }
+
+            if (_isClosed || Volatile.Read(ref _diskSpaceProbeEpoch) != epoch || Volatile.Read(ref _hideEpoch) != hideEpoch)
+                return;
+
+            dispatcher.TryEnqueue(() =>
+            {
+                if (IsClosingOrHidden || Volatile.Read(ref _diskSpaceProbeEpoch) != epoch || Volatile.Read(ref _hideEpoch) != hideEpoch)
+                    return;
+                _freeBytes = available;
+                if (available is { } bytes)
+                {
+                    string free = WallpaperDiskSize.FormatCompact(bytes);
+                    DiskSpaceText.Text = UiText.Format($"可用空间 {free}");
+                }
+                else
+                {
+                    DiskSpaceText.Text = "";
+                }
+                UpdateDockLayout(Root.ActualWidth);
+            });
+        });
     }
 
     private void SubscribeSelectedButton_Click(object sender, RoutedEventArgs e)
@@ -732,7 +774,7 @@ public sealed partial class WorkshopBrowserWindow
                 BackendSource: WorkshopSearchBackend.HttpDetailsApi);
             if (_rawPageItems.Count == 0 && lookup.UnavailableIds.Length > 0)
             {
-                _visibleItems.Clear();
+                ClearVisibleItems();
                 ShowErrorEmptyState(
                     WorkshopDiagnostics.NotFound(lookup.UnavailableIds.Length),
                     () => { ParseLinksToGalleryButton_Click(this, new RoutedEventArgs()); return Task.CompletedTask; });
@@ -749,7 +791,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 bool userCanceled = _windowCts.IsCancellationRequested && !timeoutCts.IsCancellationRequested;
                 var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
-                _visibleItems.Clear();
+                ClearVisibleItems();
                 ShowErrorEmptyState(
                     diag,
                     () => { ParseLinksToGalleryButton_Click(this, new RoutedEventArgs()); return Task.CompletedTask; });
