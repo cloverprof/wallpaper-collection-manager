@@ -365,10 +365,7 @@ public sealed partial class WallpaperSetsView : UserControl
         {
             loadError = UiText.Format($"无法读取壁纸集。{error.Message}");
         }
-        _folderId = loadError is null && previousFolderId is { } id
-            && _store.Find(id) is { Kind: WallpaperSetKind.Manual }
-            ? id
-            : null;
+        _folderId = loadError is null ? _store.ResolveDirectory(previousFolderId) : null;
         ShowPage(Page.Directory, loadError);
         RefreshLibrary();
     }

@@ -259,6 +259,9 @@ internal sealed class WallpaperSetStore(string directory)
 
     public WallpaperSetFolder? Find(Guid id) => _folders.GetValueOrDefault(id);
 
+    internal Guid? ResolveDirectory(Guid? folderId) =>
+        folderId is { } id && Find(id) is { Kind: WallpaperSetKind.Manual } ? id : null;
+
     /// <summary>Returns Manual child folders only (excluding SmartFilter root entries).</summary>
     public IEnumerable<WallpaperSetFolder> Children(Guid? parentId) =>
         _folders.Values.Where(folder => folder.ParentId == parentId && folder.Kind == WallpaperSetKind.Manual);

@@ -1659,12 +1659,12 @@ public sealed partial class RandomPickDeckWindow : Window
             if (PkWinnerStage.Visibility == Visibility.Visible && PkWinnerCardHost.Child is Border winnerCard)
             {
                 double maxWinnerDim = Math.Max(180, Math.Min(Math.Min(520, arenaW - 40), arenaH - 196));
-                if (!double.IsFinite(winnerCard.Width) || Math.Abs(winnerCard.Width - maxWinnerDim) > 0.5)
+                if (CardLayoutSpec.NeedsDimensionUpdate(winnerCard.Width, maxWinnerDim))
                     winnerCard.Width = maxWinnerDim;
                 if (winnerCard.Child is Grid winnerGrid && winnerGrid.Children.Count > 0 && winnerGrid.Children[0] is Grid winnerArt)
                 {
                     double artH = Math.Max(80, Math.Round(maxWinnerDim - 4));
-                    if (!double.IsFinite(winnerArt.Height) || Math.Abs(winnerArt.Height - artH) > 0.5)
+                    if (CardLayoutSpec.NeedsDimensionUpdate(winnerArt.Height, artH))
                         winnerArt.Height = artH;
                 }
             }
@@ -1684,7 +1684,7 @@ public sealed partial class RandomPickDeckWindow : Window
             double width = frame.ActualWidth;
             if (width <= 1) continue;
             double height = Math.Max(80, Math.Round(width * ratio));
-            if (!double.IsFinite(frame.Height) || Math.Abs(frame.Height - height) > 0.5)
+            if (CardLayoutSpec.NeedsDimensionUpdate(frame.Height, height))
                 frame.Height = height;
         }
     }
@@ -1692,11 +1692,11 @@ public sealed partial class RandomPickDeckWindow : Window
     private static void ResizePkCard(Border host, double cardWidth, double artHeight)
     {
         if (host.Child is not Border duelCard) return;
-        if (!double.IsFinite(duelCard.Width) || Math.Abs(duelCard.Width - cardWidth) > 0.5)
+        if (CardLayoutSpec.NeedsDimensionUpdate(duelCard.Width, cardWidth))
             duelCard.Width = cardWidth;
         if (duelCard.Child is Grid duelGrid && duelGrid.Children.Count > 0 && duelGrid.Children[0] is Grid duelArt)
         {
-            if (!double.IsFinite(duelArt.Height) || Math.Abs(duelArt.Height - artHeight) > 0.5)
+            if (CardLayoutSpec.NeedsDimensionUpdate(duelArt.Height, artHeight))
                 duelArt.Height = artHeight;
         }
     }

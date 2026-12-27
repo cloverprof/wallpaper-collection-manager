@@ -430,5 +430,13 @@ internal static class WallpaperConfigChecks
         var defaultPrefs = new WallpaperConfigWindowPreferences();
         check(Math.Abs(defaultPrefs.Opacity - 0.78) < 1e-6 && !defaultPrefs.AutoCollapse,
             "Astra P0-4/P1: Studio V2 defaults to Opacity=0.78 and AutoCollapse=false");
+
+        check(CardLayoutSpec.NeedsDimensionUpdate(double.NaN, 218)
+            && CardLayoutSpec.NeedsDimensionUpdate(double.PositiveInfinity, 218),
+            "Deck cards initialize unset dimensions");
+        check(!CardLayoutSpec.NeedsDimensionUpdate(218, 218.5)
+            && CardLayoutSpec.NeedsDimensionUpdate(218, 217.49)
+            && CardLayoutSpec.NeedsDimensionUpdate(218, 219),
+            "Deck cards resize in either direction only beyond half a DIP");
     }
 }

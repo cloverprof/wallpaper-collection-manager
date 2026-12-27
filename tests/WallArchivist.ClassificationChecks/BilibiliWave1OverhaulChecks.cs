@@ -867,19 +867,8 @@ internal static class BilibiliWave1OverhaulChecks
                 "Bug 9 regression: UndoLastOperation restores previous selection & cleanup state after BatchSetCleanup(false)");
         }
 
-        // Bug 10 & Bug 11: Per-request timeout starts inside P3 pipeline delegate; strong rescored/restored ManualPick promotes out of Unmatched while preserving user selection & cleanup.
+        // Restored manual picks can leave Unmatched without losing selection or cleanup intent.
         {
-            var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs");
-            if (dir is not null)
-            {
-                string coversSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Services", "BilibiliHarvestCoordinator.Covers.cs"));
-                check(coversSrc.Contains("CreatePreviewTimeoutCts(slotCt)", StringComparison.Ordinal)
-                    && coversSrc.Contains("CreateStepTimeoutCts(slotCt)", StringComparison.Ordinal)
-                    && !coversSrc.Contains("                    stepCts.Token);", StringComparison.Ordinal)
-                    && !coversSrc.Contains("                        fallbackCts.Token);", StringComparison.Ordinal),
-                    "Bug 10 regression: P3 queue wait never burns per-request preview/cover timeout (timeouts created inside slotCt delegate)");
-            }
-
             var wsStrong = MakeWs(81001, "终焉，于此降临", "scene", "3840 x 2160", 30_000_000);
             var trappedManual = MakeItem("BV1b11manual", 8101, BilibiliHarvestBucket.Unmatched,
                 [MakeRanked(wsStrong, 0.99f)]);

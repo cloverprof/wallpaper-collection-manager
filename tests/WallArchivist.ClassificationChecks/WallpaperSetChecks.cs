@@ -341,6 +341,15 @@ internal static class WallpaperSetChecks
                   && diskCheck.Get(smart.Id).SmartQuery?.UnclassifiedOnly == true,
                 "Wave E: shared WallpaperSetStore keeps added sets/wallpapers intact after smart set update");
 
+            check(diskCheck.ResolveDirectory(subFolder) == subFolder
+                  && diskCheck.ResolveDirectory(smart.Id) is null
+                  && diskCheck.ResolveDirectory(null) is null,
+                "Reload preserves a manual subfolder and treats smart sets and null as root");
+            store.RemoveFolder(subFolder);
+            diskCheck.Load();
+            check(diskCheck.ResolveDirectory(subFolder) is null,
+                "Reload falls back to root after the current folder is deleted on disk");
+
             // 2. Ctrl+1..9 shortcut mapping: pinned entries only (< 9 must never spill into unpinned manual/smart sets).
             var ordered = diskCheck.OrderedUnifiedEntries();
             var pinnedOnly = ordered.Where(entry => entry.Pinned).ToArray();

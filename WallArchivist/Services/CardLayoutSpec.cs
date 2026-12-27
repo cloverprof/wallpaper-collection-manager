@@ -163,6 +163,9 @@ internal static class CardLayoutSpec
         _ => 1.0
     };
 
+    internal static bool NeedsDimensionUpdate(double current, double target) =>
+        !double.IsFinite(current) || Math.Abs(current - target) > 0.5;
+
     internal static int ResolveTitleMaxLines(int configuredLines) => Math.Clamp(configuredLines, 1, 2);
 
     internal static int ComputeTileRadius(int themeRadius) => Math.Clamp(themeRadius, 6, 12);

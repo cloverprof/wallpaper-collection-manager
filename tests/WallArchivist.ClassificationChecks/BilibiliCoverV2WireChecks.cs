@@ -152,6 +152,34 @@ internal static class BilibiliCoverV2WireChecks
         coord.Clear();
         check(coord.CoverFeatureCacheCount == 0 && coord.CoverFeatureCacheBytes == 0,
             "Coordinator Clear() releases cached cover feature arrays");
+
+        // Hold every background slot longer than the request budget, then serve both images locally.
+        coord.NetworkStepTimeout = coord.PreviewDownloadTimeout = TimeSpan.FromMilliseconds(100);
+        foreach (var channel in new[] { ImageDownloadChannel.Bilibili, ImageDownloadChannel.Steam })
+        {
+            coord.Clear();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var release = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blockers = Enumerable.Range(0, BilibiliImagePipeline.BackgroundScanMaxSlotsPerChannel)
+                .Select(_ => BilibiliImagePipeline.Shared.RunOnChannelAsync<int>(
+                    channel, ImageFetchPriority.P3, ct => release.Task.WaitAsync(ct), deadline.Token))
+                .ToArray();
+            Task<bool> rescore;
+            bool waitedForSlot;
+            try
+            {
+                rescore = coord.RescoreSingleItemAsync(analyzed, deadline.Token);
+                await Task.Delay(TimeSpan.FromMilliseconds(300), deadline.Token);
+                waitedForSlot = !rescore.IsCompleted;
+            }
+            finally
+            {
+                release.TrySetResult(0);
+                await Task.WhenAll(blockers);
+            }
+            check(await rescore && waitedForSlot && analyzed.Candidates.Single(c => c.Item.Id == wsMatch.Id).VisualScore >= 0.90f,
+                $"{channel} queue wait does not consume the cover request timeout");
+        }
     }
 
     private static async Task RunRescoreCoversPreservesIntentAndVersionChecks(Action<bool, string> check)
@@ -497,6 +525,7 @@ internal static class BilibiliCoverV2WireChecks
         public override Task<string?> GetPinnedCommentTextAsync(long aid, CancellationToken ct) { NonCoverApiCallCount++; throw new InvalidOperationException(); }
         public override Task<byte[]?> DownloadCoverBytesAsync(string coverUrl, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             lock (DownloadedCoverUrls) DownloadedCoverUrls.Add(coverUrl);
             return Task.FromResult(coverBytes.TryGetValue(coverUrl, out var b) ? b : null);
         }
@@ -516,6 +545,7 @@ internal static class BilibiliCoverV2WireChecks
 
         public override Task<byte[]?> DownloadPreviewBytesAsync(string previewUrl, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             if (FailOnceWithTimeout.TryRemove(previewUrl, out _))
                 throw new TimeoutException("Simulated preview download timeout");
             return Task.FromResult(previewBytes.TryGetValue(previewUrl, out var b) ? b : null);
