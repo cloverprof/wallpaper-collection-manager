@@ -31,7 +31,8 @@ internal sealed partial class WorkshopAliasIndex
     private static readonly HashSet<string> WhitelistedShortLatinTerms = new(StringComparer.Ordinal)
     {
         "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em",
-        "ba", "gi", "ff", "re", "dq", "sa", "op", "eva", "hsr", "zzz", "fgo", "nikke", "ys"
+        "ba", "gi", "ff", "re", "dq", "sa", "op", "eva", "hsr", "zzz", "fgo", "nikke", "ys",
+        "fn", "p5"
     };
 
     private static readonly string[] NoisyTokenSubstrings =

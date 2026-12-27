@@ -28,11 +28,18 @@ internal sealed record WallpaperTagOverrides(ClassificationTag[] Added, FacetKey
             (previous?.Removed ?? []).Concat(autoKeys).Where(key => !selectedKeys.Contains(key)).Distinct().ToArray());
     }
 
-    public static bool Matches(ClassificationTag tag, string query) =>
-        TextKey.Normalize(tag.Name).Contains(query, StringComparison.Ordinal)
-        || TextKey.Normalize(tag.Key.Id).Contains(query, StringComparison.Ordinal)
-        || tag.SearchAliases?.Any(alias => alias.Contains(query, StringComparison.Ordinal)) == true;
+    public static bool Matches(ClassificationTag tag, string query)
+    {
+        string normalized = TextKey.Normalize(query);
+        return TextKey.Normalize(tag.Name).Contains(normalized, StringComparison.Ordinal)
+            || TextKey.Normalize(tag.Key.Id).Contains(normalized, StringComparison.Ordinal)
+            || tag.SearchAliases?.Any(alias => alias.Contains(normalized, StringComparison.Ordinal)) == true;
+    }
 
-    public static bool MatchesName(ClassificationTag tag, string query) =>
-        TextKey.Normalize(tag.NameInWork ?? tag.Name) == query || tag.SearchAliases?.Contains(query) == true;
+    public static bool MatchesName(ClassificationTag tag, string query)
+    {
+        string normalized = TextKey.Normalize(query);
+        return TextKey.Normalize(tag.NameInWork ?? tag.Name) == normalized
+            || tag.SearchAliases?.Contains(normalized) == true;
+    }
 }

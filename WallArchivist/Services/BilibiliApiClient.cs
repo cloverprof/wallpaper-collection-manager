@@ -480,6 +480,7 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
     private const string RefererUrl = "https://www.bilibili.com/";
     private const int MaxCoverBytes = 4 * 1024 * 1024; // 4 MB safety cap (prevents LOH bloat / DoS)
+    private const int MaxApiJsonBytes = 4 * 1024 * 1024; // 4 MB safety cap on JSON API responses
 
     private readonly BilibiliSessionStore _sessionStore;
     private readonly HttpClient _http;
@@ -576,8 +577,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             throw new HttpRequestException(UiText.Format($"获取 B 站登录二维码失败（HTTP {statusCode}）。"));
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+        {
+            int failCode = -1;
+            string apiMsg = DescribeUnexpectedBody(resp);
+            throw new InvalidOperationException(UiText.Format($"获取 B 站登录二维码失败（code={failCode}）：{apiMsg}"));
+        }
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
@@ -611,8 +617,9 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         if (!resp.IsSuccessStatusCode)
             return new BilibiliQrPollResult(BilibiliQrPollState.Error, (int)resp.StatusCode, $"HTTP {(int)resp.StatusCode}");
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+            return new BilibiliQrPollResult(BilibiliQrPollState.Error, -1, UiText.Get("轮询二维码状态失败"));
         var root = doc.RootElement;
         int topCode = ReadInt(root, "code", -1);
         if (topCode != 0 || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
@@ -664,8 +671,12 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             throw new HttpRequestException(UiText.Format($"验证 B 站登录态失败（HTTP {statusCode}）。"));
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+        {
+            int statusCode = (int)resp.StatusCode;
+            throw new HttpRequestException(UiText.Format($"验证 B 站登录态失败（HTTP {statusCode}）。"));
+        }
         var root = doc.RootElement;
         if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
             return new BilibiliAccountInfo(0, "", "", IsLoggedIn: false);
@@ -699,8 +710,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             throw new HttpRequestException(UiText.Format($"读取稍后再看列表失败（HTTP {statusCode}）。"));
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+        {
+            int failCode = -1;
+            string apiMsg = DescribeUnexpectedBody(resp);
+            throw new InvalidOperationException(UiText.Format($"读取稍后再看列表失败（code={failCode}）：{apiMsg}"));
+        }
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
@@ -774,8 +790,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             throw new HttpRequestException(UiText.Format($"读取收藏夹列表失败（HTTP {statusCode}）。"));
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+        {
+            int failCode = -1;
+            string apiMsg = DescribeUnexpectedBody(resp);
+            throw new InvalidOperationException(UiText.Format($"读取收藏夹列表失败（code={failCode}）：{apiMsg}"));
+        }
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
@@ -829,8 +850,13 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             throw new HttpRequestException(UiText.Format($"读取收藏夹内容失败（HTTP {statusCode}）。"));
         }
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+        {
+            int failCode = -1;
+            string apiMsg = DescribeUnexpectedBody(resp);
+            throw new InvalidOperationException(UiText.Format($"读取收藏夹内容失败（code={failCode}）：{apiMsg}"));
+        }
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code != 0)
@@ -929,8 +955,9 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
         if (!resp.IsSuccessStatusCode)
             return null;
 
-        string json = await resp.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+            return null;
         var root = doc.RootElement;
         int code = ReadInt(root, "code", -1);
         if (code is -412 or -352)
@@ -1058,8 +1085,9 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
             if (!resp.IsSuccessStatusCode)
                 return null;
 
-            string json = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(json);
+            using var doc = await TryReadJsonDocumentAsync(resp, ct);
+            if (doc is null)
+                return null;
             var root = doc.RootElement;
             int code = ReadInt(root, "code", -1);
             if (code is -412 or -352)
@@ -1378,9 +1406,8 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
                 ct);
             if (!resp.IsSuccessStatusCode) return _wbiMixinKey;
 
-            string json = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+            using var doc = await TryReadJsonDocumentAsync(resp, ct);
+            if (doc is not null && doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
                 TryUpdateWbiFromNavData(data);
 
             return _wbiMixinKey;
@@ -1572,18 +1599,70 @@ internal sealed class BilibiliApiClient : IBilibiliApiClient, IDisposable
 
     private static async Task<BilibiliCleanupResult> ParseCleanupResponseAsync(HttpResponseMessage resp, CancellationToken ct)
     {
-        string json = await resp.Content.ReadAsStringAsync(ct);
+        using var doc = await TryReadJsonDocumentAsync(resp, ct);
+        if (doc is null)
+            return new BilibiliCleanupResult(false, (int)resp.StatusCode, $"HTTP {(int)resp.StatusCode}");
+
+        var root = doc.RootElement;
+        int code = ReadInt(root, "code", -1);
+        string msg = ReadString(root, "message");
+        return new BilibiliCleanupResult(code == 0, code, code == 0 ? UiText.Get("已移除") : (string.IsNullOrWhiteSpace(msg) ? UiText.Format($"操作失败（code={code}）") : msg));
+    }
+
+    private static string DescribeUnexpectedBody(HttpResponseMessage resp)
+    {
+        string? mediaType = resp.Content.Headers.ContentType?.MediaType;
+        return string.IsNullOrWhiteSpace(mediaType)
+            ? $"HTTP {(int)resp.StatusCode} non-JSON"
+            : $"HTTP {(int)resp.StatusCode} {mediaType}";
+    }
+
+    private static async Task<string?> ReadBoundedBodyAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+            return null;
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            int code = ReadInt(root, "code", -1);
-            string msg = ReadString(root, "message");
-            return new BilibiliCleanupResult(code == 0, code, code == 0 ? UiText.Get("已移除") : (string.IsNullOrWhiteSpace(msg) ? UiText.Format($"操作失败（code={code}）") : msg));
+            int total = 0;
+            while (true)
+            {
+                int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                if (read == 0) break;
+                total += read;
+                if (total > maxBytes) return null;
+                ms.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    private static async Task<JsonDocument?> TryReadJsonDocumentAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        string? body = await ReadBoundedBodyAsync(resp.Content, MaxApiJsonBytes, ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+        try
+        {
+            var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                doc.Dispose();
+                return null;
+            }
+            return doc;
         }
         catch (JsonException)
         {
-            return new BilibiliCleanupResult(false, (int)resp.StatusCode, $"HTTP {(int)resp.StatusCode}");
+            return null;
         }
     }
 

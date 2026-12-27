@@ -129,12 +129,17 @@ public sealed partial class InputDialog : Window
         var owner = App.Current.MainWindow;
         var display = DisplayArea.GetFromWindowId(owner.AppWindow.Id, DisplayAreaFallback.Nearest);
         var area = display.WorkArea;
+        var outer = display.OuterBounds;
         double scale = Math.Max(1, GetDpiForWindow(WindowNative.GetWindowHandle(owner)) / 96d);
         int width = Math.Min(area.Width, (int)Math.Ceiling(420 * scale));
         DialogBody.Measure(new Windows.Foundation.Size(width / scale - 42, double.PositiveInfinity));
         int height = Math.Min(area.Height, (int)Math.Ceiling((DialogBody.DesiredSize.Height + 38) * scale));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2,
-            area.Y + (area.Height - height) / 2, width, height), display);
+        var centered = WindowPlacementMath.CenteredRelative(
+            new(area.X, area.Y, area.Width, area.Height),
+            new(outer.X, outer.Y, outer.Width, outer.Height),
+            width,
+            height);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(centered.X, centered.Y, centered.Width, centered.Height), display);
     }
 
     public Task<bool> ShowCenteredAsync()

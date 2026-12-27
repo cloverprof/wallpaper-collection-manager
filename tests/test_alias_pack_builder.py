@@ -105,12 +105,19 @@ class AliasPackBuilderTests(unittest.TestCase):
             "博丽灵梦": {"博麗霊夢", "Reimu", "灵梦"},
             "雾雨魔理沙": {"霧雨魔理沙", "Marisa", "魔理沙"},
             "雷电将军": {"Raiden Shogun", "雷電将軍"},
-            "芙宁娜": {"Furina", "フリーナ"},
+            "芙宁娜": {"Furina", "フリーナ", "FN"},
             "守岸人": {"Shorekeeper", "ショアキーパー"},
             "蔚蓝档案": {"BA", "ブルーアーカイブ"},
-            "崩坏:星穹铁道": {"崩铁", "星穹铁道", "HSR", "崩壊:スターレイル"},
+            "崩坏:星穹铁道": {"崩铁", "星铁", "星穹铁道", "HSR", "崩壊:スターレイル"},
             "孤独摇滚": {"Bocchi", "ぼっち・ざ・ろっく"},
-            "赛博朋克": {"Cyberpunk 2077", "边缘行者", "Edgerunners"},
+            "赛博朋克": {"Cyberpunk 2077", "赛博朋克2077", "边缘行者", "Edgerunners"},
+            "胜利女神:妮姬": {"NIKKE", "胜利女神", "妮姬", "勝利の女神"},
+            "我推的孩子": {"Oshi no Ko", "推しの子"},
+            "黑神话:悟空": {"黑神话", "Black Myth: Wukong", "Wukong"},
+            "败北女角太多了!": {"败犬女主", "Makeine", "負けヒロインが多すぎる!"},
+            "重返未来:1999": {"重返未来1999", "重返未来", "Reverse: 1999"},
+            "女神异闻录5": {"Persona 5", "P5", "ペルソナ5"},
+            "Apex英雄": {"Apex Legends", "Apex"},
         }
         for name, aliases in cases.items():
             self.assertTrue(any(row["n"] == name and aliases.issubset(row["a"])
@@ -134,7 +141,7 @@ class AliasPackBuilderTests(unittest.TestCase):
             self.assertEqual(first, path.read_bytes())
 
     def test_whitelist_and_pack_hygiene(self):
-        for alias in "ba gi ff re dq sa op eva hsr zzz fgo nikke".split():
+        for alias in "ba gi ff re dq sa op eva hsr zzz fgo nikke fn p5".split():
             self.assertEqual(self.mod.clean_alias_text(alias), alias)
         self.assertIsNone(self.mod.clean_alias_text("xx"))
         works = {row["id"] for row in self.data["w"]}

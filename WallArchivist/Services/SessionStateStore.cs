@@ -629,9 +629,12 @@ public sealed class SessionStateStore : IDisposable
         }
     }
 
+    internal static string BuildAtomicTempPath(string path) =>
+        $"{path}.{Guid.NewGuid():N}.tmp";
+
     private static bool TryWriteAtomicCore(string path, string json)
     {
-        string tempPath = path + ".tmp";
+        string tempPath = BuildAtomicTempPath(path);
         try
         {
             string? dir = Path.GetDirectoryName(path);

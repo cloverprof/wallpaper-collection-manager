@@ -219,7 +219,7 @@ internal sealed class WallpaperSearchQuery
                 return MatchFacet(index, path, FacetKind.Character, clause);
             case SearchField.Author:
                 return MatchFacet(index, path, FacetKind.Author, clause)
-                    || (wp.ProjectAuthor?.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase) == true);
+                    || clause.Contains(wp.ProjectAuthor);
             case SearchField.Scenery:
                 return MatchFacet(index, path, FacetKind.Scenery, clause);
             case SearchField.Tag:
@@ -330,8 +330,8 @@ internal sealed class WallpaperSearchQuery
         if (string.IsNullOrWhiteSpace(token)) return false;
 
         bool negated = false;
-        string work = token;
-        if (work.Length > 1 && work[0] == '-')
+        string work = SearchSyntax.NormalizeTokenOperators(token);
+        if (SearchSyntax.IsNegative(work))
         {
             negated = true;
             work = work[1..];

@@ -25,12 +25,15 @@ namespace WallArchivist.Services
         private const int EdgeWidthDips = 8;
         private const int BackgroundFullscreenCheckMs = 360;
         private const uint NearestMonitor = 2;
+        private const int MdtEffectiveDpi = 0;
+        private const double DefaultDockWidthDips = 360.0;
         private const int WindowStyle = -16;
         private const int CaptionStyle = 0x00C00000;
 
         private Window? _window;
         private nint _hwnd;
         private nint _monitor;
+        private double _dockWidthDips = DefaultDockWidthDips;
         private int _dockWidth;
         private int _edgeWidth;
         private uint _lastDpi;
@@ -48,7 +51,11 @@ namespace WallArchivist.Services
             _window = window;
             _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
             _monitor = MonitorFromWindow(_hwnd, NearestMonitor);
-            _dockWidth = window.AppWindow.Size.Width;
+            uint initialDpi = QueryMonitorDpi();
+            int initialPixels = window.AppWindow.Size.Width;
+            _dockWidthDips = initialPixels > 0
+                ? WindowPlacementMath.PixelsToDips(initialPixels, initialDpi)
+                : DefaultDockWidthDips;
             _lastDpi = 0;
             RefreshDpiEdgeWidth();
             _hideAfter = Environment.TickCount64 + ManualRevealMs;
@@ -79,7 +86,9 @@ namespace WallArchivist.Services
             if (_window is not { } window || !GetCursorPos(out var pointer) || !TryGetMonitor(out var monitor))
                 return;
 
+            uint previousDpi = _lastDpi;
             RefreshDpiEdgeWidth();
+            bool dpiChanged = previousDpi != 0 && previousDpi != _lastDpi;
             var work = monitor.WorkArea;
             int width = Math.Min(_dockWidth, work.Right - work.Left);
             var dock = new Bounds { Left = work.Right - width, Top = work.Top, Right = work.Right, Bottom = work.Bottom };
@@ -88,6 +97,8 @@ namespace WallArchivist.Services
             long now = Environment.TickCount64;
             var appWindow = window.AppWindow;
             bool visible = IsWindowVisible(_hwnd) && !IsIconic(_hwnd);
+            if (dpiChanged && visible && dock.Bottom > dock.Top)
+                appWindow.MoveAndResize(new RectInt32(dock.Left, dock.Top, width, dock.Bottom - dock.Top));
 
             if (visible || atEdge || now >= _nextFullscreenCheck)
             {
@@ -149,13 +160,28 @@ namespace WallArchivist.Services
             _hideAfter = now + HideDelayMs;
         }
 
+        private uint QueryMonitorDpi()
+        {
+            if (_monitor != 0)
+            {
+                try
+                {
+                    if (GetDpiForMonitor(_monitor, MdtEffectiveDpi, out uint dpiX, out _) == 0 && dpiX > 0)
+                        return dpiX;
+                }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+            }
+            uint dpi = _hwnd != 0 ? GetDpiForWindow(_hwnd) : WindowPlacementMath.StandardDpi;
+            return dpi > 0 ? dpi : WindowPlacementMath.StandardDpi;
+        }
+
         private void RefreshDpiEdgeWidth()
         {
-            uint dpi = _hwnd != 0 ? GetDpiForWindow(_hwnd) : 96u;
-            if (dpi == 0) dpi = 96u;
-            if (dpi == _lastDpi && _edgeWidth > 0) return;
+            uint dpi = QueryMonitorDpi();
+            if (dpi == _lastDpi && _edgeWidth > 0 && _dockWidth > 0) return;
             _lastDpi = dpi;
-            _edgeWidth = Math.Max(EdgeWidthDips, (int)Math.Round(EdgeWidthDips * dpi / 96.0));
+            _edgeWidth = WindowPlacementMath.ScaleEdgeWidth(EdgeWidthDips, dpi);
+            _dockWidth = WindowPlacementMath.ScaleDockWidth(_dockWidthDips, dpi, int.MaxValue);
         }
 
         private bool TryGetMonitor(out MonitorInfo monitor)
@@ -244,6 +270,9 @@ namespace WallArchivist.Services
 
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(nint window);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(nint monitor, int dpiType, out uint dpiX, out uint dpiY);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]

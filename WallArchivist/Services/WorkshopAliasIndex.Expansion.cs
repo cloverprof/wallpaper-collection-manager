@@ -21,7 +21,7 @@ internal sealed partial class WorkshopAliasIndex
                 : local;
 
         // Keep work drill-down and prefix suggestions for standalone searches only.
-        if (branches.Count == 1 && !raw.Contains('"') && !branches[0].Any(SearchSyntax.IsNegative))
+        if (branches.Count == 1 && !SearchSyntax.HasQuotes(raw) && !branches[0].Any(SearchSyntax.IsNegative))
         {
             var whole = Enrich(ResolveEntity(raw, rules, cap, maxAliases, maxCharacters,
                 allowPrefix: branches[0].Length == 1, includeWork: true));

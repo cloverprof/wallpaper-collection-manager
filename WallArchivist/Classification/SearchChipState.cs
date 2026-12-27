@@ -73,7 +73,7 @@ internal sealed class SearchChipState
     private static bool IsEmptyFieldPrefix(string token)
     {
         string work = token.Trim();
-        if (work.Length > 1 && work[0] == '-') work = work[1..];
+        if (SearchSyntax.IsNegative(work)) work = work[1..];
         if (work.Length < 2 || (work[^1] != ':' && work[^1] != '：'))
             return false;
         return WallpaperSearchQuery.IsKnownFieldPrefix(work[..^1]);
@@ -148,8 +148,8 @@ internal sealed class SearchChipState
 
     public static string FormatDisplayValue(string token, out bool isNegated)
     {
-        string work = token.Trim();
-        isNegated = work.Length > 1 && work[0] == '-';
+        string work = SearchSyntax.NormalizeTokenOperators(token.Trim());
+        isNegated = SearchSyntax.IsNegative(work);
         if (isNegated) work = work[1..];
 
         if (work.Length >= 2 && work[0] == '"' && work[^1] == '"')
@@ -171,22 +171,31 @@ internal sealed class SearchChipState
         if (string.IsNullOrWhiteSpace(raw)) return tokens;
 
         var current = new StringBuilder();
-        bool inQuotes = false;
+        char closeQuote = '\0';
 
         for (int i = 0; i < raw.Length; i++)
         {
             char ch = raw[i];
-            if (ch == '"')
+            if (closeQuote != '\0')
             {
-                inQuotes = !inQuotes;
-                current.Append(ch);
+                if (ch == closeQuote)
+                {
+                    closeQuote = '\0';
+                    current.Append('"');
+                    continue;
+                }
+            }
+            else if (SearchSyntax.TryGetClosingQuote(ch, out char closing))
+            {
+                closeQuote = closing;
+                current.Append('"');
                 continue;
             }
-            if (!inQuotes && char.IsWhiteSpace(ch))
+            if (closeQuote == '\0' && char.IsWhiteSpace(ch))
             {
                 if (current.Length > 0)
                 {
-                    tokens.Add(current.ToString());
+                    tokens.Add(SearchSyntax.NormalizeTokenOperators(current.ToString()));
                     current.Clear();
                 }
                 continue;
@@ -196,16 +205,16 @@ internal sealed class SearchChipState
 
         if (current.Length > 0)
         {
-            if (inQuotes) current.Append('"');
-            tokens.Add(current.ToString());
+            if (closeQuote != '\0') current.Append('"');
+            tokens.Add(SearchSyntax.NormalizeTokenOperators(current.ToString()));
         }
         return tokens;
     }
 
     public static string NormalizeDedupeKey(string token)
     {
-        string work = token.Trim();
-        bool negated = work.Length > 1 && work[0] == '-';
+        string work = SearchSyntax.NormalizeTokenOperators(token.Trim());
+        bool negated = SearchSyntax.IsNegative(work);
         if (negated) work = work[1..];
 
         if (work.Length >= 2 && work[0] == '"' && work[^1] == '"')

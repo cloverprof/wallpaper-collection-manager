@@ -38,7 +38,7 @@ internal static class WorkshopInputParser
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex SearchTokenPattern = new(
-        @"(?<excluded>-(?:""(?<exquoted>[^""]+)""|(?<exword>\S+)))|(?<pos>""[^""]+""|\S+)",
+        @"(?<excluded>[-－](?:[""“「＂](?<exquoted>[^""”」＂]+)[""”」＂]|(?<exword>\S+)))|(?<pos>[""“「＂][^""”」＂]+[""”」＂]|\S+)",
         RegexOptions.Compiled);
 
     public static WorkshopPasteAnalysis Analyze(string? rawInput)
@@ -110,19 +110,19 @@ internal static class WorkshopInputParser
                     ? match.Groups["exquoted"].Value
                     : match.Groups["exword"].Value;
                 string cleaned = rawNeg.Trim();
-                if (cleaned.Length > 0 && !cleaned.StartsWith('-'))
+                if (cleaned.Length > 0 && !Classification.SearchSyntax.IsMinus(cleaned[0]))
                 {
                     if (seenExcluded.Add(cleaned))
                         excluded.Add(cleaned);
                 }
                 else if (match.Groups["excluded"].Value.Length > 0)
                 {
-                    positives.Add(match.Groups["excluded"].Value);
+                    positives.Add(Classification.SearchSyntax.NormalizeTokenOperators(match.Groups["excluded"].Value));
                 }
                 continue;
             }
 
-            string pos = match.Groups["pos"].Value.Trim();
+            string pos = Classification.SearchSyntax.NormalizeTokenOperators(match.Groups["pos"].Value.Trim());
             if (pos.Length > 0)
                 positives.Add(pos);
         }

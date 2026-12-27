@@ -5,7 +5,42 @@ namespace WallArchivist.Services;
 // whereas DisplayArea.WorkArea and AppWindow.Position are in global virtual desktop coordinates.
 internal static class WindowPlacementMath
 {
+    internal const uint StandardDpi = 96u;
+
     internal readonly record struct Bounds(int X, int Y, int Width, int Height);
+
+    internal static double PixelsToDips(int physicalPixels, uint dpi)
+    {
+        uint safeDpi = dpi > 0 ? dpi : StandardDpi;
+        return physicalPixels * (StandardDpi / (double)safeDpi);
+    }
+
+    internal static int ScaleDockWidth(double dockWidthDips, uint dpi, int workAreaWidth)
+    {
+        uint safeDpi = dpi > 0 ? dpi : StandardDpi;
+        int safeWorkWidth = Math.Max(1, workAreaWidth);
+        double safeDips = dockWidthDips > 0 ? dockWidthDips : 360.0;
+        int scaled = Math.Max(1, (int)Math.Round(safeDips * safeDpi / StandardDpi));
+        return Math.Min(scaled, safeWorkWidth);
+    }
+
+    internal static int ScaleEdgeWidth(int edgeWidthDips, uint dpi)
+    {
+        uint safeDpi = dpi > 0 ? dpi : StandardDpi;
+        int safeDips = Math.Max(1, edgeWidthDips);
+        return Math.Max(safeDips, (int)Math.Round(safeDips * safeDpi / (double)StandardDpi));
+    }
+
+    internal static Bounds CenteredRelative(Bounds workArea, Bounds outerBounds, int width, int height)
+    {
+        int safeWorkWidth = Math.Max(1, workArea.Width);
+        int safeWorkHeight = Math.Max(1, workArea.Height);
+        int clampedWidth = Math.Clamp(width, 1, safeWorkWidth);
+        int clampedHeight = Math.Clamp(height, 1, safeWorkHeight);
+        int relX = (workArea.X - outerBounds.X) + (safeWorkWidth - clampedWidth) / 2;
+        int relY = (workArea.Y - outerBounds.Y) + (safeWorkHeight - clampedHeight) / 2;
+        return new Bounds(relX, relY, clampedWidth, clampedHeight);
+    }
 
     internal static Bounds DockRelative(Bounds workArea, Bounds outerBounds, int width)
     {

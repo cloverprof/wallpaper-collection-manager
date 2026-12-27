@@ -92,6 +92,7 @@ NOISY_ALIAS_SUBSTRINGS: Tuple[str, ...] = (
 WHITELISTED_SHORT_ALIASES: Set[str] = {
     "2b", "9s", "a2", "cc", "c2", "k2", "m4", "bb", "ki", "em", "ys",
     "ba", "gi", "ff", "re", "dq", "sa", "op", "eva", "hsr", "zzz", "fgo", "nikke",
+    "fn", "p5",
 }
 
 # Common suffixes in Danbooru character tags that are costume/variant qualifiers rather than work IDs.
@@ -666,7 +667,7 @@ WORK_ALIASES = {
     "genshin_impact": ["Genshin Impact", "Genshin", "げんしん", "GI", "Yuanshen", "YS"],
     "touhou": ["Touhou Project", "東方Project", "とうほう"],
     "blue_archive": ["Blue Archive", "ブルーアーカイブ", "BA", "ブルアカ"],
-    "honkai:_star_rail": ["Honkai: Star Rail", "崩壊：スターレイル", "崩铁", "星穹铁道", "HSR", "Star Rail"],
+    "honkai:_star_rail": ["Honkai: Star Rail", "崩壊：スターレイル", "崩铁", "星铁", "星穹铁道", "HSR", "Star Rail"],
     "zenless_zone_zero": ["Zenless Zone Zero", "ゼンレスゾーンゼロ", "ZZZ", "ゼンゼロ"],
     "wuthering_waves": ["Wuthering Waves", "鳴潮", "めいちょう", "WuWa", "Mingchao"],
     "arknights": ["Arknights", "アークナイツ"],
@@ -675,7 +676,7 @@ WORK_ALIASES = {
     "sousou_no_frieren": ["Frieren", "フリーレン", "芙莉莲", "葬送のフリーレン", "Sousou no Frieren", "FLL"],
     "fate/grand_order": ["FGO", "命运冠位指定", "フェイト・グランドオーダー"],
     "re:zero_kara_hajimeru_isekai_seikatsu": ["Re:Zero", "リゼロ", "从零开始的异世界生活"],
-    "cyberpunk_(series)": ["Cyberpunk 2077", "赛博朋克", "サイバーパンク", "边缘行者", "Edgerunners"],
+    "cyberpunk_(series)": ["Cyberpunk 2077", "赛博朋克2077", "赛博朋克", "サイバーパンク", "边缘行者", "Edgerunners"],
     "cyberpunk:_edgerunners": ["Edgerunners", "边缘行者", "サイバーパンク エッジランナーズ"],
     "k-on!": ["K-On!", "けいおん!"],
     "final_fantasy": ["Final Fantasy", "ファイナルファンタジー", "FF"],
@@ -683,8 +684,23 @@ WORK_ALIASES = {
     "dragon_quest": ["Dragon Quest", "ドラゴンクエスト", "DQ"],
     "one_piece": ["One Piece", "ワンピース", "OP"],
     "sword_art_online": ["Sword Art Online", "ソードアート・オンライン", "SAO", "SA"],
-    "goddess_of_victory:_nikke": ["NIKKE", "勝利の女神"],
+    "goddess_of_victory:_nikke": ["NIKKE", "胜利女神", "妮姬", "勝利の女神", "Goddess of Victory: Nikke"],
+    "oshi_no_ko": ["Oshi no Ko", "推しの子", "我推的孩子"],
+    "make_heroine_ga_oo_sugiru!": ["败犬女主", "Makeine", "負けヒロインが多すぎる!", "败犬女主太多了!", "Make Heroine ga Oo Sugiru!"],
+    "reverse:1999": ["重返未来1999", "重返未来", "Reverse: 1999", "リバース:1999"],
+    "persona_5": ["Persona 5", "P5", "P5R", "ペルソナ5", "女神异闻录5"],
+    "apex_legends": ["Apex Legends", "Apex", "Apex英雄", "エーペックスレジェンズ"],
 }
+
+# High-frequency modern works absent from the older upstream snapshot.
+CURATED_EXTRA_WORKS: Tuple[Dict[str, object], ...] = (
+    {
+        "id": "black_myth:_wukong",
+        "n": "黑神话:悟空",
+        "a": ["黑神话", "Black Myth: Wukong", "Wukong", "黒神話:悟空", "黑悟空"],
+        "p": 12000,
+    },
+)
 
 # Key by the original name and verify the Latin alias before linking a homonym.
 CHAR_ALIASES = {
@@ -698,7 +714,7 @@ CHAR_ALIASES = {
     "芙兰朵露·斯卡蕾特": ("touhou", ["Flandre Scarlet", "フランドール・スカーレット", "Flandre"]),
     "蕾米莉亚·斯卡蕾特": ("touhou", ["Remilia Scarlet", "レミリア・スカーレット", "Remilia"]),
     "雷电将军": ("genshin_impact", ["Raiden Shogun", "雷電将軍", "雷电影", "Raiden Ei", "らいでんしょうぐん"]),
-    "芙宁娜": ("genshin_impact", ["Furina", "フリーナ", "芙芙"]),
+    "芙宁娜": ("genshin_impact", ["Furina", "フリーナ", "芙芙", "FN"]),
     "派蒙": ("genshin_impact", ["Paimon", "パイモン"]),
     "纳西妲": ("genshin_impact", ["Nahida", "ナヒーダ"]),
     "守岸人": ("wuthering_waves", ["Shorekeeper", "ショアキーパー"]),
@@ -720,14 +736,33 @@ def enrich_pack(pack, rules):
     if pack["v"] != PACK_SCHEMA_VERSION:
         raise ValueError("Expected v1 alias pack")
     works = {w["id"]: w for w in pack["w"]}
+    for extra in CURATED_EXTRA_WORKS:
+        wid = str(extra["id"])
+        if wid not in works:
+            entry = {
+                "id": wid,
+                "n": str(extra["n"]),
+                "a": dedupe_aliases(str(extra["n"]), list(extra["a"])),
+                "p": int(extra["p"]),
+            }
+            pack["w"].append(entry)
+            works[wid] = entry
+        else:
+            w = works[wid]
+            w["n"] = str(extra["n"])
+            w["a"] = dedupe_aliases(w["n"], [*extra["a"], *w["a"]])
     for work_id, aliases in WORK_ALIASES.items():
         if work_id not in works:
             continue
         work = works[work_id]
         if work_id == "bocchi_the_rock!":
             work["n"] = "孤独摇滚"
-        if work_id == "cyberpunk_(series)":
+        elif work_id == "cyberpunk_(series)":
             work["n"] = "赛博朋克"
+        elif work_id == "oshi_no_ko":
+            work["n"] = "我推的孩子"
+        elif work_id == "apex_legends":
+            work["n"] = "Apex英雄"
         bad = {"one_piece": {"一拳超人"}, "fate/grand_order": {"命运", "大订单"}}
         original = [a for a in work["a"] if a not in bad.get(work_id, ())]
         work["a"] = dedupe_aliases(work["n"], [*aliases, *original])
