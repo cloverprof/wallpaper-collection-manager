@@ -664,6 +664,7 @@ WallArchivist.ClassificationChecks.WaveS7HandlesAndRoClosedChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveS9DcompReuseChecks.Run(Check);
 WallArchivist.ClassificationChecks.WicImagingCancelRaceChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM8SearchAndDpiChecks.Run(Check);
+WallArchivist.ClassificationChecks.WaveM10IntegrityChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

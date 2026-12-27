@@ -1068,12 +1068,33 @@ public sealed class WallpaperUsageTracker : IDisposable
                 localSessionMap[sk] = s;
         }
 
-        var mergedSessionMap = new Dictionary<(string Key, long StartSec), WallpaperUsageSession>(localSessionMap, SessionKeyComparer.Instance);
-        var overlapByWallpaper = new Dictionary<string, (int Count, long Span, long Active)>(StringComparer.OrdinalIgnoreCase);
+        var localInBufferByWallpaper = new Dictionary<string, (int Count, long Span, long Active)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in localSessionMap.Values)
+        {
+            localInBufferByWallpaper.TryGetValue(s.WallpaperKey, out var cur);
+            localInBufferByWallpaper[s.WallpaperKey] = (cur.Count + 1, cur.Span + s.CalendarSpanSeconds, cur.Active + s.ActiveScreenSeconds);
+        }
 
+        var impSessionMap = new Dictionary<(string Key, long StartSec), WallpaperUsageSession>(SessionKeyComparer.Instance);
         foreach (var s in impSessions)
         {
             var sk = (s.WallpaperKey, s.StartUtc.ToUnixTimeSeconds());
+            if (!impSessionMap.TryGetValue(sk, out var prev) || s.ActiveScreenSeconds > prev.ActiveScreenSeconds || s.CalendarSpanSeconds > prev.CalendarSpanSeconds)
+                impSessionMap[sk] = s;
+        }
+
+        var impInBufferByWallpaper = new Dictionary<string, (int Count, long Span, long Active)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in impSessionMap.Values)
+        {
+            impInBufferByWallpaper.TryGetValue(s.WallpaperKey, out var cur);
+            impInBufferByWallpaper[s.WallpaperKey] = (cur.Count + 1, cur.Span + s.CalendarSpanSeconds, cur.Active + s.ActiveScreenSeconds);
+        }
+
+        var mergedSessionMap = new Dictionary<(string Key, long StartSec), WallpaperUsageSession>(localSessionMap, SessionKeyComparer.Instance);
+        var overlapByWallpaper = new Dictionary<string, (int Count, long Span, long Active)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (sk, s) in impSessionMap)
+        {
             if (localSessionMap.TryGetValue(sk, out var localMatch))
             {
                 long dupSpan = Math.Min(localMatch.CalendarSpanSeconds, s.CalendarSpanSeconds);
@@ -1096,10 +1117,45 @@ public sealed class WallpaperUsageTracker : IDisposable
             }
         }
 
+        var mergedInBufferByWallpaper = new Dictionary<string, (int Count, long Span, long Active)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in mergedSessionMap.Values)
+        {
+            mergedInBufferByWallpaper.TryGetValue(s.WallpaperKey, out var cur);
+            mergedInBufferByWallpaper[s.WallpaperKey] = (cur.Count + 1, cur.Span + s.CalendarSpanSeconds, cur.Active + s.ActiveScreenSeconds);
+        }
+
         // Merge per-wallpaper records
         var mergedRecords = new Dictionary<string, WallpaperUsageRecord>(StringComparer.OrdinalIgnoreCase);
         var allKeys = new HashSet<string>(normLocal.Records.Keys, StringComparer.OrdinalIgnoreCase);
         allKeys.UnionWith(impRecords.Keys);
+
+        static bool HasSameFirstUsedLineage(WallpaperUsageRecord a, WallpaperUsageRecord b) =>
+            a.FirstUsedUtc is { } fa && b.FirstUsedUtc is { } fb
+            && Math.Abs((fa - fb).TotalSeconds) <= 1.0;
+
+        static bool IsCoveredAncestor(
+            WallpaperUsageRecord older,
+            WallpaperUsageRecord newer,
+            (int Count, long Span, long Active) newerPreBufferHistory,
+            (int Count, long Span, long Active) sharedInBuffer)
+        {
+            if (!HasSameFirstUsedLineage(older, newer))
+                return false;
+            if (older.LastUsedUtc is { } oldLast && newer.LastUsedUtc is { } newLast && oldLast > newLast)
+                return false;
+            if (older.SwitchCount > newer.SwitchCount
+                || older.ActiveScreenSeconds > newer.ActiveScreenSeconds
+                || older.CalendarSpanSeconds > newer.CalendarSpanSeconds
+                || older.LongestStreakSeconds > newer.LongestStreakSeconds)
+                return false;
+
+            // Every switch/second in `older` must fit within `newer`'s pre-buffer history plus shared in-buffer sessions;
+            // this distinguishes true ancestor snapshots (rolled out of the 250-session ring buffer) from diverged
+            // cross-PC branches that hold distinct in-buffer sessions.
+            return older.SwitchCount <= newerPreBufferHistory.Count + sharedInBuffer.Count
+                && older.ActiveScreenSeconds <= newerPreBufferHistory.Active + sharedInBuffer.Active
+                && older.CalendarSpanSeconds <= newerPreBufferHistory.Span + sharedInBuffer.Span;
+        }
 
         foreach (string key in allKeys)
         {
@@ -1121,8 +1177,20 @@ public sealed class WallpaperUsageTracker : IDisposable
             var l = loc!;
             var r = imp!;
             overlapByWallpaper.TryGetValue(key, out var overlap);
+            localInBufferByWallpaper.TryGetValue(key, out var localBuf);
+            impInBufferByWallpaper.TryGetValue(key, out var impBuf);
+            mergedInBufferByWallpaper.TryGetValue(key, out var mergedBuf);
 
-            // Detect exact snapshot re-import even when sessions rolled out of the 250 ring buffer
+            var localHist = (
+                Count: Math.Max(0, l.SwitchCount - localBuf.Count),
+                Span: Math.Max(0L, l.CalendarSpanSeconds - localBuf.Span),
+                Active: Math.Max(0L, l.ActiveScreenSeconds - localBuf.Active));
+            var impHist = (
+                Count: Math.Max(0, r.SwitchCount - impBuf.Count),
+                Span: Math.Max(0L, r.CalendarSpanSeconds - impBuf.Span),
+                Active: Math.Max(0L, r.ActiveScreenSeconds - impBuf.Active));
+
+            // Detect exact snapshot re-import or ancestor-subset snapshot even when sessions rolled out of the 250 ring buffer
             bool identicalSnapshot = overlap.Count == 0
                 && l.SwitchCount == r.SwitchCount
                 && l.ActiveScreenSeconds == r.ActiveScreenSeconds
@@ -1131,15 +1199,30 @@ public sealed class WallpaperUsageTracker : IDisposable
                 && l.FirstUsedUtc == r.FirstUsedUtc
                 && l.LastUsedUtc == r.LastUsedUtc;
 
+            bool ancestorSubset = IsCoveredAncestor(r, l, localHist, overlap)
+                || IsCoveredAncestor(l, r, impHist, overlap);
+
             int mergedSwitches;
             long mergedActiveSec;
             long mergedSpanSec;
 
-            if (identicalSnapshot)
+            if (identicalSnapshot || ancestorSubset)
             {
-                mergedSwitches = l.SwitchCount;
-                mergedActiveSec = l.ActiveScreenSeconds;
-                mergedSpanSec = l.CalendarSpanSeconds;
+                mergedSwitches = Math.Max(l.SwitchCount, r.SwitchCount);
+                mergedActiveSec = Math.Max(l.ActiveScreenSeconds, r.ActiveScreenSeconds);
+                mergedSpanSec = Math.Max(l.CalendarSpanSeconds, r.CalendarSpanSeconds);
+            }
+            else if (HasSameFirstUsedLineage(l, r) && (localHist.Count > 0 || impHist.Count > 0))
+            {
+                // Same lineage with rolled-out history and diverged recent sessions:
+                // deduplicate shared pre-buffer history via Math.Max, then add deduplicated in-buffer sessions.
+                int histSwitches = Math.Max(localHist.Count, impHist.Count);
+                long histActive = Math.Max(localHist.Active, impHist.Active);
+                long histSpan = Math.Max(localHist.Span, impHist.Span);
+
+                mergedSwitches = Math.Max(Math.Max(l.SwitchCount, r.SwitchCount), histSwitches + mergedBuf.Count);
+                mergedActiveSec = Math.Max(Math.Max(l.ActiveScreenSeconds, r.ActiveScreenSeconds), histActive + mergedBuf.Active);
+                mergedSpanSec = Math.Max(Math.Max(l.CalendarSpanSeconds, r.CalendarSpanSeconds), histSpan + mergedBuf.Span);
             }
             else
             {

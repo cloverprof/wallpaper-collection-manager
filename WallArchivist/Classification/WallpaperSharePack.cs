@@ -143,13 +143,30 @@ internal sealed record WallpaperSharePack(
             string customNameRaw = SanitizeText(entry.CustomDisplayName, MaxTitleLength);
             string? customName = customNameRaw.Length == 0 ? null : customNameRaw;
             string ratingCode = RatingToCode(ParseArchiveRating(entry.Rating));
-            string[]? cleanCustomTags = entry.CustomTags?
+            string[] cleanWorkIds = (entry.WorkIds ?? [])
+                .Select(id => SanitizeText(id, MaxTagLength))
+                .Where(id => id.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            CharacterReference[] cleanCharacters = (entry.Characters ?? [])
+                .Where(c => c is not null)
+                .Select(c => new CharacterReference(
+                    SanitizeText(c.WorkId, MaxTagLength),
+                    SanitizeText(c.CharacterId, MaxTagLength)))
+                .Where(c => c.WorkId.Length > 0 && c.CharacterId.Length > 0)
+                .Distinct()
+                .ToArray();
+            string[] cleanSceneryIds = (entry.SceneryIds ?? [])
+                .Select(id => SanitizeText(id, MaxTagLength))
+                .Where(id => id.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            string[] cleanCustomTags = (entry.CustomTags ?? [])
                 .Select(t => SanitizeText(t, MaxTagLength))
                 .Where(t => t.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(MaxTagsPerItem)
                 .ToArray();
-            if (cleanCustomTags is { Length: 0 }) cleanCustomTags = null;
             normalizedItems.Add(entry with
             {
                 WorkshopId = wid,
@@ -157,6 +174,9 @@ internal sealed record WallpaperSharePack(
                 CustomDisplayName = customName,
                 Rating = ratingCode,
                 SizeBytes = Math.Max(0L, entry.SizeBytes),
+                WorkIds = cleanWorkIds,
+                Characters = cleanCharacters,
+                SceneryIds = cleanSceneryIds,
                 CustomTags = cleanCustomTags
             });
         }
@@ -379,16 +399,19 @@ internal sealed record WallpaperSharePack(
             prunedSet);
     }
 
+    private static string PrimaryWorkIdOf(SharedWallpaperEntry item) =>
+        item.WorkIds?.FirstOrDefault(id => !string.IsNullOrWhiteSpace(id))?.Trim() ?? "";
+
     public SharePackWorkGroup[] SummarizeWorkGroups(IReadOnlySet<ulong> installedIds, WallpaperRatingFilter allowedRatings)
     {
         var workNames = (Rules?.Works ?? []).ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
-        var filtered = Items.Where(item => allowedRatings.Allows(ParseArchiveRating(item.Rating))).ToArray();
+        var filtered = Items.Where(item => item is not null && allowedRatings.Allows(ParseArchiveRating(item.Rating))).ToArray();
 
         return filtered
-            .GroupBy(item => item.WorkIds is { Length: > 0 } ? item.WorkIds[0] : "", StringComparer.Ordinal)
+            .GroupBy(PrimaryWorkIdOf, StringComparer.Ordinal)
             .Select(group =>
             {
-                string wId = group.Key;
+                string wId = group.Key ?? "";
                 string wName = wId.Length == 0
                     ? UiText.Get("未归入作品 / 其他")
                     : workNames.GetValueOrDefault(wId, wId);
@@ -407,7 +430,7 @@ internal sealed record WallpaperSharePack(
     public string? BuildRulesPatchJsonForSelection(IReadOnlySet<ulong> selectedIds)
     {
         if (selectedIds.Count == 0) return null;
-        var chosen = Items.Where(i => selectedIds.Contains(i.NumericId)).ToArray();
+        var chosen = Items.Where(i => i is not null && selectedIds.Contains(i.NumericId)).ToArray();
         if (chosen.Length == 0) return null;
 
         var neededWorks = new HashSet<string>(StringComparer.Ordinal);
@@ -417,8 +440,29 @@ internal sealed record WallpaperSharePack(
 
         foreach (var entry in chosen)
         {
-            foreach (string wid in entry.WorkIds ?? []) neededWorks.Add(wid);
-            foreach (var ch in entry.Characters ?? [])
+            string[] entryWorkIds = (entry.WorkIds ?? [])
+                .Where(wid => !string.IsNullOrWhiteSpace(wid))
+                .Select(wid => wid.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            CharacterReference[] entryChars = (entry.Characters ?? [])
+                .Where(ch => ch is not null && !string.IsNullOrWhiteSpace(ch.WorkId) && !string.IsNullOrWhiteSpace(ch.CharacterId))
+                .Select(ch => new CharacterReference(ch.WorkId.Trim(), ch.CharacterId.Trim()))
+                .Distinct()
+                .ToArray();
+            string[] entrySceneryIds = (entry.SceneryIds ?? [])
+                .Where(sid => !string.IsNullOrWhiteSpace(sid))
+                .Select(sid => sid.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            string[] entryCustomTags = (entry.CustomTags ?? [])
+                .Where(tag => !string.IsNullOrWhiteSpace(tag))
+                .Select(tag => tag.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            foreach (string wid in entryWorkIds) neededWorks.Add(wid);
+            foreach (var ch in entryChars)
             {
                 neededWorks.Add(ch.WorkId);
                 if (!neededChars.TryGetValue(ch.WorkId, out var cset))
@@ -428,20 +472,20 @@ internal sealed record WallpaperSharePack(
                 }
                 cset.Add(ch.CharacterId);
             }
-            foreach (string sid in entry.SceneryIds ?? []) neededScenery.Add(sid);
+            foreach (string sid in entrySceneryIds) neededScenery.Add(sid);
 
-            bool hasAnyLabel = (entry.WorkIds?.Length ?? 0) > 0
-                || (entry.Characters?.Length ?? 0) > 0
-                || (entry.SceneryIds?.Length ?? 0) > 0
-                || (entry.CustomTags?.Length ?? 0) > 0
+            bool hasAnyLabel = entryWorkIds.Length > 0
+                || entryChars.Length > 0
+                || entrySceneryIds.Length > 0
+                || entryCustomTags.Length > 0
                 || entry.ReplaceTitleMatches == true;
             if (hasAnyLabel)
             {
                 patchItems[entry.WorkshopId] = new ItemLabels(
-                    entry.WorkIds,
-                    entry.Characters,
-                    entry.SceneryIds,
-                    entry.CustomTags,
+                    entryWorkIds.Length > 0 ? entryWorkIds : null,
+                    entryChars.Length > 0 ? entryChars : null,
+                    entrySceneryIds.Length > 0 ? entrySceneryIds : null,
+                    entryCustomTags.Length > 0 ? entryCustomTags : null,
                     Vision: null,
                     WorkEvidence: null,
                     ReplaceTitleWorksAndCharacters: entry.ReplaceTitleMatches == true ? true : null);
@@ -505,7 +549,7 @@ internal sealed record WallpaperSharePack(
         var direct = new List<WallpaperSetItem>();
         var children = new List<WallpaperSetImport>();
 
-        foreach (var group in chosen.GroupBy(i => i.WorkIds is { Length: > 0 } ? i.WorkIds[0] : "", StringComparer.Ordinal)
+        foreach (var group in chosen.GroupBy(PrimaryWorkIdOf, StringComparer.Ordinal)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
             var setItems = group
@@ -543,7 +587,8 @@ internal sealed record WallpaperSharePack(
 
         var workNames = (Rules?.Works ?? []).ToDictionary(w => w.Id, w => w.Name, StringComparer.Ordinal);
         foreach (var group in Items
-            .GroupBy(i => i.WorkIds is { Length: > 0 } ? i.WorkIds[0] : "", StringComparer.Ordinal)
+            .Where(i => i is not null)
+            .GroupBy(PrimaryWorkIdOf, StringComparer.Ordinal)
             .OrderByDescending(g => g.Key.Length > 0)
             .ThenByDescending(g => g.Count()))
         {
@@ -602,10 +647,11 @@ internal sealed record WallpaperSharePack(
     private static WallpaperSetImport? PruneSetTree(WallpaperSetImport node, HashSet<string> allowedKeys)
     {
         var keptWallpapers = (node.Wallpapers ?? [])
-            .Where(w => w is not null && allowedKeys.Contains(w.Key))
+            .Where(w => w is not null && !string.IsNullOrWhiteSpace(w.Key) && allowedKeys.Contains(w.Key))
             .DistinctBy(w => w.Key, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var keptChildren = (node.Children ?? [])
+            .Where(child => child is not null)
             .Select(child => PruneSetTree(child, allowedKeys))
             .OfType<WallpaperSetImport>()
             .ToArray();
@@ -616,8 +662,16 @@ internal sealed record WallpaperSharePack(
 
     private static void CollectKeys(WallpaperSetImport node, HashSet<string> seen)
     {
-        foreach (var wp in node.Wallpapers ?? []) seen.Add(wp.Key);
-        foreach (var child in node.Children ?? []) CollectKeys(child, seen);
+        foreach (var wp in node.Wallpapers ?? [])
+        {
+            if (wp is not null && !string.IsNullOrWhiteSpace(wp.Key))
+                seen.Add(wp.Key);
+        }
+        foreach (var child in node.Children ?? [])
+        {
+            if (child is not null)
+                CollectKeys(child, seen);
+        }
     }
 
     private static WallpaperSetImport SanitizeAndValidateSetTree(WallpaperSetImport node, int depth, ref int nodes)

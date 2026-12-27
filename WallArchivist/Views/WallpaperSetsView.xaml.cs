@@ -1202,7 +1202,8 @@ public sealed partial class WallpaperSetsView : UserControl
             {
                 _pendingReloadFromDisk = false;
                 reloadedDuringDialog = true;
-                ReloadFromDisk();
+                if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting)
+                    ReloadFromDisk();
             }
         }
         return reloadedDuringDialog ? null : result;

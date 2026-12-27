@@ -109,7 +109,7 @@ internal sealed record AppReleaseInfo(
     AppReleaseAsset? InstallerSha256Asset)
 {
     internal bool HasPortablePayload => PortableZipAsset is not null && PortableZipSha256Asset is not null;
-    internal bool HasInstallerPayload => InstallerAsset is not null;
+    internal bool HasInstallerPayload => InstallerAsset is not null && InstallerSha256Asset is not null;
 }
 
 internal sealed record AppUpdateCheckResult(
@@ -686,15 +686,39 @@ internal static class AppUpdateService
         return normalized.StartsWith("Backup-before-update-", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool IsUacCancelledException(Exception? ex) =>
+        ex is System.ComponentModel.Win32Exception w32 && w32.NativeErrorCode == 1223;
+
+    internal static string FormatUpdateFailureMessage(Exception ex, out bool isUserCancelled)
+    {
+        if (ex is OperationCanceledException)
+        {
+            isUserCancelled = true;
+            return UiText.Get("已取消更新。");
+        }
+        if (IsUacCancelledException(ex))
+        {
+            isUserCancelled = true;
+            return UiText.Get("已取消管理员授权，可随时重试更新。");
+        }
+        isUserCancelled = false;
+        return UiText.Format($"自动更新失败：{ex.Message}");
+    }
+
     internal static async Task<string> DownloadAndStageUpdateAsync(
         AppReleaseInfo release,
         IProgress<AppUpdateProgress>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        HttpClient? httpClient = null,
+        AppInstallMode? installModeOverride = null,
+        string? workDirOverride = null)
     {
-        AppInstallMode mode = DetectInstallMode();
+        AppInstallMode mode = installModeOverride ?? DetectInstallMode();
         string safeTag = SanitizePathToken(release.TagName);
-        string workDir = Path.Combine(Path.GetTempPath(), $"WallArchivist-Update-{safeTag}");
-        if (Directory.Exists(workDir))
+        string workDir = !string.IsNullOrWhiteSpace(workDirOverride)
+            ? workDirOverride
+            : Path.Combine(Path.GetTempPath(), $"WallArchivist-Update-{safeTag}");
+        if (string.IsNullOrWhiteSpace(workDirOverride) && Directory.Exists(workDir))
         {
             try { Directory.Delete(workDir, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -704,24 +728,27 @@ internal static class AppUpdateService
         }
         Directory.CreateDirectory(workDir);
 
-        // If installed via Setup and release provides WallArchivist-Setup-*.exe, use Setup directly.
+        // If installed via Setup and release provides WallArchivist-Setup-*.exe + SHA-256, verify & use Setup directly.
         if (mode == AppInstallMode.Installed && release.HasInstallerPayload)
         {
             var installer = release.InstallerAsset!;
+            var installerSha = release.InstallerSha256Asset!;
             string exePath = Path.Combine(workDir, Path.GetFileName(installer.Name));
-            progress?.Report(new AppUpdateProgress(UiText.Format($"正在下载安装程序 {installer.Name}…"), 0));
-            await DownloadFileAsync(installer.DownloadUrl, exePath, installer.SizeBytes, progress, UiText.Get("正在下载安装程序…"), ct).ConfigureAwait(false);
 
-            if (release.InstallerSha256Asset is { } installerSha)
+            progress?.Report(new AppUpdateProgress(UiText.Get("正在获取 SHA-256 校验值…"), 0));
+            string shaText = await DownloadSmallTextAsync(installerSha.DownloadUrl, ct, httpClient).ConfigureAwait(false);
+            if (ParseExpectedSha256(shaText, installer.Name) is null)
+                throw new InvalidDataException(UiText.Get("官方 SHA-256 校验文件格式无效，已中止更新。"));
+
+            progress?.Report(new AppUpdateProgress(UiText.Format($"正在下载安装程序 {installer.Name}…"), 0));
+            await DownloadFileAsync(installer.DownloadUrl, exePath, installer.SizeBytes, progress, UiText.Get("正在下载安装程序…"), ct, httpClient).ConfigureAwait(false);
+
+            progress?.Report(new AppUpdateProgress(UiText.Get("正在校验 SHA-256 完整性…"), null));
+            bool ok = await VerifyFileSha256Async(exePath, shaText, installer.Name, ct).ConfigureAwait(false);
+            if (!ok)
             {
-                progress?.Report(new AppUpdateProgress(UiText.Get("正在校验 SHA-256 完整性…"), null));
-                string shaText = await DownloadSmallTextAsync(installerSha.DownloadUrl, ct).ConfigureAwait(false);
-                bool ok = await VerifyFileSha256Async(exePath, shaText, installer.Name, ct).ConfigureAwait(false);
-                if (!ok)
-                {
-                    TryDeleteFile(exePath);
-                    throw new InvalidDataException(UiText.Get("安装程序 SHA-256 校验失败，已中止更新以保证安全。"));
-                }
+                TryDeleteFile(exePath);
+                throw new InvalidDataException(UiText.Get("安装程序 SHA-256 校验失败，已中止更新以保证安全。"));
             }
 
             return exePath;
@@ -736,12 +763,12 @@ internal static class AppUpdateService
         string zipPath = Path.Combine(workDir, Path.GetFileName(zipAsset.Name));
 
         progress?.Report(new AppUpdateProgress(UiText.Get("正在获取 SHA-256 校验值…"), 0));
-        string shaContent = await DownloadSmallTextAsync(shaAsset.DownloadUrl, ct).ConfigureAwait(false);
+        string shaContent = await DownloadSmallTextAsync(shaAsset.DownloadUrl, ct, httpClient).ConfigureAwait(false);
         if (ParseExpectedSha256(shaContent, zipAsset.Name) is null)
             throw new InvalidDataException(UiText.Get("官方 SHA-256 校验文件格式无效，已中止更新。"));
 
         progress?.Report(new AppUpdateProgress(UiText.Format($"正在下载 {zipAsset.Name}…"), 0));
-        await DownloadFileAsync(zipAsset.DownloadUrl, zipPath, zipAsset.SizeBytes, progress, UiText.Get("正在下载更新包…"), ct).ConfigureAwait(false);
+        await DownloadFileAsync(zipAsset.DownloadUrl, zipPath, zipAsset.SizeBytes, progress, UiText.Get("正在下载更新包…"), ct, httpClient).ConfigureAwait(false);
 
         progress?.Report(new AppUpdateProgress(UiText.Get("正在严格校验 SHA-256…"), 92));
         bool verified = await VerifyFileSha256Async(zipPath, shaContent, zipAsset.Name, ct).ConfigureAwait(false);
@@ -956,12 +983,14 @@ try {
     {
         if (stagedPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            Process.Start(new ProcessStartInfo
+            using var setupProc = Process.Start(new ProcessStartInfo
             {
                 FileName = stagedPath,
                 Arguments = "/CLOSEAPPLICATIONS",
                 UseShellExecute = true
             });
+            if (setupProc is null)
+                throw new InvalidOperationException(UiText.Get("未能启动更新程序，请尝试手动更新。"));
             return;
         }
 
@@ -985,65 +1014,130 @@ try {
         psi.ArgumentList.Add("Hidden");
         psi.ArgumentList.Add("-File");
         psi.ArgumentList.Add(stagedPath);
-        Process.Start(psi);
+        using var psProc = Process.Start(psi);
+        if (psProc is null)
+            throw new InvalidOperationException(UiText.Get("未能启动更新程序，请尝试手动更新。"));
     }
 
-    private static async Task<string> DownloadSmallTextAsync(string url, CancellationToken ct)
+    private static bool IsHtmlMediaType(string? mediaType) =>
+        string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(mediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase);
+
+    internal static async Task<string> DownloadSmallTextAsync(
+        string url,
+        CancellationToken ct,
+        HttpClient? httpClient = null,
+        TimeSpan? timeoutOverride = null)
     {
         if (!IsTrustedHttpsUrl(url))
             throw new InvalidDataException("Untrusted update download host.");
 
+        var client = httpClient ?? SharedClient.Value;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(ShaDownloadTimeout);
-        using var resp = await SharedClient.Value.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        return await ReadBoundedStringAsync(resp.Content, MaxShaFileBytes, timeoutCts.Token).ConfigureAwait(false);
+        timeoutCts.CancelAfter(timeoutOverride ?? ShaDownloadTimeout);
+        try
+        {
+            using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+
+            string? finalUrl = resp.RequestMessage?.RequestUri?.AbsoluteUri;
+            if (!IsTrustedHttpsUrl(finalUrl))
+                throw new InvalidDataException("Untrusted redirect host for update checksum.");
+
+            if (IsHtmlMediaType(resp.Content.Headers.ContentType?.MediaType))
+                throw new InvalidDataException("Update server returned an HTML page instead of a checksum file.");
+
+            return await ReadBoundedStringAsync(resp.Content, MaxShaFileBytes, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(UiText.Get("下载更新包超时，请检查网络后重试。"));
+        }
     }
 
-    private static async Task DownloadFileAsync(
+    internal static async Task DownloadFileAsync(
         string url,
         string destinationPath,
         long expectedSize,
         IProgress<AppUpdateProgress>? progress,
         string stageLabel,
-        CancellationToken ct)
+        CancellationToken ct,
+        HttpClient? httpClient = null,
+        TimeSpan? timeoutOverride = null)
     {
         if (!IsTrustedHttpsUrl(url))
             throw new InvalidDataException("Untrusted update download host.");
 
+        var client = httpClient ?? SharedClient.Value;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(PackageDownloadTimeout);
-        using var resp = await SharedClient.Value.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-
-        long totalBytes = resp.Content.Headers.ContentLength ?? expectedSize;
-        if (totalBytes > MaxDownloadBytes)
-            throw new InvalidDataException("Update package exceeds maximum allowed size.");
-
-        await using var netStream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
-        await using var fileStream = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-
-        byte[] buffer = new byte[81920];
-        long downloaded = 0;
-        int lastReportedPct = -1;
-        while (true)
+        timeoutCts.CancelAfter(timeoutOverride ?? PackageDownloadTimeout);
+        try
         {
-            int read = await netStream.ReadAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
-            if (read == 0) break;
-            downloaded += read;
-            if (downloaded > MaxDownloadBytes)
-                throw new InvalidDataException("Update download exceeded maximum allowed size.");
-            await fileStream.WriteAsync(buffer.AsMemory(0, read), timeoutCts.Token).ConfigureAwait(false);
+            using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
 
-            if (totalBytes > 0)
+            string? finalUrl = resp.RequestMessage?.RequestUri?.AbsoluteUri;
+            if (!IsTrustedHttpsUrl(finalUrl))
+                throw new InvalidDataException("Untrusted redirect host for update download.");
+
+            if (IsHtmlMediaType(resp.Content.Headers.ContentType?.MediaType))
+                throw new InvalidDataException("Update server returned an HTML page instead of an update package.");
+
+            long? headerContentLength = resp.Content.Headers.ContentLength;
+            long totalBytes = headerContentLength ?? expectedSize;
+            if (totalBytes > MaxDownloadBytes)
+                throw new InvalidDataException("Update package exceeds maximum allowed size.");
+
+            long downloaded = 0;
+            try
             {
-                int pct = (int)Math.Clamp(downloaded * 90 / totalBytes, 0, 90);
-                if (pct != lastReportedPct)
+                await using var netStream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+                await using var fileStream = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+
+                byte[] buffer = new byte[81920];
+                int lastReportedPct = -1;
+                while (true)
                 {
-                    lastReportedPct = pct;
-                    progress?.Report(new AppUpdateProgress(stageLabel, pct));
+                    int read = await netStream.ReadAsync(buffer, timeoutCts.Token).ConfigureAwait(false);
+                    if (read == 0) break;
+                    downloaded += read;
+                    if (downloaded > MaxDownloadBytes)
+                        throw new InvalidDataException("Update download exceeded maximum allowed size.");
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), timeoutCts.Token).ConfigureAwait(false);
+
+                    if (totalBytes > 0)
+                    {
+                        int pct = (int)Math.Clamp(downloaded * 90 / totalBytes, 0, 90);
+                        if (pct != lastReportedPct)
+                        {
+                            lastReportedPct = pct;
+                            progress?.Report(new AppUpdateProgress(stageLabel, pct));
+                        }
+                    }
                 }
+                await fileStream.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
             }
+            catch
+            {
+                TryDeleteFile(destinationPath);
+                throw;
+            }
+
+            if (downloaded <= 0)
+            {
+                TryDeleteFile(destinationPath);
+                throw new InvalidDataException("Downloaded update file is empty.");
+            }
+            if (headerContentLength is { } expectedLen && downloaded != expectedLen)
+            {
+                TryDeleteFile(destinationPath);
+                throw new InvalidDataException($"Downloaded update file is truncated ({downloaded} of {expectedLen} bytes).");
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            TryDeleteFile(destinationPath);
+            throw new TimeoutException(UiText.Get("下载更新包超时，请检查网络后重试。"));
         }
     }
 

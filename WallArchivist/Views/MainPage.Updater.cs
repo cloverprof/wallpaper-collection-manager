@@ -515,7 +515,7 @@ public sealed partial class MainPage
                 try
                 {
                     string stagedPath = await AppUpdateService.DownloadAndStageUpdateAsync(activeRelease, progress, token);
-                    if (dialogClosed || token.IsCancellationRequested) return;
+                    if (dialogClosed || App.Current.IsExiting || token.IsCancellationRequested) return;
 
                     progressBar.IsIndeterminate = false;
                     progressBar.Value = 100;
@@ -527,26 +527,36 @@ public sealed partial class MainPage
                 }
                 catch (OperationCanceledException)
                 {
-                    if (!dialogClosed)
+                    if (!dialogClosed && !App.Current.IsExiting)
                     {
                         progressBar.Visibility = Visibility.Collapsed;
+                        progressLabel.Foreground = ThemeService.Brush("TextSecondaryBrush");
                         progressLabel.Text = UiText.Get("已取消更新。");
                     }
                 }
-                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException
-                    or InvalidOperationException or UnauthorizedAccessException or COMException)
+                catch (System.ComponentModel.Win32Exception ex) when (AppUpdateService.IsUacCancelledException(ex))
                 {
-                    if (!dialogClosed)
+                    if (!dialogClosed && !App.Current.IsExiting)
                     {
                         progressBar.Visibility = Visibility.Collapsed;
-                        progressLabel.Foreground = ThemeService.Brush("ErrorBrush");
-                        progressLabel.Text = UiText.Format($"自动更新失败：{ex.Message}");
+                        progressLabel.Foreground = ThemeService.Brush("TextSecondaryBrush");
+                        progressLabel.Text = AppUpdateService.FormatUpdateFailureMessage(ex, out _);
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    if (!dialogClosed && !App.Current.IsExiting)
+                    {
+                        progressBar.Visibility = Visibility.Collapsed;
+                        string msg = AppUpdateService.FormatUpdateFailureMessage(ex, out bool isUserCancelled);
+                        progressLabel.Foreground = ThemeService.Brush(isUserCancelled ? "TextSecondaryBrush" : "ErrorBrush");
+                        progressLabel.Text = msg;
                     }
                 }
                 finally
                 {
                     updating = false;
-                    if (!dialogClosed)
+                    if (!dialogClosed && !App.Current.IsExiting)
                     {
                         checkButton.IsEnabled = true;
                         if (activeRelease is not null)

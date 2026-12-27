@@ -467,35 +467,54 @@ public sealed partial class WallpaperSetsView
 
     private async void RemoveSelectedFromSet_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || !_loaded || _folderId is not { } fromId) return;
+        if (_busy || !_loaded || _isDisposed || _isUnloaded || App.Current.IsExiting || Visibility != Visibility.Visible
+            || _folderId is not { } fromId)
+            return;
         var selectedRows = SelectedSetRows();
         if (selectedRows.Length == 0) return;
 
         var folderIds = selectedRows.Select(static r => r.Folder?.Id).OfType<Guid>().ToArray();
         var itemKeys = selectedRows.Select(static r => r.Item?.Key).OfType<string>().ToArray();
 
-        if (folderIds.Length > 0)
+        try
         {
-            string body = itemKeys.Length > 0
-                ? UiText.Format($"将移除 {itemKeys.Length:N0} 张壁纸引用，并删除 {folderIds.Length:N0} 个子文件夹及其引用。")
-                : UiText.Format($"将删除选中的 {folderIds.Length:N0} 个子文件夹及其引用。");
-            var dialog = SetDialog(UiText.Get("移出此集"),
-                new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
-                UiText.Get("移除"), ContentDialogButton.Close);
-            if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
-        }
+            if (folderIds.Length > 0)
+            {
+                string body = itemKeys.Length > 0
+                    ? UiText.Format($"将移除 {itemKeys.Length:N0} 张壁纸引用，并删除 {folderIds.Length:N0} 个子文件夹及其引用。")
+                    : UiText.Format($"将删除选中的 {folderIds.Length:N0} 个子文件夹及其引用。");
+                var dialog = SetDialog(UiText.Get("移出此集"),
+                    new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+                    UiText.Get("移除"), ContentDialogButton.Close);
+                if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
+                if (_isDisposed || _isUnloaded || App.Current.IsExiting || Visibility != Visibility.Visible
+                    || !_loaded || _folderId != fromId)
+                    return;
+            }
 
-        int removedItems = 0;
-        ChangeDirectory(() =>
+            int removedItems = 0;
+            ChangeDirectory(() =>
+            {
+                if (itemKeys.Length > 0)
+                    removedItems = _store.RemoveWallpapers(fromId, itemKeys);
+                foreach (var fid in folderIds)
+                    _store.RemoveFolder(fid);
+                _onSetsChanged?.Invoke();
+            });
+            int totalRemoved = removedItems + folderIds.Length;
+            if (totalRemoved > 0 && !_isDisposed && !_isUnloaded && !App.Current.IsExiting)
+                SetStatus(UiText.Format($"已移出 {totalRemoved:N0} 项。"));
+        }
+        catch (System.Runtime.InteropServices.COMException ex)
         {
-            if (itemKeys.Length > 0)
-                removedItems = _store.RemoveWallpapers(fromId, itemKeys);
-            foreach (var fid in folderIds)
-                _store.RemoveFolder(fid);
-            _onSetsChanged?.Invoke();
-        });
-        int totalRemoved = removedItems + folderIds.Length;
-        if (totalRemoved > 0) SetStatus(UiText.Format($"已移出 {totalRemoved:N0} 项。"));
+            System.Diagnostics.Debug.WriteLine($"RemoveSelectedFromSet_Click skipped after unload/close: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"RemoveSelectedFromSet_Click failed: {ex.Message}");
+            if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting)
+                SetStatus(UiText.Format($"无法保存壁纸集。{ex.Message}"));
+        }
     }
 
     private void FreezeSelectedSmartSets_Click(object sender, RoutedEventArgs e)

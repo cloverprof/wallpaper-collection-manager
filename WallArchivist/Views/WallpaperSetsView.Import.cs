@@ -128,7 +128,9 @@ public sealed partial class WallpaperSetsView
 
     private async void ImportIntoSet_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _folderId is not { } destination || _sourcePath.Count == 0) return;
+        if (_busy || _isDisposed || _isUnloaded || App.Current.IsExiting || Visibility != Visibility.Visible
+            || _folderId is not { } destination || _sourcePath.Count == 0)
+            return;
         var source = _sourcePath[^1];
         _busy = true;
         SetImportButtonsEnabled(false);
@@ -137,28 +139,59 @@ public sealed partial class WallpaperSetsView
         try
         {
             var tree = await _model.BuildWallpaperSetImportAsync(source.Folder.Name, SourceKeys(), _importRules.ToArray(), source.Wallpapers);
-            var imported = _store.ImportFolder(destination, tree);
+            if (_isDisposed || _isUnloaded || App.Current.IsExiting || Visibility != Visibility.Visible)
+                return;
+
+            // Flush/apply any disk reload triggered while awaiting (e.g. Vault restore/Undo) BEFORE mutating & saving.
+            bool pendingReload = _pendingReloadFromDisk;
+            if (pendingReload)
+                _pendingReloadFromDisk = false;
+
+            var imported = _store.ImportFolderAfterOptionalReload(destination, tree, pendingReload);
+            if (pendingReload)
+                _loaded = true;
+            if (imported is null)
+            {
+                _folderId = null;
+                ShowPage(Page.Directory, UiText.Get("壁纸集已在后台更新，请重新选择目标后导入。"));
+                return;
+            }
+
             _folderId = imported.Id;
             _onSetsChanged?.Invoke();
             ShowPage(Page.Directory, UiText.Format($"已将 {source.Wallpapers.Length:N0} 张壁纸导入「{imported.Name}」。"));
         }
         catch (Exception error) when (IsSetError(error))
         {
-            SetStatus(UiText.Format($"无法导入文件夹。{error.Message}"));
+            if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting)
+                SetStatus(UiText.Format($"无法导入文件夹。{error.Message}"));
+        }
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"ImportIntoSet_Click skipped after unload/close: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"ImportIntoSet_Click unexpected error: {ex.Message}");
+            if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting)
+                SetStatus(UiText.Format($"无法导入文件夹。{ex.Message}"));
         }
         finally
         {
             _busy = false;
-            SetImportButtonsEnabled(true);
-            ImportIntoSetButton.Content = UiText.Format($"导入 {source.Wallpapers.Length:N0} 张");
-            if (_pendingReloadFromDisk)
+            if (!_isDisposed && !_isUnloaded && !App.Current.IsExiting)
             {
-                _pendingReloadFromDisk = false;
-                ReloadFromDisk();
-            }
-            else
-            {
-                RefreshLibrary();
+                SetImportButtonsEnabled(true);
+                ImportIntoSetButton.Content = UiText.Format($"导入 {source.Wallpapers.Length:N0} 张");
+                if (_pendingReloadFromDisk)
+                {
+                    _pendingReloadFromDisk = false;
+                    ReloadFromDisk();
+                }
+                else
+                {
+                    RefreshLibrary();
+                }
             }
         }
     }

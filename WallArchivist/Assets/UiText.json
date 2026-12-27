@@ -4826,6 +4826,10 @@
     "（无标签）": "(No tags)",
     "（预计释放 {0}）": "(est. saves {0})",
     "，并已同步到外部云盘目录。": ", and mirrored to your external sync folder.",
+    "已取消管理员授权，可随时重试更新。": "Administrator permission was cancelled. You can retry the update anytime.",
+    "下载更新包超时，请检查网络后重试。": "Update download timed out. Please check your network and try again.",
+    "未能启动更新程序，请尝试手动更新。": "Could not launch the updater. Please try updating manually.",
+    "壁纸集已在后台更新，请重新选择目标后导入。": "Wallpaper sets were updated in the background. Please select the destination again before importing.",
     "🏆 {0:N0}": "🏆 {0:N0}",
     "🏆 精选": "🏆 Approved"
   }

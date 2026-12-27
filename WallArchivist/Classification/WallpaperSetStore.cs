@@ -523,6 +523,20 @@ internal sealed class WallpaperSetStore(string directory)
         return movedCount;
     }
 
+    public WallpaperSetFolder? ImportFolderAfterOptionalReload(
+        Guid destination,
+        WallpaperSetImport source,
+        bool reloadFromDiskFirst)
+    {
+        if (reloadFromDiskFirst)
+        {
+            Load();
+            if (Find(destination) is not { Kind: WallpaperSetKind.Manual })
+                return null;
+        }
+        return ImportFolder(destination, source);
+    }
+
     public WallpaperSetFolder ImportFolder(Guid destination, WallpaperSetImport source)
     {
         _ = GetManual(destination);

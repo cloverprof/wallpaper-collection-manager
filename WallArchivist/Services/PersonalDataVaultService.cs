@@ -174,6 +174,7 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private DateTimeOffset _lastAutoBackupUtc = DateTimeOffset.MinValue;
     private string? _lastAutoFingerprint;
+    private bool _debouncePending;
     private bool _pendingAutoEnabled;
     private string? _pendingExtraFolder;
     private volatile bool _disposed;
@@ -236,6 +237,11 @@ public sealed class PersonalDataVaultService : IDisposable
         _debounceTimer = new Timer(_ => ExecuteDebouncedBackup(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
+    private bool IsSameProfileDirectory(string profileRoot) =>
+        StringComparer.OrdinalIgnoreCase.Equals(
+            Path.TrimEndingDirectorySeparator(_profileDirectory),
+            Path.TrimEndingDirectorySeparator(profileRoot));
+
     private void FlushLiveStoresForProfile(string profileRoot)
     {
         if (_sessionStateStore is not null)
@@ -250,12 +256,17 @@ public sealed class PersonalDataVaultService : IDisposable
             }
         }
 
-        if (_usageTracker is not null
-            && StringComparer.OrdinalIgnoreCase.Equals(
-                Path.TrimEndingDirectorySeparator(_profileDirectory),
-                Path.TrimEndingDirectorySeparator(profileRoot)))
+        if (_usageTracker is not null && IsSameProfileDirectory(profileRoot))
         {
             _usageTracker.Flush();
+        }
+    }
+
+    private void ReloadLiveStoresForProfile(string profileRoot)
+    {
+        if (_usageTracker is not null && IsSameProfileDirectory(profileRoot))
+        {
+            _usageTracker.Reload();
         }
     }
 
@@ -404,80 +415,95 @@ public sealed class PersonalDataVaultService : IDisposable
         // 1. Strictly inspect & verify checksums + ZipSlip before touching anything in targetProfile.
         var (_, manifest, verifiedPayloads) = ReadAndVerifyPackage(zipPath);
 
-        // 2. Flush any debounced live stores for targetProfile before creating rollback snapshot & merging.
-        FlushLiveStoresForProfile(targetProfile);
-
-        // 3. ALWAYS snapshot current profile to a rollback archive first!
-        string backupsDir = Path.Combine(targetProfile, "Backups");
-        Directory.CreateDirectory(backupsDir);
-        var now = _utcNow();
-        string rollbackPath = Path.Combine(
-            backupsDir,
-            $"pre-import-rollback-{now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{BackupExtension}");
-        _ = ExportBackupPackage(targetProfile, rollbackPath);
-
-        int filesWritten = 0;
-        int filesMerged = 0;
-
-        try
+        // Serialize import with debounced/manual auto-backups so a concurrent timer tick can neither
+        // flush stale pre-import memory over restored files nor snapshot a half-replaced profile.
+        lock (_autoGate)
         {
-            if (mode == VaultImportMode.Replace)
+            _debouncePending = false;
+            if (!_disposed)
+                _debounceTimer.Change(Timeout.Infinite, Timeout.Infinite);
+
+            // 2. Flush any debounced live stores for targetProfile before creating rollback snapshot & merging.
+            FlushLiveStoresForProfile(targetProfile);
+
+            // 3. ALWAYS snapshot current profile to a rollback archive first!
+            string backupsDir = Path.Combine(targetProfile, "Backups");
+            Directory.CreateDirectory(backupsDir);
+            var now = _utcNow();
+            string rollbackPath = Path.Combine(
+                backupsDir,
+                $"pre-import-rollback-{now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{BackupExtension}");
+            _ = ExportBackupPackage(targetProfile, rollbackPath);
+
+            int filesWritten = 0;
+            int filesMerged = 0;
+
+            try
             {
-                var importedSet = new HashSet<string>(verifiedPayloads.Keys, StringComparer.OrdinalIgnoreCase);
-
-                foreach (var (relPath, bytes) in verifiedPayloads)
+                if (mode == VaultImportMode.Replace)
                 {
-                    string destPath = ResolveSafeTargetPath(targetProfile, relPath);
-                    WriteAtomicBytes(destPath, bytes, keepBackup: true);
-                    filesWritten++;
-                }
+                    var importedSet = new HashSet<string>(verifiedPayloads.Keys, StringComparer.OrdinalIgnoreCase);
 
-                // Clear stale curated files that were not present in the replacement backup
-                foreach (string curated in CuratedRelativeFiles)
-                {
-                    if (importedSet.Contains(curated)) continue;
-                    string stalePath = ResolveSafeTargetPath(targetProfile, curated);
-                    if (File.Exists(stalePath))
+                    foreach (var (relPath, bytes) in verifiedPayloads)
                     {
-                        try { File.Delete(stalePath); }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                        WriteAtomicBytes(destPath, bytes, keepBackup: true);
+                        filesWritten++;
+                    }
+
+                    // Clear stale curated files that were not present in the replacement backup
+                    foreach (string curated in CuratedRelativeFiles)
+                    {
+                        if (importedSet.Contains(curated)) continue;
+                        string stalePath = ResolveSafeTargetPath(targetProfile, curated);
+                        if (File.Exists(stalePath))
                         {
-                            Debug.WriteLine($"Could not remove stale file {stalePath} during replace: {ex.Message}");
+                            try { File.Delete(stalePath); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                Debug.WriteLine($"Could not remove stale file {stalePath} during replace: {ex.Message}");
+                            }
                         }
                     }
+                    CleanupStalePresetArtwork(targetProfile, importedSet);
                 }
-                CleanupStalePresetArtwork(targetProfile, importedSet);
-            }
-            else
-            {
-                // Smart Cross-PC Merge mode
-                foreach (var (relPath, importedBytes) in verifiedPayloads)
+                else
                 {
-                    string destPath = ResolveSafeTargetPath(targetProfile, relPath);
-                    if (!File.Exists(destPath))
+                    // Smart Cross-PC Merge mode
+                    foreach (var (relPath, importedBytes) in verifiedPayloads)
                     {
-                        WriteAtomicBytes(destPath, importedBytes, keepBackup: false);
-                        filesWritten++;
-                        continue;
+                        string destPath = ResolveSafeTargetPath(targetProfile, relPath);
+                        if (!File.Exists(destPath))
+                        {
+                            WriteAtomicBytes(destPath, importedBytes, keepBackup: false);
+                            filesWritten++;
+                            continue;
+                        }
+
+                        if (ThemePresetStore.IsPresetArtworkRelativePath(relPath))
+                            continue; // Immutable 32-hex artwork ID already exists locally.
+
+                        byte[] localBytes = ReadBoundedBytes(destPath, MaxBytesForPayload(relPath));
+                        byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
+                        WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
+                        filesMerged++;
                     }
-
-                    if (ThemePresetStore.IsPresetArtworkRelativePath(relPath))
-                        continue; // Immutable 32-hex artwork ID already exists locally.
-
-                    byte[] localBytes = ReadBoundedBytes(destPath, MaxBytesForPayload(relPath));
-                    byte[] mergedBytes = MergeSinglePayloadFile(relPath, localBytes, importedBytes);
-                    WriteAtomicBytes(destPath, mergedBytes, keepBackup: true);
-                    filesMerged++;
                 }
             }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            TryRestoreFromRollbackArchive(rollbackPath, targetProfile);
-            throw;
-        }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                TryRestoreFromRollbackArchive(rollbackPath, targetProfile);
+                ReloadLiveStoresForProfile(targetProfile);
+                throw;
+            }
 
-        return new VaultImportResult(rollbackPath, mode, filesWritten, filesMerged, manifest);
+            // Reload in-memory usage tracker BEFORE releasing _autoGate so any subsequent auto-backup
+            // flushes the restored state instead of clobbering disk with pre-import memory.
+            ReloadLiveStoresForProfile(targetProfile);
+            _lastAutoFingerprint = null;
+
+            return new VaultImportResult(rollbackPath, mode, filesWritten, filesMerged, manifest);
+        }
     }
 
     private void TryRestoreFromRollbackArchive(string rollbackZipPath, string targetProfile)
@@ -519,6 +545,7 @@ public sealed class PersonalDataVaultService : IDisposable
         lock (_autoGate)
         {
             if (_disposed) return;
+            _debouncePending = true;
             _pendingAutoEnabled = enabled;
             _pendingExtraFolder = extraBackupFolder;
             _debounceTimer.Change(Math.Max(250, debounceMs), Timeout.Infinite);
@@ -532,67 +559,77 @@ public sealed class PersonalDataVaultService : IDisposable
         bool allowEmptyProfile = false,
         bool ignoreInterval = false)
     {
+        lock (_autoGate)
+        {
+            return RunAutoBackupLocked(enabled, extraBackupFolder, force, allowEmptyProfile, ignoreInterval);
+        }
+    }
+
+    private AutoBackupRunResult RunAutoBackupLocked(
+        bool enabled,
+        string? extraBackupFolder,
+        bool force,
+        bool allowEmptyProfile,
+        bool ignoreInterval)
+    {
         if (!enabled)
             return new AutoBackupRunResult(false, null, null, false, null, "Auto-backup disabled.");
 
         if (!Directory.Exists(_profileDirectory))
             return new AutoBackupRunResult(false, null, null, false, null, "Profile directory does not exist.");
 
-        lock (_autoGate)
+        var now = _utcNow();
+        if (!force && !ignoreInterval && _lastAutoBackupUtc != DateTimeOffset.MinValue
+            && (now - _lastAutoBackupUtc).TotalSeconds < _minAutoBackupIntervalSeconds)
         {
-            var now = _utcNow();
-            if (!force && !ignoreInterval && _lastAutoBackupUtc != DateTimeOffset.MinValue
-                && (now - _lastAutoBackupUtc).TotalSeconds < _minAutoBackupIntervalSeconds)
+            return new AutoBackupRunResult(false, null, null, false, null, "Debounced.");
+        }
+
+        FlushLiveStoresForProfile(_profileDirectory);
+
+        bool hasData = HasMeaningfulPersonalData(_profileDirectory);
+        string latestPath = Path.Combine(_autoBackupDirectory, LatestAutoBackupFileName);
+
+        // Anti-clobber guard: never overwrite an existing rich auto-backup with a fresh/empty install!
+        if (!hasData && !allowEmptyProfile)
+        {
+            return new AutoBackupRunResult(false, null, null, false, null, "Profile has no personal data yet.");
+        }
+
+        string fingerprint = ComputeProfileFingerprint(_profileDirectory);
+        if (!force && string.Equals(fingerprint, _lastAutoFingerprint, StringComparison.Ordinal) && File.Exists(latestPath))
+        {
+            bool extOk = false;
+            string? extPath = null;
+            if (!string.IsNullOrWhiteSpace(extraBackupFolder))
             {
-                return new AutoBackupRunResult(false, null, null, false, null, "Debounced.");
+                string expectedExternal = Path.Combine(extraBackupFolder.Trim(), LatestAutoBackupFileName);
+                if (!File.Exists(expectedExternal))
+                    extOk = MirrorToExternalFolder(latestPath, extraBackupFolder, out extPath);
             }
+            return new AutoBackupRunResult(false, latestPath, null, extOk, extPath, "No changes since last snapshot.");
+        }
 
-            FlushLiveStoresForProfile(_profileDirectory);
+        try
+        {
+            Directory.CreateDirectory(_autoBackupDirectory);
+            string dailyName = $"{DailyPrefix}{now:yyyyMMdd}{BackupExtension}";
+            string dailyPath = Path.Combine(_autoBackupDirectory, dailyName);
 
-            bool hasData = HasMeaningfulPersonalData(_profileDirectory);
-            string latestPath = Path.Combine(_autoBackupDirectory, LatestAutoBackupFileName);
+            _ = ExportBackupPackage(_profileDirectory, latestPath);
+            CopyAtomicFile(latestPath, dailyPath);
+            PruneDailySnapshotsLocked();
 
-            // Anti-clobber guard: never overwrite an existing rich auto-backup with a fresh/empty install!
-            if (!hasData && !allowEmptyProfile)
-            {
-                return new AutoBackupRunResult(false, null, null, false, null, "Profile has no personal data yet.");
-            }
+            _lastAutoBackupUtc = now;
+            _lastAutoFingerprint = fingerprint;
 
-            string fingerprint = ComputeProfileFingerprint(_profileDirectory);
-            if (!force && string.Equals(fingerprint, _lastAutoFingerprint, StringComparison.Ordinal) && File.Exists(latestPath))
-            {
-                bool extOk = false;
-                string? extPath = null;
-                if (!string.IsNullOrWhiteSpace(extraBackupFolder))
-                {
-                    string expectedExternal = Path.Combine(extraBackupFolder.Trim(), LatestAutoBackupFileName);
-                    if (!File.Exists(expectedExternal))
-                        extOk = MirrorToExternalFolder(latestPath, extraBackupFolder, out extPath);
-                }
-                return new AutoBackupRunResult(false, latestPath, null, extOk, extPath, "No changes since last snapshot.");
-            }
-
-            try
-            {
-                Directory.CreateDirectory(_autoBackupDirectory);
-                string dailyName = $"{DailyPrefix}{now:yyyyMMdd}{BackupExtension}";
-                string dailyPath = Path.Combine(_autoBackupDirectory, dailyName);
-
-                _ = ExportBackupPackage(_profileDirectory, latestPath);
-                CopyAtomicFile(latestPath, dailyPath);
-                PruneDailySnapshotsLocked();
-
-                _lastAutoBackupUtc = now;
-                _lastAutoFingerprint = fingerprint;
-
-                bool mirrored = MirrorToExternalFolder(latestPath, extraBackupFolder, out string? externalPath);
-                return new AutoBackupRunResult(true, latestPath, dailyPath, mirrored, externalPath, null);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-            {
-                Debug.WriteLine($"Layer 1 auto-backup failed safely: {ex.Message}");
-                return new AutoBackupRunResult(false, null, null, false, null, ex.Message);
-            }
+            bool mirrored = MirrorToExternalFolder(latestPath, extraBackupFolder, out string? externalPath);
+            return new AutoBackupRunResult(true, latestPath, dailyPath, mirrored, externalPath, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Debug.WriteLine($"Layer 1 auto-backup failed safely: {ex.Message}");
+            return new AutoBackupRunResult(false, null, null, false, null, ex.Message);
         }
     }
 
@@ -738,6 +775,7 @@ public sealed class PersonalDataVaultService : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            _debouncePending = false;
             _debounceTimer.Dispose();
         }
     }
@@ -745,15 +783,12 @@ public sealed class PersonalDataVaultService : IDisposable
     private void ExecuteDebouncedBackup()
     {
         if (_disposed) return;
-        bool enabled;
-        string? extra;
         lock (_autoGate)
         {
-            if (_disposed) return;
-            enabled = _pendingAutoEnabled;
-            extra = _pendingExtraFolder;
+            if (_disposed || !_debouncePending) return;
+            _debouncePending = false;
+            _ = RunAutoBackupLocked(_pendingAutoEnabled, _pendingExtraFolder, force: false, allowEmptyProfile: false, ignoreInterval: false);
         }
-        _ = RunAutoBackup(enabled, extra, force: false);
     }
 
     private void PruneDailySnapshotsLocked()
@@ -1177,7 +1212,84 @@ public sealed class PersonalDataVaultService : IDisposable
             }
         }
 
+        if (TryGetArrayProperty(impNode, "FilterRecipes", out var impRecipes, out string recipesKeyName) && impRecipes is not null)
+        {
+            if (!TryGetArrayProperty(localNode, "FilterRecipes", out var locRecipes, out _) || locRecipes is null)
+            {
+                localNode[recipesKeyName] = impRecipes.DeepClone();
+            }
+            else
+            {
+                static DateTimeOffset ReadRecipeUpdatedUtc(JsonObject obj)
+                {
+                    var updated = TryReadTimestamp(TryGetPropertyNode(obj, "UpdatedUtc"));
+                    return updated != DateTimeOffset.MinValue
+                        ? updated
+                        : TryReadTimestamp(TryGetPropertyNode(obj, "CreatedUtc"));
+                }
+
+                var byId = new Dictionary<string, (int Index, DateTimeOffset UpdatedUtc)>(StringComparer.OrdinalIgnoreCase);
+                var byName = new Dictionary<string, (int Index, DateTimeOffset UpdatedUtc)>(StringComparer.OrdinalIgnoreCase);
+
+                for (int i = 0; i < locRecipes.Count; i++)
+                {
+                    if (locRecipes[i] is not JsonObject obj) continue;
+                    DateTimeOffset updated = ReadRecipeUpdatedUtc(obj);
+                    string? id = TryGetStringProperty(obj, "Id")?.Trim();
+                    string? name = TryGetStringProperty(obj, "Name")?.Trim();
+                    if (!string.IsNullOrEmpty(id)) byId[id] = (i, updated);
+                    if (!string.IsNullOrEmpty(name)) byName[name] = (i, updated);
+                }
+
+                foreach (var item in impRecipes)
+                {
+                    if (item is not JsonObject obj) continue;
+                    string? id = TryGetStringProperty(obj, "Id")?.Trim();
+                    string? name = TryGetStringProperty(obj, "Name")?.Trim();
+                    if (string.IsNullOrEmpty(id) && string.IsNullOrEmpty(name)) continue;
+
+                    DateTimeOffset impUpdated = ReadRecipeUpdatedUtc(obj);
+                    (int Index, DateTimeOffset UpdatedUtc) existing = default;
+                    bool matched = (!string.IsNullOrEmpty(id) && byId.TryGetValue(id, out existing))
+                        || (!string.IsNullOrEmpty(name) && byName.TryGetValue(name, out existing));
+
+                    if (matched)
+                    {
+                        if (impUpdated > existing.UpdatedUtc)
+                        {
+                            locRecipes[existing.Index] = obj.DeepClone();
+                            if (!string.IsNullOrEmpty(id)) byId[id] = (existing.Index, impUpdated);
+                            if (!string.IsNullOrEmpty(name)) byName[name] = (existing.Index, impUpdated);
+                        }
+                    }
+                    else
+                    {
+                        int idx = locRecipes.Count;
+                        locRecipes.Add(obj.DeepClone());
+                        if (!string.IsNullOrEmpty(id)) byId[id] = (idx, impUpdated);
+                        if (!string.IsNullOrEmpty(name)) byName[name] = (idx, impUpdated);
+                    }
+                }
+            }
+        }
+
         return Encoding.UTF8.GetBytes(localNode.ToJsonString(ClassificationRules.JsonOptions));
+    }
+
+    private static bool TryGetArrayProperty(JsonObject parent, string targetName, out JsonArray? value, out string actualKey)
+    {
+        foreach (var kv in parent)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(kv.Key, targetName))
+            {
+                actualKey = kv.Key;
+                value = kv.Value as JsonArray;
+                return value is not null;
+            }
+        }
+        actualKey = targetName;
+        value = null;
+        return false;
     }
 
     private static bool TryGetObjectProperty(JsonObject parent, string targetName, out JsonObject? value, out string actualKey)
