@@ -585,19 +585,42 @@ namespace WallArchivist.Services
 
                 using var command = StartEngineProcess(executable, "-control", "revealWallpaper", "-id",
                     reference[workshopPrefix.Length..]);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                try
-                {
-                    await command.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-                {
-                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout());
-                }
-                if (command.ExitCode != 0)
-                    throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout(command.ExitCode));
+                await WaitForRelayExitOrKillAsync(command, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
             finally { _configurationGate.Release(); }
+        }
+
+        internal static async Task WaitForRelayExitOrKillAsync(Process command, TimeSpan timeout)
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            try
+            {
+                await command.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                TryTerminateTimedOutRelay(command);
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout());
+            }
+            if (command.ExitCode != 0)
+                throw new WorkshopDiagnosticException(WorkshopDiagnostics.WeIpcTimeout(command.ExitCode));
+        }
+
+        internal static void TryTerminateTimedOutRelay(Process command)
+        {
+            try
+            {
+                if (!command.HasExited)
+                    command.Kill(entireProcessTree: false);
+            }
+            catch (InvalidOperationException)
+            {
+                // Process already exited or has no associated OS handle.
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                Debug.WriteLine($"Timed-out Wallpaper Engine relay kill skipped: {ex.Message}");
+            }
         }
 
         private static ProcessStartInfo EngineStartInfo(string executable) => new(executable)

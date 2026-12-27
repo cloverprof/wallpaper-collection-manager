@@ -20,12 +20,15 @@ namespace WallArchivist.Services
         private uint _taskbarCreatedMessage;
         private bool _visible;
         private bool _disposed;
+        private bool _subclassed;
+        private bool _menuOpen;
         private NOTIFYICONDATA _notifyIconData;
-        private IntPtr _originalWndProc;
-        private WndProcDelegate? _wndProcDelegate;
+        private SubclassProc? _subclassProc;
 
         public void Initialize(Window window)
         {
+            if (_disposed) return;
+            RemoveWindowSubclassSafe();
             _window = window;
             _windowHandle = WinRT.Interop.WindowNative.GetWindowHandle(window);
             _taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
@@ -48,123 +51,178 @@ namespace WallArchivist.Services
 
         private void SubclassWindow()
         {
-            _wndProcDelegate = new WndProcDelegate(WndProc);
-            _originalWndProc = SetWindowLongPtr(_windowHandle, GWL_WNDPROC, Marshal.GetFunctionPointerForDelegate(_wndProcDelegate));
+            if (_windowHandle == IntPtr.Zero || _subclassed) return;
+            var proc = new SubclassProc(OnSubclassMessage);
+            if (SetWindowSubclass(_windowHandle, proc, SubclassId, 0))
+            {
+                _subclassProc = proc;
+                _subclassed = true;
+            }
         }
 
-        private IntPtr WndProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam)
+        private nint OnSubclassMessage(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
         {
-            if (uMsg == WM_TRAYICON)
+            var activeProc = _subclassProc;
+            try
             {
-                HandleTrayIconMessage(lParam);
-            }
-            else if (uMsg == _taskbarCreatedMessage)
-            {
-                // Recreate tray icon when taskbar is restarted
-                if (_visible)
+                if (message == WM_NCDESTROY)
                 {
-                    AddTrayIcon();
+                    RemoveWindowSubclassSafe();
+                    return DefSubclassProc(hwnd, message, wParam, lParam);
                 }
-            }
 
-            return CallWindowProc(_originalWndProc, hWnd, uMsg, wParam, lParam);
+                if (!_disposed)
+                {
+                    try
+                    {
+                        if (message == WM_TRAYICON)
+                        {
+                            HandleTrayIconMessage(lParam);
+                        }
+                        else if (_taskbarCreatedMessage != 0 && message == _taskbarCreatedMessage)
+                        {
+                            // Recreate tray icon when taskbar is restarted
+                            if (_visible)
+                            {
+                                AddTrayIcon();
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Tray subclass message 0x{message:X} failed: {ex.Message}");
+                    }
+                }
+
+                return DefSubclassProc(hwnd, message, wParam, lParam);
+            }
+            finally
+            {
+                GC.KeepAlive(activeProc);
+            }
         }
 
-        private void HandleTrayIconMessage(IntPtr lParam)
+        private void HandleTrayIconMessage(nint lParam)
         {
-            uint message = (uint)lParam;
+            if (_disposed || App.Current.IsExiting) return;
+            uint message = unchecked((uint)lParam);
             switch (message)
             {
                 case WM_LBUTTONUP:
                     _window?.DispatcherQueue.TryEnqueue(App.Current.ToggleMainWindowVisibility);
                     break;
                 case WM_RBUTTONUP:
-                    ShowContextMenu();
+                    _window?.DispatcherQueue.TryEnqueue(ShowContextMenu);
                     break;
             }
         }
 
         private void ShowContextMenu()
         {
-            // Get cursor position
-            POINT pt;
-            GetCursorPos(out pt);
+            if (_disposed || _menuOpen || _windowHandle == IntPtr.Zero || App.Current.IsExiting)
+                return;
 
-            // Create popup menu
-            IntPtr hMenu = CreatePopupMenu();
-            if (hMenu == IntPtr.Zero) return;
-
-            const uint idOpenWindow = 1;
-            const uint idToggleDock = 2;
-            const uint idRandomWallpaper = 3;
-            const uint idToggleFx = 4;
-            const uint idAutoStart = 5;
-            const uint idExit = 6;
-
-            bool dockEnabled = App.Current.IsDockEnabled;
-            bool fxPaused = App.Current.IsDesktopFxPaused;
-            bool autoStartEnabled = StartupRegistration.IsEnabled();
-
-            AppendMenu(hMenu, MF_STRING, idOpenWindow, UiText.Get("打开主窗口"));
-            AppendMenu(hMenu, MF_STRING | (dockEnabled ? MF_CHECKED : 0), idToggleDock, UiText.Get("切换贴边停靠"));
-            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            bool canStepBack = App.Current.CanStepBackWallpaperFromTray();
-            bool publicModeActive = App.Current.IsPublicModeActiveFromTray();
-            const uint idPrevWallpaper = 1007;
-            const uint idTogglePublicMode = 1008;
-            AppendMenu(hMenu, MF_STRING, idRandomWallpaper, UiText.Get("随机换一张壁纸"));
-            AppendMenu(hMenu, MF_STRING | (canStepBack ? 0u : 0x00000001u), idPrevWallpaper, UiText.Get("回到上一张壁纸"));
-            AppendMenu(hMenu, MF_STRING | (publicModeActive ? MF_CHECKED : 0), idTogglePublicMode, UiText.Get("公共场合模式（仅全年龄）"));
-            AppendMenu(hMenu, MF_STRING, idToggleFx, fxPaused ? UiText.Get("恢复桌面滤镜") : UiText.Get("暂停桌面滤镜"));
-            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING | (autoStartEnabled ? MF_CHECKED : 0), idAutoStart, UiText.Get("开机自动启动"));
-            AppendMenu(hMenu, MF_SEPARATOR, 0, null);
-            AppendMenu(hMenu, MF_STRING, idExit, UiText.Format($"退出 {AppIdentity.Name}"));
-
-            // Set foreground window to ensure menu appears and dismisses properly when clicking outside
-            SetForegroundWindow(_windowHandle);
-
-            uint result = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, _windowHandle, IntPtr.Zero);
-            PostMessage(_windowHandle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
-
-            DestroyMenu(hMenu);
-
-            if (result == idOpenWindow)
+            _menuOpen = true;
+            try
             {
-                _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
-            }
-            else if (result == idToggleDock)
-            {
-                _window?.DispatcherQueue.TryEnqueue(App.Current.ToggleDockMode);
-            }
-            else if (result == idRandomWallpaper)
-            {
-                _window?.DispatcherQueue.TryEnqueue(App.Current.PickRandomWallpaperFromTray);
-            }
-            else if (result == idPrevWallpaper)
-            {
-                _window?.DispatcherQueue.TryEnqueue(App.Current.StepBackWallpaperFromTray);
-            }
-            else if (result == idTogglePublicMode)
-            {
-                _window?.DispatcherQueue.TryEnqueue(App.Current.TogglePublicModeFromTray);
-            }
-            else if (result == idToggleFx)
-            {
-                _window?.DispatcherQueue.TryEnqueue(() => _ = App.Current.ToggleDesktopFxPaused());
-            }
-            else if (result == idAutoStart)
-            {
-                bool target = !autoStartEnabled;
-                _window?.DispatcherQueue.TryEnqueue(() =>
+                // Get cursor position
+                GetCursorPos(out POINT pt);
+
+                // Create popup menu
+                IntPtr hMenu = CreatePopupMenu();
+                if (hMenu == IntPtr.Zero) return;
+
+                const uint idOpenWindow = 1;
+                const uint idToggleDock = 2;
+                const uint idRandomWallpaper = 3;
+                const uint idToggleFx = 4;
+                const uint idAutoStart = 5;
+                const uint idExit = 6;
+                const uint idPrevWallpaper = 1007;
+                const uint idTogglePublicMode = 1008;
+
+                bool autoStartEnabled;
+                uint result;
+                try
                 {
-                    if (!StartupRegistration.TrySetEnabled(target, out string? error) && !string.IsNullOrWhiteSpace(error))
-                        System.Diagnostics.Debug.WriteLine($"Tray startup toggle failed: {error}");
-                });
+                    bool dockEnabled = App.Current.IsDockEnabled;
+                    bool fxPaused = App.Current.IsDesktopFxPaused;
+                    autoStartEnabled = StartupRegistration.IsEnabled();
+
+                    AppendMenu(hMenu, MF_STRING, idOpenWindow, UiText.Get("打开主窗口"));
+                    AppendMenu(hMenu, MF_STRING | (dockEnabled ? MF_CHECKED : 0), idToggleDock, UiText.Get("切换贴边停靠"));
+                    AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+                    bool canStepBack = App.Current.CanStepBackWallpaperFromTray();
+                    bool publicModeActive = App.Current.IsPublicModeActiveFromTray();
+                    AppendMenu(hMenu, MF_STRING, idRandomWallpaper, UiText.Get("随机换一张壁纸"));
+                    AppendMenu(hMenu, MF_STRING | (canStepBack ? 0u : 0x00000001u), idPrevWallpaper, UiText.Get("回到上一张壁纸"));
+                    AppendMenu(hMenu, MF_STRING | (publicModeActive ? MF_CHECKED : 0), idTogglePublicMode, UiText.Get("公共场合模式（仅全年龄）"));
+                    AppendMenu(hMenu, MF_STRING, idToggleFx, fxPaused ? UiText.Get("恢复桌面滤镜") : UiText.Get("暂停桌面滤镜"));
+                    AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+                    AppendMenu(hMenu, MF_STRING | (autoStartEnabled ? MF_CHECKED : 0), idAutoStart, UiText.Get("开机自动启动"));
+                    AppendMenu(hMenu, MF_SEPARATOR, 0, null);
+                    AppendMenu(hMenu, MF_STRING, idExit, UiText.Format($"退出 {AppIdentity.Name}"));
+
+                    // Set foreground window to ensure menu appears and dismisses properly when clicking outside
+                    SetForegroundWindow(_windowHandle);
+
+                    result = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, _windowHandle, IntPtr.Zero);
+                    if (!_disposed && _windowHandle != IntPtr.Zero)
+                        PostMessage(_windowHandle, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+                }
+                finally
+                {
+                    DestroyMenu(hMenu);
+                }
+
+                if (result == 0 || _disposed || App.Current.IsExiting)
+                    return;
+
+                if (result == idOpenWindow)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.OpenWindowedMode);
+                }
+                else if (result == idToggleDock)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.ToggleDockMode);
+                }
+                else if (result == idRandomWallpaper)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.PickRandomWallpaperFromTray);
+                }
+                else if (result == idPrevWallpaper)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.StepBackWallpaperFromTray);
+                }
+                else if (result == idTogglePublicMode)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(App.Current.TogglePublicModeFromTray);
+                }
+                else if (result == idToggleFx)
+                {
+                    _window?.DispatcherQueue.TryEnqueue(() => _ = App.Current.ToggleDesktopFxPaused());
+                }
+                else if (result == idAutoStart)
+                {
+                    bool target = !autoStartEnabled;
+                    _window?.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!StartupRegistration.TrySetEnabled(target, out string? error) && !string.IsNullOrWhiteSpace(error))
+                            System.Diagnostics.Debug.WriteLine($"Tray startup toggle failed: {error}");
+                    });
+                }
+                else if (result == idExit)
+                {
+                    ExitApplication();
+                }
             }
-            else if (result == idExit)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                ExitApplication();
+                System.Diagnostics.Debug.WriteLine($"Tray context menu failed: {ex.Message}");
+            }
+            finally
+            {
+                _menuOpen = false;
             }
         }
 
@@ -235,7 +293,7 @@ namespace WallArchivist.Services
 
         public void Show()
         {
-            if (!_visible)
+            if (!_visible && !_disposed)
             {
                 AddTrayIcon();
                 _visible = true;
@@ -261,10 +319,14 @@ namespace WallArchivist.Services
         {
             if (!_disposed)
             {
+                _disposed = true;
+
                 if (disposing)
                 {
+                    if (_menuOpen && _windowHandle != IntPtr.Zero)
+                        PostMessage(_windowHandle, WM_CANCELMODE, IntPtr.Zero, IntPtr.Zero);
                     Hide();
-                    RestoreWindowProc();
+                    RemoveWindowSubclassSafe();
                 }
 
                 if (_notifyIconData.hIcon != IntPtr.Zero)
@@ -272,18 +334,19 @@ namespace WallArchivist.Services
                     DestroyIcon(_notifyIconData.hIcon);
                     _notifyIconData.hIcon = IntPtr.Zero;
                 }
-
-                _disposed = true;
             }
         }
 
-        private void RestoreWindowProc()
+        private void RemoveWindowSubclassSafe()
         {
-            if (_originalWndProc != IntPtr.Zero)
+            if (!_subclassed) return;
+            _subclassed = false;
+            var proc = _subclassProc;
+            if (_windowHandle != IntPtr.Zero && proc is not null)
             {
-                SetWindowLongPtr(_windowHandle, GWL_WNDPROC, _originalWndProc);
-                _originalWndProc = IntPtr.Zero;
+                RemoveWindowSubclass(_windowHandle, proc, SubclassId);
             }
+            _subclassProc = null;
         }
 
         ~TrayIconService()
@@ -299,11 +362,13 @@ namespace WallArchivist.Services
         private const uint NIF_TIP = 0x00000004;
         private const uint NIF_MESSAGE = 0x00000001;
         private const uint NIF_SHOWTIP = 0x00000080;
+        private const nuint SubclassId = 0x5741_5452;
         private const uint WM_NULL = 0x0000;
+        private const uint WM_CANCELMODE = 0x001F;
+        private const uint WM_NCDESTROY = 0x0082;
         private const uint WM_TRAYICON = 0x8000;
         private const uint WM_LBUTTONUP = 0x0202;
         private const uint WM_RBUTTONUP = 0x0205;
-        private const int GWL_WNDPROC = -4;
         private const uint MF_STRING = 0x00000000;
         private const uint MF_CHECKED = 0x00000008;
         private const uint MF_SEPARATOR = 0x00000800;
@@ -312,8 +377,8 @@ namespace WallArchivist.Services
         private const uint IMAGE_ICON = 1;
         private const uint LR_LOADFROMFILE = 0x0010;
 
-        // Delegate for window procedure
-        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+        // Delegate for comctl32 subclass procedure (shares chain safely with WindowChrome & WinUI)
+        private delegate nint SubclassProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
 
         // Windows API functions
         [DllImport("shell32.dll", CharSet = CharSet.Auto)]
@@ -334,11 +399,14 @@ namespace WallArchivist.Services
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+        [DllImport("comctl32.dll")]
+        private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nuint data);
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+        [DllImport("comctl32.dll")]
+        private static extern bool RemoveWindowSubclass(nint hwnd, SubclassProc proc, nuint id);
+
+        [DllImport("comctl32.dll")]
+        private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool GetCursorPos(out POINT lpPoint);
