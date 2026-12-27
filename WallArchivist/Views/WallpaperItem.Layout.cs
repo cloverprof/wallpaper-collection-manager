@@ -100,6 +100,18 @@ public sealed partial class WallpaperItem
     private static Color _lastOrganizerSourceAccent;
     private static Microsoft.UI.Input.InputCursor? _handCursor;
 
+    private readonly record struct CardLayoutStamp(
+        CardInfoLayout InfoLayout,
+        CardDensity Density,
+        CardAspectRatio AspectRatio,
+        int TitleLines,
+        bool FillPreviews,
+        int TileRadius,
+        bool IsFolder,
+        bool GalleryHasFolders,
+        bool HasOrganizerDisplay);
+
+    private CardLayoutStamp? _lastCardLayoutStamp;
     private CardInfoLayout _currentInfoLayout = CardInfoLayout.Footer;
     private bool _galleryHasFolders;
     private bool _showTypeBadge = true;
@@ -240,6 +252,13 @@ public sealed partial class WallpaperItem
         {
             _coverBottomLuma = null;
             if (applyBrushes) ApplyOverlaySurfaceBrushes(prefs);
+        }
+        else if (_lumaCts is not null)
+        {
+            // Avoid canceling and restarting an identical in-flight bottom-luma sample when
+            // ApplyCardLayoutAndBadges and RefreshPreview run back-to-back during card bind.
+            if (applyBrushes) ApplyOverlaySurfaceBrushes(prefs);
+            return;
         }
 
         int gen = ++_lumaGeneration;
@@ -576,8 +595,17 @@ public sealed partial class WallpaperItem
         _showSizeBadge = prefs.CardShowSizeBadge;
         _showRatingBadge = prefs.CardShowRatingBadge;
 
-        Tile.CornerRadius = new CornerRadius(radius);
-        Art.CornerRadius = new CornerRadius(innerRadius);
+        var layoutStamp = new CardLayoutStamp(
+            prefs.CardInfoLayout,
+            prefs.CardDensity,
+            prefs.CardAspectRatio,
+            prefs.CardTitleLines,
+            prefs.FillPreviews,
+            radius,
+            isFolder,
+            _galleryHasFolders,
+            _organizerDisplay is not null);
+        bool layoutGeometryChanged = _lastCardLayoutStamp != layoutStamp;
 
         // Subtle stacked-sheet lip marks folders across all modes (FolderIcon has been removed).
         if (CardLayoutSpec.ShowsFolderTopPeek(isFolder, prefs.CardInfoLayout))
@@ -590,80 +618,93 @@ public sealed partial class WallpaperItem
             FolderPeek.Visibility = Visibility.Collapsed;
         }
 
-        var stretch = prefs.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
-        PreviewImage.Stretch = stretch;
-        StandbyImage.Stretch = stretch;
-        BandImage.Stretch = stretch;
+        if (layoutGeometryChanged)
+        {
+            Tile.CornerRadius = new CornerRadius(radius);
+            Art.CornerRadius = new CornerRadius(innerRadius);
 
-        // Crisp typographic scale (folders stay Bold & larger for quick directory scanning).
-        int maxLines = CardLayoutSpec.ResolveTitleMaxLines(prefs.CardTitleLines);
-        double titleFont = isFolder
-            ? CardLayoutSpec.FolderTitleFontSize(prefs.CardDensity)
-            : CardLayoutSpec.TitleFontSize(prefs.CardDensity);
-        double titleLineHeight = isFolder
-            ? CardLayoutSpec.FolderTitleLineHeight(prefs.CardDensity)
-            : CardLayoutSpec.TitleLineHeight(prefs.CardDensity);
-        double metaFont = isFolder
-            ? CardLayoutSpec.FolderMetaFontSize(prefs.CardDensity)
-            : CardLayoutSpec.MetaFontSize(prefs.CardDensity);
+            var stretch = prefs.FillPreviews ? Stretch.UniformToFill : Stretch.Uniform;
+            PreviewImage.Stretch = stretch;
+            StandbyImage.Stretch = stretch;
+            BandImage.Stretch = stretch;
 
-        TitleText.FontSize = titleFont;
-        TitleText.FontWeight = isFolder ? FontWeights.Bold : FontWeights.SemiBold;
-        TitleText.LineHeight = titleLineHeight;
-        TitleText.MaxLines = maxLines;
-        TitleText.TextWrapping = maxLines > 1 ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        MetaStack.Spacing = isFolder ? CardLayoutSpec.FolderMetaSpacing(prefs.CardDensity) : CardLayoutSpec.SingleMetaSpacing(prefs.CardDensity);
-        MetaRow.MinHeight = isFolder ? CardLayoutSpec.FolderMetaRowMinHeight(prefs.CardDensity) : CardLayoutSpec.SingleMetaRowMinHeight(prefs.CardDensity);
-        MetaLeftText.FontSize = metaFont;
-        MetaLeftText.FontWeight = isOverlay || _organizerDisplay is not null ? FontWeights.Medium : FontWeights.Normal;
-        MetaRightText.FontSize = metaFont;
-        MetaRightText.FontWeight = isOverlay ? FontWeights.Medium : FontWeights.Normal;
+            // Crisp typographic scale (folders stay Bold & larger for quick directory scanning).
+            int maxLines = CardLayoutSpec.ResolveTitleMaxLines(prefs.CardTitleLines);
+            double titleFont = isFolder
+                ? CardLayoutSpec.FolderTitleFontSize(prefs.CardDensity)
+                : CardLayoutSpec.TitleFontSize(prefs.CardDensity);
+            double titleLineHeight = isFolder
+                ? CardLayoutSpec.FolderTitleLineHeight(prefs.CardDensity)
+                : CardLayoutSpec.TitleLineHeight(prefs.CardDensity);
+            double metaFont = isFolder
+                ? CardLayoutSpec.FolderMetaFontSize(prefs.CardDensity)
+                : CardLayoutSpec.MetaFontSize(prefs.CardDensity);
+
+            TitleText.FontSize = titleFont;
+            TitleText.FontWeight = isFolder ? FontWeights.Bold : FontWeights.SemiBold;
+            TitleText.LineHeight = titleLineHeight;
+            TitleText.MaxLines = maxLines;
+            TitleText.TextWrapping = maxLines > 1 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            MetaStack.Spacing = isFolder ? CardLayoutSpec.FolderMetaSpacing(prefs.CardDensity) : CardLayoutSpec.SingleMetaSpacing(prefs.CardDensity);
+            MetaRow.MinHeight = isFolder ? CardLayoutSpec.FolderMetaRowMinHeight(prefs.CardDensity) : CardLayoutSpec.SingleMetaRowMinHeight(prefs.CardDensity);
+            MetaLeftText.FontSize = metaFont;
+            MetaLeftText.FontWeight = isOverlay || _organizerDisplay is not null ? FontWeights.Medium : FontWeights.Normal;
+            MetaRightText.FontSize = metaFont;
+            MetaRightText.FontWeight = isOverlay ? FontWeights.Medium : FontWeights.Normal;
+        }
+
         Art.Opacity = _organizerDisplay is { IsPendingRemoval: true } ? 0.55 : 1.0;
 
         if (isCleanOverlay)
         {
-            Grid.SetRow(MetaHost, 0);
-            MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
-            MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
-            MetaHost.Height = double.NaN;
-            MetaHost.MinHeight = 0;
-            MetaHost.Margin = ZeroThickness;
-            MetaHost.Padding = prefs.CardDensity switch
+            if (layoutGeometryChanged)
             {
-                CardDensity.Compact => CleanOverlayCompactPadding,
-                CardDensity.Large => CleanOverlayLargePadding,
-                _ => CleanOverlayStandardPadding
-            };
-            MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
-            MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
+                Grid.SetRow(MetaHost, 0);
+                MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
+                MetaHost.Height = double.NaN;
+                MetaHost.MinHeight = 0;
+                MetaHost.Margin = ZeroThickness;
+                MetaHost.Padding = prefs.CardDensity switch
+                {
+                    CardDensity.Compact => CleanOverlayCompactPadding,
+                    CardDensity.Large => CleanOverlayLargePadding,
+                    _ => CleanOverlayStandardPadding
+                };
+                MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
+                MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
+            }
 
             UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
         }
         else if (isOverlay)
         {
-            var pad = isFolder
-                ? (prefs.CardDensity switch
-                {
-                    CardDensity.Compact => OverlayFolderCompactPadding,
-                    CardDensity.Large => OverlayFolderLargePadding,
-                    _ => OverlayFolderPadding
-                })
-                : (prefs.CardDensity switch
-                {
-                    CardDensity.Compact => OverlaySingleCompactPadding,
-                    CardDensity.Large => OverlaySingleLargePadding,
-                    _ => OverlaySinglePadding
-                });
-            Grid.SetRow(MetaHost, 0);
-            MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
-            MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
-            MetaHost.Margin = ZeroThickness;
-            MetaHost.Height = double.NaN;
-            // Anchor MinHeight to 1 line so single-line cards hug text and 2-line titles grow cleanly.
-            MetaHost.MinHeight = CardLayoutSpec.OverlayMetaMinHeight(1, prefs.CardDensity, isFolder, prefs.CardAspectRatio);
-            MetaHost.Padding = pad;
-            MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
-            MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
+            if (layoutGeometryChanged)
+            {
+                var pad = isFolder
+                    ? (prefs.CardDensity switch
+                    {
+                        CardDensity.Compact => OverlayFolderCompactPadding,
+                        CardDensity.Large => OverlayFolderLargePadding,
+                        _ => OverlayFolderPadding
+                    })
+                    : (prefs.CardDensity switch
+                    {
+                        CardDensity.Compact => OverlaySingleCompactPadding,
+                        CardDensity.Large => OverlaySingleLargePadding,
+                        _ => OverlaySinglePadding
+                    });
+                Grid.SetRow(MetaHost, 0);
+                MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                MetaHost.VerticalAlignment = VerticalAlignment.Bottom;
+                MetaHost.Margin = ZeroThickness;
+                MetaHost.Height = double.NaN;
+                // Anchor MinHeight to 1 line so single-line cards hug text and 2-line titles grow cleanly.
+                MetaHost.MinHeight = CardLayoutSpec.OverlayMetaMinHeight(1, prefs.CardDensity, isFolder, prefs.CardAspectRatio);
+                MetaHost.Padding = pad;
+                MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
+                MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
+            }
 
             UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
         }
@@ -671,33 +712,37 @@ public sealed partial class WallpaperItem
         {
             ClearFrostedBand();
             ClearTextGlyphShadows();
-            bool useFolderFooter = isFolder || _galleryHasFolders;
-            double footerHeight = CardLayoutSpec.MetadataBarHeight(
-                prefs.CardInfoLayout, maxLines, prefs.CardDensity, hasFolders: useFolderFooter);
-            Grid.SetRow(MetaHost, 1);
-            MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
-            MetaHost.VerticalAlignment = VerticalAlignment.Stretch;
-            MetaHost.Margin = ZeroThickness;
-            MetaHost.MinHeight = 0;
-            MetaHost.Height = footerHeight;
-            MetaHost.Padding = isFolder
-                ? (prefs.CardDensity switch
-                {
-                    CardDensity.Compact => FooterFolderCompactPadding,
-                    CardDensity.Large => FooterFolderLargePadding,
-                    _ => FooterFolderPadding
-                })
-                : (prefs.CardDensity switch
-                {
-                    CardDensity.Compact => FooterSingleCompactPadding,
-                    CardDensity.Large => FooterSingleLargePadding,
-                    _ => FooterSinglePadding
-                });
-            MetaHost.CornerRadius = ZeroCornerRadius;
-            MetaHost.Background = TransparentBrush;
-            MetaHost.BorderBrush = TransparentBrush;
-            MetaHost.BorderThickness = ZeroThickness;
-            MetaStack.VerticalAlignment = VerticalAlignment.Top;
+            if (layoutGeometryChanged)
+            {
+                int maxLines = CardLayoutSpec.ResolveTitleMaxLines(prefs.CardTitleLines);
+                bool useFolderFooter = isFolder || _galleryHasFolders;
+                double footerHeight = CardLayoutSpec.MetadataBarHeight(
+                    prefs.CardInfoLayout, maxLines, prefs.CardDensity, hasFolders: useFolderFooter);
+                Grid.SetRow(MetaHost, 1);
+                MetaHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+                MetaHost.VerticalAlignment = VerticalAlignment.Stretch;
+                MetaHost.Margin = ZeroThickness;
+                MetaHost.MinHeight = 0;
+                MetaHost.Height = footerHeight;
+                MetaHost.Padding = isFolder
+                    ? (prefs.CardDensity switch
+                    {
+                        CardDensity.Compact => FooterFolderCompactPadding,
+                        CardDensity.Large => FooterFolderLargePadding,
+                        _ => FooterFolderPadding
+                    })
+                    : (prefs.CardDensity switch
+                    {
+                        CardDensity.Compact => FooterSingleCompactPadding,
+                        CardDensity.Large => FooterSingleLargePadding,
+                        _ => FooterSinglePadding
+                    });
+                MetaHost.CornerRadius = ZeroCornerRadius;
+                MetaHost.Background = TransparentBrush;
+                MetaHost.BorderBrush = TransparentBrush;
+                MetaHost.BorderThickness = ZeroThickness;
+                MetaStack.VerticalAlignment = VerticalAlignment.Top;
+            }
 
             // Adaptive ink on glass: secondary text always uses adaptive ink x 0.72.
             Brush titleBrush = isLightSurface != themeLight
@@ -709,6 +754,8 @@ public sealed partial class WallpaperItem
             if (_organizerDisplay is not null)
                 SyncOrganizerFooterGlyphShadow(prefs);
         }
+
+        _lastCardLayoutStamp = layoutStamp;
 
         UpdateMetadataRow(Cover);
         UpdatePinBadge(prefs);

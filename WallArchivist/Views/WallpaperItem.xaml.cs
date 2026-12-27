@@ -231,6 +231,7 @@ public sealed partial class WallpaperItem : UserControl
 
     private void ClearHover()
     {
+        if (!_hovered && !_focused) return;
         _hovered = false;
         _focused = false;
         SyncHoverAndFocusVisuals();
@@ -616,7 +617,7 @@ public sealed partial class WallpaperItem : UserControl
         ClearLayer(StandbyImage, zIndex: 1);
         ClearFrostedBand();
 
-        if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        if (ImageCachePathHelper.IsGifPath(path))
         {
             // Keep clean Art background while GIF decodes; icon only appears if decode fails.
             PreviewPlaceholder.Visibility = Visibility.Collapsed;

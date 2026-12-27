@@ -46,9 +46,17 @@ internal sealed record SearchClause(
     public bool NeedsWordBoundary => (IsVariant || Alternatives.Length > 0)
         && NormalizedValue.Length is 2 or 3 && char.IsAsciiLetter(NormalizedValue[0]);
 
-    public bool Contains(string? text) => text is not null
-        && ((!NeedsWordBoundary && text.Contains(RawValue, StringComparison.OrdinalIgnoreCase))
-            || TextKey.ContainsNormalized(text, NormalizedValue, NeedsWordBoundary));
+    private readonly bool _rawEqualsNormalized = string.Equals(RawValue, NormalizedValue, StringComparison.OrdinalIgnoreCase);
+
+    public bool Contains(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        bool checkOrdinal = !NeedsWordBoundary;
+        if (checkOrdinal && text.Contains(RawValue, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return TextKey.ContainsNormalized(text, NormalizedValue, NeedsWordBoundary,
+            skipOrdinalFastCheck: checkOrdinal && _rawEqualsNormalized);
+    }
 
     public SearchClause[] Alternatives { get; init; } = [];
     public SearchClause[] OriginalWords { get; init; } = [];
@@ -87,6 +95,11 @@ internal sealed class WallpaperSearchQuery
     public bool IsEmpty => Clauses.Count == 0;
     public bool NeedsThemeState { get; }
     public bool UsesVisualStyle { get; }
+    public bool UsesPreferences { get; }
+    public bool UsesManualOverride { get; }
+    public bool UsesApproved { get; }
+    public bool UsesDiskSize { get; }
+    public bool UsesWorkshopFavorite { get; }
 
     private WallpaperSearchQuery(IReadOnlyList<SearchClause> clauses)
     {
@@ -94,6 +107,16 @@ internal sealed class WallpaperSearchQuery
         for (int i = 0; i < clauses.Count; i++)
         {
             var field = clauses[i].Field;
+            if (field is SearchField.Any or SearchField.Group)
+            {
+                UsesPreferences = true;
+                continue;
+            }
+            if (field == SearchField.Size)
+            {
+                UsesDiskSize = true;
+                continue;
+            }
             if (field is SearchField.ColorTone or SearchField.Brightness or SearchField.Complexity
                 or SearchField.StyleScale)
             {
@@ -104,6 +127,12 @@ internal sealed class WallpaperSearchQuery
             string v = clauses[i].RawValue.Trim().ToLowerInvariant();
             if (v is "cached" or "themecache" or "已缓存" or "主题缓存" or "themed" or "themeoverride" or "已调主题" or "自定义主题")
                 NeedsThemeState = true;
+            else if (v is "manual" or "edited" or "override" or "手动" or "手动改过")
+                UsesManualOverride = true;
+            else if (v is "approved" or "trophy" or "精选")
+                UsesApproved = true;
+            else if (v is "fav" or "favorite" or "favorites" or "收藏" or "已收藏")
+                UsesWorkshopFavorite = true;
         }
     }
 
@@ -187,10 +216,37 @@ internal sealed class WallpaperSearchQuery
         {
             case SearchField.Any:
             {
-                if (clause.Contains(wp.Title) || clause.Contains(wp.CustomDisplayName)) return true;
-                if (wp.WorkshopId is { Length: > 0 } wid && wid.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)) return true;
-                if (clause.NormalizedValue.Length == 0) return false;
-                if (index is not null && path is not null && index.MatchesText(path, clause.NormalizedValue, clause.NeedsWordBoundary)) return true;
+                bool indexedSameText = index is not null && path is not null
+                    && index.HasSameRawTitleAndAlias(path, wp.Title, wp.Alias);
+                if (indexedSameText)
+                {
+                    if (!clause.NeedsWordBoundary && wp.Title is { Length: > 0 } rawTitle
+                        && rawTitle.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                    if (wp.DisplayNameOverride is { Length: > 0 } displayOverride && clause.Contains(displayOverride))
+                        return true;
+                    if (wp.WorkshopId is { Length: > 0 } wid && wid.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                    if (clause.NormalizedValue.Length == 0) return false;
+                    if (index!.MatchesText(path!, clause.NormalizedValue, clause.NeedsWordBoundary))
+                        return true;
+                    if (!clause.NeedsWordBoundary)
+                    {
+                        if (TextKey.HasCompactPunctuation(wp.Title)
+                            && TextKey.ContainsNormalized(wp.Title, clause.NormalizedValue, word: false, skipOrdinalFastCheck: true))
+                            return true;
+                        if (TextKey.HasCompactPunctuation(wp.Alias)
+                            && TextKey.ContainsNormalized(wp.Alias, clause.NormalizedValue, word: false, skipOrdinalFastCheck: false))
+                            return true;
+                    }
+                }
+                else
+                {
+                    if (clause.Contains(wp.Title) || clause.Contains(wp.CustomDisplayName)) return true;
+                    if (wp.WorkshopId is { Length: > 0 } wid && wid.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (clause.NormalizedValue.Length == 0) return false;
+                    if (index is not null && path is not null && index.MatchesText(path, clause.NormalizedValue, clause.NeedsWordBoundary)) return true;
+                }
                 for (int i = 0; i < ctx.Preferences.Count; i++)
                 {
                     string pref = ctx.Preferences[i];

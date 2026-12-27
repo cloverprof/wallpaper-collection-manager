@@ -686,7 +686,13 @@ public partial class MainViewModel
 
         var result = new List<WallpaperInfo>(source.Count);
         var index = _classificationIndex;
-        List<string>? prefBuffer = query.IsEmpty ? null : new List<string>(4);
+        bool needPreferences = !query.IsEmpty && query.UsesPreferences;
+        bool needManualOverride = !query.IsEmpty && query.UsesManualOverride;
+        bool needApproved = !query.IsEmpty && query.UsesApproved;
+        bool needDiskSize = !query.IsEmpty && query.UsesDiskSize;
+        bool needWorkshopFav = !query.IsEmpty && query.UsesWorkshopFavorite && workshopFavorites is not null;
+        List<string>? prefBuffer = needPreferences ? new List<string>(4) : null;
+        IReadOnlyList<string> emptyPrefs = Array.Empty<string>();
 
         for (int i = 0; i < source.Count; i++)
         {
@@ -730,17 +736,22 @@ public partial class MainViewModel
                     if (preferences.Length > 0 && !MatchesPreferences(wallpaper, preferences)) continue;
                     if (!query.IsEmpty)
                     {
-                        FillPreferences(wallpaper, prefBuffer!);
-                        bool isWeFav = workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true;
+                        IReadOnlyList<string> prefs = emptyPrefs;
+                        if (needPreferences)
+                        {
+                            FillPreferences(wallpaper, prefBuffer!);
+                            prefs = prefBuffer!;
+                        }
+                        bool isWeFav = needWorkshopFav && workshopFavorites!.Contains(WorkshopSubscriptions.IdOf(wallpaper));
                         var ctx = new WallpaperSearchContext(
                             wallpaper,
                             index,
-                            prefBuffer!,
+                            prefs,
                             SearchPreferenceKey,
-                            HasWallpaperTagOverrides(wallpaper),
+                            needManualOverride && HasWallpaperTagOverrides(wallpaper),
                             isWeFav,
-                            IsApprovedOf(wallpaper),
-                            DiskSizeOf(wallpaper),
+                            needApproved && IsApprovedOf(wallpaper),
+                            needDiskSize ? DiskSizeOf(wallpaper) : 0L,
                             hasCache,
                             hasOverride,
                             visualEntry);
@@ -752,16 +763,22 @@ public partial class MainViewModel
                     if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) continue;
                     if (!query.IsEmpty)
                     {
-                        FillPreferences(wallpaper, prefBuffer!);
+                        IReadOnlyList<string> prefs = emptyPrefs;
+                        if (needPreferences)
+                        {
+                            FillPreferences(wallpaper, prefBuffer!);
+                            prefs = prefBuffer!;
+                        }
+                        bool isWeFav = needWorkshopFav && workshopFavorites!.Contains(WorkshopSubscriptions.IdOf(wallpaper));
                         var ctx = new WallpaperSearchContext(
                             wallpaper,
                             null,
-                            prefBuffer!,
+                            prefs,
                             SearchPreferenceKey,
-                            HasWallpaperTagOverrides(wallpaper),
-                            workshopFavorites?.Contains(WorkshopSubscriptions.IdOf(wallpaper)) == true,
-                            IsApprovedOf(wallpaper),
-                            DiskSizeOf(wallpaper),
+                            needManualOverride && HasWallpaperTagOverrides(wallpaper),
+                            isWeFav,
+                            needApproved && IsApprovedOf(wallpaper),
+                            needDiskSize ? DiskSizeOf(wallpaper) : 0L,
                             hasCache,
                             hasOverride,
                             visualEntry);
@@ -1272,20 +1289,48 @@ public partial class MainViewModel
         }
     }
 
+    private readonly Dictionary<string, string> _categoryPrefLabels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _groupPrefLabels = new(StringComparer.Ordinal);
+
+    private string GetCategoryPreferenceLabel(string category)
+    {
+        if (!_categoryPrefLabels.TryGetValue(category, out string? label))
+        {
+            if (_categoryPrefLabels.Count >= 256) _categoryPrefLabels.Clear();
+            label = $"手动分类：{category}";
+            _categoryPrefLabels[category] = label;
+        }
+        return label;
+    }
+
+    private string GetGroupPreferenceLabel(string group)
+    {
+        if (!_groupPrefLabels.TryGetValue(group, out string? label))
+        {
+            if (_groupPrefLabels.Count >= 256) _groupPrefLabels.Clear();
+            label = ManualGroupPrefix + group;
+            _groupPrefLabels[group] = label;
+        }
+        return label;
+    }
+
     private void FillPreferences(WallpaperInfo wallpaper, List<string> target, bool includeUnmarked = true)
     {
         target.Clear();
         if (wallpaper.IsFavorite) target.Add(LocalFavoriteLabel);
         if (wallpaper.Category is { Length: > 0 } category && category != "All")
-            target.Add($"手动分类：{category}");
+            target.Add(GetCategoryPreferenceLabel(category));
         if (wallpaper.Groups is { Count: > 0 } groups)
         {
-            foreach (string group in groups) target.Add(ManualGroupPrefix + group);
+            for (int i = 0; i < groups.Count; i++)
+                target.Add(GetGroupPreferenceLabel(groups[i]));
         }
-        bool hasEnginePref = wallpaper.WorkshopId is { } id && _enginePreferences.TryGetValue(id, out var settings);
-        if (hasEnginePref)
+        List<string>? settings = null;
+        bool hasEnginePref = wallpaper.WorkshopId is { } id && _enginePreferences.TryGetValue(id, out settings);
+        if (hasEnginePref && settings is not null)
         {
-            foreach (string setting in _enginePreferences[wallpaper.WorkshopId!]) target.Add(setting);
+            for (int i = 0; i < settings.Count; i++)
+                target.Add(settings[i]);
         }
         if (includeUnmarked && target.Count == 0 && !hasEnginePref)
             target.Add("无本地喜好标记");

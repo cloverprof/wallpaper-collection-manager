@@ -165,3 +165,54 @@ public sealed class ImageCacheShutdownGuard
         return true;
     }
 }
+
+/// <summary>
+/// Zero-allocation fast-path helpers for image cache path normalization and GIF detection.
+/// </summary>
+internal static class ImageCachePathHelper
+{
+    internal static bool IsGifPath(string? path) =>
+        path is { Length: >= 4 } && path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Returns <paramref name="path"/> directly with zero allocations when it is already a
+    /// canonical absolute Windows drive path (the 99.9% case from <c>ScanWallpapers</c>),
+    /// falling back to <see cref="Path.GetFullPath(string)"/> for relative, forward-slash,
+    /// UNC, or dot-segment paths.
+    /// </summary>
+    internal static string NormalizeFast(string path)
+    {
+        if (IsCanonicalWindowsDriveFilePath(path))
+            return path;
+        return Path.GetFullPath(path);
+    }
+
+    internal static bool IsCanonicalWindowsDriveFilePath(string path)
+    {
+        int len = path.Length;
+        if (len < 4) return false;
+        char drive = path[0];
+        if (!((drive is >= 'A' and <= 'Z') || (drive is >= 'a' and <= 'z')))
+            return false;
+        if (path[1] != ':' || path[2] != '\\')
+            return false;
+        if (path[len - 1] is '\\' or ' ' or '.')
+            return false;
+
+        char prev = '\\';
+        for (int i = 3; i < len; i++)
+        {
+            char c = path[i];
+            if (c == '/') return false;
+            if (c == '\\' && prev == '\\') return false;
+            if (c == '.' && prev == '\\')
+            {
+                // Reject "\." and "\.." dot segments (allow dotfiles like "\.hidden").
+                if (i + 1 == len || path[i + 1] == '\\') return false;
+                if (path[i + 1] == '.' && (i + 2 == len || path[i + 2] == '\\')) return false;
+            }
+            prev = c;
+        }
+        return true;
+    }
+}

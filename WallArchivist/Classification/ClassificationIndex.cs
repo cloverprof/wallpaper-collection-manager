@@ -45,12 +45,23 @@ public sealed record ClassificationInput(
 
 public sealed class ClassificationIndex
 {
-    private sealed class Entry(string title, string alias, ClassificationTag[] automaticTags, ClassificationTag[] tags)
+    private readonly record struct TagSearchMeta(string NormalizedName, bool HasCompactPunct);
+
+    private sealed class TagBundle(ClassificationTag[] tags, TagSearchMeta[] meta)
     {
+        public ClassificationTag[] Tags { get; } = tags;
+        public TagSearchMeta[] Meta { get; } = meta;
+    }
+
+    private sealed class Entry(string rawTitle, string? rawAlias, string title, string alias, ClassificationTag[] automaticTags, TagBundle activeTags)
+    {
+        public string RawTitle { get; } = rawTitle;
+        public string? RawAlias { get; } = rawAlias;
         public string Title { get; } = title;
         public string Alias { get; } = alias;
         public ClassificationTag[] AutomaticTags { get; set; } = automaticTags;
-        public ClassificationTag[] Tags { get; set; } = tags;
+        public TagBundle ActiveTags { get; set; } = activeTags;
+        public ClassificationTag[] Tags => ActiveTags.Tags;
     }
     private sealed record Matcher(string[] Terms, bool WholeWords)
     {
@@ -138,8 +149,26 @@ public sealed class ClassificationIndex
 
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<FacetKey, ClassificationTag> _namedTags = [];
+    private readonly Dictionary<string, TagSearchMeta> _tagNameMeta = new(StringComparer.Ordinal);
     private static readonly FacetKey UnconfirmedWork = new(FacetKind.Work, "");
     public IReadOnlyList<string> FrequentKeywords { get; }
+
+    private TagSearchMeta ResolveTagSearchMeta(string name)
+    {
+        if (name.Length == 0) return new("", false);
+        if (_tagNameMeta.TryGetValue(name, out var cached)) return cached;
+        var meta = new TagSearchMeta(TextKey.Normalize(name), TextKey.HasCompactPunctuation(name));
+        _tagNameMeta[name] = meta;
+        return meta;
+    }
+
+    private TagBundle BuildTagBundle(ClassificationTag[] tags)
+    {
+        var meta = new TagSearchMeta[tags.Length];
+        for (int i = 0; i < tags.Length; i++)
+            meta[i] = ResolveTagSearchMeta(tags[i].Name);
+        return new TagBundle(tags, meta);
+    }
 
     public ClassificationIndex(IEnumerable<ClassificationInput> inputs, ClassificationRules rules)
         : this(inputs, rules, visualStyles: null) { }
@@ -334,14 +363,19 @@ public sealed class ClassificationIndex
             }
 
             var tagArray = tagBuf.ToArray();
-            _entries[input.Key] = new Entry(title, alias, tagArray, tagArray);
+            _entries[input.Key] = new Entry(input.Title, input.Alias, title, alias, tagArray, BuildTagBundle(tagArray));
         }
 
         FrequentKeywords = TitleKeywords.Collect(_entries.Values.Select(entry => entry.Title));
     }
 
+    internal bool HasSameRawTitleAndAlias(string key, string? rawTitle, string? rawAlias) =>
+        _entries.TryGetValue(key, out var entry)
+        && ReferenceEquals(entry.RawTitle, rawTitle)
+        && ReferenceEquals(entry.RawAlias, rawAlias);
+
     internal bool MatchesText(string key, string term, bool word) =>
-        _entries.TryGetValue(key, out var entry) && MatchesSearch(entry, term, word);
+        _entries.TryGetValue(key, out var entry) && MatchesSearchPreNormalized(entry, term, word);
 
     internal bool HasWork(string key) =>
         _entries.TryGetValue(key, out var entry) && HasKind(entry.Tags, FacetKind.Work);
@@ -364,7 +398,9 @@ public sealed class ClassificationIndex
             string.IsNullOrWhiteSpace(evidence) ? "有效分级" : evidence);
 
         entry.AutomaticTags = ReplaceRatingTag(entry.AutomaticTags, nextTag);
-        entry.Tags = ReplaceRatingTag(entry.Tags, nextTag);
+        var updatedTags = ReplaceRatingTag(entry.Tags, nextTag);
+        if (!ReferenceEquals(updatedTags, entry.Tags))
+            entry.ActiveTags = BuildTagBundle(updatedTags);
 
         static ClassificationTag[] ReplaceRatingTag(ClassificationTag[] tags, ClassificationTag replacement)
         {
@@ -402,7 +438,7 @@ public sealed class ClassificationIndex
         }
 
         entry.AutomaticTags = ReplaceVisualTags(entry.AutomaticTags, replacements);
-        entry.Tags = ReplaceVisualTags(entry.Tags, replacements);
+        entry.ActiveTags = BuildTagBundle(ReplaceVisualTags(entry.Tags, replacements));
 
         static ClassificationTag[] ReplaceVisualTags(ClassificationTag[] tags, List<ClassificationTag> visualTags)
         {
@@ -494,7 +530,7 @@ public sealed class ClassificationIndex
     internal void ApplyTagOverrides(string path, WallpaperTagOverrides? edits)
     {
         if (!_entries.TryGetValue(path, out var entry)) return;
-        entry.Tags = WithOverrides(entry.AutomaticTags, edits);
+        entry.ActiveTags = BuildTagBundle(WithOverrides(entry.AutomaticTags, edits));
     }
 
     private ClassificationTag[] WithOverrides(
@@ -510,6 +546,35 @@ public sealed class ClassificationIndex
             && !map.ContainsKey(work)).ToArray())
             map.Remove(key);
         return map.Values.ToArray();
+    }
+
+    private static bool MatchesSearchPreNormalized(Entry entry, string normalizedSearch, bool word = false)
+    {
+        if (normalizedSearch.Length == 0) return true;
+        if (entry.Title.Length > 0 && TextKey.ContainsPreNormalized(entry.Title, normalizedSearch, word)) return true;
+        if (entry.Alias.Length > 0 && TextKey.ContainsPreNormalized(entry.Alias, normalizedSearch, word)) return true;
+        var bundle = entry.ActiveTags;
+        var tags = bundle.Tags;
+        var meta = bundle.Meta;
+        for (int i = 0; i < tags.Length; i++)
+        {
+            var tag = tags[i];
+            var tagMeta = meta[i];
+            if (tagMeta.NormalizedName.Length > 0 && TextKey.ContainsPreNormalized(tagMeta.NormalizedName, normalizedSearch, word))
+                return true;
+            if (!word && tagMeta.HasCompactPunct && TextKey.ContainsNormalized(tag.Name, normalizedSearch, word: false))
+                return true;
+            if (tag.SearchAliases is { Count: > 0 } aliases)
+            {
+                for (int j = 0; j < aliases.Count; j++)
+                    if (aliases[j].Length > 0 && TextKey.ContainsPreNormalized(aliases[j], normalizedSearch, word))
+                        return true;
+            }
+            if (tag.Key.Kind is FacetKind.Author or FacetKind.Type && tag.Key.Id.Length > 0
+                && TextKey.ContainsPreNormalized(tag.Key.Id, normalizedSearch, word))
+                return true;
+        }
+        return false;
     }
 
     private static bool MatchesSearch(Entry entry, string normalizedSearch, bool word = false)

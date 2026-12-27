@@ -74,13 +74,39 @@ internal static partial class TextKey
         return false;
     }
 
+    // Fast zero-P/Invoke match for already-normalized ClassificationIndex fields and normalized terms.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ContainsPreNormalized(string normalizedSource, string normalizedTerm, bool word = false)
+    {
+        if (normalizedSource.Length == 0 || normalizedTerm.Length == 0) return false;
+        return word
+            ? ContainsTerm(normalizedSource, normalizedTerm, wholeWords: false, StringComparison.Ordinal)
+            : normalizedSource.Contains(normalizedTerm, StringComparison.Ordinal);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool HasCompactPunctuation(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (!char.IsLetterOrDigit(c) && !char.IsWhiteSpace(c))
+                return true;
+        }
+        return false;
+    }
+
     // Search already-normalized index fields first. For display strings fold fullwidth,
     // kana, Traditional Han (stackalloc zero-heap on <=256 chars), and inline punctuation
     // in place so local title matching never allocates per wallpaper on the hot path.
-    public static bool ContainsNormalized(string? text, string term, bool word = false)
+    public static bool ContainsNormalized(string? text, string term, bool word = false) =>
+        ContainsNormalized(text, term, word, skipOrdinalFastCheck: false);
+
+    internal static bool ContainsNormalized(string? text, string term, bool word, bool skipOrdinalFastCheck)
     {
         if (string.IsNullOrEmpty(text) || term.Length == 0) return false;
-        if (!word && text.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!word && !skipOrdinalFastCheck && text.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
 
         ReadOnlySpan<char> source = text.AsSpan();
         ReadOnlySpan<char> needle = term.AsSpan();

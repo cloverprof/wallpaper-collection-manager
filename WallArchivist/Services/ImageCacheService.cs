@@ -48,6 +48,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
     }
 
     private const int BandCacheCapacity = 128;
+    private const int KnownFileExistsCapacity = 4096;
 
     private AppearanceSettings _limits = new();
     private int? _cardDecodeHeight;
@@ -55,6 +56,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
     private readonly Dictionary<string, Thumbnail> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Thumbnail> _bandCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, LumaEntry> _bottomLumaCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, bool> _knownFileExists = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<ImageSource?>> _inflightGifDecodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task<byte?>> _inflightLumaSamples = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lruOrder = new();
@@ -103,6 +105,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         _lruOrder.Clear();
         _bandCache.Clear();
         _bandLruOrder.Clear();
+        _knownFileExists.Clear();
         lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
         lock (_inflightLumaSamples) _inflightLumaSamples.Clear();
     }
@@ -114,6 +117,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         _lruOrder.Clear();
         _bandCache.Clear();
         _bandLruOrder.Clear();
+        _knownFileExists.Clear();
         lock (_lumaLock)
         {
             _bottomLumaCache.Clear();
@@ -134,14 +138,25 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             _lruOrder.Clear();
             _bandCache.Clear();
             _bandLruOrder.Clear();
+            _knownFileExists.Clear();
             lock (_inflightGifDecodes) _inflightGifDecodes.Clear();
             lock (_inflightLumaSamples) _inflightLumaSamples.Clear();
         }
         return true;
     }
 
-    private static bool IsGifPath(string path) =>
-        Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+    private static bool IsGifPath(string path) => ImageCachePathHelper.IsGifPath(path);
+
+    private bool FileExistsCached(string fullPath)
+    {
+        if (_knownFileExists.TryGetValue(fullPath, out bool exists))
+            return exists;
+        exists = File.Exists(fullPath);
+        if (_knownFileExists.Count >= KnownFileExistsCapacity)
+            _knownFileExists.Clear();
+        _knownFileExists[fullPath] = exists;
+        return exists;
+    }
 
     private long EstimatedStaticBytes() =>
         CardLayoutSpec.EstimateStaticBytes(EffectiveDecodeHeight, _cardAspectRatio);
@@ -169,19 +184,18 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
 
         try
         {
-            string fullPath = Path.GetFullPath(imagePath);
+            string fullPath = ImageCachePathHelper.NormalizeFast(imagePath);
             if (_cache.TryGetValue(fullPath, out var cached))
             {
                 _lruOrder.Remove(cached.Node);
                 _lruOrder.AddLast(cached.Node);
                 return cached.Source;
             }
-            if (!File.Exists(fullPath)) return null;
-
             // Never pass animated .gif files directly to WinUI BitmapImage(UriSource),
             // which retains multi-frame native decoders and file handles in memory.
-            // Callers load uncached .gif thumbnails asynchronously via GetThumbnailAsync.
+            // Check .gif BEFORE File.Exists so uncached GIFs never stall the UI thread on disk I/O.
             if (IsGifPath(fullPath)) return null;
+            if (!FileExistsCached(fullPath)) return null;
 
             // WinUI derives the width from the original aspect ratio.
             var thumbnail = new BitmapImage
@@ -238,14 +252,14 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
         if (!_lifecycle.CanStartDecode || _limits.LowMemory || string.IsNullOrWhiteSpace(imagePath)) return null;
         try
         {
-            string fullPath = Path.GetFullPath(imagePath);
+            string fullPath = ImageCachePathHelper.NormalizeFast(imagePath);
             if (_bandCache.TryGetValue(fullPath, out var cached))
             {
                 _bandLruOrder.Remove(cached.Node);
                 _bandLruOrder.AddLast(cached.Node);
                 return cached.Source;
             }
-            if (IsGifPath(fullPath) || !File.Exists(fullPath)) return null;
+            if (IsGifPath(fullPath) || !FileExistsCached(fullPath)) return null;
 
             // 48px-wide cover decode (~9 KB) stretched with bilinear filtering creates a light, crisp frosted band (~7-8px soft blur).
             var band = new BitmapImage
@@ -272,7 +286,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
     {
         if (string.IsNullOrWhiteSpace(imagePath)) return null;
         string fullPath;
-        try { fullPath = Path.GetFullPath(imagePath); }
+        try { fullPath = ImageCachePathHelper.NormalizeFast(imagePath); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return null;
@@ -314,7 +328,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             return Task.FromResult<byte?>(null);
 
         string fullPath;
-        try { fullPath = Path.GetFullPath(imagePath); }
+        try { fullPath = ImageCachePathHelper.NormalizeFast(imagePath); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return Task.FromResult<byte?>(null);
@@ -448,7 +462,7 @@ public sealed class ImageCacheService : IImageCacheService, IDisposable
             return Task.FromResult<ImageSource?>(immediate);
 
         string fullPath;
-        try { fullPath = Path.GetFullPath(imagePath); }
+        try { fullPath = ImageCachePathHelper.NormalizeFast(imagePath); }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return Task.FromResult<ImageSource?>(null);
