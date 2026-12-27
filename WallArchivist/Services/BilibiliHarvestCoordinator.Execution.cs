@@ -5,6 +5,12 @@ internal sealed partial class BilibiliHarvestCoordinator
     internal TimeSpan CleanupCallSpacing { get; set; } = TimeSpan.FromMilliseconds(350);
     internal TimeSpan CleanupRetryBackoff { get; set; } = TimeSpan.FromMilliseconds(1500);
 
+    internal static bool IsFatalCleanupCode(int code) =>
+        code is -101 or -111 or 412 or -412 or -352;
+
+    internal static bool IsAuthExpiredCleanupCode(int code) =>
+        code is -101 or -111;
+
     /// <summary>
     /// Captures an immutable execution snapshot at confirmation time so concurrent background
     /// compilation resolution or state changes can never silently mutate what the user approved.
@@ -188,10 +194,43 @@ internal sealed partial class BilibiliHarvestCoordinator
         int cleanupCallsMade = 0;
         var historyBatch = new List<BilibiliCleanupHistoryEntry>();
 
+        bool IsCandidateForCleanup(BilibiliHarvestItem candidate)
+        {
+            BilibiliExecutionPlanItemSnapshot? planned = null;
+            if (planByKey is not null && !planByKey.TryGetValue(candidate.Key, out planned))
+                return false;
+
+            bool plannedClean = planned is not null ? planned.ShouldCleanup : candidate.ShouldCleanup;
+            if (!plannedClean || candidate.CleanedInSession)
+                return false;
+
+            var intent = planned is not null ? planned.CleanupIntent : candidate.CleanupIntent;
+            int subCount = planned is not null ? planned.WorkshopIdsToSubscribe.Length : (candidate.ShouldSubscribe ? candidate.SelectedWorkshopIds.Count : 0);
+
+            if (intent == CleanupIntent.ExplicitKeep || candidate.CleanupIntent == CleanupIntent.ExplicitKeep)
+                return false;
+            if (candidate.Bucket == BilibiliHarvestBucket.IgnoredNonWallpaper || !candidate.CanCleanOnBilibili)
+                return false;
+            if (candidate.Video.SourceKind == BilibiliSourceKind.WatchLater && !execOptions.AllowCleanupWatchLater)
+                return false;
+            if (candidate.Video.SourceKind == BilibiliSourceKind.FavoriteFolder && !execOptions.AllowCleanupFavorites)
+                return false;
+            if (candidate.Bucket == BilibiliHarvestBucket.SuspectedFakeCloudOnly && !execOptions.AllowCleanupSuspectedFakeCloudOnly)
+                return false;
+            if (candidate.Bucket == BilibiliHarvestBucket.AlreadyOwned && !execOptions.AllowCleanupAlreadyOwned)
+                return false;
+            if ((intent == CleanupIntent.AfterSuccessfulSubscription || subCount > 0) && !candidate.SubscribedInSession)
+                return false;
+
+            return candidate.Video.SourceKind == BilibiliSourceKind.WatchLater
+                || (candidate.Video.SourceKind == BilibiliSourceKind.FavoriteFolder && candidate.Video.FavoriteMediaId is not null);
+        }
+
         try
         {
-            foreach (var item in snapshot)
+            for (int itemIndex = 0; itemIndex < snapshot.Length; itemIndex++)
             {
+                var item = snapshot[itemIndex];
                 ct.ThrowIfCancellationRequested();
                 BilibiliExecutionPlanItemSnapshot? plannedItem = null;
                 if (planByKey is not null && !planByKey.TryGetValue(item.Key, out plannedItem))
@@ -287,15 +326,18 @@ internal sealed partial class BilibiliHarvestCoordinator
                     await Task.Delay(CleanupCallSpacing, ct);
 
                 BilibiliCleanupResult cleanResult;
+                bool fatalAbort = false;
                 try
                 {
                     cleanupCallsMade++;
                     cleanResult = await InvokeCleanupAsync();
-                    if (!cleanResult.Success && !ct.IsCancellationRequested)
+                    fatalAbort = !cleanResult.Success && IsFatalCleanupCode(cleanResult.Code);
+                    if (!cleanResult.Success && !fatalAbort && !ct.IsCancellationRequested)
                     {
                         if (CleanupRetryBackoff > TimeSpan.Zero)
                             await Task.Delay(CleanupRetryBackoff, ct);
                         cleanResult = await InvokeCleanupAsync();
+                        fatalAbort = !cleanResult.Success && IsFatalCleanupCode(cleanResult.Code);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -333,6 +375,23 @@ internal sealed partial class BilibiliHarvestCoordinator
                         FavoriteMediaId: item.Video.FavoriteMediaId,
                         SubscribedWorkshopIds: recordedIds,
                         Action: actionLabel));
+                }
+                else if (fatalAbort)
+                {
+                    cleanupFailed++;
+                    int remainingAborted = 0;
+                    for (int rest = itemIndex + 1; rest < snapshot.Length; rest++)
+                    {
+                        if (IsCandidateForCleanup(snapshot[rest]))
+                            remainingAborted++;
+                    }
+                    skippedCleanup += remainingAborted;
+
+                    int abortCode = cleanResult.Code;
+                    errors.Add(IsAuthExpiredCleanupCode(abortCode)
+                        ? UiText.Format($"B 站登录状态已失效（code={abortCode}），已中止剩余 {remainingAborted} 项清理，请重新扫码登录。")
+                        : UiText.Format($"B 站触发风控限流（code={abortCode}），已中止剩余 {remainingAborted} 项清理，请稍后重试。"));
+                    break;
                 }
                 else
                 {

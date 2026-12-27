@@ -1317,7 +1317,7 @@ internal static class BilibiliWave1OverhaulChecks
         {
             WatchLaterRemoveCalls.Add(aid);
             if (FailOnceWatchLaterAid == aid && Interlocked.Exchange(ref _failedOnce, 1) == 0)
-                return Task.FromResult(new BilibiliCleanupResult(false, -412, "rate limited"));
+                return Task.FromResult(new BilibiliCleanupResult(false, -500, "transient server error"));
             return Task.FromResult(new BilibiliCleanupResult(true, 0, "ok"));
         }
     }

@@ -10,7 +10,7 @@ internal sealed partial class WorkshopOnlineAliasClient
         string rawQuery,
         string normalizedQuery)
     {
-        if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+        if (!TryGetObject(root, "data", out var data))
             return null;
 
         var workAliasCandidates = new List<string>(MaxAliasesPerResult);
@@ -19,27 +19,25 @@ internal sealed partial class WorkshopOnlineAliasClient
         string? workId = null;
         bool workExact = false;
 
-        if (data.TryGetProperty("works", out var worksPage)
-            && worksPage.TryGetProperty("media", out var mediaArr)
-            && mediaArr.ValueKind == JsonValueKind.Array
-            && mediaArr.GetArrayLength() > 0)
+        if (TryGetObject(data, "works", out var worksPage)
+            && TryGetArray(worksPage, "media", out var mediaArr)
+            && TryGetFirstObject(mediaArr, out var topMedia))
         {
-            var topMedia = mediaArr[0];
-            if (topMedia.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number)
-                workId = $"anilist:{idEl.GetInt32()}";
+            if (TryGetInt32(topMedia, "id", out int parsedWorkId))
+                workId = $"anilist:{parsedWorkId}";
 
-            if (topMedia.TryGetProperty("title", out var titleObj) && titleObj.ValueKind == JsonValueKind.Object)
+            if (TryGetObject(topMedia, "title", out var titleObj))
             {
-                string? english = GetOptionalString(titleObj, "english");
-                string? romaji = GetOptionalString(titleObj, "romaji");
-                string? native = GetOptionalString(titleObj, "native");
+                string? english = TryGetString(titleObj, "english");
+                string? romaji = TryGetString(titleObj, "romaji");
+                string? native = TryGetString(titleObj, "native");
                 workDisplay = english ?? romaji ?? native;
                 AddIfPresent(workAliasCandidates, english);
                 AddIfPresent(workAliasCandidates, romaji);
                 AddIfPresent(workAliasCandidates, native);
             }
 
-            if (topMedia.TryGetProperty("synonyms", out var synArr) && synArr.ValueKind == JsonValueKind.Array)
+            if (TryGetArray(topMedia, "synonyms", out var synArr))
             {
                 foreach (var syn in synArr.EnumerateArray())
                 {
@@ -50,22 +48,20 @@ internal sealed partial class WorkshopOnlineAliasClient
 
             workExact = workAliasCandidates.Any(a => string.Equals(TextKey.Normalize(a), normalizedQuery, StringComparison.Ordinal));
 
-            if (topMedia.TryGetProperty("characters", out var charsConn)
-                && charsConn.TryGetProperty("edges", out var edges)
-                && edges.ValueKind == JsonValueKind.Array)
+            if (TryGetObject(topMedia, "characters", out var charsConn)
+                && TryGetArray(charsConn, "edges", out var edges))
             {
                 var seenChars = new HashSet<string>(StringComparer.Ordinal);
                 int idx = 0;
                 foreach (var edge in edges.EnumerateArray())
                 {
                     if (workChars.Count >= MaxCharactersPerResult) break;
-                    if (!edge.TryGetProperty("node", out var node)
-                        || !node.TryGetProperty("name", out var nameObj)
-                        || nameObj.ValueKind != JsonValueKind.Object)
+                    if (!TryGetObject(edge, "node", out var node)
+                        || !TryGetObject(node, "name", out var nameObj))
                         continue;
 
-                    string? full = GetOptionalString(nameObj, "full");
-                    string? native = GetOptionalString(nameObj, "native");
+                    string? full = TryGetString(nameObj, "full");
+                    string? native = TryGetString(nameObj, "native");
                     string? primary = full ?? native;
                     if (string.IsNullOrWhiteSpace(primary)) continue;
 
@@ -75,7 +71,7 @@ internal sealed partial class WorkshopOnlineAliasClient
                     var cAliases = new List<string>(4);
                     AddIfPresent(cAliases, native);
                     AddIfPresent(cAliases, full);
-                    if (nameObj.TryGetProperty("alternative", out var altArr) && altArr.ValueKind == JsonValueKind.Array)
+                    if (TryGetArray(nameObj, "alternative", out var altArr))
                     {
                         foreach (var alt in altArr.EnumerateArray())
                         {
@@ -104,17 +100,15 @@ internal sealed partial class WorkshopOnlineAliasClient
         bool charExact = false;
         string? inferredWorkTitle = null;
 
-        if (data.TryGetProperty("chars", out var charsPage)
-            && charsPage.TryGetProperty("characters", out var charsArr)
-            && charsArr.ValueKind == JsonValueKind.Array
-            && charsArr.GetArrayLength() > 0)
+        if (TryGetObject(data, "chars", out var charsPage)
+            && TryGetArray(charsPage, "characters", out var charsArr)
+            && TryGetFirstObject(charsArr, out var topChar))
         {
-            var topChar = charsArr[0];
-            if (topChar.TryGetProperty("name", out var nameObj) && nameObj.ValueKind == JsonValueKind.Object)
+            if (TryGetObject(topChar, "name", out var nameObj))
             {
-                AddIfPresent(charAliasCandidates, GetOptionalString(nameObj, "full"));
-                AddIfPresent(charAliasCandidates, GetOptionalString(nameObj, "native"));
-                if (nameObj.TryGetProperty("alternative", out var altArr) && altArr.ValueKind == JsonValueKind.Array)
+                AddIfPresent(charAliasCandidates, TryGetString(nameObj, "full"));
+                AddIfPresent(charAliasCandidates, TryGetString(nameObj, "native"));
+                if (TryGetArray(nameObj, "alternative", out var altArr))
                 {
                     foreach (var alt in altArr.EnumerateArray())
                     {
@@ -125,15 +119,14 @@ internal sealed partial class WorkshopOnlineAliasClient
             }
             charExact = charAliasCandidates.Any(a => string.Equals(TextKey.Normalize(a), normalizedQuery, StringComparison.Ordinal));
 
-            if (topChar.TryGetProperty("media", out var charMedia)
-                && charMedia.TryGetProperty("nodes", out var mediaNodes)
-                && mediaNodes.ValueKind == JsonValueKind.Array
-                && mediaNodes.GetArrayLength() > 0
-                && mediaNodes[0].TryGetProperty("title", out var mTitle))
+            if (TryGetObject(topChar, "media", out var charMedia)
+                && TryGetArray(charMedia, "nodes", out var mediaNodes)
+                && TryGetFirstObject(mediaNodes, out var firstMediaNode)
+                && TryGetObject(firstMediaNode, "title", out var mTitle))
             {
-                inferredWorkTitle = GetOptionalString(mTitle, "english")
-                    ?? GetOptionalString(mTitle, "romaji")
-                    ?? GetOptionalString(mTitle, "native");
+                inferredWorkTitle = TryGetString(mTitle, "english")
+                    ?? TryGetString(mTitle, "romaji")
+                    ?? TryGetString(mTitle, "native");
             }
         }
 
@@ -188,7 +181,7 @@ internal sealed partial class WorkshopOnlineAliasClient
         return null;
     }
 
-    private static bool TryParseTopBangumiSubject(
+    internal static bool TryParseTopBangumiSubject(
         JsonElement root,
         string normalizedQuery,
         out int subjectId,
@@ -201,8 +194,7 @@ internal sealed partial class WorkshopOnlineAliasClient
         nameCn = "";
         exactMatch = false;
 
-        if (!root.TryGetProperty("data", out var dataArr)
-            || dataArr.ValueKind != JsonValueKind.Array
+        if (!TryGetArray(root, "data", out var dataArr)
             || dataArr.GetArrayLength() == 0)
             return false;
 
@@ -210,8 +202,10 @@ internal sealed partial class WorkshopOnlineAliasClient
         JsonElement? best = null;
         foreach (var item in dataArr.EnumerateArray())
         {
-            string n = GetOptionalString(item, "name") ?? "";
-            string nCn = GetOptionalString(item, "name_cn") ?? "";
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            string n = TryGetString(item, "name") ?? "";
+            string nCn = TryGetString(item, "name_cn") ?? "";
             bool isExact = string.Equals(TextKey.Normalize(n), normalizedQuery, StringComparison.Ordinal)
                 || string.Equals(TextKey.Normalize(nCn), normalizedQuery, StringComparison.Ordinal);
 
@@ -227,13 +221,13 @@ internal sealed partial class WorkshopOnlineAliasClient
         }
 
         if (best is not { } chosen) return false;
-        subjectId = chosen.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt32() : 0;
-        name = GetOptionalString(chosen, "name") ?? "";
-        nameCn = GetOptionalString(chosen, "name_cn") ?? "";
+        subjectId = TryGetInt32(chosen, "id", out int parsedId) ? parsedId : 0;
+        name = TryGetString(chosen, "name") ?? "";
+        nameCn = TryGetString(chosen, "name_cn") ?? "";
         return subjectId > 0 || name.Length > 0 || nameCn.Length > 0;
     }
 
-    private static void ParseBangumiSubjectCharacters(
+    internal static void ParseBangumiSubjectCharacters(
         JsonElement root,
         int subjectId,
         List<WorkshopWorkCharacterSummary> output,
@@ -244,7 +238,9 @@ internal sealed partial class WorkshopOnlineAliasClient
         foreach (var item in root.EnumerateArray())
         {
             if (output.Count >= MaxCharactersPerResult) break;
-            string relation = GetOptionalString(item, "relation") ?? "";
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            string relation = TryGetString(item, "relation") ?? "";
             if (relation.Length > 0
                 && !string.Equals(relation, "主角", StringComparison.Ordinal)
                 && !string.Equals(relation, "配角", StringComparison.Ordinal))
@@ -252,13 +248,13 @@ internal sealed partial class WorkshopOnlineAliasClient
                 continue;
             }
 
-            string? name = GetOptionalString(item, "name");
+            string? name = TryGetString(item, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
             string key = TextKey.Normalize(name);
             if (key.Length == 0 || !seenKeys.Add(key)) continue;
 
-            int cid = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt32() : idx;
+            int cid = TryGetInt32(item, "id", out int parsedCid) ? parsedCid : idx;
             int pop = string.Equals(relation, "主角", StringComparison.Ordinal) ? 900 - idx * 5 : 600 - idx * 5;
             output.Add(new WorkshopWorkCharacterSummary(
                 CharacterId: $"bgm:{subjectId}/{cid}",
@@ -270,31 +266,33 @@ internal sealed partial class WorkshopOnlineAliasClient
         }
     }
 
-    private static bool TryParseTopBangumiCharacterId(JsonElement root, out int charId, out string name)
+    internal static bool TryParseTopBangumiCharacterId(JsonElement root, out int charId, out string name)
     {
         charId = 0;
         name = "";
-        if (!root.TryGetProperty("data", out var dataArr)
-            || dataArr.ValueKind != JsonValueKind.Array
-            || dataArr.GetArrayLength() == 0)
+        if (!TryGetArray(root, "data", out var dataArr)
+            || !TryGetFirstObject(dataArr, out var first))
             return false;
 
-        var first = dataArr[0];
-        charId = first.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt32() : 0;
-        name = GetOptionalString(first, "name") ?? "";
+        charId = TryGetInt32(first, "id", out int parsedId) ? parsedId : 0;
+        name = TryGetString(first, "name") ?? "";
         return charId > 0;
     }
 
     internal static void ExtractBangumiCharacterInfoboxAliases(JsonElement root, List<string> target)
     {
-        AddIfPresent(target, GetOptionalString(root, "name"));
-        if (!root.TryGetProperty("infobox", out var infobox) || infobox.ValueKind != JsonValueKind.Array)
+        if (root.ValueKind != JsonValueKind.Object) return;
+
+        AddIfPresent(target, TryGetString(root, "name"));
+        if (!TryGetArray(root, "infobox", out var infobox))
             return;
 
         foreach (var entry in infobox.EnumerateArray())
         {
-            string key = GetOptionalString(entry, "key") ?? "";
-            if (!entry.TryGetProperty("value", out var val)) continue;
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+
+            string key = TryGetString(entry, "key") ?? "";
+            if (!TryGetPropertySafe(entry, "value", out var val)) continue;
 
             if (string.Equals(key, "简体中文名", StringComparison.Ordinal))
             {
@@ -314,7 +312,7 @@ internal sealed partial class WorkshopOnlineAliasClient
                         if (item.ValueKind == JsonValueKind.String)
                             AddIfPresent(target, item.GetString());
                         else if (item.ValueKind == JsonValueKind.Object)
-                            AddIfPresent(target, GetOptionalString(item, "v"));
+                            AddIfPresent(target, TryGetString(item, "v"));
                     }
                 }
             }
@@ -345,7 +343,69 @@ internal sealed partial class WorkshopOnlineAliasClient
         return results;
     }
 
-    private static string? GetOptionalString(JsonElement obj, string propName)
+    private static bool TryGetObject(JsonElement obj, string propName, out JsonElement value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object
+            && obj.TryGetProperty(propName, out value)
+            && value.ValueKind == JsonValueKind.Object)
+        {
+            return true;
+        }
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetArray(JsonElement obj, string propName, out JsonElement value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object
+            && obj.TryGetProperty(propName, out value)
+            && value.ValueKind == JsonValueKind.Array)
+        {
+            return true;
+        }
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetPropertySafe(JsonElement obj, string propName, out JsonElement value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(propName, out value))
+            return true;
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetFirstObject(JsonElement array, out JsonElement value)
+    {
+        if (array.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in array.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    value = item;
+                    return true;
+                }
+            }
+        }
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetInt32(JsonElement obj, string propName, out int value)
+    {
+        if (obj.ValueKind == JsonValueKind.Object
+            && obj.TryGetProperty(propName, out var el)
+            && el.ValueKind == JsonValueKind.Number
+            && el.TryGetInt32(out value))
+        {
+            return true;
+        }
+        value = 0;
+        return false;
+    }
+
+    private static string? TryGetString(JsonElement obj, string propName)
     {
         if (obj.ValueKind == JsonValueKind.Object
             && obj.TryGetProperty(propName, out var el)

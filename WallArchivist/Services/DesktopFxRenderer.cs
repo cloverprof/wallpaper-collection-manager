@@ -378,9 +378,9 @@ float4 PSMain(VSOut input) : SV_Target
     private const uint D3D11_MAP_WRITE_DISCARD = 4;
     private const uint D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4;
 
-    private const int DXGI_ERROR_DEVICE_REMOVED = unchecked((int)0x887A0005);
-    private const int DXGI_ERROR_DEVICE_HUNG = unchecked((int)0x887A0006);
-    private const int DXGI_ERROR_DEVICE_RESET = unchecked((int)0x887A0007);
+    internal const int DXGI_ERROR_DEVICE_REMOVED = unchecked((int)0x887A0005);
+    internal const int DXGI_ERROR_DEVICE_HUNG = unchecked((int)0x887A0006);
+    internal const int DXGI_ERROR_DEVICE_RESET = unchecked((int)0x887A0007);
 
     private static readonly uint[] FeatureLevels = [0xb100, 0xb000, 0xa100, 0xa000];
     private static readonly float[] ClearTransparent = [0f, 0f, 0f, 0f];
@@ -410,6 +410,7 @@ float4 PSMain(VSOut input) : SV_Target
     private HotPathDelegates? _hotPath;
     private bool _deviceLost;
     private bool _disposed;
+    private int _deviceGeneration;
 
     private sealed class HotPathDelegates
     {
@@ -444,6 +445,16 @@ float4 PSMain(VSOut input) : SV_Target
     }
 
     internal bool IsInitialized => _d3dDevice != 0 && !_deviceLost && !_disposed;
+
+    internal int DeviceGeneration => Volatile.Read(ref _deviceGeneration);
+
+    internal bool HasActiveDeviceHandles =>
+        !_disposed
+        && !_deviceLost
+        && _d3dDevice != 0
+        && _d3dContext != 0
+        && _dxgiFactory2 != 0
+        && _dcompDevice != 0;
 
     /// <summary>
     /// Returns true ONLY when the active profile contains purely soft atmospheric/color effects
@@ -852,8 +863,17 @@ float4 PSMain(VSOut input) : SV_Target
         ReleaseDeviceResources();
     }
 
+    internal bool TryEnsureSurface(nint hwnd, int surfaceWidth, int surfaceHeight, int monitorWidth, int monitorHeight) =>
+        EnsureSurface(hwnd, surfaceWidth, surfaceHeight, monitorWidth, monitorHeight, out _);
+
     private bool EnsureSurface(nint hwnd, int surfaceWidth, int surfaceHeight, int monitorWidth, int monitorHeight, out SurfaceSlot slot)
     {
+        if (!HasActiveDeviceHandles)
+        {
+            slot = null!;
+            return false;
+        }
+
         float targetScaleX = (float)monitorWidth / Math.Max(1, surfaceWidth);
         float targetScaleY = (float)monitorHeight / Math.Max(1, surfaceHeight);
 
@@ -881,8 +901,23 @@ float4 PSMain(VSOut input) : SV_Target
                 return true;
             }
 
+            // ResizeSurface may have hit DXGI_ERROR_DEVICE_REMOVED/RESET/HUNG and called
+            // ReleaseDeviceResources(), zeroing _dxgiFactory2/_d3dDevice. Abort cleanly so the
+            // caller triggers EnsureDevice rebuild instead of dereferencing a null COM pointer.
+            if (!HasActiveDeviceHandles)
+            {
+                slot = existing;
+                return false;
+            }
+
             _surfaces.Remove(hwnd);
             ReleaseSurface(existing);
+        }
+
+        if (!HasActiveDeviceHandles)
+        {
+            slot = null!;
+            return false;
         }
 
         slot = new SurfaceSlot { Hwnd = hwnd, Width = surfaceWidth, Height = surfaceHeight };
@@ -1001,6 +1036,8 @@ float4 PSMain(VSOut input) : SV_Target
 
     private bool ResizeSurface(SurfaceSlot slot, int width, int height)
     {
+        if (_d3dContext == 0 || slot.SwapChain == 0) return false;
+
         nint zero = 0;
         ComCall.D3DOMSetRenderTargets(_d3dContext, 0, ref zero, 0);
         ComCall.SafeRelease(ref slot.RenderTargetView);
@@ -1019,6 +1056,8 @@ float4 PSMain(VSOut input) : SV_Target
 
     private bool CreateBackBufferRtv(SurfaceSlot slot)
     {
+        if (_d3dDevice == 0 || slot.SwapChain == 0) return false;
+
         nint backBuffer = 0;
         try
         {
@@ -1144,7 +1183,7 @@ float4 PSMain(VSOut input) : SV_Target
         _cbScratch[47] = 0f;
     }
 
-    private void HandlePotentialDeviceLoss(int hr)
+    internal void HandlePotentialDeviceLoss(int hr)
     {
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG)
         {
@@ -1156,6 +1195,16 @@ float4 PSMain(VSOut input) : SV_Target
 
     private void ReleaseDeviceResources()
     {
+        bool hadResources = _surfaces.Count > 0
+            || _d3dDevice != 0
+            || _d3dContext != 0
+            || _dxgiDevice != 0
+            || _dxgiFactory2 != 0
+            || _dcompDevice != 0
+            || _vertexShader != 0
+            || _pixelShader != 0
+            || _constantBuffer != 0;
+
         foreach (var slot in _surfaces.Values)
             ReleaseSurface(slot);
         _surfaces.Clear();
@@ -1169,6 +1218,9 @@ float4 PSMain(VSOut input) : SV_Target
         ComCall.SafeRelease(ref _dxgiDevice);
         ComCall.SafeRelease(ref _d3dContext);
         ComCall.SafeRelease(ref _d3dDevice);
+
+        if (hadResources)
+            Interlocked.Increment(ref _deviceGeneration);
     }
 
     private void ReleaseSurface(SurfaceSlot slot)

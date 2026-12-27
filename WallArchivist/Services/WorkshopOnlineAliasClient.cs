@@ -219,7 +219,7 @@ internal sealed partial class WorkshopOnlineAliasClient : IDisposable
         {
             return WorkshopAliasResolution.Empty(trimmed);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or InvalidOperationException or IOException)
         {
             System.Diagnostics.Debug.WriteLine($"WorkshopOnlineAliasClient silent fallback for '{trimmed}': {ex.Message}");
             return WorkshopAliasResolution.Empty(trimmed);

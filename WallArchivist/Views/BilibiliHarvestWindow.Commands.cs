@@ -13,19 +13,18 @@ namespace WallArchivist.Views;
 public sealed partial class BilibiliHarvestWindow
 {
     private CancellationTokenSource? _batchLookupCts;
+    private int _batchLookupEpoch;
     private bool _isBatchLookupRunning;
     private bool _hasBatchLookupRetryBanner;
     private string[] _lastFailedLookupKeys = [];
 
     private void CancelBatchLookup()
     {
-        if (_batchLookupCts is not null)
+        var cts = Volatile.Read(ref _batchLookupCts);
+        if (cts is not null)
         {
-            try { _batchLookupCts.Cancel(); } catch (ObjectDisposedException) { }
-            _batchLookupCts.Dispose();
-            _batchLookupCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
-        _isBatchLookupRunning = false;
     }
 
     private void DisposeVoteHydration() { }
@@ -65,17 +64,23 @@ public sealed partial class BilibiliHarvestWindow
 
     private void BatchLookupGroupButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosed || _isScanning || _isExecuting || _isBatchLookupRunning || _activeTab == BilibiliTabKey.History) return;
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isBatchLookupRunning || _activeTab == BilibiliTabKey.History) return;
         _ = RunBatchLookupAsync(new WorkbenchScope(_activeTab, _railSearchQuery));
     }
 
     private async Task RunBatchLookupAsync(WorkbenchScope scope)
     {
-        CancelBatchLookup();
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isBatchLookupRunning) return;
         _isBatchLookupRunning = true;
         _hasBatchLookupRetryBanner = false;
-        _batchLookupCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
-        var ct = _batchLookupCts.Token;
+        int runId = Interlocked.Increment(ref _batchLookupEpoch);
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var previousCts = Interlocked.Exchange(ref _batchLookupCts, localCts);
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        var ct = localCts.Token;
         UpdateBatchButtonLabels();
 
         var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
@@ -105,17 +110,22 @@ public sealed partial class BilibiliHarvestWindow
 
         var progress = new Progress<WorkbenchLookupProgress>(p =>
         {
-            if (_isClosed || !_isBatchLookupRunning) return;
+            if (_isClosed || _isHidden || !_isBatchLookupRunning || runId != Volatile.Read(ref _batchLookupEpoch)) return;
             statusText.Text = UiText.Format($"正在查找 {p.Completed}/{p.Total}");
         });
 
         try
         {
             var res = await _coordinator.LookupCandidatesAsync(scope, progress, ct);
-            if (_isClosed) return;
+            if (_isClosed || runId != Volatile.Read(ref _batchLookupEpoch)) return;
             _lastFailedLookupKeys = res.FailedItemKeys;
-            RefreshAllViews(preserveSelection: true);
             PersistCheckpointNowIfIdle();
+            if (_isHidden)
+            {
+                _pendingRefreshOnShow = true;
+                return;
+            }
+            RefreshAllViews(preserveSelection: true);
 
             if (res.Failed > 0)
             {
@@ -135,7 +145,12 @@ public sealed partial class BilibiliHarvestWindow
                     VerticalContentAlignment = VerticalAlignment.Center
                 };
                 var originTab = scope.Tab;
-                retryBtn.Click += (_, _) => _ = RunBatchLookupAsync(new WorkbenchScope(originTab, ItemKeys: _lastFailedLookupKeys));
+                retryBtn.Click += (_, _) =>
+                {
+                    if (_isClosed || _isHidden || _isScanning || _isExecuting || _isBatchLookupRunning) return;
+                    retryBtn.IsEnabled = false;
+                    _ = RunBatchLookupAsync(new WorkbenchScope(originTab, ItemKeys: _lastFailedLookupKeys));
+                };
                 var dismiss = new Button
                 {
                     Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
@@ -166,27 +181,40 @@ public sealed partial class BilibiliHarvestWindow
         }
         catch (OperationCanceledException)
         {
-            _hasBatchLookupRetryBanner = false;
-            if (!_isClosed) BatchProgressBanner.Visibility = Visibility.Collapsed;
+            if (runId == Volatile.Read(ref _batchLookupEpoch))
+            {
+                _hasBatchLookupRetryBanner = false;
+                if (!_isClosed) BatchProgressBanner.Visibility = Visibility.Collapsed;
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _hasBatchLookupRetryBanner = false;
-            if (!_isClosed)
+            if (runId == Volatile.Read(ref _batchLookupEpoch))
             {
-                BatchProgressBanner.Visibility = Visibility.Collapsed;
-                _options.ShowToast(UiText.Get("查找失败"), ex.Message);
+                _hasBatchLookupRetryBanner = false;
+                if (!_isClosed)
+                {
+                    BatchProgressBanner.Visibility = Visibility.Collapsed;
+                    if (!_isHidden) _options.ShowToast(UiText.Get("查找失败"), ex.Message);
+                }
             }
         }
         finally
         {
-            _isBatchLookupRunning = false;
-            _batchLookupCts?.Dispose();
-            _batchLookupCts = null;
-            if (!_isClosed)
+            bool isCurrentOwner = ReferenceEquals(
+                Interlocked.CompareExchange(ref _batchLookupCts, null, localCts),
+                localCts);
+            if (isCurrentOwner || runId == Volatile.Read(ref _batchLookupEpoch))
+                _isBatchLookupRunning = false;
+            localCts.Dispose();
+            if (!_isClosed && !_isHidden)
             {
                 UpdateBatchButtonLabels();
                 RestoreDownloadProgressBannerIfActive();
+            }
+            else if (!_isClosed)
+            {
+                _pendingRefreshOnShow = true;
             }
         }
     }

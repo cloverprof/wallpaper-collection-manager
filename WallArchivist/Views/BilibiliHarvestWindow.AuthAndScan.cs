@@ -654,16 +654,23 @@ public sealed partial class BilibiliHarvestWindow
 
             // 2. Persist final checkpoint & update _activeRestoredCheckpoint so stale "未完成 323/326" disappears immediately.
             _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: true);
-            if (_activeRestoredCheckpoint is not null)
-                UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+            if (_isHidden)
+            {
+                _pendingRefreshOnShow = true;
+            }
             else
-                HideRestoreBanner();
+            {
+                if (_activeRestoredCheckpoint is not null)
+                    UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+                else
+                    HideRestoreBanner();
 
-            UpdateBucketVisuals();
-            RefreshAllViews(preserveSelection: preserveExisting);
-            UpdateSourcePanelVisibility();
-            UpdateExecutionBar();
-            shouldStartCompQueue = true;
+                UpdateBucketVisuals();
+                RefreshAllViews(preserveSelection: preserveExisting);
+                UpdateSourcePanelVisibility();
+                UpdateExecutionBar();
+                shouldStartCompQueue = true;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -674,14 +681,21 @@ public sealed partial class BilibiliHarvestWindow
                 int total = Math.Max(_coordinator.CurrentScanTotal, done);
                 ProgressStatusText.Text = total > 0 ? UiText.Format($"已暂停 · {done}/{total}") : "";
                 _activeRestoredCheckpoint = PersistCheckpointSync(isComplete: false);
-                if (_activeRestoredCheckpoint is not null)
-                    ShowRestoreBanner(_activeRestoredCheckpoint);
                 ScanProgressBar.Visibility = Visibility.Collapsed;
                 CancelScanButton.Visibility = Visibility.Collapsed;
                 SetScanControlsEnabled(true);
-                RefreshAllViews(true);
-                UpdateSourcePanelVisibility();
-                UpdateExecutionBar();
+                if (_isHidden)
+                {
+                    _pendingRefreshOnShow = true;
+                }
+                else
+                {
+                    if (_activeRestoredCheckpoint is not null)
+                        ShowRestoreBanner(_activeRestoredCheckpoint);
+                    RefreshAllViews(true);
+                    UpdateSourcePanelVisibility();
+                    UpdateExecutionBar();
+                }
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -693,9 +707,16 @@ public sealed partial class BilibiliHarvestWindow
                 ScanProgressBar.Visibility = Visibility.Collapsed;
                 CancelScanButton.Visibility = Visibility.Collapsed;
                 SetScanControlsEnabled(true);
-                UpdateSourcePanelVisibility();
-                UpdateExecutionBar();
-                _options.ShowToast(UiText.Get("扫描出错"), ex.Message);
+                if (_isHidden)
+                {
+                    _pendingRefreshOnShow = true;
+                }
+                else
+                {
+                    UpdateSourcePanelVisibility();
+                    UpdateExecutionBar();
+                    _options.ShowToast(UiText.Get("扫描出错"), ex.Message);
+                }
             }
         }
         finally
@@ -708,14 +729,21 @@ public sealed partial class BilibiliHarvestWindow
                     ScanProgressBar.Visibility = Visibility.Collapsed;
                     CancelScanButton.Visibility = Visibility.Collapsed;
                     SetScanControlsEnabled(true);
-                    UpdateSourcePanelVisibility();
-                    UpdateExecutionBar();
+                    if (_isHidden)
+                    {
+                        _pendingRefreshOnShow = true;
+                    }
+                    else
+                    {
+                        UpdateSourcePanelVisibility();
+                        UpdateExecutionBar();
+                    }
                 }
             }
         }
 
         // 3. Launch background compilation queue ONLY AFTER _isScanning == false so it is never short-circuited!
-        if (shouldStartCompQueue && !_isClosed && runId == _scanEpoch)
+        if (shouldStartCompQueue && !_isClosed && !_isHidden && runId == _scanEpoch)
             StartBackgroundCompilationQueue();
     }
 
@@ -730,12 +758,19 @@ public sealed partial class BilibiliHarvestWindow
         {
             ScheduleBackgroundCheckpointFlush(isComplete: false);
         }
+        if (_isHidden) return;
         if (now - Volatile.Read(ref _lastLiveRefreshTickMs) < 350) return;
         Volatile.Write(ref _lastLiveRefreshTickMs, now);
-        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && _isScanning) RefreshAllViews(preserveSelection: true); });
+        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && !_isHidden && _isScanning) RefreshAllViews(preserveSelection: true); });
     }
 
-    private void CancelScanButton_Click(object sender, RoutedEventArgs e) => CancelScan();
+    private void CancelScanButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isExecuting)
+            CancelExecution();
+        if (_isScanning)
+            CancelScan();
+    }
 
     private void CancelScan()
     {

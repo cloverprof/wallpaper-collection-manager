@@ -7,6 +7,17 @@ namespace WallArchivist.Views;
 
 public sealed partial class BilibiliHarvestWindow
 {
+    private CancellationTokenSource? _executionCts;
+
+    private void CancelExecution()
+    {
+        var cts = Volatile.Read(ref _executionCts);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
     private void UpdateExecutionBar()
     {
         if (_isClosed) return;
@@ -82,18 +93,26 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task RunConfirmedExecutionAsync(BilibiliExecutionPlanSnapshot planSnapshot)
     {
-        if (_isClosed || _isScanning || _isExecuting) return;
+        if (_isClosed || _isHidden || _isScanning || _isExecuting) return;
         bool hasFakeClean = planSnapshot.HasFakeCloudCleanup;
         bool hasOwnedClean = planSnapshot.HasAlreadyOwnedCleanup;
 
         _isExecuting = true;
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var prevCts = Interlocked.Exchange(ref _executionCts, localCts);
+        if (prevCts is not null)
+        {
+            try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         ScanProgressBar.Visibility = Visibility.Visible;
         ScanProgressBar.IsIndeterminate = true;
+        CancelScanButton.Visibility = Visibility.Visible;
         ProgressStatusText.Text = UiText.Get("正在订阅并清理所选视频…");
         SetScanControlsEnabled(false);
         UpdateExecutionBar();
 
-        var progress = new Progress<string>(msg => { if (!_isClosed) ProgressStatusText.Text = msg; });
+        var progress = new Progress<string>(msg => { if (!_isClosed && !_isHidden && _isExecuting) ProgressStatusText.Text = msg; });
         int subscribedCount = 0;
         bool refreshTriggered = false;
 
@@ -109,7 +128,7 @@ public sealed partial class BilibiliHarvestWindow
                     TriggerSteamDownload: true),
                 planSnapshot,
                 progress,
-                _windowCts.Token,
+                localCts.Token,
                 onSubscribed: count => Interlocked.Add(ref subscribedCount, count));
 
             int subCount = Math.Max(
@@ -130,6 +149,14 @@ public sealed partial class BilibiliHarvestWindow
             }
 
             if (_isClosed) return;
+            RefreshHistoryCountCache();
+            if (_isHidden)
+            {
+                _pendingRefreshOnShow = true;
+                if (refreshTask is not null) await refreshTask;
+                return;
+            }
+
             if (trackedIds.Length > 0)
                 StartTrackingSubscribedDownloads(trackedIds);
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -146,27 +173,35 @@ public sealed partial class BilibiliHarvestWindow
             if (execResult.SkippedCleanupCount > 0)
                 parts.Add(UiText.Format($"跳过移出 {execResult.SkippedCleanupCount} 条"));
             string msg = string.Join(" · ", parts);
-            _options.ShowToast(UiText.Get("已完成"), msg);
+            _options.ShowToast(UiText.Get("已完成"), execResult.Errors.Length > 0 && execResult.CleanupFailedCount > 0 ? execResult.Errors[0] : msg);
             ProgressStatusText.Text = msg;
 
-            RefreshHistoryCountCache();
             RefreshAllViews(preserveSelection: true);
             if (refreshTask is not null) await refreshTask;
         }
-        catch (OperationCanceledException) when (_windowCts.IsCancellationRequested || _isClosed)
+        catch (OperationCanceledException) when (localCts.IsCancellationRequested || _windowCts.IsCancellationRequested || _isClosed)
         {
             UpdateCheckpointAfterExecution();
+            if (!_isClosed) RefreshHistoryCountCache();
             if (Volatile.Read(ref subscribedCount) > 0 && !refreshTriggered)
                 _ = _options.OnSubscribedRefreshAsync(CancellationToken.None);
+            if (!_isClosed && !_isHidden)
+                ProgressStatusText.Text = UiText.Get("已取消执行");
+            else if (!_isClosed)
+                _pendingRefreshOnShow = true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             UpdateCheckpointAfterExecution();
-            if (!_isClosed) _options.ShowToast(UiText.Get("执行出错"), ex.Message);
+            if (!_isClosed && !_isHidden) _options.ShowToast(UiText.Get("执行出错"), ex.Message);
+            else if (!_isClosed) _pendingRefreshOnShow = true;
         }
         finally
         {
+            _ = Interlocked.CompareExchange(ref _executionCts, null, localCts);
             _isExecuting = false;
+            localCts.Dispose();
+
             if (_disposeDeferredUntilExecutionEnds)
             {
                 DisposeCoordinatorAndClients();
@@ -175,9 +210,17 @@ public sealed partial class BilibiliHarvestWindow
             {
                 ScanProgressBar.IsIndeterminate = false;
                 ScanProgressBar.Visibility = Visibility.Collapsed;
+                CancelScanButton.Visibility = Visibility.Collapsed;
                 SetScanControlsEnabled(true);
-                UpdateSourcePanelVisibility();
-                RefreshAllViews(preserveSelection: true);
+                if (_isHidden)
+                {
+                    _pendingRefreshOnShow = true;
+                }
+                else
+                {
+                    UpdateSourcePanelVisibility();
+                    RefreshAllViews(preserveSelection: true);
+                }
             }
         }
     }

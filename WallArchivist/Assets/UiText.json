@@ -4830,6 +4830,9 @@
     "下载更新包超时，请检查网络后重试。": "Update download timed out. Please check your network and try again.",
     "未能启动更新程序，请尝试手动更新。": "Could not launch the updater. Please try updating manually.",
     "壁纸集已在后台更新，请重新选择目标后导入。": "Wallpaper sets were updated in the background. Please select the destination again before importing.",
+    "B 站登录状态已失效（code={0}），已中止剩余 {1} 项清理，请重新扫码登录。": "Bilibili session expired (code={0}); aborted {1} remaining cleanup items. Please scan the QR code to sign in again.",
+    "B 站触发风控限流（code={0}），已中止剩余 {1} 项清理，请稍后重试。": "Bilibili rate-limit/risk control triggered (code={0}); aborted {1} remaining cleanup items. Please retry later.",
+    "已取消执行": "Execution canceled",
     "🏆 {0:N0}": "🏆 {0:N0}",
     "🏆 精选": "🏆 Approved"
   }

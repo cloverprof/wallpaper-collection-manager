@@ -60,6 +60,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private bool _disposeDeferredUntilExecutionEnds;
     private bool _isClosed;
     private bool _isHidden;
+    private bool _pendingRefreshOnShow;
     private bool _allowRealClose;
     private bool _suppressFilterEvents;
 
@@ -446,6 +447,13 @@ public sealed partial class BilibiliHarvestWindow : Window
 
     private void RefreshAllViews(bool preserveSelection = true)
     {
+        if (_isClosed) return;
+        if (_isHidden)
+        {
+            _pendingRefreshOnShow = true;
+            return;
+        }
+
         var summary = _coordinator.BuildSummary(isDryRunOverride: true);
         _lastSummary = summary;
         UpdateProgressiveChromeVisibility();
@@ -494,9 +502,22 @@ public sealed partial class BilibiliHarvestWindow : Window
         }
 
         _isHidden = false;
+        bool needsDeferredRefresh = _pendingRefreshOnShow;
+        _pendingRefreshOnShow = false;
         MemoryTrimHelper.RegisterWindowOpened();
         ApplyThemeResources();
-        if (_coordinator.Items.Count > 0)
+        if (needsDeferredRefresh)
+        {
+            if (_activeRestoredCheckpoint is { IsComplete: false })
+                ShowRestoreBanner(_activeRestoredCheckpoint);
+            else if (_activeRestoredCheckpoint is not null)
+                UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
+            UpdateBucketVisuals();
+            RefreshAllViews(preserveSelection: true);
+            UpdateSourcePanelVisibility();
+            UpdateExecutionBar();
+        }
+        else if (_coordinator.Items.Count > 0)
             RebuildCurrentBucketList(preserveSelection: true);
         else if (_account is not { IsLoggedIn: true })
             _ = InitializeSessionOrQrAsync();
@@ -515,6 +536,7 @@ public sealed partial class BilibiliHarvestWindow : Window
 
         _isHidden = true;
         StopQrPolling();
+        CancelExecution();
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
@@ -581,6 +603,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         _isClosed = true;
         ClearCachedQr();
         StopQrPolling();
+        CancelExecution();
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
@@ -602,6 +625,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         HiddenForReuse = null;
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }
         StopQrPolling();
+        CancelExecution();
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();

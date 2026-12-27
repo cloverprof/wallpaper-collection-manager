@@ -66,7 +66,59 @@ internal static class DesktopFxPowerGate
     public const int AnimatedFrameIntervalMs = 33;      // ~30fps silky fog/dust/24fps grain (~1% GPU)
     public const int PausedRecheckIntervalMs = 1000;    // 1 Hz wake only while waiting for fullscreen app to exit
     public const int IdleTeardownDelayMs = 5000;        // Tear down idle D3D11 device + SwapChains after 5s with 0 active profiles
+    public const int RenderRetryBaseIntervalMs = 250;   // Bounded backoff start after transient TDR / wake render failure
+    public const int RenderRetryMaxIntervalMs = 5000;   // Bounded backoff cap (never INFINITE sleep on static failure)
     public const double OcclusionCoverageThreshold = 0.98;
+
+    /// <summary>
+    /// Computes bounded exponential backoff delay (250ms -&gt; 500ms -&gt; 1000ms -&gt; 2000ms -&gt; 4000ms -&gt; 5000ms)
+    /// when D3D11/DXGI rendering fails transiently (e.g. TDR or display wake).
+    /// </summary>
+    public static int ComputeRenderRetryDelayMs(int consecutiveFailures)
+    {
+        if (consecutiveFailures <= 0)
+            return RenderRetryBaseIntervalMs;
+
+        int shift = Math.Min(consecutiveFailures - 1, 5);
+        int delay = RenderRetryBaseIntervalMs << shift;
+        return Math.Min(delay, RenderRetryMaxIntervalMs);
+    }
+
+    /// <summary>
+    /// Computes the host loop wait duration. Never returns <paramref name="infiniteSentinel"/> when a render
+    /// failed or a static slot still needs recovery after a device reset.
+    /// </summary>
+    public static uint ComputeHostWaitMs(
+        bool anySlotAnimating,
+        bool hasRenderer,
+        bool anyActiveDesired,
+        bool isLowMemory,
+        long idleElapsedMs,
+        bool anySlotWaitingOnPause,
+        bool anyAnimatedDesired,
+        bool isWorkstationLocked,
+        bool isDisplayOff,
+        bool anyRenderFailed,
+        int consecutiveRenderFailures,
+        uint infiniteSentinel = 0xFFFFFFFF)
+    {
+        if (anyRenderFailed && !isLowMemory && !isWorkstationLocked && !isDisplayOff)
+            return (uint)ComputeRenderRetryDelayMs(consecutiveRenderFailures);
+
+        if (anySlotAnimating)
+            return (uint)AnimatedFrameIntervalMs;
+
+        if (hasRenderer && !anyActiveDesired && !isLowMemory)
+        {
+            long remainingMs = Math.Max(50L, IdleTeardownDelayMs - idleElapsedMs);
+            return (uint)Math.Min(remainingMs, IdleTeardownDelayMs);
+        }
+
+        if (anySlotWaitingOnPause || (anyAnimatedDesired && !anySlotAnimating && !isLowMemory && !isWorkstationLocked && !isDisplayOff))
+            return (uint)PausedRecheckIntervalMs;
+
+        return infiniteSentinel; // 0.0% CPU, 0.0% GPU when idle or static frame already painted!
+    }
 
     /// <summary>
     /// Decides when the native D3D11/DirectComposition renderer should release all GPU surfaces and device resources.
@@ -192,13 +244,30 @@ internal sealed class DesktopWorkerWHost : IDisposable
 
     private static Guid GUID_CONSOLE_DISPLAY_STATE = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
 
-    private sealed class MonitorOverlaySlot
+    internal sealed class MonitorOverlaySlot
     {
         public DesktopFxMonitorRect Bounds;
         public nint Hwnd;
         public bool IsVisible;
         public bool StaticFrameRendered;
         public WallpaperFxProfile? LastRenderedProfile;
+    }
+
+    internal static bool InvalidateStaticSlotsOnDeviceReset(
+        IEnumerable<MonitorOverlaySlot> slots,
+        int currentDeviceGeneration,
+        ref int lastObservedDeviceGeneration)
+    {
+        if (currentDeviceGeneration == lastObservedDeviceGeneration)
+            return false;
+
+        lastObservedDeviceGeneration = currentDeviceGeneration;
+        foreach (var slot in slots)
+        {
+            slot.StaticFrameRendered = false;
+            slot.LastRenderedProfile = null;
+        }
+        return true;
     }
 
     private readonly object _stateGate = new();
@@ -370,6 +439,8 @@ internal sealed class DesktopWorkerWHost : IDisposable
             bool cachedFgValid = false;
             var snapshot = new Dictionary<int, WallpaperFxProfile>();
             nint[] wakeHandles = [wakeSafeHandle.DangerousGetHandle()];
+            int lastObservedDeviceGeneration = 0;
+            int consecutiveRenderFailures = 0;
 
             while (!_stopRequested)
             {
@@ -413,7 +484,17 @@ internal sealed class DesktopWorkerWHost : IDisposable
 
                 bool anySlotAnimating = false;
                 bool anySlotWaitingOnPause = false;
+                bool anyRenderFailed = false;
                 float timeSec = (float)clock.Elapsed.TotalSeconds;
+
+                if (_renderer is null)
+                {
+                    lastObservedDeviceGeneration = 0;
+                }
+                else
+                {
+                    InvalidateStaticSlotsOnDeviceReset(_slots.Values, _renderer.DeviceGeneration, ref lastObservedDeviceGeneration);
+                }
 
                 foreach (var (monIdx, slot) in _slots)
                 {
@@ -449,6 +530,7 @@ internal sealed class DesktopWorkerWHost : IDisposable
 
                     EnsureSlotVisible(slot);
                     _renderer ??= new DesktopFxRenderer();
+                    InvalidateStaticSlotsOnDeviceReset(_slots.Values, _renderer.DeviceGeneration, ref lastObservedDeviceGeneration);
 
                     if (mode == DesktopFxRunMode.StaticSingleFrame)
                     {
@@ -460,6 +542,10 @@ internal sealed class DesktopWorkerWHost : IDisposable
                                 slot.StaticFrameRendered = true;
                                 slot.LastRenderedProfile = profile;
                             }
+                            else
+                            {
+                                anyRenderFailed = true;
+                            }
                         }
                     }
                     else // Animated
@@ -470,31 +556,52 @@ internal sealed class DesktopWorkerWHost : IDisposable
                             slot.StaticFrameRendered = false;
                             slot.LastRenderedProfile = profile;
                         }
+                        else
+                        {
+                            anyRenderFailed = true;
+                        }
                     }
                 }
+
+                // If a later slot (e.g. animated monitor 2) hit TDR during this pass, all swapchains
+                // were released; reset StaticFrameRendered across every slot and schedule bounded retry.
+                if (_renderer is not null
+                    && InvalidateStaticSlotsOnDeviceReset(_slots.Values, _renderer.DeviceGeneration, ref lastObservedDeviceGeneration)
+                    && anyActiveDesired)
+                {
+                    anyRenderFailed = true;
+                }
+
+                if (anyRenderFailed)
+                    consecutiveRenderFailures = Math.Min(consecutiveRenderFailures + 1, 10);
+                else
+                    consecutiveRenderFailures = 0;
 
                 long idleElapsedMs = Math.Max(0L, nowMs - lastActiveTickMs);
                 if (_renderer is not null
                     && DesktopFxPowerGate.ShouldTeardownRenderer(anyActiveDesired, _isLowMemory, idleElapsedMs))
                 {
                     TeardownRendererResourcesOnHostThread();
+                    lastObservedDeviceGeneration = 0;
+                    consecutiveRenderFailures = 0;
                 }
 
                 if (_stopRequested) break;
                 if (_profilesDirty || _geometryDirty) continue;
 
-                uint waitMs;
-                if (anySlotAnimating)
-                    waitMs = (uint)DesktopFxPowerGate.AnimatedFrameIntervalMs;
-                else if (_renderer is not null && !anyActiveDesired && !_isLowMemory)
-                {
-                    long remainingMs = Math.Max(50L, DesktopFxPowerGate.IdleTeardownDelayMs - idleElapsedMs);
-                    waitMs = (uint)Math.Min(remainingMs, DesktopFxPowerGate.IdleTeardownDelayMs);
-                }
-                else if (anySlotWaitingOnPause || (anyAnimatedDesired && !anySlotAnimating && !_isLowMemory && !_isWorkstationLocked && !_isDisplayOff))
-                    waitMs = (uint)DesktopFxPowerGate.PausedRecheckIntervalMs;
-                else
-                    waitMs = INFINITE; // 0.0% CPU, 0.0% GPU when idle or static frame already painted!
+                uint waitMs = DesktopFxPowerGate.ComputeHostWaitMs(
+                    anySlotAnimating: anySlotAnimating,
+                    hasRenderer: _renderer is not null,
+                    anyActiveDesired: anyActiveDesired,
+                    isLowMemory: _isLowMemory,
+                    idleElapsedMs: idleElapsedMs,
+                    anySlotWaitingOnPause: anySlotWaitingOnPause,
+                    anyAnimatedDesired: anyAnimatedDesired,
+                    isWorkstationLocked: _isWorkstationLocked,
+                    isDisplayOff: _isDisplayOff,
+                    anyRenderFailed: anyRenderFailed,
+                    consecutiveRenderFailures: consecutiveRenderFailures,
+                    infiniteSentinel: INFINITE);
 
                 _ = MsgWaitForMultipleObjects(1, wakeHandles, false, waitMs, QS_ALLINPUT);
             }
