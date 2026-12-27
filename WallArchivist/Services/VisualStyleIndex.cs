@@ -218,18 +218,53 @@ internal sealed class VisualStyleIndex
     private readonly object _gate = new();
     private Dictionary<string, VisualStyleEntry> _entries;
     private IReadOnlyDictionary<string, VisualStyleEntry> _snapshot;
+    private bool _loaded;
 
-    internal VisualStyleIndex(string? profileDirectory = null)
+    internal VisualStyleIndex(string? profileDirectory = null, bool deferLoad = false)
     {
         string dir = string.IsNullOrWhiteSpace(profileDirectory) ? LocalDataPaths.ProfileDirectory : profileDirectory;
         _filePath = Path.Combine(dir, FileName);
-        _entries = LoadFromDisk();
-        _snapshot = _entries;
+        if (deferLoad)
+        {
+            _entries = new Dictionary<string, VisualStyleEntry>(StringComparer.OrdinalIgnoreCase);
+            _snapshot = _entries;
+            _loaded = false;
+        }
+        else
+        {
+            _entries = LoadFromDisk();
+            _snapshot = _entries;
+            _loaded = true;
+        }
     }
 
     internal string FilePath => _filePath;
+    internal bool IsLoaded => Volatile.Read(ref _loaded);
 
-    internal int Count => Volatile.Read(ref _snapshot).Count;
+    internal void EnsureLoaded()
+    {
+        if (Volatile.Read(ref _loaded)) return;
+        lock (_gate)
+            EnsureLoadedLocked();
+    }
+
+    private void EnsureLoadedLocked()
+    {
+        if (_loaded) return;
+        var loaded = LoadFromDisk();
+        _entries = loaded;
+        Volatile.Write(ref _snapshot, loaded);
+        Volatile.Write(ref _loaded, true);
+    }
+
+    internal int Count
+    {
+        get
+        {
+            if (!Volatile.Read(ref _loaded)) EnsureLoaded();
+            return Volatile.Read(ref _snapshot).Count;
+        }
+    }
 
     internal static string? KeyOf(WallpaperInfo wallpaper) =>
         ClassificationFolderCover.IdentityOf(wallpaper);
@@ -244,7 +279,10 @@ internal sealed class VisualStyleIndex
         entry = default!;
         if (string.IsNullOrWhiteSpace(key)) return false;
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return _entries.TryGetValue(key, out entry!);
+        }
     }
 
     internal bool TryGet(WallpaperInfo wallpaper, out VisualStyleEntry entry) =>
@@ -255,6 +293,7 @@ internal sealed class VisualStyleIndex
         if (string.IsNullOrWhiteSpace(key)) return false;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             if (!_entries.TryGetValue(key, out var existing)) return false;
             if (existing.AnalyzerVersion != CurrentAnalyzerVersion) return false;
             if (existing.PreviewWriteTicks != previewWriteTicks || existing.PreviewLength != previewLength) return false;
@@ -267,12 +306,17 @@ internal sealed class VisualStyleIndex
     /// Returns a lock-free, zero-allocation immutable snapshot of the current visual index.
     /// Safe for concurrent readers while background scans swap copy-on-write dictionaries atomically.
     /// </summary>
-    internal IReadOnlyDictionary<string, VisualStyleEntry> Snapshot() => Volatile.Read(ref _snapshot);
+    internal IReadOnlyDictionary<string, VisualStyleEntry> Snapshot()
+    {
+        if (!Volatile.Read(ref _loaded)) EnsureLoaded();
+        return Volatile.Read(ref _snapshot);
+    }
 
     internal void UpsertBatch(IEnumerable<KeyValuePair<string, VisualStyleEntry>> batch, bool save = true)
     {
         lock (_gate)
         {
+            EnsureLoadedLocked();
             Dictionary<string, VisualStyleEntry>? next = null;
             foreach (var (key, entry) in batch)
             {
@@ -295,6 +339,7 @@ internal sealed class VisualStyleIndex
         int changed = 0;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             Dictionary<string, VisualStyleEntry>? next = null;
             foreach (var (key, patch) in overrides)
             {
@@ -321,6 +366,7 @@ internal sealed class VisualStyleIndex
     {
         lock (_gate)
         {
+            EnsureLoadedLocked();
             Dictionary<string, VisualStyleEntry>? next = null;
             foreach (var (key, entry) in snapshot)
             {
@@ -341,6 +387,7 @@ internal sealed class VisualStyleIndex
         int removed = 0;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             Dictionary<string, VisualStyleEntry>? next = null;
             foreach (string key in _entries.Keys)
             {
@@ -360,6 +407,7 @@ internal sealed class VisualStyleIndex
     {
         lock (_gate)
         {
+            EnsureLoadedLocked();
             if (_entries.Count == 0 && !File.Exists(_filePath)) return;
             var empty = new Dictionary<string, VisualStyleEntry>(StringComparer.OrdinalIgnoreCase);
             _entries = empty;
@@ -375,12 +423,17 @@ internal sealed class VisualStyleIndex
         {
             _entries = loaded;
             Volatile.Write(ref _snapshot, loaded);
+            Volatile.Write(ref _loaded, true);
         }
     }
 
     internal void Save()
     {
-        lock (_gate) SaveLocked();
+        lock (_gate)
+        {
+            EnsureLoadedLocked();
+            SaveLocked();
+        }
     }
 
     private void SaveLocked()

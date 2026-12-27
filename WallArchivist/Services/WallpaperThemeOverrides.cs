@@ -289,21 +289,46 @@ public sealed class WallpaperThemeOverrideStore
     private readonly string _filePath;
     private readonly object _gate = new();
     private Dictionary<string, WallpaperThemeOverride> _records;
+    private bool _loaded;
 
     internal event EventHandler? Changed;
+    internal bool IsLoaded => Volatile.Read(ref _loaded);
 
-    public WallpaperThemeOverrideStore() : this(LocalDataPaths.ProfileDirectory) { }
+    public WallpaperThemeOverrideStore() : this(LocalDataPaths.ProfileDirectory, deferLoad: true) { }
 
-    internal WallpaperThemeOverrideStore(string profileDirectory)
+    internal WallpaperThemeOverrideStore(string profileDirectory, bool deferLoad = false)
     {
         _profileDirectory = profileDirectory;
         _filePath = Path.Combine(profileDirectory, FileName);
-        _records = ReadFileOrEmpty(profileDirectory);
+        if (deferLoad)
+        {
+            _records = new Dictionary<string, WallpaperThemeOverride>(StringComparer.OrdinalIgnoreCase);
+            _loaded = false;
+        }
+        else
+        {
+            _records = ReadFileOrEmpty(profileDirectory);
+            _loaded = true;
+        }
+    }
+
+    internal void EnsureLoaded()
+    {
+        if (Volatile.Read(ref _loaded)) return;
+        lock (_gate)
+            EnsureLoadedLocked();
+    }
+
+    private void EnsureLoadedLocked()
+    {
+        if (_loaded) return;
+        _records = ReadFileOrEmpty(_profileDirectory);
+        Volatile.Write(ref _loaded, true);
     }
 
     internal int Count
     {
-        get { lock (_gate) return _records.Count; }
+        get { lock (_gate) { EnsureLoadedLocked(); return _records.Count; } }
     }
 
     internal WallpaperThemeOverride? Get(string? key)
@@ -312,6 +337,7 @@ public sealed class WallpaperThemeOverrideStore
         string canonical = WallpaperThemeKey.FromPath(key) ?? key;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             return _records.TryGetValue(canonical, out var found) ? found
                 : _records.TryGetValue(key, out found) ? found : null;
         }
@@ -336,13 +362,19 @@ public sealed class WallpaperThemeOverrideStore
     internal IReadOnlyDictionary<string, WallpaperThemeOverride> Snapshot()
     {
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return new Dictionary<string, WallpaperThemeOverride>(_records, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     internal HashSet<string> SnapshotKeys()
     {
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return new HashSet<string>(_records.Keys, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     internal void Set(string key, WallpaperThemeOverride? value)
@@ -359,6 +391,7 @@ public sealed class WallpaperThemeOverrideStore
 
         lock (_gate)
         {
+            EnsureLoadedLocked();
             _records[canonical] = normalized;
             SaveLocked();
         }
@@ -372,6 +405,7 @@ public sealed class WallpaperThemeOverrideStore
         bool removed;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             removed = _records.Remove(canonical);
             if (!string.Equals(canonical, key, StringComparison.OrdinalIgnoreCase))
                 removed |= _records.Remove(key);
@@ -386,6 +420,7 @@ public sealed class WallpaperThemeOverrideStore
         int removed = 0;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             foreach (string raw in keys)
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
@@ -405,7 +440,10 @@ public sealed class WallpaperThemeOverrideStore
     {
         var fresh = ReadFileOrEmpty(_profileDirectory);
         lock (_gate)
+        {
             _records = fresh;
+            Volatile.Write(ref _loaded, true);
+        }
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

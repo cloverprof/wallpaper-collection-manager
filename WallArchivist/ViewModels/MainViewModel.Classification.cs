@@ -19,7 +19,7 @@ public partial class MainViewModel
     private string? _classificationRevision;
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
-    private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory);
+    private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory, deferLoad: true);
     private readonly PinnedItemsStore _pinnedItems = new(LocalDataPaths.ProfileDirectory);
     internal ClassificationIndex? CurrentClassificationIndex => _classificationIndex;
     internal bool HasVisualStyleIndex => _visualStyleIndex.Count > 0;

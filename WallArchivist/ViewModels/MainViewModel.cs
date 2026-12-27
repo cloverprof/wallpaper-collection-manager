@@ -201,6 +201,11 @@ namespace WallArchivist.ViewModels
                 bool loadStatsCache = !_workshopStatsCacheLoaded;
                 var (libraryPaths, foundLibrary, allWallpapers, cachedStats) = await Task.Run(() =>
                 {
+                    // Warm deferred index/cache stores off the UI thread alongside Steam library scanning.
+                    _visualStyleIndex.EnsureLoaded();
+                    _themeOverrideStore.EnsureLoaded();
+                    _themeCacheStore.EnsureLoaded();
+
                     var statsFromDisk = loadStatsCache ? WorkshopSubscriptions.ReadStatsCache(LocalDataPaths.ProfileDirectory) : null;
                     var libraries = _steamLibraryService.GetAllSteamLibraryPaths();
                     bool found = false;

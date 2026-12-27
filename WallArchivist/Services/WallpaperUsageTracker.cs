@@ -305,7 +305,7 @@ public sealed class WallpaperUsageTracker : IDisposable
     internal event EventHandler? Changed;
     internal string FilePath => _filePath;
 
-    public WallpaperUsageTracker() : this(LocalDataPaths.ProfileDirectory) { }
+    public WallpaperUsageTracker() : this(LocalDataPaths.ProfileDirectory, waitForSystemHooksReady: false) { }
 
     internal WallpaperUsageTracker(
         string profileDirectory,
@@ -315,7 +315,8 @@ public sealed class WallpaperUsageTracker : IDisposable
         int tickIntervalSeconds = DefaultTickIntervalSeconds,
         int flushIntervalSeconds = DefaultFlushIntervalSeconds,
         Func<(string? File, string? Monitor)>? desktopProbe = null,
-        double? maxActiveStepSeconds = null)
+        double? maxActiveStepSeconds = null,
+        bool waitForSystemHooksReady = true)
     {
         _filePath = Path.Combine(profileDirectory, FileName);
         _useSyntheticClock = utcNow is not null;
@@ -343,7 +344,8 @@ public sealed class WallpaperUsageTracker : IDisposable
             _systemMonitor = Win32UsageSystemMonitor.TryStart(
                 locked => OnSessionLockChanged(locked),
                 suspended => OnPowerSuspendChanged(suspended),
-                displayState => OnDisplayStateChanged(displayState));
+                displayState => OnDisplayStateChanged(displayState),
+                waitForReady: waitForSystemHooksReady);
         }
 
         if (enableBackgroundTimer)
@@ -1752,7 +1754,8 @@ public sealed class WallpaperUsageTracker : IDisposable
         private Win32UsageSystemMonitor(
             Action<bool> onSessionLock,
             Action<bool> onPowerSuspend,
-            Action<ConsoleDisplayState> onDisplayState)
+            Action<ConsoleDisplayState> onDisplayState,
+            bool waitForReady)
         {
             _onSessionLock = onSessionLock;
             _onPowerSuspend = onPowerSuspend;
@@ -1765,18 +1768,20 @@ public sealed class WallpaperUsageTracker : IDisposable
                 Name = "WallArchivist.UsagePowerMonitor"
             };
             _thread.Start();
-            _ready.Wait(TimeSpan.FromSeconds(2));
+            if (waitForReady)
+                _ready.Wait(TimeSpan.FromSeconds(2));
         }
 
         internal static Win32UsageSystemMonitor? TryStart(
             Action<bool> onSessionLock,
             Action<bool> onPowerSuspend,
-            Action<ConsoleDisplayState> onDisplayState)
+            Action<ConsoleDisplayState> onDisplayState,
+            bool waitForReady = true)
         {
             try
             {
-                var monitor = new Win32UsageSystemMonitor(onSessionLock, onPowerSuspend, onDisplayState);
-                if (monitor._hwnd == IntPtr.Zero)
+                var monitor = new Win32UsageSystemMonitor(onSessionLock, onPowerSuspend, onDisplayState, waitForReady);
+                if (waitForReady && Volatile.Read(ref monitor._hwnd) == IntPtr.Zero)
                 {
                     monitor.Dispose();
                     return null;

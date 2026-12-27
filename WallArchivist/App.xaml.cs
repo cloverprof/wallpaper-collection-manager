@@ -43,6 +43,7 @@ namespace WallArchivist
         private bool _closePromptOpen;
         private bool _backdropDeferred;
         private bool _desktopFxPaused;
+        private bool _usageAndVaultInitialized;
 
         internal bool IsExiting => _exiting || _cleanedUp;
 
@@ -118,7 +119,9 @@ namespace WallArchivist
 
         internal bool ToggleDesktopFxPaused()
         {
-            if (_cleanedUp || _fxCoordinator is null) return _desktopFxPaused;
+            if (_cleanedUp) return _desktopFxPaused;
+            InitializeUsageAndVaultHooks();
+            if (_fxCoordinator is null) return _desktopFxPaused;
             if (_desktopFxPaused)
             {
                 _desktopFxPaused = false;
@@ -521,7 +524,7 @@ namespace WallArchivist
                 _trayIconService = Services.GetRequiredService<ITrayIconService>();
                 _sessionStateStore = Services.GetRequiredService<SessionStateStore>();
                 _trayIconService.Initialize(window);
-                InitializeUsageAndVaultHooks();
+                MemoryTrimHelper.SetLowMemoryMode(ThemeService.Active.Current.LowMemory);
 
                 var savedSession = _sessionStateStore.Load();
                 if (savedSession?.WindowBounds is { IsValid: true } savedBounds)
@@ -541,10 +544,12 @@ namespace WallArchivist
                     window.Content = rootFrame;
                 }
 
+                // Only resolve theme override/cache stores before first paint when desktop follow is enabled.
+                bool followWallpaper = ThemeService.Active.Persisted.FollowWallpaper;
                 ThemeService.Active.PrepareStartupFollow(
-                    Services.GetService<IWallpaperService>(),
-                    Services.GetService<WallpaperThemeOverrideStore>(),
-                    Services.GetService<WallpaperThemeCacheStore>());
+                    followWallpaper ? Services.GetService<IWallpaperService>() : null,
+                    followWallpaper ? Services.GetService<WallpaperThemeOverrideStore>() : null,
+                    followWallpaper ? Services.GetService<WallpaperThemeCacheStore>() : null);
                 Services.GetService<IThemeService>()?.ApplyThemeTo(rootFrame);
                 _ = rootFrame.Navigate(typeof(MainPage), e.Arguments);
                 window.AppWindow.Title = window.Title;
@@ -557,19 +562,24 @@ namespace WallArchivist
                     SetDockPreviewsPaused(true);
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
-                        if (!_cleanedUp && !_exiting && !_desktopFxPaused)
-                            _fxCoordinator?.Start();
+                        if (!_cleanedUp && !_exiting)
+                        {
+                            InitializeUsageAndVaultHooks();
+                            if (!_desktopFxPaused) _fxCoordinator?.Start();
+                        }
                     });
                 }
                 else
                 {
                     window.Activate();
-                    // WinUI needs a connected root before attaching the desktop composition target.
+                    // WinUI needs a connected root before attaching the desktop composition target;
+                    // deferring usage/vault/FX hooks past Activate() keeps first paint free of background store I/O.
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
                         if (!_cleanedUp && !_exiting)
                         {
                             ThemeService.Active.StartBackdrop();
+                            InitializeUsageAndVaultHooks();
                             if (!_desktopFxPaused) _fxCoordinator?.Start();
                         }
                     });
@@ -1022,6 +1032,9 @@ namespace WallArchivist
 
         private void InitializeUsageAndVaultHooks()
         {
+            if (_usageAndVaultInitialized || _cleanedUp || _exiting) return;
+            _usageAndVaultInitialized = true;
+
             _usageWallpaperService = Services.GetService<IWallpaperService>();
             _usageTracker = Services.GetService<WallpaperUsageTracker>();
             _dataVault = Services.GetService<PersonalDataVaultService>();

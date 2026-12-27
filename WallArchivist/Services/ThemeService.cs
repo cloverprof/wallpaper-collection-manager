@@ -702,19 +702,34 @@ public sealed partial class ThemeService : IThemeService
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
         _ui.AdvancedEffectsEnabledChanged += EffectsChanged;
-        try
+        if (IsPackagedProcess())
         {
-            // AccessibilitySettings.HighContrastChanged requires a CoreWindow and throws
-            // COMException (0x80070490) in unpackaged WinUI 3; UISettings.ColorValuesChanged
-            // already covers High Contrast toggles when unavailable.
-            _accessibility.HighContrastChanged += HighContrastChanged;
-            _highContrastSubscribed = true;
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException)
-        {
-            System.Diagnostics.Debug.WriteLine($"HighContrastChanged subscription unavailable: {ex.Message}");
+            try
+            {
+                // AccessibilitySettings.HighContrastChanged requires a CoreWindow and throws
+                // COMException (0x80070490) in unpackaged WinUI 3; UISettings.ColorValuesChanged
+                // already covers High Contrast toggles when unavailable.
+                _accessibility.HighContrastChanged += HighContrastChanged;
+                _highContrastSubscribed = true;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                System.Diagnostics.Debug.WriteLine($"HighContrastChanged subscription unavailable: {ex.Message}");
+            }
         }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) _ui.AnimationsEnabledChanged += MotionChanged;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, nint packageFullName);
+
+    private static bool IsPackagedProcess()
+    {
+        uint len = 0;
+        const int AppModelErrorNoPackage = 15700;
+        const int ErrorInsufficientBuffer = 122;
+        int rc = GetCurrentPackageFullName(ref len, nint.Zero);
+        return rc != AppModelErrorNoPackage && (rc == 0 || rc == ErrorInsufficientBuffer);
     }
 
     public void ApplyThemeTo(FrameworkElement root)

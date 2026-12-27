@@ -80,31 +80,57 @@ public sealed class WallpaperThemeCacheStore : IDisposable
     private readonly object _gate = new();
     private readonly Timer _flushTimer;
     private Dictionary<string, ThemeCacheEntry> _entries;
+    private bool _loaded;
     private bool _dirty;
     private bool _disposed;
 
     internal event EventHandler? Changed;
     internal string CacheDirectory => _cacheDirectory;
+    internal bool IsLoaded => Volatile.Read(ref _loaded);
 
     public WallpaperThemeCacheStore(WallpaperThemeOverrideStore overrideStore)
-        : this(LocalDataPaths.ProfileDirectory, overrideStore.Contains, touchDebounceMs: 5000) { }
+        : this(LocalDataPaths.ProfileDirectory, overrideStore.Contains, touchDebounceMs: 5000, deferLoad: true) { }
 
     internal WallpaperThemeCacheStore(
         string profileDirectory,
         Func<string, bool>? hasManualOverride = null,
-        int touchDebounceMs = 5000)
+        int touchDebounceMs = 5000,
+        bool deferLoad = false)
     {
         _cacheDirectory = Path.Combine(profileDirectory, FolderName);
         _indexPath = Path.Combine(_cacheDirectory, IndexFileName);
         _hasManualOverride = hasManualOverride ?? (_ => false);
         _touchDebounceMs = Math.Max(50, touchDebounceMs);
-        _entries = LoadAndReconcile();
+        if (deferLoad)
+        {
+            _entries = new Dictionary<string, ThemeCacheEntry>(StringComparer.OrdinalIgnoreCase);
+            _loaded = false;
+        }
+        else
+        {
+            _entries = LoadAndReconcile();
+            _loaded = true;
+        }
         _flushTimer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    internal void EnsureLoaded()
+    {
+        if (Volatile.Read(ref _loaded)) return;
+        lock (_gate)
+            EnsureLoadedLocked();
+    }
+
+    private void EnsureLoadedLocked()
+    {
+        if (_loaded) return;
+        _entries = LoadAndReconcile();
+        Volatile.Write(ref _loaded, true);
     }
 
     internal int Count
     {
-        get { lock (_gate) return _entries.Count; }
+        get { lock (_gate) { EnsureLoadedLocked(); return _entries.Count; } }
     }
 
     internal bool Contains(string? key)
@@ -112,7 +138,10 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         if (string.IsNullOrWhiteSpace(key)) return false;
         string canonical = WallpaperThemeKey.FromPath(key) ?? key;
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return _entries.ContainsKey(canonical);
+        }
     }
 
     internal bool ContainsWallpaper(WallpaperInfo? wallpaper) =>
@@ -124,19 +153,28 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         if (string.IsNullOrWhiteSpace(key)) return false;
         string canonical = WallpaperThemeKey.FromPath(key) ?? key;
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return _entries.TryGetValue(canonical, out entry!);
+        }
     }
 
     internal IReadOnlyList<ThemeCacheEntry> SnapshotEntries()
     {
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return _entries.Values.ToArray();
+        }
     }
 
     internal HashSet<string> SnapshotKeys()
     {
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             return new HashSet<string>(_entries.Keys, StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     internal string? ResolveImagePath(ThemeCacheEntry entry)
@@ -164,7 +202,10 @@ public sealed class WallpaperThemeCacheStore : IDisposable
 
         ThemeCacheEntry? found;
         lock (_gate)
+        {
+            EnsureLoadedLocked();
             _entries.TryGetValue(canonical, out found);
+        }
         if (found is null) return false;
 
         string type = NormalizeType(found.WallpaperType);
@@ -214,7 +255,9 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         string canonical = WallpaperThemeKey.FromPath(key) ?? key;
         lock (_gate)
         {
-            if (_disposed || !_entries.TryGetValue(canonical, out var existing)) return;
+            if (_disposed) return;
+            EnsureLoadedLocked();
+            if (!_entries.TryGetValue(canonical, out var existing)) return;
             var now = DateTimeOffset.UtcNow;
             if ((now - existing.LastAccessedUtc).TotalSeconds < 30) return;
             _entries[canonical] = existing with { LastAccessedUtc = now };
@@ -265,6 +308,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         string? staleFile = null;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             if (_entries.TryGetValue(canonical, out var old) && old.HasImageFile)
                 staleFile = ResolveImagePath(old);
             _entries[canonical] = entry;
@@ -345,6 +389,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         List<string> toDelete = [];
         lock (_gate)
         {
+            EnsureLoadedLocked();
             Directory.CreateDirectory(_cacheDirectory);
             if (_entries.TryGetValue(canonical, out var old) && old.HasImageFile
                 && !string.Equals(old.ImageFileName, fileName, StringComparison.OrdinalIgnoreCase)
@@ -412,6 +457,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         long freed;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             (evicted, freed) = EvictLocked(limitMb, protectedKey, toDelete);
             if (evicted > 0) SaveLocked();
         }
@@ -430,6 +476,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         List<string> toDelete = [];
         lock (_gate)
         {
+            EnsureLoadedLocked();
             foreach (string raw in keys)
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
@@ -454,6 +501,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         List<string> orphanKeys;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             orphanKeys = _entries.Keys
                 .Where(k => !activeKeys.Contains(k))
                 .ToList();
@@ -468,6 +516,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         List<string> toDelete = [];
         lock (_gate)
         {
+            EnsureLoadedLocked();
             removed = _entries.Count;
             foreach (var entry in _entries.Values)
             {
@@ -504,6 +553,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
     {
         lock (_gate)
         {
+            EnsureLoadedLocked();
             int total = _entries.Count;
             int imageCount = 0;
             int metaCount = 0;
@@ -548,6 +598,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         long bytes = 0;
         lock (_gate)
         {
+            EnsureLoadedLocked();
             foreach (string raw in keys)
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
