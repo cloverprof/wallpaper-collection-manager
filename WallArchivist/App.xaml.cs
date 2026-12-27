@@ -30,6 +30,7 @@ namespace WallArchivist
         private WallpaperFxCoordinator? _fxCoordinator;
         private SessionStateStore? _sessionStateStore;
         private DispatcherQueueTimer? _dockMemoryReleaseTimer;
+        private CancellationTokenSource? _dockIdleReleaseCts;
 
         private AppInstance? _instance;
         private SessionWindowMode? _windowMode;
@@ -253,7 +254,11 @@ namespace WallArchivist
                 }
             });
             SafeStep("AutoHideService", () => _autoHideService?.Stop());
-            SafeStep("DockMemoryReleaseTimer", () => _dockMemoryReleaseTimer?.Stop());
+            SafeStep("DockMemoryReleaseTimer", () =>
+            {
+                _dockMemoryReleaseTimer?.Stop();
+                CancelDockIdleRelease();
+            });
             SafeStep("MainPage.BeginShutdown", () =>
             {
                 if (window?.Content is Frame { Content: MainPage page })
@@ -278,21 +283,46 @@ namespace WallArchivist
 
         private bool _previewsPaused;
 
-        internal static void ReclaimMemory(bool compactLoh, bool trimWorkingSet)
+        private void CancelDockIdleRelease()
         {
-            if (compactLoh)
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: compactLoh);
+            var cts = Interlocked.Exchange(ref _dockIdleReleaseCts, null);
+            if (cts is null) return;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+
+        internal static void ReclaimMemory(bool compactLoh, bool trimWorkingSet, Func<bool>? shouldContinue = null)
+        {
+            if (shouldContinue is not null && !shouldContinue()) return;
+
+            // Interactive foreground callers (trimWorkingSet: false) use a single cooldown-guarded
+            // non-blocking Optimized pass so returning from dialogs or resizing never triggers STW stalls.
+            if (!trimWorkingSet)
+            {
+                if (!MemoryTrimHelper.TryClaimInteractiveReclaimSlot()) return;
+                if (compactLoh)
+                    System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: compactLoh);
+                return;
+            }
+
+            // Deep background-idle callers (trimWorkingSet: true) abort immediately if the window wakes up
+            // so EmptyWorkingSet never faults out an active foreground window.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
+            if (shouldContinue is not null && !shouldContinue()) return;
             GC.WaitForPendingFinalizers();
+            if (shouldContinue is not null && !shouldContinue()) return;
             if (compactLoh)
                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: compactLoh);
-            if (trimWorkingSet) _ = EmptyWorkingSet(GetCurrentProcess());
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: true, compacting: compactLoh);
+            if (shouldContinue is not null && !shouldContinue()) return;
+            _ = EmptyWorkingSet(GetCurrentProcess());
         }
 
         private void SetDockPreviewsPaused(bool paused)
         {
             _previewsPaused = paused;
+            MemoryTrimHelper.SetMainWindowBackgroundIdle(paused);
             if (window is null) return;
             if (!paused && _backdropDeferred)
             {
@@ -308,23 +338,44 @@ namespace WallArchivist
                 ThemeService.Active.PauseGlass(paused);
             }
             _dockMemoryReleaseTimer?.Stop();
+            CancelDockIdleRelease();
             if (!paused) return;
             if (_dockMemoryReleaseTimer is null)
             {
                 _dockMemoryReleaseTimer = window.DispatcherQueue.CreateTimer();
                 _dockMemoryReleaseTimer.IsRepeating = false;
-                _dockMemoryReleaseTimer.Interval = TimeSpan.FromSeconds(2);
-                // Reclaim finalized native WIC/D2D/DComp RCWs and compact LOH before trimming working set.
+                _dockMemoryReleaseTimer.Interval = TimeSpan.FromMilliseconds(2500);
+                // Stage 1 (2.5s hidden): release transient ONNX/sound caches + gentle non-blocking GC (no WS trim)
+                // so quick hide/restore wakes instantaneously with zero page-fault stutter.
+                // Stage 2 (deep background idle: 18s normal / 8s LowMemory): full LOH compaction + WS trim,
+                // canceled immediately if the user brings the window back.
                 _dockMemoryReleaseTimer.Tick += (_, _) =>
                 {
-                    if (_previewsPaused && !_cleanedUp && !_exiting)
-                        _ = Task.Run(() =>
+                    if (!_previewsPaused || _cleanedUp || _exiting) return;
+                    CancelDockIdleRelease();
+                    var idleCts = new CancellationTokenSource();
+                    _dockIdleReleaseCts = idleCts;
+                    var token = idleCts.Token;
+                    int deepIdleDelayMs = ThemeService.Active.Current.LowMemory ? 5500 : 15500;
+                    _ = Task.Run(async () =>
+                    {
+                        try
                         {
-                            if (_cleanedUp || _exiting) return;
+                            if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
                             LocalVisionModels.UnloadAllSharedSessions();
                             UiSoundService.Shared.ReleaseResourcesImmediate();
-                            ReclaimMemory(compactLoh: true, trimWorkingSet: true);
-                        });
+                            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
+
+                            await Task.Delay(deepIdleDelayMs, token).ConfigureAwait(false);
+                            if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
+
+                            ReclaimMemory(
+                                compactLoh: true,
+                                trimWorkingSet: true,
+                                shouldContinue: () => !token.IsCancellationRequested && _previewsPaused && !_cleanedUp && !_exiting);
+                        }
+                        catch (OperationCanceledException) { }
+                    }, token);
                 };
             }
             _dockMemoryReleaseTimer.Start();
@@ -990,15 +1041,19 @@ namespace WallArchivist
             if (_fxCoordinator is not null)
             {
                 _fxCoordinator.Store.Changed += OnPersonalDataChangedForAutoBackup;
-                _fxCoordinator.SetLowMemoryMode(ThemeService.Active.Current.LowMemory);
+                bool lowMemory = ThemeService.Active.Current.LowMemory;
+                _fxCoordinator.SetLowMemoryMode(lowMemory);
+                MemoryTrimHelper.SetLowMemoryMode(lowMemory);
                 ThemeService.Active.ThemeChanged += OnThemeChangedForDesktopFx;
             }
         }
 
         private void OnThemeChangedForDesktopFx(object? sender, EventArgs e)
         {
-            if (_cleanedUp || _fxCoordinator is null) return;
-            _fxCoordinator.SetLowMemoryMode(ThemeService.Active.Current.LowMemory);
+            if (_cleanedUp) return;
+            bool lowMemory = ThemeService.Active.Current.LowMemory;
+            MemoryTrimHelper.SetLowMemoryMode(lowMemory);
+            _fxCoordinator?.SetLowMemoryMode(lowMemory);
         }
 
         private void ShutdownUsageAndVaultHooks(AppearanceSettings backupPrefs)
