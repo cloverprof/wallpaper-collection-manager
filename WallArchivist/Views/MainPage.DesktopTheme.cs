@@ -454,6 +454,7 @@ public sealed partial class MainPage
                 (latestOverride.WriteTicks != _seenOverride.WriteTicks || latestOverride.Length != _seenOverride.Length);
 
             _activeFiles = state.Files;
+            NotifyNowPlayingDesktopSignature(state.Signature, hintedProject);
 
             // Keep usage tracker synchronized immediately when WE config.json changes externally.
             string? observedFile = hintedProject ?? state.Files.FirstOrDefault();

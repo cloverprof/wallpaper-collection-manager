@@ -185,6 +185,7 @@ public sealed partial class MainPage
             if (tile.ContentTemplateRoot is WallpaperItem recycled)
             {
                 recycled.SetSelected(false);
+                recycled.SetLocateHighlighted(false);
                 recycled.SetOrganizerDisplay(null);
                 recycled.ClearDisplayedImages();
             }
@@ -196,6 +197,7 @@ public sealed partial class MainPage
         {
             boundCard.SetGalleryHasFolders(_galleryHasFolders);
             boundCard.SetSelected(tile.IsSelected);
+            boundCard.SetLocateHighlighted(IsLocateHighlighted(entry));
             boundCard.SetOrganizerDisplay(BuildOrganizerCardDisplay(entry, isBrushHovered: false));
         }
 

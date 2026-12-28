@@ -1,0 +1,1251 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using WallArchivist.Classification;
+using WallArchivist.Services;
+using Windows.UI;
+
+namespace WallArchivist.Views;
+
+public sealed partial class MainPage
+{
+    private static readonly FontFamily NowPlayingMonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
+
+    private IWallpaperService? _nowPlayingWallpaperService;
+    private WallpaperUsageTracker? _nowPlayingUsageTracker;
+    private bool _nowPlayingHooked;
+    private bool _nowPlayingWindowHooked;
+    private int _nowPlayingPreferredMonitorIndex = 0;
+    private NowPlayingMonitorEntry[] _nowPlayingEntries = [];
+    private NowPlayingSnapshot _nowPlayingSnapshot = NowPlayingSnapshot.Empty;
+    private DesktopFileStamp _nowPlayingConfigStamp;
+    private string? _nowPlayingCachedConfigPath;
+    private string? _nowPlayingDisplayedThumbPath;
+    private CancellationTokenSource? _nowPlayingThumbCts;
+    private int _nowPlayingThumbGen;
+    private DispatcherTimer? _nowPlayingCopyTimer;
+    private DispatcherTimer? _locateHighlightTimer;
+    private string? _locateHighlightedProjectPath;
+    private SolidColorBrush? _nowPlayingBgBrush;
+    private SolidColorBrush? _nowPlayingBorderBrush;
+    private SolidColorBrush? _nowPlayingThumbBgBrush;
+    private bool _nowPlayingCompact;
+    private Flyout? _nowPlayingInspectFlyout;
+
+    // NowPlayingBar child controls (built in code to keep MainPage.xaml lean < 1000 lines)
+    private Button NowPlayingThumbButton = null!;
+    private FontIcon NowPlayingThumbGlyph = null!;
+    private Image NowPlayingThumbImage = null!;
+    private TextBlock NowPlayingStatusLabel = null!;
+    private TextBlock NowPlayingTitleText = null!;
+    private StackPanel NowPlayingMetaRow = null!;
+    private TextBlock NowPlayingWorkshopIdText = null!;
+    private TextBlock NowPlayingPathHintText = null!;
+    private DropDownButton NowPlayingMonitorButton = null!;
+    private TextBlock NowPlayingMonitorLabel = null!;
+    private MenuFlyout NowPlayingMonitorFlyout = null!;
+    private Button NowPlayingCopyButton = null!;
+    private FontIcon NowPlayingCopyIcon = null!;
+    private TextBlock NowPlayingCopyLabel = null!;
+    private Button NowPlayingLocateButton = null!;
+    private TextBlock NowPlayingLocateLabel = null!;
+    private Button NowPlayingInspectButton = null!;
+
+    private void BuildNowPlayingBarUi()
+    {
+        if (NowPlayingThumbButton is not null) return;
+
+        var ghostBtnStyle = Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? gObj) ? gObj as Style : null;
+        var ghostDropStyle = Application.Current.Resources.TryGetValue("GlassGhostDropDownStyle", out object? gdObj) ? gdObj as Style : null;
+        var primaryBrush = ThemeService.Brush("TextPrimaryBrush");
+        var secondaryBrush = ThemeService.Brush("TextSecondaryBrush");
+
+        NowPlayingThumbGlyph = new FontIcon
+        {
+            Glyph = "\uE91B",
+            FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = secondaryBrush
+        };
+        NowPlayingThumbImage = new Image
+        {
+            Stretch = Stretch.UniformToFill,
+            Visibility = Visibility.Collapsed
+        };
+        NowPlayingThumbButton = new Button
+        {
+            Width = 34,
+            Height = 34,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new Grid
+            {
+                Width = 32,
+                Height = 32,
+                Children = { NowPlayingThumbGlyph, NowPlayingThumbImage }
+            }
+        };
+        NowPlayingThumbButton.Click += NowPlayingInspect_Click;
+        AutomationProperties.SetName(NowPlayingThumbButton, UiText.Get("查看当前壁纸详情"));
+        ToolTipService.SetToolTip(NowPlayingThumbButton, UiText.Get("点击查看完整壁纸名、工坊号、分类路径与复制选项"));
+
+        NowPlayingStatusLabel = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            CharacterSpacing = 40,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = secondaryBrush,
+            Text = UiText.Get("当前播放")
+        };
+        NowPlayingTitleText = new TextBlock
+        {
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            LineHeight = 18,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
+            Foreground = primaryBrush
+        };
+        var titleRow = new Grid { ColumnSpacing = 6 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.Children.Add(NowPlayingStatusLabel);
+        Grid.SetColumn(NowPlayingTitleText, 1);
+        titleRow.Children.Add(NowPlayingTitleText);
+
+        NowPlayingWorkshopIdText = new TextBlock
+        {
+            FontSize = 11,
+            LineHeight = 15,
+            FontFamily = NowPlayingMonoFont,
+            IsTextSelectionEnabled = true,
+            Foreground = secondaryBrush
+        };
+        Typography.SetNumeralAlignment(NowPlayingWorkshopIdText, FontNumeralAlignment.Tabular);
+
+        NowPlayingPathHintText = new TextBlock
+        {
+            FontSize = 11,
+            LineHeight = 15,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
+            Foreground = secondaryBrush,
+            Visibility = Visibility.Collapsed
+        };
+
+        NowPlayingMetaRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Visibility = Visibility.Collapsed,
+            Children = { NowPlayingWorkshopIdText, NowPlayingPathHintText }
+        };
+
+        var infoStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 1,
+            Children = { titleRow, NowPlayingMetaRow }
+        };
+
+        NowPlayingMonitorLabel = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Typography.SetNumeralAlignment(NowPlayingMonitorLabel, FontNumeralAlignment.Tabular);
+        NowPlayingMonitorFlyout = UiFlyouts.CreateMenu();
+        NowPlayingMonitorFlyout.Placement = FlyoutPlacementMode.TopEdgeAlignedRight;
+        NowPlayingMonitorButton = new DropDownButton
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            Visibility = Visibility.Collapsed,
+            Content = NowPlayingMonitorLabel,
+            Flyout = NowPlayingMonitorFlyout
+        };
+        if (ghostDropStyle is not null) NowPlayingMonitorButton.Style = ghostDropStyle;
+        AutomationProperties.SetName(NowPlayingMonitorButton, UiText.Get("切换显示器"));
+
+        NowPlayingCopyIcon = new FontIcon
+        {
+            Glyph = "\uE8C8",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        NowPlayingCopyLabel = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Text = UiText.Get("复制名称+工坊号")
+        };
+        NowPlayingCopyButton = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children = { NowPlayingCopyIcon, NowPlayingCopyLabel }
+            }
+        };
+        if (ghostBtnStyle is not null) NowPlayingCopyButton.Style = ghostBtnStyle;
+        NowPlayingCopyButton.Click += NowPlayingCopy_Click;
+        NowPlayingCopyButton.ContextRequested += NowPlayingCopy_ContextRequested;
+        AutomationProperties.SetName(NowPlayingCopyButton, UiText.Get("复制壁纸名 + 工坊号"));
+        ToolTipService.SetToolTip(NowPlayingCopyButton, UiText.Get("一键复制「壁纸名 + 工坊号」分享给好友（右键可单选复制）"));
+
+        NowPlayingLocateLabel = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Text = UiText.Get("定位到分类")
+        };
+        NowPlayingLocateButton = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8B7", FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    NowPlayingLocateLabel
+                }
+            }
+        };
+        if (ghostBtnStyle is not null) NowPlayingLocateButton.Style = ghostBtnStyle;
+        NowPlayingLocateButton.Click += NowPlayingLocate_Click;
+        AutomationProperties.SetName(NowPlayingLocateButton, UiText.Get("定位到分类"));
+        ToolTipService.SetToolTip(NowPlayingLocateButton, UiText.Get("一键跳转到当前壁纸所在的常规分类目录并高亮定位"));
+
+        NowPlayingInspectButton = new Button
+        {
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { Glyph = "\uE946", FontSize = 12 }
+        };
+        if (ghostBtnStyle is not null) NowPlayingInspectButton.Style = ghostBtnStyle;
+        NowPlayingInspectButton.Click += NowPlayingInspect_Click;
+        AutomationProperties.SetName(NowPlayingInspectButton, UiText.Get("查看当前壁纸详情"));
+        ToolTipService.SetToolTip(NowPlayingInspectButton, UiText.Get("点击查看完整壁纸名、工坊号、分类路径与复制选项"));
+
+        var actionsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { NowPlayingMonitorButton, NowPlayingCopyButton, NowPlayingLocateButton, NowPlayingInspectButton }
+        };
+
+        var rootGrid = new Grid { ColumnSpacing = 10 };
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 80 });
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        rootGrid.Children.Add(NowPlayingThumbButton);
+        Grid.SetColumn(infoStack, 1);
+        rootGrid.Children.Add(infoStack);
+        Grid.SetColumn(actionsPanel, 2);
+        rootGrid.Children.Add(actionsPanel);
+
+        NowPlayingBar.Child = rootGrid;
+    }
+
+    private void InitializeNowPlayingHooks()
+    {
+        if (_nowPlayingHooked) return;
+        _nowPlayingHooked = true;
+        BuildNowPlayingBarUi();
+
+        _nowPlayingWallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
+        _nowPlayingUsageTracker = App.Current.Services.GetService(typeof(WallpaperUsageTracker)) as WallpaperUsageTracker;
+
+        if (_nowPlayingWallpaperService is not null)
+            _nowPlayingWallpaperService.WallpaperSwitchedOnMonitor += OnNowPlayingWallpaperSwitchedOnMonitor;
+        if (_nowPlayingUsageTracker is not null)
+            _nowPlayingUsageTracker.Changed += OnNowPlayingUsageTrackerChanged;
+
+        if (!_nowPlayingWindowHooked && App.Current.MainWindow is { } win)
+        {
+            win.Activated += OnNowPlayingWindowActivated;
+            _nowPlayingWindowHooked = true;
+        }
+
+        UpdateNowPlayingIdleDisplay();
+    }
+
+    private void ReleaseNowPlayingHooks()
+    {
+        _nowPlayingHooked = false;
+        if (_nowPlayingWallpaperService is not null)
+        {
+            _nowPlayingWallpaperService.WallpaperSwitchedOnMonitor -= OnNowPlayingWallpaperSwitchedOnMonitor;
+            _nowPlayingWallpaperService = null;
+        }
+        if (_nowPlayingUsageTracker is not null)
+        {
+            _nowPlayingUsageTracker.Changed -= OnNowPlayingUsageTrackerChanged;
+            _nowPlayingUsageTracker = null;
+        }
+        if (_nowPlayingWindowHooked)
+        {
+            try { App.Current.MainWindow.Activated -= OnNowPlayingWindowActivated; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            _nowPlayingWindowHooked = false;
+        }
+
+        CancelNowPlayingThumbLoad();
+        StopNowPlayingCopyTimer();
+        StopLocateHighlightTimer(clearVisuals: false);
+        _locateHighlightedProjectPath = null;
+        _nowPlayingDisplayedThumbPath = null;
+        try { NowPlayingThumbImage.Source = null; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        try { _nowPlayingInspectFlyout?.Hide(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        _nowPlayingInspectFlyout = null;
+    }
+
+    private void OnNowPlayingWallpaperSwitchedOnMonitor(string projectJsonPath, int monitorIndex)
+    {
+        if (!CanTouchUi) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!CanTouchUi) return;
+            _nowPlayingEntries = NowPlayingStateResolver.ApplyLiveSwitch(_nowPlayingEntries, projectJsonPath, monitorIndex);
+            if (monitorIndex >= 0)
+                _nowPlayingPreferredMonitorIndex = monitorIndex;
+            RefreshNowPlayingUi();
+        });
+    }
+
+    private void OnNowPlayingUsageTrackerChanged(object? sender, EventArgs e)
+    {
+        if (!CanTouchUi) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!CanTouchUi) return;
+            if (!ThemeService.Active.Current.FollowWallpaper)
+                _ = RefreshNowPlayingFromConfigIfNeededAsync(force: false);
+            RefreshNowPlayingUi();
+        });
+    }
+
+    private void OnNowPlayingWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (!CanTouchUi || args.WindowActivationState == WindowActivationState.Deactivated) return;
+        // When FollowWallpaper is enabled, MainPage.DesktopTheme already monitors config.json and pushes updates.
+        if (ThemeService.Active.Current.FollowWallpaper) return;
+        _ = RefreshNowPlayingFromConfigIfNeededAsync(force: false);
+    }
+
+    /// <summary>
+    /// Called directly by MainPage.DesktopTheme whenever config.json is read — zero duplicate disk I/O.
+    /// </summary>
+    internal void NotifyNowPlayingDesktopSignature(string? signature, string? hintedProjectPath = null)
+    {
+        if (!CanTouchUi) return;
+        var parsed = NowPlayingStateResolver.ParseMonitorSignature(signature);
+        if (parsed.Length > 0)
+        {
+            _nowPlayingEntries = parsed;
+        }
+        else if (!string.IsNullOrWhiteSpace(hintedProjectPath))
+        {
+            _nowPlayingEntries = NowPlayingStateResolver.ApplyLiveSwitch(_nowPlayingEntries, hintedProjectPath, -1);
+        }
+        RefreshNowPlayingUi();
+    }
+
+    private async Task RefreshNowPlayingFromConfigIfNeededAsync(bool force)
+    {
+        if (!CanTouchUi) return;
+        try
+        {
+            string? configPath = _nowPlayingCachedConfigPath;
+            if (configPath is null)
+            {
+                configPath = await Task.Run(() => _nowPlayingWallpaperService?.GetWallpaperEngineConfigPath());
+                if (!CanTouchUi) return;
+                _nowPlayingCachedConfigPath = configPath ?? "";
+            }
+            if (string.IsNullOrWhiteSpace(configPath))
+            {
+                if (force) RefreshNowPlayingUi();
+                return;
+            }
+
+            var stamp = DesktopWallpaperResolver.ReadFileStamp(configPath);
+            if (!stamp.Exists)
+            {
+                if (force) RefreshNowPlayingUi();
+                return;
+            }
+            if (!force && stamp.WriteTicks == _nowPlayingConfigStamp.WriteTicks && stamp.Length == _nowPlayingConfigStamp.Length)
+                return;
+
+            _nowPlayingConfigStamp = stamp;
+            string? signature = await Task.Run(() => WallpaperEnginePlaylists.TryReadDesktopSignatureFast(configPath));
+            if (!CanTouchUi) return;
+            var parsed = NowPlayingStateResolver.ParseMonitorSignature(signature);
+            if (parsed.Length > 0)
+                _nowPlayingEntries = parsed;
+            RefreshNowPlayingUi();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"RefreshNowPlayingFromConfigIfNeededAsync skipped: {ex.Message}");
+        }
+    }
+
+    internal void RefreshNowPlayingUi()
+    {
+        if (!CanTouchUi || ViewModel is null) return;
+
+        var library = ViewModel.GetWallpapersSnapshot();
+        string? usageKey = null;
+        string? usageTitle = null;
+        if (_nowPlayingUsageTracker is { } tracker)
+        {
+            var status = tracker.GetStatus();
+            usageKey = status.ActiveWallpaperKey;
+            if (usageKey is not null)
+                usageTitle = ResolveWallpaperDisplayTitle(usageKey);
+        }
+
+        _nowPlayingSnapshot = NowPlayingStateResolver.ResolveSnapshot(
+            _nowPlayingEntries,
+            library,
+            usageKey,
+            usageTitle,
+            _nowPlayingPreferredMonitorIndex,
+            isAllowedByRatingFilter: IsWallpaperAllowedByCurrentRatingFilter);
+
+        ApplyNowPlayingSnapshotToBar();
+    }
+
+    private bool IsWallpaperAllowedByCurrentRatingFilter(WallpaperInfo wallpaper) =>
+        ClassificationHierarchyLocator.IsAllowedByActiveRatingFilter(
+            wallpaper,
+            ViewModel.AgeRatings,
+            ViewModel.GeneralSceneryOnly,
+            hasSceneryTag: wp => ViewModel.ClassificationTags(wp).Any(t => t.Key.Kind == FacetKind.Scenery));
+
+    private void ApplyNowPlayingSnapshotToBar()
+    {
+        if (!_nowPlayingSnapshot.HasActiveWallpaper || _nowPlayingSnapshot.ActiveItem is not { } item)
+        {
+            UpdateNowPlayingIdleDisplay();
+            return;
+        }
+
+        bool hidden = item.IsHiddenByRatingFilter;
+        string statusPrefix = _nowPlayingSnapshot.IsMultiMonitor
+            ? UiText.Format($"屏幕 {item.MonitorIndex + 1}")
+            : UiText.Get("当前播放");
+        NowPlayingStatusLabel.Text = hidden
+            ? $"{statusPrefix} · {UiText.Get("已按分级隐藏")}"
+            : statusPrefix;
+
+        NowPlayingTitleText.Text = item.DisplayTitle;
+        ToolTipService.SetToolTip(NowPlayingTitleText, item.DisplayTitle);
+
+        // Workshop ID / local badge + classification path hint
+        NowPlayingMetaRow.Visibility = Visibility.Visible;
+        if (item.WorkshopId is { Length: > 0 } wid)
+        {
+            NowPlayingWorkshopIdText.Text = UiText.IsEnglish ? $"ID: {wid}" : $"工坊号: {wid}";
+        }
+        else
+        {
+            NowPlayingWorkshopIdText.Text = UiText.Get("本地壁纸");
+        }
+
+        string? pathHint = null;
+        if (item.Wallpaper is { } wp && !hidden)
+        {
+            var plan = ResolveNowPlayingLocatePlan(wp);
+            if (!string.IsNullOrWhiteSpace(plan.DisplayPath))
+                pathHint = plan.DisplayPath;
+        }
+        NowPlayingPathHintText.Text = pathHint is not null ? $"· {pathHint}" : "";
+        NowPlayingPathHintText.Visibility = !string.IsNullOrEmpty(pathHint) && !_nowPlayingCompact
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // Multi-monitor switcher
+        if (_nowPlayingSnapshot.IsMultiMonitor)
+        {
+            NowPlayingMonitorButton.Visibility = Visibility.Visible;
+            NowPlayingMonitorLabel.Text = UiText.Format($"屏 {item.MonitorIndex + 1}");
+            PopulateNowPlayingMonitorMenu();
+        }
+        else
+        {
+            NowPlayingMonitorButton.Visibility = Visibility.Collapsed;
+        }
+
+        // Action button states
+        NowPlayingCopyButton.IsEnabled = true;
+        if (_nowPlayingCopyTimer is null)
+        {
+            NowPlayingCopyIcon.Glyph = "\uE8C8";
+            NowPlayingCopyLabel.Text = item.WorkshopId is not null
+                ? UiText.Get("复制名称+工坊号")
+                : UiText.Get("复制名称");
+        }
+        ToolTipService.SetToolTip(NowPlayingCopyButton, item.WorkshopId is not null
+            ? UiText.Get("一键复制「壁纸名 + 工坊号」分享给好友（右键可单选复制）")
+            : UiText.Get("复制当前壁纸名称"));
+
+        NowPlayingLocateButton.IsEnabled = item.IsInLibrary;
+        ToolTipService.SetToolTip(NowPlayingLocateButton, item.IsInLibrary
+            ? (hidden
+                ? UiText.Get("此壁纸受当前年龄分级筛选隐藏，点击查看定位选项")
+                : UiText.Get("一键跳转到当前壁纸所在的常规分类目录并高亮定位"))
+            : UiText.Get("当前壁纸不在本地壁纸库中，无法定位分类目录"));
+
+        NowPlayingInspectButton.IsEnabled = true;
+        NowPlayingThumbButton.IsEnabled = true;
+
+        // Thumbnail (mask cleanly if hidden by SFW / Public Mode rating filter!)
+        if (hidden)
+        {
+            CancelNowPlayingThumbLoad();
+            _nowPlayingDisplayedThumbPath = null;
+            NowPlayingThumbImage.Source = null;
+            NowPlayingThumbImage.Visibility = Visibility.Collapsed;
+            NowPlayingThumbGlyph.Glyph = "\uE72E";
+            NowPlayingThumbGlyph.Visibility = Visibility.Visible;
+        }
+        else if (!string.IsNullOrWhiteSpace(item.PreviewPath))
+        {
+            LoadNowPlayingThumb(item.PreviewPath);
+        }
+        else
+        {
+            CancelNowPlayingThumbLoad();
+            _nowPlayingDisplayedThumbPath = null;
+            NowPlayingThumbImage.Source = null;
+            NowPlayingThumbImage.Visibility = Visibility.Collapsed;
+            NowPlayingThumbGlyph.Glyph = "\uE91B";
+            NowPlayingThumbGlyph.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void UpdateNowPlayingIdleDisplay()
+    {
+        CancelNowPlayingThumbLoad();
+        _nowPlayingDisplayedThumbPath = null;
+        NowPlayingThumbImage.Source = null;
+        NowPlayingThumbImage.Visibility = Visibility.Collapsed;
+        NowPlayingThumbGlyph.Glyph = "\uE91B";
+        NowPlayingThumbGlyph.Visibility = Visibility.Visible;
+        NowPlayingStatusLabel.Text = UiText.Get("当前播放");
+        NowPlayingTitleText.Text = UiText.Get("未检测到正在播放的壁纸");
+        ToolTipService.SetToolTip(NowPlayingTitleText, UiText.Get("启动 Wallpaper Engine 或在库中切换一张壁纸后将自动显示"));
+        NowPlayingMetaRow.Visibility = Visibility.Collapsed;
+        NowPlayingMonitorButton.Visibility = Visibility.Collapsed;
+        NowPlayingCopyButton.IsEnabled = false;
+        NowPlayingLocateButton.IsEnabled = false;
+        NowPlayingInspectButton.IsEnabled = false;
+        NowPlayingThumbButton.IsEnabled = false;
+    }
+
+    private void PopulateNowPlayingMonitorMenu()
+    {
+        NowPlayingMonitorFlyout.Items.Clear();
+        for (int i = 0; i < _nowPlayingSnapshot.Monitors.Count; i++)
+        {
+            var m = _nowPlayingSnapshot.Monitors[i];
+            int idx = m.MonitorIndex;
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = UiText.Format($"显示器 {idx + 1} · {m.DisplayTitle}"),
+                IsChecked = i == _nowPlayingSnapshot.ActiveMonitorIndex
+            };
+            item.Click += (_, _) =>
+            {
+                _nowPlayingPreferredMonitorIndex = idx;
+                RefreshNowPlayingUi();
+            };
+            NowPlayingMonitorFlyout.Items.Add(item);
+        }
+    }
+
+    private void LoadNowPlayingThumb(string previewPath)
+    {
+        if (string.Equals(_nowPlayingDisplayedThumbPath, previewPath, StringComparison.OrdinalIgnoreCase)
+            && NowPlayingThumbImage.Source is not null)
+        {
+            NowPlayingThumbImage.Visibility = Visibility.Visible;
+            NowPlayingThumbGlyph.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var cache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
+        if (cache is null) return;
+
+        if (cache.GetThumbnail(previewPath) is { } cached)
+        {
+            CancelNowPlayingThumbLoad();
+            _nowPlayingDisplayedThumbPath = previewPath;
+            NowPlayingThumbImage.Source = cached;
+            NowPlayingThumbImage.Visibility = Visibility.Visible;
+            NowPlayingThumbGlyph.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CancelNowPlayingThumbLoad();
+        int gen = ++_nowPlayingThumbGen;
+        var cts = new CancellationTokenSource();
+        _nowPlayingThumbCts = cts;
+        _ = LoadNowPlayingThumbAsync(cache, previewPath, gen, cts);
+    }
+
+    private async Task LoadNowPlayingThumbAsync(IImageCacheService cache, string previewPath, int gen, CancellationTokenSource cts)
+    {
+        try
+        {
+            var source = await cache.GetThumbnailAsync(previewPath, cts.Token);
+            if (!CanTouchUi || gen != _nowPlayingThumbGen || cts.IsCancellationRequested)
+                return;
+            if (source is not null)
+            {
+                _nowPlayingDisplayedThumbPath = previewPath;
+                NowPlayingThumbImage.Source = source;
+                NowPlayingThumbImage.Visibility = Visibility.Visible;
+                NowPlayingThumbGlyph.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                NowPlayingThumbImage.Visibility = Visibility.Collapsed;
+                NowPlayingThumbGlyph.Glyph = "\uE91B";
+                NowPlayingThumbGlyph.Visibility = Visibility.Visible;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"NowPlaying thumb load skipped: {ex.Message}");
+        }
+        finally
+        {
+            if (ReferenceEquals(_nowPlayingThumbCts, cts))
+                _nowPlayingThumbCts = null;
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelNowPlayingThumbLoad()
+    {
+        _nowPlayingThumbGen++;
+        if (_nowPlayingThumbCts is { } cts)
+        {
+            _nowPlayingThumbCts = null;
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void NowPlayingBar_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width <= 0 || NowPlayingCopyLabel is null) return;
+        bool compact = App.Current.IsDockMode || e.NewSize.Width < 620;
+        if (_nowPlayingCompact == compact && e.PreviousSize.Width > 0) return;
+        _nowPlayingCompact = compact;
+        NowPlayingCopyLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        NowPlayingLocateLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        NowPlayingCopyButton.Padding = compact ? new Thickness(7, 0, 7, 0) : new Thickness(8, 0, 8, 0);
+        NowPlayingLocateButton.Padding = compact ? new Thickness(7, 0, 7, 0) : new Thickness(8, 0, 8, 0);
+        NowPlayingPathHintText.Visibility = !compact && !string.IsNullOrEmpty(NowPlayingPathHintText.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void ApplyNowPlayingTheme(ThemeService theme)
+    {
+        if (NowPlayingBar is null || NowPlayingThumbButton is null) return;
+        bool hc = theme.IsHighContrast;
+        var primaryText = ThemeService.Brush("TextPrimaryBrush");
+        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
+        NowPlayingTitleText.Foreground = primaryText;
+        NowPlayingStatusLabel.Foreground = secondaryText;
+        NowPlayingWorkshopIdText.Foreground = secondaryText;
+        NowPlayingPathHintText.Foreground = secondaryText;
+        NowPlayingThumbGlyph.Foreground = secondaryText;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
+        if (theme.Glass.Attached)
+            signature = signature with { Material = signature.Material with { LiveGlassAttached = true, LiveGlassRequested = true } };
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+
+        if (hc)
+        {
+            NowPlayingBar.Background = ThemeService.Brush("BackgroundBrush");
+            NowPlayingBar.BorderBrush = ThemeService.Brush("TextPrimaryBrush");
+            NowPlayingThumbButton.Background = ThemeService.Brush("SurfaceBrush");
+            NowPlayingThumbButton.BorderBrush = ThemeService.Brush("TextPrimaryBrush");
+            return;
+        }
+
+        _nowPlayingBgBrush ??= new SolidColorBrush();
+        _nowPlayingBorderBrush ??= new SolidColorBrush();
+        _nowPlayingThumbBgBrush ??= new SolidColorBrush();
+
+        // Strictly respect ComputeSurfacePalette (0 opacity floor on dark liveGlass when surface == 0).
+        _nowPlayingBgBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
+        _nowPlayingBorderBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+        _nowPlayingThumbBgBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.Card);
+
+        NowPlayingBar.Background = _nowPlayingBgBrush;
+        NowPlayingBar.BorderBrush = _nowPlayingBorderBrush;
+        NowPlayingThumbButton.Background = _nowPlayingThumbBgBrush;
+        NowPlayingThumbButton.BorderBrush = _nowPlayingBorderBrush;
+    }
+
+    private void NowPlayingCopy_Click(object sender, RoutedEventArgs e) =>
+        CopyNowPlaying(WallpaperCopyKind.TitleAndWorkshopId);
+
+    private void NowPlayingCopy_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (_nowPlayingSnapshot.ActiveItem is not { } item) return;
+        var menu = UiFlyouts.CreateMenu();
+        var copyShare = new MenuFlyoutItem
+        {
+            Text = item.WorkshopId is not null ? UiText.Get("复制壁纸名 + 工坊号") : UiText.Get("复制壁纸名"),
+            Icon = new FontIcon { Glyph = "\uE8C8" }
+        };
+        copyShare.Click += (_, _) => CopyNowPlaying(WallpaperCopyKind.TitleAndWorkshopId);
+        menu.Items.Add(copyShare);
+
+        if (item.WorkshopId is not null)
+        {
+            var copyTitle = new MenuFlyoutItem { Text = UiText.Get("仅复制壁纸名") };
+            copyTitle.Click += (_, _) => CopyNowPlaying(WallpaperCopyKind.TitleOnly);
+            menu.Items.Add(copyTitle);
+
+            var copyId = new MenuFlyoutItem { Text = UiText.Format($"仅复制工坊号 ({item.WorkshopId})") };
+            copyId.Click += (_, _) => CopyNowPlaying(WallpaperCopyKind.WorkshopIdOnly);
+            menu.Items.Add(copyId);
+        }
+
+        if (args.TryGetPosition(NowPlayingCopyButton, out var pt))
+            menu.ShowAt(NowPlayingCopyButton, pt);
+        else
+            menu.ShowAt(NowPlayingCopyButton);
+        args.Handled = true;
+    }
+
+    private void CopyNowPlaying(WallpaperCopyKind kind)
+    {
+        if (_nowPlayingSnapshot.ActiveItem is not { } item) return;
+        bool ok = item.Wallpaper is { } wp
+            ? WallpaperClipboardHelper.TryCopyWallpaper(wp, kind, out string? copied)
+            : WallpaperClipboardHelper.TryCopyWallpaper(item.DisplayTitle, item.WorkshopId, kind, out copied, item.RawFilePath);
+        if (!ok || copied is null) return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        NowPlayingCopyIcon.Glyph = "\uE73E";
+        NowPlayingCopyLabel.Text = kind switch
+        {
+            WallpaperCopyKind.TitleOnly => UiText.Get("已复制壁纸名"),
+            WallpaperCopyKind.WorkshopIdOnly => UiText.Get("已复制工坊号"),
+            _ => UiText.Get("已复制")
+        };
+
+        if (_nowPlayingCompact)
+            ShowToastNotification(UiText.Get("已复制"), copied);
+
+        StopNowPlayingCopyTimer();
+        _nowPlayingCopyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+        _nowPlayingCopyTimer.Tick += OnNowPlayingCopyTimerTick;
+        _nowPlayingCopyTimer.Start();
+    }
+
+    private void StopNowPlayingCopyTimer()
+    {
+        if (_nowPlayingCopyTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= OnNowPlayingCopyTimerTick;
+            _nowPlayingCopyTimer = null;
+        }
+    }
+
+    private void OnNowPlayingCopyTimerTick(object? sender, object e)
+    {
+        StopNowPlayingCopyTimer();
+        if (!CanTouchUi) return;
+        NowPlayingCopyIcon.Glyph = "\uE8C8";
+        bool hasId = _nowPlayingSnapshot.ActiveItem?.WorkshopId is not null;
+        NowPlayingCopyLabel.Text = hasId ? UiText.Get("复制名称+工坊号") : UiText.Get("复制名称");
+    }
+
+    private void NowPlayingInspect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_nowPlayingSnapshot.ActiveItem is not { } item) return;
+        ShowNowPlayingInspectFlyout(item, sender as FrameworkElement ?? NowPlayingInspectButton);
+    }
+
+    private void ShowNowPlayingInspectFlyout(NowPlayingItem item, FrameworkElement anchor)
+    {
+        var ghostStyle = Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? gObj) ? gObj as Style : null;
+        var primaryText = ThemeService.Brush("TextPrimaryBrush");
+        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
+        var borderBrush = ThemeService.Brush("BorderBrush");
+
+        var root = new StackPanel { Width = 320, Spacing = 10 };
+
+        // Header row
+        var headerRow = new Grid { ColumnSpacing = 8 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.Children.Add(new TextBlock
+        {
+            Text = _nowPlayingSnapshot.IsMultiMonitor
+                ? UiText.Format($"当前播放壁纸 · 显示器 {item.MonitorIndex + 1}")
+                : UiText.Get("当前播放壁纸"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = secondaryText,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        root.Children.Add(headerRow);
+
+        // Preview + selectable full Title
+        var heroGrid = new Grid { ColumnSpacing = 10 };
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var thumbFrame = new Border
+        {
+            Width = 56,
+            Height = 56,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = borderBrush,
+            Background = _nowPlayingThumbBgBrush ?? ThemeService.Brush("SurfaceBrush")
+        };
+        if (item.IsHiddenByRatingFilter || NowPlayingThumbImage.Source is null)
+        {
+            thumbFrame.Child = new FontIcon
+            {
+                Glyph = item.IsHiddenByRatingFilter ? "\uE72E" : "\uE91B",
+                FontSize = 20,
+                Foreground = secondaryText,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+        else
+        {
+            thumbFrame.Child = new Image
+            {
+                Source = NowPlayingThumbImage.Source,
+                Stretch = Stretch.UniformToFill
+            };
+        }
+        heroGrid.Children.Add(thumbFrame);
+
+        var titleText = new TextBlock
+        {
+            Text = item.DisplayTitle,
+            FontSize = 14,
+            LineHeight = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = primaryText,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(titleText, 1);
+        heroGrid.Children.Add(titleText);
+        root.Children.Add(heroGrid);
+
+        // Metadata rows (all selectable)
+        var metaPanel = new StackPanel { Spacing = 5 };
+        void AddDetailRow(string label, string value, bool mono = false)
+        {
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = secondaryText });
+            var val = new TextBlock
+            {
+                Text = value,
+                FontSize = 12,
+                LineHeight = 18,
+                Foreground = primaryText,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
+            };
+            if (mono)
+            {
+                val.FontFamily = NowPlayingMonoFont;
+                Typography.SetNumeralAlignment(val, FontNumeralAlignment.Tabular);
+            }
+            Grid.SetColumn(val, 1);
+            row.Children.Add(val);
+            metaPanel.Children.Add(row);
+        }
+
+        AddDetailRow(
+            UiText.Get("工坊号"),
+            item.WorkshopId ?? UiText.Get("本地壁纸（无工坊号）"),
+            mono: item.WorkshopId is not null);
+
+        if (!string.IsNullOrWhiteSpace(item.Wallpaper?.ProjectAuthor))
+            AddDetailRow(UiText.Get("作者"), item.Wallpaper!.ProjectAuthor!);
+
+        string folderPathDisplay = item.Wallpaper is { } matchedWp
+            ? ResolveNowPlayingLocatePlan(matchedWp).DisplayPath
+            : UiText.Get("不在当前壁纸库中");
+        AddDetailRow(UiText.Get("分类路径"), folderPathDisplay);
+
+        if (item.IsHiddenByRatingFilter)
+            AddDetailRow(UiText.Get("分级状态"), UiText.Get("受当前年龄分级或全年龄筛选隐藏"));
+
+        root.Children.Add(metaPanel);
+
+        // Feedback line
+        var copyFeedback = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = ThemeService.Brush("PrimaryBrush"),
+            Visibility = Visibility.Collapsed
+        };
+
+        void RunFlyoutCopy(WallpaperCopyKind kind)
+        {
+            bool ok = item.Wallpaper is { } wp
+                ? WallpaperClipboardHelper.TryCopyWallpaper(wp, kind, out string? text)
+                : WallpaperClipboardHelper.TryCopyWallpaper(item.DisplayTitle, item.WorkshopId, kind, out text, item.RawFilePath);
+            if (!ok || text is null) return;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            copyFeedback.Text = UiText.Format($"已复制：{text}");
+            copyFeedback.Visibility = Visibility.Visible;
+        }
+
+        // Copy buttons
+        var copyShareBtn = new Button
+        {
+            Height = 32,
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8C8", FontSize = 13 },
+                    new TextBlock
+                    {
+                        Text = item.WorkshopId is not null ? UiText.Get("复制壁纸名 + 工坊号") : UiText.Get("复制壁纸名"),
+                        FontSize = 12,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                }
+            }
+        };
+        if (ghostStyle is not null) copyShareBtn.Style = ghostStyle;
+        copyShareBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.TitleAndWorkshopId);
+        root.Children.Add(copyShareBtn);
+
+        if (item.WorkshopId is not null)
+        {
+            var subCopyRow = new Grid { ColumnSpacing = 6 };
+            subCopyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            subCopyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var copyTitleBtn = new Button
+            {
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = UiText.Get("仅复制壁纸名")
+            };
+            if (ghostStyle is not null) copyTitleBtn.Style = ghostStyle;
+            copyTitleBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.TitleOnly);
+
+            var copyIdBtn = new Button
+            {
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = UiText.Get("仅复制工坊号")
+            };
+            if (ghostStyle is not null) copyIdBtn.Style = ghostStyle;
+            copyIdBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.WorkshopIdOnly);
+
+            Grid.SetColumn(copyTitleBtn, 0);
+            Grid.SetColumn(copyIdBtn, 1);
+            subCopyRow.Children.Add(copyTitleBtn);
+            subCopyRow.Children.Add(copyIdBtn);
+            root.Children.Add(subCopyRow);
+        }
+
+        root.Children.Add(copyFeedback);
+
+        var flyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.TopEdgeAlignedRight,
+            Content = root
+        };
+        UiFlyouts.Decorate(flyout);
+
+        // Locate button
+        var locateBtn = new Button
+        {
+            Height = 32,
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = item.IsInLibrary,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE8B7", FontSize = 13 },
+                    new TextBlock { Text = UiText.Get("定位到分类目录"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out object? pObj) && pObj is Style pStyle)
+            locateBtn.Style = pStyle;
+        locateBtn.Click += (_, _) =>
+        {
+            flyout.Hide();
+            if (item.Wallpaper is { } wp)
+                LocateWallpaperInClassificationFolder(wp);
+        };
+        root.Children.Add(locateBtn);
+
+        _nowPlayingInspectFlyout?.Hide();
+        _nowPlayingInspectFlyout = flyout;
+        flyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_nowPlayingInspectFlyout, flyout))
+                _nowPlayingInspectFlyout = null;
+        };
+        flyout.ShowAt(anchor);
+    }
+
+    private void NowPlayingLocate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_nowPlayingSnapshot.ActiveItem is not { Wallpaper: { } wp })
+        {
+            ShowToastNotification(UiText.Get("无法定位分类"), UiText.Get("当前壁纸不在本地壁纸库中。"));
+            return;
+        }
+        LocateWallpaperInClassificationFolder(wp);
+    }
+
+    internal void LocateWallpaperInClassificationFolder(WallpaperInfo wallpaper)
+    {
+        if (!CanTouchUi || wallpaper is null) return;
+
+        // Respect SFW / Public Mode / age rating filter cleanly: never silently unmask hidden content!
+        if (!IsWallpaperAllowedByCurrentRatingFilter(wallpaper))
+        {
+            UiSoundService.Shared.Play(UiSoundCue.SoftBack);
+            ShowToastNotification(
+                UiText.Get("当前壁纸已被分级筛选隐藏"),
+                UiText.Get("当前开启了年龄分级或全年龄风景筛选，点击下方按钮可放宽筛选并定位。"),
+                UiText.Get("放宽筛选并定位"),
+                () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!CanTouchUi || !IsLoaded) return;
+                    if (ViewModel.GeneralSceneryOnly)
+                        SetGeneralSceneryOnly(false);
+                    var relaxed = ClassificationHierarchyLocator.RelaxRatingFilterFor(ViewModel.AgeRatings, wallpaper.EffectiveArchiveRating);
+                    if (ViewModel.AgeRatings != relaxed)
+                    {
+                        ViewModel.AgeRatings = relaxed;
+                        RefreshAgeRatingFilters();
+                    }
+                    NavigateToWallpaperClassificationFolder(wallpaper);
+                }));
+            return;
+        }
+
+        NavigateToWallpaperClassificationFolder(wallpaper);
+    }
+
+    private ClassificationLocatePlan ResolveNowPlayingLocatePlan(WallpaperInfo wallpaper)
+    {
+        var visibleScope = ViewModel.GetWallpapersSnapshot()
+            .Where(wp => !string.IsNullOrWhiteSpace(wp.ProjectJsonPath) && IsWallpaperAllowedByCurrentRatingFilter(wp))
+            .ToArray();
+
+        return ClassificationHierarchyLocator.ResolveStandardHierarchy(
+            wallpaper,
+            visibleScope,
+            getOptions: (kind, path, scope) => ViewModel.ClassificationFolderOptions(kind, "", scope, folderPath: path),
+            isInFolder: (wp, kind, keys) => ViewModel.IsInClassificationFolder(wp, kind, keys),
+            showTopicWorks: ViewModel.ShowTopicWorksInWorkView,
+            rootLabel: UiText.Get("壁纸库"));
+    }
+
+    private void NavigateToWallpaperClassificationFolder(WallpaperInfo wallpaper)
+    {
+        if (!CanTouchUi || !IsLoaded || wallpaper is null) return;
+        try
+        {
+            WindowMaterialHelper.BringToFront(App.Current.MainWindow);
+            CloseQuickLookImmediate();
+            if (WallpaperSetsToggle.IsChecked == true)
+                SetWallpaperSetsOpen(false);
+            if (_showingPendingReviews)
+                SetPendingReviewsVisible(false);
+            if (_isBatchMode)
+                SetBatchMode(false);
+            if (_tagOrganizer.IsActive)
+                ExitTagOrganizer(refreshIfPending: true);
+
+            // Clear conflicting search / view filters cleanly (preserving user's rating filter)
+            ClearAllSearchState(updateUi: false);
+            ViewModel.SelectedCategory = "All";
+            ViewModel.MissingCharacterOnly = false;
+            ViewModel.UnclassifiedOnly = false;
+            ViewModel.ThemeCachedOnly = false;
+            ViewModel.SetWorkshopFavoriteFilter(null);
+            MissingCharacterToggle.IsChecked = false;
+            UnclassifiedOnlyToggle.IsChecked = false;
+            ThemeCachedOnlyToggle.IsChecked = false;
+            WorkshopFavoritesToggle.IsChecked = false;
+
+            // Ensure standard classification folder view is open
+            ClassificationToggle.IsChecked = true;
+            AllWallpapersTab.IsChecked = false;
+            ClassificationPanel.Visibility = Visibility.Visible;
+            var themes = ThemeService.Active;
+            RefreshFolderChromeWash(themes);
+            ApplyFolderChromeReadability(themes);
+
+            var plan = ResolveNowPlayingLocatePlan(wallpaper);
+
+            // Configure in-memory _folderPath to standard hierarchy (without overwriting saved user grouping preferences)
+            _folderPath.GoTo(0);
+            _folderPath.TrySetGrouping(plan.Depth0Grouping);
+            if (plan.TargetFolders.Length > 0)
+            {
+                var savedTargets = plan.TargetFolders
+                    .Select(f => new SavedGalleryFolder(f.Key, f.Name))
+                    .ToArray();
+                _folderPath.RestoreFolders(savedTargets);
+            }
+            if (plan.Depth1Grouping is { } depth1Kind && _folderPath.Depth == 1)
+                _folderPath.TrySetGrouping(depth1Kind);
+
+            _showFolderWallpapers = false;
+            ApplyClassificationFolder();
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            RefreshNowPlayingUi();
+
+            // Trigger brief highlight + scroll into view after layout pass
+            StartLocateHighlight(wallpaper);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"NavigateToWallpaperClassificationFolder failed: {ex.Message}");
+        }
+    }
+
+    internal bool IsLocateHighlighted(WallpaperGalleryEntry? entry) =>
+        _locateHighlightedProjectPath is { Length: > 0 } target
+        && entry?.Folder is null
+        && entry?.Wallpaper?.ProjectJsonPath is { Length: > 0 } path
+        && string.Equals(path, target, StringComparison.OrdinalIgnoreCase);
+
+    private void StartLocateHighlight(WallpaperInfo wallpaper)
+    {
+        StopLocateHighlightTimer(clearVisuals: true);
+        _locateHighlightedProjectPath = wallpaper.ProjectJsonPath;
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!CanTouchUi || !IsLoaded) return;
+            var match = WallpaperList.Items.OfType<WallpaperGalleryEntry>()
+                .FirstOrDefault(e => e.Folder is null && e.Wallpaper is not null && e.Wallpaper.Equals(wallpaper));
+            if (match is not null)
+            {
+                try { WallpaperList.ScrollIntoView(match, ScrollIntoViewAlignment.Leading); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
+            }
+            SyncRealizedLocateHighlights();
+
+            // Re-sync one tick later in case ScrollIntoView realized the target container asynchronously
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (CanTouchUi && IsLoaded && _locateHighlightedProjectPath is not null)
+                    SyncRealizedLocateHighlights();
+            });
+        });
+
+        _locateHighlightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2400) };
+        _locateHighlightTimer.Tick += OnLocateHighlightTimerTick;
+        _locateHighlightTimer.Start();
+    }
+
+    private void OnLocateHighlightTimerTick(object? sender, object e) =>
+        StopLocateHighlightTimer(clearVisuals: true);
+
+    private void StopLocateHighlightTimer(bool clearVisuals)
+    {
+        if (_locateHighlightTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= OnLocateHighlightTimerTick;
+            _locateHighlightTimer = null;
+        }
+        if (clearVisuals)
+        {
+            _locateHighlightedProjectPath = null;
+            SyncRealizedLocateHighlights();
+        }
+    }
+
+    private void SyncRealizedLocateHighlights()
+    {
+        if (WallpaperList?.ItemsPanelRoot is not { } panel) return;
+        foreach (var child in panel.Children)
+        {
+            if (child is GridViewItem { Content: WallpaperGalleryEntry entry, ContentTemplateRoot: WallpaperItem card })
+                card.SetLocateHighlighted(IsLocateHighlighted(entry));
+        }
+    }
+}

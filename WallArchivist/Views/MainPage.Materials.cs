@@ -228,6 +228,7 @@ public sealed partial class MainPage
         }
         LayoutBanner();
         LayoutRims();
+        ApplyNowPlayingTheme(theme);
     }
 
     private bool _searchBoxFocused;

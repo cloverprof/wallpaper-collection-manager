@@ -358,8 +358,9 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid x:Name="Sky" Grid.RowSpan="3" VerticalAlignment="Top" IsHitTestVisible="False">
+                        <Grid x:Name="Sky" Grid.RowSpan="4" VerticalAlignment="Top" IsHitTestVisible="False">
                             <Grid x:Name="BannerLayer">
                                 <Grid x:Name="BannerSource">
                                     <Border x:Name="ArtHost" />
@@ -378,7 +379,7 @@
                             <Grid x:Name="BannerBlend" />
                             <Border x:Name="Horizon" VerticalAlignment="Bottom" Height="100" />
                         </Grid>
-                        <Border x:Name="WashTail" Grid.RowSpan="3" Height="72" VerticalAlignment="Top" IsHitTestVisible="False" />
+                        <Border x:Name="WashTail" Grid.RowSpan="4" Height="72" VerticalAlignment="Top" IsHitTestVisible="False" />
                         <Border x:Name="CaptionShade" IsHitTestVisible="False" Width="386" Height="100"
                                 HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
                             <Border.Background>
@@ -676,7 +677,7 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <TextBlock x:Name="FirstRunWelcomeText" VerticalAlignment="Center" FontSize="13"
+                                    <TextBlock x:Name="FirstRunWelcomeText" VerticalAlignment="Center" FontSize="13" IsTextSelectionEnabled="True"
                                                Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                                     <StackPanel x:Name="FirstRunWelcomeActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <Button x:Name="FirstRunVisualActionButton" Height="30" Padding="10,0" CornerRadius="6"
@@ -702,7 +703,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="20"
+                                    <TextBlock x:Name="CommunityUpdateBannerText" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True"
                                                Foreground="{ThemeResource TextPrimaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <Button x:Name="CommunityUpdateBannerApplyButton" Style="{StaticResource GlassPrimaryButtonStyle}" Content="{StaticResource Text_OneClickUpdate}"
@@ -823,7 +824,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" LineHeight="20" VerticalAlignment="Center"
+                                        <TextBlock x:Name="ClassificationNoticeText" TextWrapping="Wrap" LineHeight="20" VerticalAlignment="Center" IsTextSelectionEnabled="True"
                                                    Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                         <HyperlinkButton x:Name="ClassificationNoticeUndoButton" Grid.Column="1"
                                                          Visibility="Collapsed" Padding="4,0" MinHeight="0" MinWidth="0"
@@ -846,7 +847,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="20"
+                                        <TextBlock x:Name="PendingReviewSummary" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True"
                                                    VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
                                         <Button x:Name="ConfirmAllVisiblePendingButton" Grid.Column="1" Content="{StaticResource Text_ConfirmAllVisiblePending}"
                                                 Padding="10,4" CornerRadius="6" Visibility="Collapsed"
@@ -855,7 +856,7 @@
                                     </Grid>
                                     <TextBlock x:Name="PendingReviewInstructions" Text="{StaticResource Text_SelectAWallpaperToReviewEditOr}" TextWrapping="Wrap" LineHeight="20"
                                                Foreground="{ThemeResource TextSecondaryBrush}" />
-                                    <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" LineHeight="20" Visibility="Collapsed"
+                                    <TextBlock x:Name="PendingReviewFeedback" TextWrapping="Wrap" LineHeight="20" Visibility="Collapsed" IsTextSelectionEnabled="True"
                                                Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
                                 </StackPanel>
                             </Border>
@@ -942,9 +943,9 @@
                                             <Ellipse Canvas.Left="16.5" Canvas.Top="7.5" Width="2.4" Height="2.4" Fill="{ThemeResource TextSecondaryBrush}"/>
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock x:Name="GalleryEmptyTitle" Text="{StaticResource Text_NoWallpapersFound}" FontSize="16" FontWeight="SemiBold" LineHeight="22"
+                                    <TextBlock x:Name="GalleryEmptyTitle" Text="{StaticResource Text_NoWallpapersFound}" FontSize="16" FontWeight="SemiBold" LineHeight="22" IsTextSelectionEnabled="True"
                                                Foreground="{ThemeResource TextPrimaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="GalleryEmptyHint" Text="{StaticResource Text_CheckTheSteamWorkshopPathOrChange}" FontSize="12" LineHeight="18"
+                                    <TextBlock x:Name="GalleryEmptyHint" Text="{StaticResource Text_CheckTheSteamWorkshopPathOrChange}" FontSize="12" LineHeight="18" IsTextSelectionEnabled="True"
                                                TextWrapping="Wrap" TextAlignment="Center"
                                                Foreground="{ThemeResource TextSecondaryBrush}" HorizontalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
@@ -957,6 +958,7 @@
                             </Border>
                         </Grid>
                         <Border x:Name="WallpaperSetsHost" Grid.Row="2" Visibility="Collapsed" />
+                        <Border x:Name="NowPlayingBar" Grid.Row="3" BorderThickness="0,1,0,0" Padding="14,6" MinHeight="44" SizeChanged="NowPlayingBar_SizeChanged" />
                     </Grid>
                     <Grid x:Name="WallpaperConfigSidebarHost" Grid.Column="1" Width="360" Visibility="Collapsed"
                           BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">

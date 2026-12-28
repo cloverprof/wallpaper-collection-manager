@@ -90,6 +90,7 @@ namespace WallArchivist.Views
             InitializeRandomDeckHooks();
             InitializeQuickLookHooks();
             InitializeSwitchHistoryHooks();
+            InitializeNowPlayingHooks();
             InitializeMainImageDropAndPaste();
             InitializeRailHints();
             InitializeSessionPersistence();
@@ -132,6 +133,7 @@ namespace WallArchivist.Views
             ReleaseRandomDeckHooks();
             ReleaseQuickLookHooks();
             ReleaseSwitchHistoryHooks();
+            ReleaseNowPlayingHooks();
             ReleaseMainImageDropAndPaste();
             ReleaseRailHints();
             ReleaseTextReadability();
@@ -274,6 +276,7 @@ namespace WallArchivist.Views
                 if (!CanTouchUi || !IsLoaded) return;
                 RestoreSessionAfterLibraryLoad();
                 RefreshPinnedSavedViews(force: true);
+                _ = RefreshNowPlayingFromConfigIfNeededAsync(force: true);
 
                 // Show non-blocking welcome banner immediately without waiting for network checks.
                 _ = TryShowFirstRunWelcomeAsync();

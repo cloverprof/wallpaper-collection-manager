@@ -89,6 +89,7 @@ public sealed partial class MainPage
         try { PublicModeToggle.IsChecked = ratings == WallpaperRatingFilter.Everyone; }
         finally { _refreshingRatingFilters = false; }
         UpdateUI(resetScroll: true);
+        RefreshNowPlayingUi();
     }
 
     private void PublicModeToggle_Click(object sender, RoutedEventArgs e)
@@ -139,6 +140,7 @@ public sealed partial class MainPage
         }
         RefreshAgeRatingFilters();
         UpdateUI(resetScroll: true);
+        RefreshNowPlayingUi();
         SyncOpenRandomDeckPool();
     }
 
@@ -185,6 +187,7 @@ public sealed partial class MainPage
         RefreshAgeRatingFilters();
         UpdateToolbarLayout();
         UpdateUI(resetScroll: true);
+        RefreshNowPlayingUi();
         SyncOpenRandomDeckPool();
     }
 
