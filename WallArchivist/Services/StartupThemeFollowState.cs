@@ -67,53 +67,53 @@ internal sealed record FollowedWallpaperSnapshot
     internal const string FileName = "followed-theme.json";
     internal const int CurrentVersion = 1;
 
-    public int Version { get; init; } = CurrentVersion;
+    public int Version { get; set; } = CurrentVersion;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? WallpaperKey { get; init; }
+    public string? WallpaperKey { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ConfigPath { get; init; }
+    public string? ConfigPath { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SelectionSignature { get; init; }
+    public string? SelectionSignature { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? OverridePath { get; init; }
+    public string? OverridePath { get; set; }
 
-    public long OverrideWriteTicks { get; init; }
-    public long OverrideLength { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ImagePath { get; init; }
-
-    public long ImageWriteTicks { get; init; }
-    public long ImageLength { get; init; }
-    public bool ImageIsOverride { get; init; }
+    public long OverrideWriteTicks { get; set; }
+    public long OverrideLength { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? WallpaperType { get; init; }
+    public string? ImagePath { get; set; }
+
+    public long ImageWriteTicks { get; set; }
+    public long ImageLength { get; set; }
+    public bool ImageIsOverride { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? VideoFramePercent { get; init; }
+    public string? WallpaperType { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PaletteTintHex { get; init; }
+    public int? VideoFramePercent { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? PaletteAccentHex { get; init; }
+    public string? PaletteTintHex { get; set; }
 
-    public bool PaletteIsNeutral { get; init; }
-    public int FocusX { get; init; } = 50;
-    public int FocusY { get; init; } = 50;
-    public int Zoom { get; init; } = 100;
-    public int RailX { get; init; } = 50;
-    public int RailY { get; init; } = 50;
-    public int RailZoom { get; init; } = 100;
-    public double Aspect { get; init; } = 16d / 9;
-    public int SourceWidth { get; init; }
-    public int SourceHeight { get; init; }
-    public DateTimeOffset UpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PaletteAccentHex { get; set; }
+
+    public bool PaletteIsNeutral { get; set; }
+    public int FocusX { get; set; } = 50;
+    public int FocusY { get; set; } = 50;
+    public int Zoom { get; set; } = 100;
+    public int RailX { get; set; } = 50;
+    public int RailY { get; set; } = 50;
+    public int RailZoom { get; set; } = 100;
+    public double Aspect { get; set; } = 16d / 9;
+    public int SourceWidth { get; set; }
+    public int SourceHeight { get; set; }
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     internal ThemePalette? ToPalette()
     {
@@ -180,7 +180,7 @@ internal static class FollowedWallpaperSnapshotStore
             if (!File.Exists(path)) return null;
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxBytes) return null;
-            var snapshot = JsonSerializer.Deserialize<FollowedWallpaperSnapshot>(stream, ClassificationRules.JsonOptions);
+            var snapshot = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.FollowedWallpaperSnapshot);
             if (snapshot is null || snapshot.Version != FollowedWallpaperSnapshot.CurrentVersion)
                 return null;
             return snapshot;
@@ -198,7 +198,7 @@ internal static class FollowedWallpaperSnapshotStore
         {
             lock (Gate)
             {
-                string json = JsonSerializer.Serialize(snapshot, ClassificationRules.JsonOptions);
+                string json = JsonSerializer.Serialize(snapshot, AppStoresJsonContext.WebIndented.FollowedWallpaperSnapshot);
                 ClassificationStore.WriteAtomic(PathIn(profileDirectory), json);
             }
         }
@@ -242,7 +242,7 @@ internal static class FollowedWallpaperSnapshotStore
                     Aspect = double.IsFinite(aspect) && aspect > 0.01 ? aspect : existing.Aspect,
                     UpdatedUtc = DateTimeOffset.UtcNow
                 };
-                string json = JsonSerializer.Serialize(updated, ClassificationRules.JsonOptions);
+                string json = JsonSerializer.Serialize(updated, AppStoresJsonContext.WebIndented.FollowedWallpaperSnapshot);
                 ClassificationStore.WriteAtomic(PathIn(profileDirectory), json);
             }
         }

@@ -23,7 +23,7 @@ internal sealed class WallpaperSetStore(string directory)
     internal const string FileName = "wallpaper-sets.json";
     internal const int CurrentVersion = 2;
 
-    private sealed record Document(
+    internal sealed record Document(
         int Version,
         WallpaperSetFolder[] Folders,
         bool SavedViewsMigrated = false);
@@ -93,7 +93,7 @@ internal sealed class WallpaperSetStore(string directory)
     }
 
     internal string SnapshotJson() =>
-        JsonSerializer.Serialize(new Document(CurrentVersion, _folders.Values.ToArray(), _savedViewsMigrated), ClassificationRules.JsonOptions);
+        JsonSerializer.Serialize(new Document(CurrentVersion, _folders.Values.ToArray(), _savedViewsMigrated), ClassificationJsonContext.WebIndented.Document);
 
     internal void RestoreFromJson(string json)
     {
@@ -116,7 +116,7 @@ internal sealed class WallpaperSetStore(string directory)
         Document document;
         try
         {
-            document = JsonSerializer.Deserialize<Document>(utf8Stream, ClassificationRules.JsonOptions)
+            document = JsonSerializer.Deserialize(utf8Stream, ClassificationJsonContext.WebIndented.Document)
                 ?? throw new InvalidDataException(UiText.Get("壁纸集文件为空。"));
         }
         catch (JsonException error)
@@ -131,7 +131,7 @@ internal sealed class WallpaperSetStore(string directory)
         Document document;
         try
         {
-            document = JsonSerializer.Deserialize<Document>(json, ClassificationRules.JsonOptions)
+            document = JsonSerializer.Deserialize(json, ClassificationJsonContext.WebIndented.Document)
                 ?? throw new InvalidDataException(UiText.Get("壁纸集文件为空。"));
         }
         catch (JsonException error)
@@ -603,10 +603,10 @@ internal sealed class WallpaperSetStore(string directory)
         if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
             || (value.ValueKind == JsonValueKind.Object && !value.EnumerateObject().Any()))
         {
-            return JsonSerializer.SerializeToElement(new Document(CurrentVersion, [], false), ClassificationRules.JsonOptions);
+            return JsonSerializer.SerializeToElement(new Document(CurrentVersion, [], false), ClassificationJsonContext.WebIndented.Document);
         }
         var (folders, migrated) = ParseAndValidate(value.GetRawText());
-        return JsonSerializer.SerializeToElement(new Document(CurrentVersion, folders.Values.ToArray(), migrated), ClassificationRules.JsonOptions);
+        return JsonSerializer.SerializeToElement(new Document(CurrentVersion, folders.Values.ToArray(), migrated), ClassificationJsonContext.WebIndented.Document);
     }
 
     internal static (int ManualCount, int SmartCount) CountEntries(JsonElement root)
@@ -636,8 +636,8 @@ internal sealed class WallpaperSetStore(string directory)
 
     internal static byte[] MergeDocumentsJson(byte[] localBytes, byte[] importedBytes)
     {
-        var localDoc = JsonSerializer.Deserialize<Document>(localBytes, ClassificationRules.JsonOptions);
-        var impDoc = JsonSerializer.Deserialize<Document>(importedBytes, ClassificationRules.JsonOptions);
+        var localDoc = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.Document);
+        var impDoc = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.Document);
         if (localDoc?.Folders is null) return importedBytes;
         if (impDoc?.Folders is null) return localBytes;
 
@@ -720,7 +720,7 @@ internal sealed class WallpaperSetStore(string directory)
 
         bool savedViewsMigrated = !localIsV1 && localDoc.SavedViewsMigrated;
         var mergedDoc = new Document(CurrentVersion, byId.Values.ToArray(), savedViewsMigrated);
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(mergedDoc, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(mergedDoc, ClassificationJsonContext.WebIndented.Document);
     }
 
     private static WallpaperSetFolder? NormalizeForMerge(WallpaperSetFolder raw, bool isV1)
@@ -856,7 +856,7 @@ internal sealed class WallpaperSetStore(string directory)
     private void Save(Dictionary<Guid, WallpaperSetFolder> updated)
     {
         var contents = new Document(CurrentVersion, updated.Values.ToArray(), _savedViewsMigrated);
-        ClassificationStore.WriteAtomic(_path, JsonSerializer.Serialize(contents, ClassificationRules.JsonOptions),
+        ClassificationStore.WriteAtomic(_path, JsonSerializer.Serialize(contents, ClassificationJsonContext.WebIndented.Document),
             keepBackup: true);
         _folders = updated;
     }

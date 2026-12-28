@@ -104,7 +104,7 @@ public sealed class PersonalDataVaultService : IDisposable
     internal const long MaxSinglePresetArtworkBytes = 12L * 1024 * 1024;
     internal const long MaxTotalUncompressedBytes = 80L * 1024 * 1024;
 
-    private static readonly JsonSerializerOptions VaultJsonOptions = new()
+    internal static readonly JsonSerializerOptions VaultJsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -356,7 +356,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 manifestEntry.LastWriteTime = now;
                 using (var ms = manifestEntry.Open())
                 {
-                    JsonSerializer.Serialize(ms, manifest, VaultJsonOptions);
+                    JsonSerializer.Serialize(ms, manifest, AppStoresJsonContext.Vault.VaultManifest);
                 }
 
                 for (int i = 0; i < collected.Count; i++)
@@ -864,7 +864,7 @@ public sealed class PersonalDataVaultService : IDisposable
 
         long cumulativeBytes = 0;
         byte[] manifestBytes = ReadBoundedZipEntry(manifestZipEntry, MaxSinglePayloadFileBytes, ref cumulativeBytes);
-        var manifest = JsonSerializer.Deserialize<VaultManifest>(manifestBytes, VaultJsonOptions)
+        var manifest = JsonSerializer.Deserialize(manifestBytes, AppStoresJsonContext.Vault.VaultManifest)
             ?? throw new InvalidDataException("Backup manifest could not be parsed.");
 
         if (manifest.SchemaVersion != CurrentSchemaVersion || manifest.Files is null || manifest.Summary is null)
@@ -1025,16 +1025,16 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeUsageStats(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<PersistedUsageState>(localBytes, ClassificationRules.JsonOptions) ?? new();
-        var imported = JsonSerializer.Deserialize<PersistedUsageState>(importedBytes, ClassificationRules.JsonOptions) ?? new();
+        var local = JsonSerializer.Deserialize(localBytes, AppStoresJsonContext.WebIndented.PersistedUsageState) ?? new();
+        var imported = JsonSerializer.Deserialize(importedBytes, AppStoresJsonContext.WebIndented.PersistedUsageState) ?? new();
         var merged = WallpaperUsageTracker.MergePersistedStates(local, imported);
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, AppStoresJsonContext.WebIndented.PersistedUsageState);
     }
 
     private static byte[] MergeThemeOverrides(byte[] localBytes, byte[] importedBytes)
     {
-        var localRaw = JsonSerializer.Deserialize<Dictionary<string, WallpaperThemeOverride>>(localBytes, ClassificationRules.JsonOptions) ?? [];
-        var importedRaw = JsonSerializer.Deserialize<Dictionary<string, WallpaperThemeOverride>>(importedBytes, ClassificationRules.JsonOptions) ?? [];
+        var localRaw = JsonSerializer.Deserialize(localBytes, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride) ?? [];
+        var importedRaw = JsonSerializer.Deserialize(importedBytes, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride) ?? [];
         var merged = WallpaperThemeOverrideStore.NormalizeMap(localRaw);
         var imported = WallpaperThemeOverrideStore.NormalizeMap(importedRaw);
 
@@ -1049,7 +1049,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 merged[key] = impVal;
             }
         }
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride);
     }
 
     private static byte[] MergeWallpaperSets(byte[] localBytes, byte[] importedBytes) =>
@@ -1057,20 +1057,20 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeSavedViewsFile(byte[] localBytes, byte[] importedBytes)
     {
-        var localViews = JsonSerializer.Deserialize<SavedGalleryView[]>(localBytes, ClassificationRules.JsonOptions);
-        var impViews = JsonSerializer.Deserialize<SavedGalleryView[]>(importedBytes, ClassificationRules.JsonOptions);
+        var localViews = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.SavedGalleryViewArray);
+        var impViews = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.SavedGalleryViewArray);
         if (localViews is not null && impViews is not null)
         {
             var merged = SavedGalleryView.Normalize(localViews.Concat(impViews));
-            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+            return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.SavedGalleryViewArray);
         }
         return localBytes;
     }
 
     private static byte[] MergeDirectorySettings(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<ClassificationDirectorySettings>(localBytes, ClassificationRules.JsonOptions);
-        var imported = JsonSerializer.Deserialize<ClassificationDirectorySettings>(importedBytes, ClassificationRules.JsonOptions);
+        var local = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.ClassificationDirectorySettings);
+        var imported = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.ClassificationDirectorySettings);
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -1103,7 +1103,7 @@ public sealed class PersonalDataVaultService : IDisposable
             SceneryShortcut = shortcut,
             SavedViews = savedViews
         };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.ClassificationDirectorySettings);
     }
 
     private static byte[] MergeClassificationRules(byte[] localBytes, byte[] importedBytes)
@@ -1117,8 +1117,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeTagOverrides(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(localBytes, ClassificationRules.JsonOptions);
-        var imported = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(importedBytes, ClassificationRules.JsonOptions);
+        var local = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
+        var imported = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -1139,7 +1139,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 .ToArray();
             merged[rawKey] = new WallpaperTagOverrides(added, removed);
         }
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
     }
 
     private static byte[] MergeWallpaperConfig(byte[] localBytes, byte[] importedBytes)
@@ -1383,8 +1383,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeWorkshopCacheJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<WorkshopCache>(localBytes, ClassificationRules.JsonOptions);
-        var imported = JsonSerializer.Deserialize<WorkshopCache>(importedBytes, ClassificationRules.JsonOptions);
+        var local = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.WorkshopCache);
+        var imported = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.WorkshopCache);
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -1405,18 +1405,18 @@ public sealed class PersonalDataVaultService : IDisposable
         }
 
         var merged = new WorkshopCache { Items = mergedItems, Names = mergedNames };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.WorkshopCache);
     }
 
     private static byte[] MergeStringArrayJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<List<string>>(localBytes, ClassificationRules.JsonOptions) ?? [];
-        var imported = JsonSerializer.Deserialize<List<string>>(importedBytes, ClassificationRules.JsonOptions) ?? [];
+        var local = JsonSerializer.Deserialize(localBytes, ClassificationJsonContext.WebIndented.ListString) ?? [];
+        var imported = JsonSerializer.Deserialize(importedBytes, ClassificationJsonContext.WebIndented.ListString) ?? [];
         var merged = local.Concat(imported)
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.ListString);
     }
 
     private static byte[] MergeJsonObjectUnion(byte[] localBytes, byte[] importedBytes)
@@ -1594,8 +1594,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeAppearanceJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<AppearanceSettings>(localBytes, ClassificationRules.JsonOptions)?.Normalize();
-        var imported = JsonSerializer.Deserialize<AppearanceSettings>(importedBytes, ClassificationRules.JsonOptions)?.Normalize();
+        var local = JsonSerializer.Deserialize(localBytes, AppStoresJsonContext.WebIndented.AppearanceSettings)?.Normalize();
+        var imported = JsonSerializer.Deserialize(importedBytes, AppStoresJsonContext.WebIndented.AppearanceSettings)?.Normalize();
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -1605,17 +1605,17 @@ public sealed class PersonalDataVaultService : IDisposable
             ExtraBackupFolder = string.IsNullOrWhiteSpace(local.ExtraBackupFolder) ? imported.ExtraBackupFolder : local.ExtraBackupFolder,
             UiSoundCustomFolder = string.IsNullOrWhiteSpace(local.UiSoundCustomFolder) ? imported.UiSoundCustomFolder : local.UiSoundCustomFolder
         };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged.Normalize(), ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged.Normalize(), AppStoresJsonContext.WebIndented.AppearanceSettings);
     }
 
     private static byte[] MergeSessionStateJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<SessionState>(localBytes, SessionStateStore.JsonOptions);
+        var local = JsonSerializer.Deserialize(localBytes, AppStoresJsonContext.WebIndented.SessionState);
         if (local is { SchemaVersion: SessionState.CurrentSchemaVersion })
             return localBytes;
-        var imported = JsonSerializer.Deserialize<SessionState>(importedBytes, SessionStateStore.JsonOptions);
+        var imported = JsonSerializer.Deserialize(importedBytes, AppStoresJsonContext.WebIndented.SessionState);
         if (imported is { SchemaVersion: SessionState.CurrentSchemaVersion })
-            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(imported.Normalize(), SessionStateStore.JsonOptions));
+            return JsonSerializer.SerializeToUtf8Bytes(imported.Normalize(), AppStoresJsonContext.WebIndented.SessionState);
         return localBytes.Length > 0 ? localBytes : importedBytes;
     }
 
@@ -1626,8 +1626,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeTourStateJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<InteractiveTourStateRecord>(StripUtf8Bom(localBytes), ClassificationRules.JsonOptions);
-        var imported = JsonSerializer.Deserialize<InteractiveTourStateRecord>(StripUtf8Bom(importedBytes), ClassificationRules.JsonOptions);
+        var local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
+        var imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -1652,15 +1652,15 @@ public sealed class PersonalDataVaultService : IDisposable
         }
 
         var merged = new InteractiveTourStateRecord(InteractiveTourState.CurrentVersion, mergedSeen);
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
     }
 
-    private sealed record BilibiliHarvestHistoryPayload(int Version, List<BilibiliCleanupHistoryEntry>? Entries);
+    internal sealed record BilibiliHarvestHistoryPayload(int Version, List<BilibiliCleanupHistoryEntry>? Entries);
 
     private static byte[] MergeBilibiliHarvestHistoryJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<BilibiliHarvestHistoryPayload>(StripUtf8Bom(localBytes), BilibiliAiBridge.JsonOptions);
-        var imported = JsonSerializer.Deserialize<BilibiliHarvestHistoryPayload>(StripUtf8Bom(importedBytes), BilibiliAiBridge.JsonOptions);
+        var local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), AppStoresJsonContext.WebIndented.BilibiliHarvestHistoryPayload);
+        var imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), AppStoresJsonContext.WebIndented.BilibiliHarvestHistoryPayload);
         if (local?.Entries is null) return importedBytes;
         if (imported?.Entries is null) return localBytes;
 
@@ -1683,10 +1683,10 @@ public sealed class PersonalDataVaultService : IDisposable
             .Take(2000)
             .ToList();
         var payload = new BilibiliHarvestHistoryPayload(Version: 1, Entries: mergedList);
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, BilibiliAiBridge.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(payload, AppStoresJsonContext.WebIndented.BilibiliHarvestHistoryPayload);
     }
 
-    private sealed class RandomDeckHistoryPayload
+    internal sealed class RandomDeckHistoryPayload
     {
         public int Version { get; set; } = 1;
         public Dictionary<string, WallpaperUsageEntry>? Entries { get; set; }
@@ -1694,8 +1694,8 @@ public sealed class PersonalDataVaultService : IDisposable
 
     private static byte[] MergeRandomDeckHistoryJson(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<RandomDeckHistoryPayload>(StripUtf8Bom(localBytes), VaultJsonOptions);
-        var imported = JsonSerializer.Deserialize<RandomDeckHistoryPayload>(StripUtf8Bom(importedBytes), VaultJsonOptions);
+        var local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), AppStoresJsonContext.Vault.RandomDeckHistoryPayload);
+        var imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), AppStoresJsonContext.Vault.RandomDeckHistoryPayload);
         if (local?.Entries is null) return importedBytes;
         if (imported?.Entries is null) return localBytes;
 
@@ -1736,7 +1736,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
         var payload = new RandomDeckHistoryPayload { Version = 1, Entries = bounded };
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, VaultJsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(payload, AppStoresJsonContext.Vault.RandomDeckHistoryPayload);
     }
 
     private static byte[] MergeLanguagePreferenceText(byte[] localBytes, byte[] importedBytes)
@@ -1860,7 +1860,7 @@ public sealed class PersonalDataVaultService : IDisposable
         if (appearanceBytes is null || appearanceBytes.Length == 0) return;
         try
         {
-            var appearance = JsonSerializer.Deserialize<AppearanceSettings>(StripUtf8Bom(appearanceBytes), ClassificationRules.JsonOptions);
+            var appearance = JsonSerializer.Deserialize(StripUtf8Bom(appearanceBytes), AppStoresJsonContext.WebIndented.AppearanceSettings);
             if (appearance is { Personal: true, ArtworkId: { } id } && AppearanceSettings.ValidId(id))
                 referencedIds.Add(id.ToLowerInvariant());
         }

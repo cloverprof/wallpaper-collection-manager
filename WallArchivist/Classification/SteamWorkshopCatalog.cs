@@ -11,8 +11,8 @@ namespace WallArchivist.Classification;
 internal sealed record WorkshopItemMetadata(string? AuthorId, string[]? Tags, DateTimeOffset CheckedAt);
 internal sealed class WorkshopCache
 {
-    public Dictionary<string, WorkshopItemMetadata> Items { get; init; } = new(StringComparer.Ordinal);
-    public Dictionary<string, string> Names { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, WorkshopItemMetadata> Items { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, string> Names { get; set; } = new(StringComparer.Ordinal);
 }
 
 internal static class SteamWorkshopCatalog

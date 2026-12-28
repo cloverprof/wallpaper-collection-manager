@@ -201,16 +201,16 @@ internal sealed record WorkshopTagGroup(IReadOnlyList<string> AnyOfTags)
 internal sealed record WorkshopResolutionFilter
 {
     /// <summary>Exact Steam resolution/layout tags (e.g. "1920 x 1080", "3840 x 2160", "Ultrawide").</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    public IReadOnlyList<string> Tags { get; set; } = [];
 
     /// <summary>Optional aspect ratio filter codes (e.g. "16:9", "21:9", "32:9", "9:16").</summary>
-    public IReadOnlyList<string> AspectRatios { get; init; } = [];
+    public IReadOnlyList<string> AspectRatios { get; set; } = [];
 
-    public int? MinWidth { get; init; }
-    public int? MinHeight { get; init; }
-    public bool IncludeDynamic { get; init; }
-    public bool IncludeMultiMonitor { get; init; }
-    public bool IncludePortrait { get; init; }
+    public int? MinWidth { get; set; }
+    public int? MinHeight { get; set; }
+    public bool IncludeDynamic { get; set; }
+    public bool IncludeMultiMonitor { get; set; }
+    public bool IncludePortrait { get; set; }
 
     public bool IsEmpty =>
         Tags.Count == 0

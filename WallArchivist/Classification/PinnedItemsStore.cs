@@ -21,8 +21,8 @@ internal sealed class PinnedItemsStore(string profileDirectory)
     internal const int MaxScopes = 10_000;
     internal const int MaxItemsPerScope = 2_000;
 
-    private static readonly JsonSerializerOptions ReadJsonOptions = new() { PropertyNameCaseInsensitive = true };
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
+    internal static readonly JsonSerializerOptions ReadJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    internal static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -275,7 +275,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
                 if (seen.Add(key)) locList.Add(key);
             }
         }
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PinnedItemsPayload(CurrentVersion, local), WriteJsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(new PinnedItemsPayload(CurrentVersion, local), ClassificationJsonContext.PinnedWrite.PinnedItemsPayload);
     }
 
     private void CommitScopeLocked(string normScope, List<string>? next)
@@ -296,7 +296,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
     }
 
     private void SaveLocked() =>
-        ClassificationStore.WriteAtomic(_path, JsonSerializer.Serialize(new PinnedItemsPayload(CurrentVersion, _scopes), WriteJsonOptions), keepBackup: true);
+        ClassificationStore.WriteAtomic(_path, JsonSerializer.Serialize(new PinnedItemsPayload(CurrentVersion, _scopes), ClassificationJsonContext.PinnedWrite.PinnedItemsPayload), keepBackup: true);
 
     private static Dictionary<string, List<string>> ReadFromDisk(string path)
     {
@@ -322,7 +322,7 @@ internal sealed class PinnedItemsStore(string profileDirectory)
         var result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         if (utf8Bytes.IsEmpty) return result;
         PinnedItemsPayload? payload;
-        try { payload = JsonSerializer.Deserialize<PinnedItemsPayload>(utf8Bytes, ReadJsonOptions); }
+        try { payload = JsonSerializer.Deserialize(utf8Bytes, ClassificationJsonContext.PinnedRead.PinnedItemsPayload); }
         catch (JsonException) { if (throwOnInvalid) throw; return result; }
         if (payload?.Scopes is null) return result;
 

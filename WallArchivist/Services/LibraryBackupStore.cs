@@ -33,9 +33,8 @@ internal sealed class LibraryBackupStore(string profile)
         [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback];
     private static readonly string[] Sections =
         [Rules, Manual, DirectorySettings, Favorites, Metadata, Categories, Groups, Playlists, PlaylistContents, Playback, ThemeOverrides, ThemePresets, Appearance, WallpaperSets];
-    private static readonly JsonSerializerOptions Json = ClassificationRules.JsonOptions;
 
-    private sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
+    internal sealed record PlaybackSettings(string? CurrentPlayingPlaylist = null, int PlayInterval = 300,
         string? PlayOrder = "Sequential", bool IsPlaying = false);
 
     public static string Summarize(LibraryBackup backup)
@@ -111,7 +110,7 @@ internal sealed class LibraryBackupStore(string profile)
         {
             string path = Path.Combine(profile, name);
             string contents = name == Rules ? currentRules : File.Exists(path) ? ReadBounded(path) : DefaultSection(name);
-            files[name] = Normalize(name, JsonSerializer.Deserialize<JsonElement>(contents, Json), WorkshopWallpaperReference.ForPath);
+            files[name] = Normalize(name, JsonSerializer.Deserialize(contents, AppStoresJsonContext.WebIndented.JsonElement), WorkshopWallpaperReference.ForPath);
             if (name == ThemePresets) themePresetsBytes = Encoding.UTF8.GetBytes(files[name].GetRawText());
             else if (name == Appearance) appearanceBytes = Encoding.UTF8.GetBytes(files[name].GetRawText());
         }
@@ -130,7 +129,7 @@ internal sealed class LibraryBackupStore(string profile)
         {
             try
             {
-                var appearance = JsonSerializer.Deserialize<AppearanceSettings>(appearanceBytes, Json);
+                var appearance = JsonSerializer.Deserialize(appearanceBytes, AppStoresJsonContext.WebIndented.AppearanceSettings);
                 if (appearance is { Personal: true, ArtworkId: { } artId } && AppearanceSettings.ValidId(artId))
                     ids.Add(artId.ToLowerInvariant());
             }
@@ -168,14 +167,14 @@ internal sealed class LibraryBackupStore(string profile)
 
     public static void Write(string path, LibraryBackup backup)
     {
-        string json = JsonSerializer.Serialize(backup, Json);
+        string json = JsonSerializer.Serialize(backup, AppStoresJsonContext.WebIndented.LibraryBackup);
         if (Encoding.UTF8.GetByteCount(json) > MaxBackupBytes) throw new InvalidDataException(UiText.Get("备份不得大于 24 MB。"));
         ClassificationStore.WriteAtomic(path, json);
     }
 
     public static LibraryBackup Read(string path)
     {
-        var backup = JsonSerializer.Deserialize<LibraryBackup>(ReadBounded(path), Json)
+        var backup = JsonSerializer.Deserialize(ReadBounded(path), AppStoresJsonContext.WebIndented.LibraryBackup)
             ?? throw new InvalidDataException(UiText.Get("找不到可还原的备份数据。"));
         if (backup.Version != Version || backup.CreatedAt == default || backup.Files is null
             || RequiredSections.Any(section => !backup.Files.ContainsKey(section))
@@ -187,7 +186,7 @@ internal sealed class LibraryBackupStore(string profile)
             if (backup.Files.TryGetValue(name, out var element))
                 normalized[name] = Normalize(name, element, WorkshopWallpaperReference.ForPath);
             else if (name != Appearance)
-                normalized[name] = Normalize(name, JsonSerializer.Deserialize<JsonElement>(DefaultSection(name), Json), WorkshopWallpaperReference.ForPath);
+                normalized[name] = Normalize(name, JsonSerializer.Deserialize(DefaultSection(name), AppStoresJsonContext.WebIndented.JsonElement), WorkshopWallpaperReference.ForPath);
         }
         Dictionary<string, string>? validatedArtwork = null;
         if (backup.PresetArtworkBase64 is { Count: > 0 })
@@ -239,7 +238,7 @@ internal sealed class LibraryBackupStore(string profile)
         {
             // Preserve the original bytes even if damaged settings cannot form a readable backup.
             rollback = Path.ChangeExtension(rollback, ".raw.json");
-            ClassificationStore.WriteAtomic(rollback, JsonSerializer.Serialize(original, Json));
+            ClassificationStore.WriteAtomic(rollback, JsonSerializer.Serialize(original, AppStoresJsonContext.WebIndented.DictionaryStringString));
         }
 
         var applied = new List<string>();
@@ -320,18 +319,29 @@ internal sealed class LibraryBackupStore(string profile)
             Rules => SerializeRules(value),
             Manual => SerializeManual(value),
             DirectorySettings => JsonSerializer.SerializeToElement(
-                ClassificationStore.NormalizeDirectorySettings(Read<ClassificationDirectorySettings>(value)), Json),
-            Favorites => JsonSerializer.SerializeToElement(Read<List<string>>(value).Where(HasText)
-                .Select(map).Distinct(StringComparer.OrdinalIgnoreCase)),
-            Metadata => JsonSerializer.SerializeToElement(MapKeys(Read<Dictionary<string, WallpaperMetadata>>(value), map)),
-            Categories => JsonSerializer.SerializeToElement(MapKeys(Read<Dictionary<string, string>>(value), map)),
-            Groups or Playlists => JsonSerializer.SerializeToElement(Read<List<string>>(value).Where(HasText).Distinct()),
+                ClassificationStore.NormalizeDirectorySettings(Read(value, ClassificationJsonContext.WebIndented.ClassificationDirectorySettings)),
+                ClassificationJsonContext.WebIndented.ClassificationDirectorySettings),
+            Favorites => JsonSerializer.SerializeToElement(
+                Read(value, ClassificationJsonContext.WebIndented.ListString).Where(HasText).Select(map).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                DefaultCompactJsonContext.Default.ListString),
+            Metadata => JsonSerializer.SerializeToElement(
+                MapKeys(Read(value, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperMetadata), map),
+                DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata),
+            Categories => JsonSerializer.SerializeToElement(
+                MapKeys(Read(value, ClassificationJsonContext.WebIndented.DictionaryStringString), map),
+                DefaultCompactJsonContext.Default.DictionaryStringString),
+            Groups or Playlists => JsonSerializer.SerializeToElement(
+                Read(value, ClassificationJsonContext.WebIndented.ListString).Where(HasText).Distinct().ToList(),
+                DefaultCompactJsonContext.Default.ListString),
             PlaylistContents => SerializePlaylists(value, map),
-            Playback => JsonSerializer.SerializeToElement(Read<PlaybackSettings>(value) with { IsPlaying = false }),
+            Playback => JsonSerializer.SerializeToElement(
+                Read(value, AppStoresJsonContext.WebIndented.PlaybackSettings) with { IsPlaying = false },
+                AppStoresDefaultJsonContext.Default.PlaybackSettings),
             ThemeOverrides => SerializeThemeOverrides(value, map),
             ThemePresets => ThemePresetStore.NormalizeDocumentJson(value),
             Appearance => JsonSerializer.SerializeToElement(
-                (value.Deserialize<AppearanceSettings>(Json) ?? new AppearanceSettings()).Normalize(), Json),
+                (value.Deserialize(AppStoresJsonContext.WebIndented.AppearanceSettings) ?? new AppearanceSettings()).Normalize(),
+                AppStoresJsonContext.WebIndented.AppearanceSettings),
             WallpaperSets => WallpaperSetStore.NormalizeDocumentJson(value),
             _ => throw new InvalidDataException(UiText.Get("备份含无法识别的项目。"))
         };
@@ -348,9 +358,9 @@ internal sealed class LibraryBackupStore(string profile)
 
     private static JsonElement SerializeThemeOverrides(JsonElement value, Func<string, string> map)
     {
-        var records = Read<Dictionary<string, WallpaperThemeOverride>>(value);
+        var records = Read(value, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride);
         var normalized = WallpaperThemeOverrideStore.NormalizeMap(records, k => WallpaperThemeKey.MapForBackup(map(k)));
-        return JsonSerializer.SerializeToElement(normalized, Json);
+        return JsonSerializer.SerializeToElement(normalized, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride);
     }
 
     private static JsonElement SerializeRules(JsonElement value)
@@ -358,19 +368,19 @@ internal sealed class LibraryBackupStore(string profile)
         string text = value.GetRawText();
         if (Encoding.UTF8.GetByteCount(text) > ClassificationStore.MaxRuleBytes)
             throw new InvalidDataException(UiText.Get("分类规则不得大于 8 MB。"));
-        return JsonSerializer.SerializeToElement(ClassificationRules.Parse(text), Json);
+        return JsonSerializer.SerializeToElement(ClassificationRules.Parse(text), ClassificationJsonContext.WebIndented.ClassificationRules);
     }
 
     private static JsonElement SerializeManual(JsonElement value)
     {
-        var records = Read<Dictionary<string, WallpaperTagOverrides>>(value);
+        var records = Read(value, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
         ClassificationStore.ValidateTagOverrides(records);
-        return JsonSerializer.SerializeToElement(records, Json);
+        return JsonSerializer.SerializeToElement(records, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
     }
 
     private static JsonElement SerializePlaylists(JsonElement value, Func<string, string> map)
     {
-        var playlists = Read<Dictionary<string, List<WallpaperInfo>>>(value);
+        var playlists = Read(value, ClassificationJsonContext.WebIndented.DictionaryStringListWallpaperInfo);
         var result = playlists.Where(pair => HasText(pair.Key) && pair.Value is not null).ToDictionary(pair => pair.Key,
             pair => pair.Value.OfType<WallpaperInfo>().Select(wallpaper =>
             {
@@ -381,7 +391,7 @@ internal sealed class LibraryBackupStore(string profile)
                     ProjectJsonPath = map(reference)
                 };
             }).Where(wallpaper => HasText(wallpaper.ProjectJsonPath)).Distinct().ToList());
-        return JsonSerializer.SerializeToElement(result);
+        return JsonSerializer.SerializeToElement(result, DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo);
     }
 
     private static Dictionary<string, T> MapKeys<T>(Dictionary<string, T> entries, Func<string, string> map) =>
@@ -389,7 +399,8 @@ internal sealed class LibraryBackupStore(string profile)
             .GroupBy(pair => map(pair.Key), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.OrdinalIgnoreCase);
 
-    private static T Read<T>(JsonElement value) where T : class => value.Deserialize<T>(Json)
+    private static T Read<T>(JsonElement value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo) where T : class =>
+        value.Deserialize(typeInfo)
         ?? throw new InvalidDataException(UiText.Get("备份项目的格式不正确。"));
 
     private static bool HasText(string? value) => !string.IsNullOrWhiteSpace(value);

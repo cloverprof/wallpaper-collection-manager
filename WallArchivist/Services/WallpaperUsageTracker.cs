@@ -113,24 +113,24 @@ internal static class WallpaperUsageKey
 
 internal sealed record WallpaperUsageRecord
 {
-    public string WallpaperKey { get; init; } = "";
+    public string WallpaperKey { get; set; } = "";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? TitleSnapshot { get; init; }
+    public string? TitleSnapshot { get; set; }
 
-    public int SwitchCount { get; init; }
-    public long ActiveScreenSeconds { get; init; }
-    public long CalendarSpanSeconds { get; init; }
-    public long LongestStreakSeconds { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DateTimeOffset? FirstUsedUtc { get; init; }
+    public int SwitchCount { get; set; }
+    public long ActiveScreenSeconds { get; set; }
+    public long CalendarSpanSeconds { get; set; }
+    public long LongestStreakSeconds { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DateTimeOffset? LastUsedUtc { get; init; }
+    public DateTimeOffset? FirstUsedUtc { get; set; }
 
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public UsageSwitchSource LastSource { get; init; } = UsageSwitchSource.App;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LastUsedUtc { get; set; }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<UsageSwitchSource>))]
+    public UsageSwitchSource LastSource { get; set; } = UsageSwitchSource.App;
 
     internal WallpaperUsageRecord Normalize(string canonicalKey) => this with
     {
@@ -146,47 +146,47 @@ internal sealed record WallpaperUsageRecord
 
 internal sealed record ActiveWallpaperSession
 {
-    public string WallpaperKey { get; init; } = "";
+    public string WallpaperKey { get; set; } = "";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? TitleSnapshot { get; init; }
+    public string? TitleSnapshot { get; set; }
 
-    public string Monitor { get; init; } = "Monitor0";
-    public DateTimeOffset StartUtc { get; init; }
-    public DateTimeOffset LastSeenUtc { get; init; }
-    public long AccumulatedActiveSeconds { get; init; }
+    public string Monitor { get; set; } = "Monitor0";
+    public DateTimeOffset StartUtc { get; set; }
+    public DateTimeOffset LastSeenUtc { get; set; }
+    public long AccumulatedActiveSeconds { get; set; }
 
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public UsageSwitchSource Source { get; init; } = UsageSwitchSource.App;
+    [JsonConverter(typeof(JsonStringEnumConverter<UsageSwitchSource>))]
+    public UsageSwitchSource Source { get; set; } = UsageSwitchSource.App;
 }
 
 internal sealed record WallpaperUsageSession
 {
-    public string WallpaperKey { get; init; } = "";
+    public string WallpaperKey { get; set; } = "";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? TitleSnapshot { get; init; }
+    public string? TitleSnapshot { get; set; }
 
-    public string Monitor { get; init; } = "Monitor0";
-    public DateTimeOffset StartUtc { get; init; }
-    public DateTimeOffset EndUtc { get; init; }
-    public long CalendarSpanSeconds { get; init; }
-    public long ActiveScreenSeconds { get; init; }
+    public string Monitor { get; set; } = "Monitor0";
+    public DateTimeOffset StartUtc { get; set; }
+    public DateTimeOffset EndUtc { get; set; }
+    public long CalendarSpanSeconds { get; set; }
+    public long ActiveScreenSeconds { get; set; }
 
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public UsageSwitchSource Source { get; init; } = UsageSwitchSource.App;
+    [JsonConverter(typeof(JsonStringEnumConverter<UsageSwitchSource>))]
+    public UsageSwitchSource Source { get; set; } = UsageSwitchSource.App;
 }
 
 internal sealed record PersistedUsageState
 {
-    public int Version { get; init; } = 1;
+    public int Version { get; set; } = 1;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public ActiveWallpaperSession? ActiveSession { get; init; }
+    public ActiveWallpaperSession? ActiveSession { get; set; }
 
-    public Dictionary<string, WallpaperUsageRecord> Records { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-    public List<WallpaperUsageSession> RecentSessions { get; init; } = [];
-    public DateTimeOffset UpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+    public Dictionary<string, WallpaperUsageRecord> Records { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<WallpaperUsageSession> RecentSessions { get; set; } = [];
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
 internal sealed record UsageTrackingStatus(
@@ -1434,7 +1434,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         try
         {
             var payload = BuildPersistedStateLocked(now);
-            string json = JsonSerializer.Serialize(payload, ClassificationRules.JsonOptions);
+            string json = JsonSerializer.Serialize(payload, AppStoresJsonContext.WebIndented.PersistedUsageState);
             ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
             _lastFlushUtc = now;
             _dirty = false;
@@ -1470,7 +1470,7 @@ public sealed class WallpaperUsageTracker : IDisposable
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxStoreBytes) return false;
-            var raw = JsonSerializer.Deserialize<PersistedUsageState>(stream, ClassificationRules.JsonOptions);
+            var raw = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.PersistedUsageState);
             if (raw is null || raw.Version != 1) return false;
             state = NormalizeState(raw);
             return true;

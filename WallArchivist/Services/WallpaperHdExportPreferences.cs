@@ -9,15 +9,15 @@ internal sealed record WallpaperHdExportPreferences
 {
     public const int CurrentVersion = 1;
 
-    public int Version { get; init; } = CurrentVersion;
-    public string? LastExportDirectory { get; init; }
-    public string? LastUnpackDirectory { get; init; }
-    public ExportImageFormat ImageFormat { get; init; } = ExportImageFormat.Png;
-    public ExportResolutionPreset ResolutionPreset { get; init; } = ExportResolutionPreset.Original;
-    public int CustomWidth { get; init; } = 2560;
-    public int CustomHeight { get; init; } = 1440;
-    public bool ConvertTexToPng { get; init; } = true;
-    public string UnpackFilter { get; init; } = "All";
+    public int Version { get; set; } = CurrentVersion;
+    public string? LastExportDirectory { get; set; }
+    public string? LastUnpackDirectory { get; set; }
+    public ExportImageFormat ImageFormat { get; set; } = ExportImageFormat.Png;
+    public ExportResolutionPreset ResolutionPreset { get; set; } = ExportResolutionPreset.Original;
+    public int CustomWidth { get; set; } = 2560;
+    public int CustomHeight { get; set; } = 1440;
+    public bool ConvertTexToPng { get; set; } = true;
+    public string UnpackFilter { get; set; } = "All";
 
     public WallpaperHdExportPreferences Normalize()
     {
@@ -60,7 +60,7 @@ internal sealed class WallpaperHdExportPreferencesStore
     internal const string FileName = "hd-export-preferences.json";
     private const int MaxFileBytes = 64 * 1024;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -94,7 +94,7 @@ internal sealed class WallpaperHdExportPreferencesStore
                 if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes)
                     return new WallpaperHdExportPreferences();
                 using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                var parsed = JsonSerializer.Deserialize<WallpaperHdExportPreferences>(fs, JsonOptions);
+                var parsed = JsonSerializer.Deserialize(fs, AppStoresJsonContext.HdExport.WallpaperHdExportPreferences);
                 if (parsed is null || parsed.Version != WallpaperHdExportPreferences.CurrentVersion)
                     return new WallpaperHdExportPreferences();
                 return parsed.Normalize();
@@ -111,7 +111,7 @@ internal sealed class WallpaperHdExportPreferencesStore
     {
         ArgumentNullException.ThrowIfNull(preferences);
         var norm = preferences.Normalize();
-        string json = JsonSerializer.Serialize(norm, JsonOptions);
+        string json = JsonSerializer.Serialize(norm, AppStoresJsonContext.HdExport.WallpaperHdExportPreferences);
         string temp = $"{_filePath}.{Guid.NewGuid():N}.tmp";
         lock (_gate)
         {
@@ -148,8 +148,8 @@ internal sealed class WallpaperHdExportPreferencesStore
     {
         try
         {
-            var local = JsonSerializer.Deserialize<WallpaperHdExportPreferences>(StripUtf8Bom(localBytes), JsonOptions)?.Normalize();
-            var imported = JsonSerializer.Deserialize<WallpaperHdExportPreferences>(StripUtf8Bom(importedBytes), JsonOptions)?.Normalize();
+            var local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), AppStoresJsonContext.HdExport.WallpaperHdExportPreferences)?.Normalize();
+            var imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), AppStoresJsonContext.HdExport.WallpaperHdExportPreferences)?.Normalize();
             if (local is null) return importedBytes;
             if (imported is null) return localBytes;
 
@@ -162,7 +162,7 @@ internal sealed class WallpaperHdExportPreferencesStore
                     ? imported.LastUnpackDirectory
                     : local.LastUnpackDirectory
             };
-            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged.Normalize(), JsonOptions));
+            return JsonSerializer.SerializeToUtf8Bytes(merged.Normalize(), AppStoresJsonContext.HdExport.WallpaperHdExportPreferences);
         }
         catch (JsonException)
         {

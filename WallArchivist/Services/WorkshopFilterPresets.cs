@@ -12,24 +12,24 @@ namespace WallArchivist.Services;
 /// </summary>
 internal sealed record WorkshopPersistedSearchQuery
 {
-    public string SearchText { get; init; } = "";
-    public string[] ExcludedTerms { get; init; } = [];
-    public string[] RequiredTags { get; init; } = [];
-    public string[][] RequiredTagGroups { get; init; } = [];
-    public string[] ExcludedTags { get; init; } = [];
-    public string[] Categories { get; init; } = [];
-    public string[] WallpaperTypes { get; init; } = [];
-    public WorkshopResolutionFilter? Resolution { get; init; }
-    public WallpaperRatingFilter RatingFilter { get; init; } = WallpaperRatingFilter.Everyone;
-    public WorkshopFileSizeFilter? FileSize { get; init; }
-    public WorkshopBrowseSort Sort { get; init; } = WorkshopBrowseSort.TrendingWeek;
-    public uint TrendDays { get; init; }
-    public WorkshopDateRange? CreatedRange { get; init; }
-    public WorkshopDateRange? UpdatedRange { get; init; }
-    public WorkshopBrowseMode Mode { get; init; } = WorkshopBrowseMode.Items;
-    public ulong AuthorSteamId { get; init; }
-    public ulong CollectionId { get; init; }
-    public bool HideLocallyInstalled { get; init; }
+    public string SearchText { get; set; } = "";
+    public string[] ExcludedTerms { get; set; } = [];
+    public string[] RequiredTags { get; set; } = [];
+    public string[][] RequiredTagGroups { get; set; } = [];
+    public string[] ExcludedTags { get; set; } = [];
+    public string[] Categories { get; set; } = [];
+    public string[] WallpaperTypes { get; set; } = [];
+    public WorkshopResolutionFilter? Resolution { get; set; }
+    public WallpaperRatingFilter RatingFilter { get; set; } = WallpaperRatingFilter.Everyone;
+    public WorkshopFileSizeFilter? FileSize { get; set; }
+    public WorkshopBrowseSort Sort { get; set; } = WorkshopBrowseSort.TrendingWeek;
+    public uint TrendDays { get; set; }
+    public WorkshopDateRange? CreatedRange { get; set; }
+    public WorkshopDateRange? UpdatedRange { get; set; }
+    public WorkshopBrowseMode Mode { get; set; } = WorkshopBrowseMode.Items;
+    public ulong AuthorSteamId { get; set; }
+    public ulong CollectionId { get; set; }
+    public bool HideLocallyInstalled { get; set; }
 
     public WorkshopSearchQuery ToSearchQuery(bool allowRememberQuestionable) => new()
     {
@@ -219,12 +219,12 @@ internal sealed record WorkshopFilterPresetsDocument
 {
     public const int CurrentSchemaVersion = 1;
 
-    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
-    public bool RememberQuestionable { get; init; }
-    public string? ActivePresetId { get; init; }
-    public WorkshopLastBrowseState? LastBrowseState { get; init; }
-    public WorkshopFilterPreset[] Presets { get; init; } = [];
-    public WorkshopSearchHistoryEntry[] RecentSearches { get; init; } = [];
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public bool RememberQuestionable { get; set; }
+    public string? ActivePresetId { get; set; }
+    public WorkshopLastBrowseState? LastBrowseState { get; set; }
+    public WorkshopFilterPreset[] Presets { get; set; } = [];
+    public WorkshopSearchHistoryEntry[] RecentSearches { get; set; } = [];
 }
 
 /// <summary>
@@ -241,15 +241,6 @@ internal sealed class WorkshopFilterPresetsStore
     internal const int MaxPresets = 50;
     internal const int MaxRecentSearches = 30;
     internal const int MaxFileBytes = 2 * 1024 * 1024;
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> ExternalReloadGenerations =
         new(StringComparer.OrdinalIgnoreCase);
@@ -339,7 +330,7 @@ internal sealed class WorkshopFilterPresetsStore
             _document = sanitized;
         }
 
-        string json = JsonSerializer.Serialize(sanitized, JsonOptions);
+        string json = JsonSerializer.Serialize(sanitized, AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument);
         return TryWriteAtomic(_filePath, json);
     }
 
@@ -503,17 +494,17 @@ internal sealed class WorkshopFilterPresetsStore
     {
         WorkshopFilterPresetsDocument? local;
         WorkshopFilterPresetsDocument? imported;
-        try { local = JsonSerializer.Deserialize<WorkshopFilterPresetsDocument>(StripUtf8Bom(localBytes), JsonOptions); }
+        try { local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument); }
         catch (JsonException) { local = null; }
-        try { imported = JsonSerializer.Deserialize<WorkshopFilterPresetsDocument>(StripUtf8Bom(importedBytes), JsonOptions); }
+        try { imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument); }
         catch (JsonException) { imported = null; }
 
         if (local is null || local.SchemaVersion != WorkshopFilterPresetsDocument.CurrentSchemaVersion)
             return imported is { SchemaVersion: WorkshopFilterPresetsDocument.CurrentSchemaVersion }
-                ? Encoding.UTF8.GetBytes(JsonSerializer.Serialize(NormalizeDocument(imported with { RememberQuestionable = false }), JsonOptions))
+                ? JsonSerializer.SerializeToUtf8Bytes(NormalizeDocument(imported with { RememberQuestionable = false }), AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument)
                 : localBytes;
         if (imported is null || imported.SchemaVersion != WorkshopFilterPresetsDocument.CurrentSchemaVersion)
-            return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(NormalizeDocument(local), JsonOptions));
+            return JsonSerializer.SerializeToUtf8Bytes(NormalizeDocument(local), AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument);
 
         // Fail closed on RememberQuestionable: never widen rating persistence from an imported backup.
         bool allowQ = local.RememberQuestionable;
@@ -565,7 +556,7 @@ internal sealed class WorkshopFilterPresetsStore
             Presets = byId.Values.OrderByDescending(static p => p.UpdatedUtc).Take(MaxPresets).ToArray(),
             RecentSearches = mergedHistory
         });
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument);
     }
 
     public void RecordRecentSearch(string? queryText, WorkshopBrowseMode mode = WorkshopBrowseMode.Items)
@@ -660,7 +651,7 @@ internal sealed class WorkshopFilterPresetsStore
                 return null;
 
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var parsed = JsonSerializer.Deserialize<WorkshopFilterPresetsDocument>(fs, JsonOptions);
+            var parsed = JsonSerializer.Deserialize(fs, AppStoresJsonContext.WebIndented.WorkshopFilterPresetsDocument);
             if (parsed is null || parsed.SchemaVersion != WorkshopFilterPresetsDocument.CurrentSchemaVersion)
                 return null;
             return parsed;

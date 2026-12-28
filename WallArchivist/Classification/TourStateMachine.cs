@@ -763,7 +763,7 @@ internal static class InteractiveTourState
             var seen = ReadSeenMap(profileDirectory);
             seen[normalizedId] = DateTimeOffset.UtcNow;
             var record = new InteractiveTourStateRecord(CurrentVersion, seen);
-            string json = JsonSerializer.Serialize(record, ClassificationRules.JsonOptions);
+            string json = JsonSerializer.Serialize(record, ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
             ClassificationStore.WriteAtomic(Path.Combine(profileDirectory, FileName), json);
             return true;
         }
@@ -794,7 +794,7 @@ internal static class InteractiveTourState
                 return true;
 
             var record = new InteractiveTourStateRecord(CurrentVersion, seen);
-            string json = JsonSerializer.Serialize(record, ClassificationRules.JsonOptions);
+            string json = JsonSerializer.Serialize(record, ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
             ClassificationStore.WriteAtomic(path, json);
             return true;
         }
@@ -813,7 +813,7 @@ internal static class InteractiveTourState
         try
         {
             string raw = File.ReadAllText(path);
-            var record = JsonSerializer.Deserialize<InteractiveTourStateRecord>(raw, ClassificationRules.JsonOptions);
+            var record = JsonSerializer.Deserialize(raw, ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
             if (record?.SeenTours is null) return result;
             foreach (var pair in record.SeenTours)
             {

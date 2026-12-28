@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace WallArchivist.Services;
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<CardAspectRatio>))]
 public enum CardAspectRatio
 {
     Square,
@@ -10,7 +10,7 @@ public enum CardAspectRatio
     Widescreen
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<CardInfoLayout>))]
 public enum CardInfoLayout
 {
     Overlay,
@@ -19,7 +19,7 @@ public enum CardInfoLayout
     CleanOverlay = 3
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<CardDensity>))]
 public enum CardDensity
 {
     Compact,

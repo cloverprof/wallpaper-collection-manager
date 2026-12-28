@@ -10,7 +10,7 @@ namespace WallArchivist.Classification;
 internal sealed class ClassificationHistory
 {
     internal const string FileName = "classification.history.json";
-    private sealed record Row(WallpaperContentRating Rating, FacetKey[] Matches);
+    internal sealed record Row(WallpaperContentRating Rating, FacetKey[] Matches);
     internal sealed record Contribution(string Id, ClassificationTag[] Tags, bool ReplaceTitle);
     private readonly Dictionary<string, Row> _rows = new(StringComparer.Ordinal);
     private readonly HashSet<FacetKey> _definitions = [];
@@ -52,7 +52,7 @@ internal sealed class ClassificationHistory
             if (File.Exists(path))
             {
                 string raw = ClassificationStore.ReadRuleText(path);
-                var saved = JsonSerializer.Deserialize<Dictionary<string, Row>>(raw);
+                var saved = JsonSerializer.Deserialize(raw, DefaultCompactJsonContext.Default.DictionaryStringRow);
                 if (saved is null || saved.Any(p => !ValidId(p.Key) || p.Value?.Matches is null
                     || !Enum.IsDefined(p.Value.Rating)
                     || p.Value.Matches.Any(m => !Enum.IsDefined(m.Kind) || string.IsNullOrWhiteSpace(m.Id))))
@@ -105,7 +105,7 @@ internal sealed class ClassificationHistory
         // archive when only the bundled catalog could be loaded.
         if (dirty && !history.StorageError && (resetMatches || history._definitions.Count > 0))
         {
-            try { ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(history._rows)); }
+            try { ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(history._rows, DefaultCompactJsonContext.Default.DictionaryStringRow)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 System.Diagnostics.Debug.WriteLine($"Could not save classification history {path}: {ex.Message}");
@@ -121,7 +121,7 @@ internal sealed class ClassificationHistory
             return;
         _rows[id] = row with { Rating = wp.EffectiveRating };
         if (StorageError) return;
-        try { ClassificationStore.WriteAtomic(Path.Combine(directory, FileName), JsonSerializer.Serialize(_rows)); }
+        try { ClassificationStore.WriteAtomic(Path.Combine(directory, FileName), JsonSerializer.Serialize(_rows, DefaultCompactJsonContext.Default.DictionaryStringRow)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine($"Could not update classification history rating: {ex.Message}");

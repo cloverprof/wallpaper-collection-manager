@@ -9,33 +9,33 @@ namespace WallArchivist.Services;
 
 internal sealed record ThemeCacheEntry
 {
-    public string Key { get; init; } = "";
-    public string WallpaperType { get; init; } = "other";
+    public string Key { get; set; } = "";
+    public string WallpaperType { get; set; } = "other";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ImageFileName { get; init; }
+    public string? ImageFileName { get; set; }
 
-    public long ImageBytes { get; init; }
-    public int Width { get; init; }
-    public int Height { get; init; }
-    public double Aspect { get; init; } = 16d / 9;
-    public ThemePalette Palette { get; init; } = new("728DA2", null, IsNeutral: true);
-    public ThemeFraming Framing { get; init; } = ThemeFraming.Default;
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SourceFilePath { get; init; }
-
-    public long SourceWriteTicks { get; init; }
-    public long SourceLength { get; init; }
+    public long ImageBytes { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public double Aspect { get; set; } = 16d / 9;
+    public ThemePalette Palette { get; set; } = new("728DA2", null, IsNeutral: true);
+    public ThemeFraming Framing { get; set; } = ThemeFraming.Default;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? VideoFramePercent { get; init; }
+    public string? SourceFilePath { get; set; }
+
+    public long SourceWriteTicks { get; set; }
+    public long SourceLength { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? DisplayTitle { get; init; }
+    public int? VideoFramePercent { get; set; }
 
-    public DateTimeOffset CreatedUtc { get; init; } = DateTimeOffset.UtcNow;
-    public DateTimeOffset LastAccessedUtc { get; init; } = DateTimeOffset.UtcNow;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DisplayTitle { get; set; }
+
+    public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastAccessedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     [JsonIgnore]
     internal bool HasImageFile => !string.IsNullOrWhiteSpace(ImageFileName) && ImageBytes > 0;
@@ -43,8 +43,8 @@ internal sealed record ThemeCacheEntry
 
 internal sealed record ThemeCacheIndex
 {
-    public int Version { get; init; } = 1;
-    public Dictionary<string, ThemeCacheEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public int Version { get; set; } = 1;
+    public Dictionary<string, ThemeCacheEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed record ThemeCacheStats(
@@ -683,7 +683,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         _dirty = false;
         Directory.CreateDirectory(_cacheDirectory);
         var model = new ThemeCacheIndex { Version = 1, Entries = _entries };
-        string json = JsonSerializer.Serialize(model, ClassificationRules.JsonOptions);
+        string json = JsonSerializer.Serialize(model, AppStoresJsonContext.WebIndented.ThemeCacheIndex);
         ClassificationStore.WriteAtomic(_indexPath, json, keepBackup: true);
     }
 
@@ -750,7 +750,7 @@ public sealed class WallpaperThemeCacheStore : IDisposable
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxIndexBytes) return null;
-            var index = JsonSerializer.Deserialize<ThemeCacheIndex>(stream, ClassificationRules.JsonOptions);
+            var index = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.ThemeCacheIndex);
             if (index is null || index.Version != 1 || index.Entries is null) return null;
             return new Dictionary<string, ThemeCacheEntry>(index.Entries, StringComparer.OrdinalIgnoreCase);
         }

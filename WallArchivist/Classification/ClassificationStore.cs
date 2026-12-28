@@ -120,7 +120,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     private static Dictionary<string, WallpaperTagOverrides> ReadTagOverridesFile(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        var records = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(stream, ClassificationRules.JsonOptions)
+        var records = JsonSerializer.Deserialize(stream, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides)
             ?? throw new InvalidDataException(UiText.Get("手动标签文件格式不正确。"));
         ValidateTagOverrides(records);
         return new(records, StringComparer.OrdinalIgnoreCase);
@@ -136,7 +136,39 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     internal void SaveTagOverrides(Dictionary<string, WallpaperTagOverrides> records) =>
-        WriteAtomic(_manualTagsPath, JsonSerializer.Serialize(records, ClassificationRules.JsonOptions), keepBackup: true);
+        WriteAtomic(_manualTagsPath, JsonSerializer.Serialize(records, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides), keepBackup: true);
+
+    internal static T? ReadJsonWithPreviousFallback<T>(
+        string primaryPath,
+        System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> jsonTypeInfo,
+        Action<T>? validate = null,
+        long maxBytes = MaxRuleBytes) where T : class
+    {
+        string backupPath = primaryPath + ".previous";
+        ReadOnlySpan<string> candidates = [primaryPath, backupPath];
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            string candidate = candidates[i];
+            if (!File.Exists(candidate)) continue;
+            try
+            {
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                if (stream.Length == 0 || stream.Length > maxBytes)
+                    throw new InvalidDataException($"JSON file size out of range: {stream.Length}");
+                var parsed = JsonSerializer.Deserialize(stream, jsonTypeInfo)
+                    ?? throw new InvalidDataException("JSON deserialized to null.");
+                validate?.Invoke(parsed);
+                if (i == 1)
+                    System.Diagnostics.Debug.WriteLine($"Recovered {primaryPath} from .previous backup.");
+                return parsed;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not read {candidate}: {ex.Message}");
+            }
+        }
+        return null;
+    }
 
     internal static T? ReadJsonWithPreviousFallback<T>(
         string primaryPath,
@@ -200,7 +232,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     internal void SaveReviewQueue(ClassificationReviewQueue queue) =>
-        WriteAtomic(_reviewQueuePath, JsonSerializer.Serialize(queue, ClassificationRules.JsonOptions), keepBackup: true);
+        WriteAtomic(_reviewQueuePath, JsonSerializer.Serialize(queue, ClassificationJsonContext.WebIndented.ClassificationReviewQueue), keepBackup: true);
 
     public WorkshopCache ReadWorkshopCache()
     {
@@ -209,7 +241,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
             if (File.Exists(_authorPath))
             {
                 using var stream = new FileStream(_authorPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                return JsonSerializer.Deserialize<WorkshopCache>(stream, ClassificationRules.JsonOptions) ?? new();
+                return JsonSerializer.Deserialize(stream, ClassificationJsonContext.WebIndented.WorkshopCache) ?? new();
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -220,13 +252,13 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     public void SaveWorkshopCache(WorkshopCache cache) =>
-        WriteAtomic(_authorPath, JsonSerializer.Serialize(cache, ClassificationRules.JsonOptions));
+        WriteAtomic(_authorPath, JsonSerializer.Serialize(cache, ClassificationJsonContext.WebIndented.WorkshopCache));
 
     public ClassificationDirectorySettings ReadDirectorySettings()
     {
-        var loaded = ReadJsonWithPreviousFallback<ClassificationDirectorySettings>(
+        var loaded = ReadJsonWithPreviousFallback(
             _directorySettingsPath,
-            ClassificationRules.JsonOptions);
+            ClassificationJsonContext.WebIndented.ClassificationDirectorySettings);
         return loaded is not null ? NormalizeDirectorySettings(loaded) : new([], [], []);
     }
 
@@ -251,7 +283,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     public void SaveDirectorySettings(ClassificationDirectorySettings settings) =>
-        WriteAtomic(_directorySettingsPath, JsonSerializer.Serialize(settings, ClassificationRules.JsonOptions), keepBackup: true);
+        WriteAtomic(_directorySettingsPath, JsonSerializer.Serialize(settings, ClassificationJsonContext.WebIndented.ClassificationDirectorySettings), keepBackup: true);
 
     public LoadedCommunityLayer ReadCommunityLayer()
     {
@@ -326,7 +358,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
         {
             using var stream = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length <= 0 || stream.Length > 256 * 1024) return null;
-            var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(stream, ClassificationRules.JsonOptions);
+            var manifest = JsonSerializer.Deserialize(stream, ClassificationJsonContext.WebIndented.CommunityPackManifest);
             if (manifest is null
                 || !string.Equals(manifest.Format, CommunityPackManifest.CurrentFormat, StringComparison.OrdinalIgnoreCase)
                 || string.IsNullOrWhiteSpace(manifest.Version))
@@ -347,7 +379,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
             if (File.Exists(_communityStatePath))
             {
                 using var stream = new FileStream(_communityStatePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                if (JsonSerializer.Deserialize<CommunityLocalState>(stream, ClassificationRules.JsonOptions) is { } state)
+                if (JsonSerializer.Deserialize(stream, ClassificationJsonContext.WebIndented.CommunityLocalState) is { } state)
                     return state;
             }
         }
@@ -359,7 +391,7 @@ internal sealed class ClassificationStore(string directory, string defaultsPath,
     }
 
     public void SaveCommunityState(CommunityLocalState state) =>
-        WriteAtomic(_communityStatePath, JsonSerializer.Serialize(state, ClassificationRules.JsonOptions));
+        WriteAtomic(_communityStatePath, JsonSerializer.Serialize(state, ClassificationJsonContext.WebIndented.CommunityLocalState));
 
     public string SaveCommunityPack(string rawJson, CommunityLocalState state)
     {

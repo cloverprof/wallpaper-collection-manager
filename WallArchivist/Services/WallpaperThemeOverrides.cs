@@ -107,45 +107,45 @@ internal static class WallpaperThemeKey
 internal sealed record WallpaperThemeOverride
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? FocusX { get; init; }
+    public int? FocusX { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? FocusY { get; init; }
+    public int? FocusY { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? Zoom { get; init; }
+    public int? Zoom { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? RailX { get; init; }
+    public int? RailX { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? RailY { get; init; }
+    public int? RailY { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? RailZoom { get; init; }
+    public int? RailZoom { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Accent { get; init; }
+    public string? Accent { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Background { get; init; }
+    public string? Background { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public ThemePreference? Mode { get; init; }
+    public ThemePreference? Mode { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? Shade { get; init; }
+    public int? Shade { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? Pattern { get; init; }
+    public int? Pattern { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? Texture { get; init; }
+    public int? Texture { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? VideoFramePercent { get; init; }
+    public int? VideoFramePercent { get; set; }
 
-    public DateTimeOffset UpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     [JsonIgnore]
     internal bool HasAnyOverride =>
@@ -449,7 +449,7 @@ public sealed class WallpaperThemeOverrideStore
 
     private void SaveLocked()
     {
-        string json = JsonSerializer.Serialize(_records, ClassificationRules.JsonOptions);
+        string json = JsonSerializer.Serialize(_records, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride);
         ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
     }
 
@@ -488,7 +488,7 @@ public sealed class WallpaperThemeOverrideStore
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxStoreBytes) return false;
-            var raw = JsonSerializer.Deserialize<Dictionary<string, WallpaperThemeOverride>>(stream, ClassificationRules.JsonOptions);
+            var raw = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride);
             if (raw is null) return false;
             result = NormalizeMap(raw);
             return true;

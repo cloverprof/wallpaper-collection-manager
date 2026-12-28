@@ -11,9 +11,9 @@ namespace WallArchivist.Services;
 
 public enum ThemePreference { FollowSystem, Light, Dark }
 public enum TextReadabilityMode { Auto, AlwaysShadow, Off }
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<CloseBehavior>))]
 public enum CloseBehavior { AskOnce, MinimizeToTray, Exit }
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<CoverRotationPattern>))]
 public enum CoverRotationPattern { Random = 0, RowWave = 1, ColumnWave = 2, DiagonalWave = 3, Sequential = 4, Checkerboard = 5 }
 internal enum WindowFinish { Solid, Acrylic, Blur, Glass, Mica }
 
@@ -55,37 +55,37 @@ internal sealed record IconCrop(string Id, int Zoom = 100, int X = 0, int Y = 0)
 internal sealed record AppearanceSettings
 {
     internal const string FileName = "appearance.json";
-    public string Scene { get; init; } = SceneTheme.DefaultId;
+    public string Scene { get; set; } = SceneTheme.DefaultId;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? ActivePresetId { get; init; }
-    public string? ArtworkId { get; init; }
-    public IconCrop? Icon { get; init; }
-    public string? ArtworkTint { get; init; }
-    public string? ArtworkAccent { get; init; }
-    public double ArtworkAspect { get; init; } = 16d / 9;
-    public int FocusX { get; init; } = 50;
-    public int FocusY { get; init; } = 50;
-    public int Zoom { get; init; } = 100;
-    public int RailX { get; init; } = 50;
-    public int RailY { get; init; } = 50;
-    public int RailZoom { get; init; } = 100;
-    public bool RailVisible { get; init; } = true;
-    public bool RailFollowWindowMaterial { get; init; } = true;
-    public bool RailTranslucent { get; init; } = true;
-    public int RailSurface { get; init; } = 35;
-    public int RailArtworkOpacity { get; init; } = 45;
-    public TextReadabilityMode TextReadability { get; init; } = TextReadabilityMode.Auto;
-    public WindowFinish Finish { get; init; }
-    public int Surface { get; init; } = 38;
-    public int Tint { get; init; } = 45;
-    public int Frost { get; init; } = 31;
-    public int Refraction { get; init; } = 69;
-    public bool RealtimeGlass { get; init; }
-    public int Saturation { get; init; } = 62;
-    public bool FreezeBehind { get; init; } = true;
-    public bool MainWindowOnlyLiveGlass { get; init; }
-    public int Shade { get; init; } = 12;
-    public int Pattern { get; init; } = 1;
+    public Guid? ActivePresetId { get; set; }
+    public string? ArtworkId { get; set; }
+    public IconCrop? Icon { get; set; }
+    public string? ArtworkTint { get; set; }
+    public string? ArtworkAccent { get; set; }
+    public double ArtworkAspect { get; set; } = 16d / 9;
+    public int FocusX { get; set; } = 50;
+    public int FocusY { get; set; } = 50;
+    public int Zoom { get; set; } = 100;
+    public int RailX { get; set; } = 50;
+    public int RailY { get; set; } = 50;
+    public int RailZoom { get; set; } = 100;
+    public bool RailVisible { get; set; } = true;
+    public bool RailFollowWindowMaterial { get; set; } = true;
+    public bool RailTranslucent { get; set; } = true;
+    public int RailSurface { get; set; } = 35;
+    public int RailArtworkOpacity { get; set; } = 45;
+    public TextReadabilityMode TextReadability { get; set; } = TextReadabilityMode.Auto;
+    public WindowFinish Finish { get; set; }
+    public int Surface { get; set; } = 38;
+    public int Tint { get; set; } = 45;
+    public int Frost { get; set; } = 31;
+    public int Refraction { get; set; } = 69;
+    public bool RealtimeGlass { get; set; }
+    public int Saturation { get; set; } = 62;
+    public bool FreezeBehind { get; set; } = true;
+    public bool MainWindowOnlyLiveGlass { get; set; }
+    public int Shade { get; set; } = 12;
+    public int Pattern { get; set; } = 1;
     internal bool Personal => Scene == SceneTheme.CustomId;
     internal string Ink => !Personal ? Scene : Pattern switch { 1 => "grain", 2 => "camp", 3 => "city", _ => "none" };
     internal static bool ValidId(string? id) => id is { Length: 32 } && id.All(char.IsAsciiHexDigit);
@@ -97,38 +97,38 @@ internal sealed record AppearanceSettings
         string presetPath = ThemePresetStore.PresetArtworkPath(directory, id);
         return File.Exists(presetPath) ? presetPath : Path.Combine(directory, "theme-" + id + ".png");
     }
-    public ThemePreference Mode { get; init; } = ThemePreference.FollowSystem;
-    public string? Accent { get; init; }
-    public string? Background { get; init; }
-    public bool LowMemory { get; init; }
-    public bool FollowWallpaper { get; init; } = true;
-    public bool SmartFaceFraming { get; init; } = true;
-    public int ThemeCacheLimitMb { get; init; } = 250;
-    public bool RotateMature { get; init; }
-    public bool RotateUnknown { get; init; }
-    public bool RotateCovers { get; init; } = true;
-    public int IntervalSeconds { get; init; } = 12;
-    public CoverRotationPattern CoverRotationPattern { get; init; } = CoverRotationPattern.Random;
-    public int CoverTransitionMs { get; init; } = CoverCrossfadeStateMachine.DefaultCrossfadeDurationMs;
-    public int Texture { get; init; } = 70;
-    public bool CompactHeader { get; init; }
-    public bool FillPreviews { get; init; } = true;
-    public CardAspectRatio CardAspectRatio { get; init; } = CardAspectRatio.Square;
-    public CardInfoLayout CardInfoLayout { get; init; } = CardInfoLayout.Footer;
-    public bool CardLayoutUserSet { get; init; }
-    public CardDensity CardDensity { get; init; } = CardDensity.Standard;
-    public int CardTitleLines { get; init; } = 2;
-    public bool CardShowTypeBadge { get; init; } = true;
-    public bool CardShowSizeBadge { get; init; } = true;
-    public bool CardShowRatingBadge { get; init; } = true;
-    public bool UiSoundsEnabled { get; init; }
-    public string UiSoundPack { get; init; } = UiSoundPackIds.SoftGlass;
-    public double UiSoundVolume { get; init; } = 0.55;
-    public string UiSoundCustomFolder { get; init; } = "";
-    public bool AutoBackupEnabled { get; init; } = true;
-    public string ExtraBackupFolder { get; init; } = "";
-    public bool AutoCheckUpdates { get; init; } = true;
-    public CloseBehavior CloseBehavior { get; init; } = CloseBehavior.AskOnce;
+    public ThemePreference Mode { get; set; } = ThemePreference.FollowSystem;
+    public string? Accent { get; set; }
+    public string? Background { get; set; }
+    public bool LowMemory { get; set; }
+    public bool FollowWallpaper { get; set; } = true;
+    public bool SmartFaceFraming { get; set; } = true;
+    public int ThemeCacheLimitMb { get; set; } = 250;
+    public bool RotateMature { get; set; }
+    public bool RotateUnknown { get; set; }
+    public bool RotateCovers { get; set; } = true;
+    public int IntervalSeconds { get; set; } = 12;
+    public CoverRotationPattern CoverRotationPattern { get; set; } = CoverRotationPattern.Random;
+    public int CoverTransitionMs { get; set; } = CoverCrossfadeStateMachine.DefaultCrossfadeDurationMs;
+    public int Texture { get; set; } = 70;
+    public bool CompactHeader { get; set; }
+    public bool FillPreviews { get; set; } = true;
+    public CardAspectRatio CardAspectRatio { get; set; } = CardAspectRatio.Square;
+    public CardInfoLayout CardInfoLayout { get; set; } = CardInfoLayout.Footer;
+    public bool CardLayoutUserSet { get; set; }
+    public CardDensity CardDensity { get; set; } = CardDensity.Standard;
+    public int CardTitleLines { get; set; } = 2;
+    public bool CardShowTypeBadge { get; set; } = true;
+    public bool CardShowSizeBadge { get; set; } = true;
+    public bool CardShowRatingBadge { get; set; } = true;
+    public bool UiSoundsEnabled { get; set; }
+    public string UiSoundPack { get; set; } = UiSoundPackIds.SoftGlass;
+    public double UiSoundVolume { get; set; } = 0.55;
+    public string UiSoundCustomFolder { get; set; } = "";
+    public bool AutoBackupEnabled { get; set; } = true;
+    public string ExtraBackupFolder { get; set; } = "";
+    public bool AutoCheckUpdates { get; set; } = true;
+    public CloseBehavior CloseBehavior { get; set; } = CloseBehavior.AskOnce;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 80;
     internal int DecodeHeight => LowMemory ? 128 : 200;
@@ -254,8 +254,7 @@ internal sealed record AppearanceSettings
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxAppearanceBytes)
                 throw new InvalidDataException($"Appearance file size out of range: {stream.Length}");
-            using var reader = new StreamReader(stream);
-            var raw = JsonSerializer.Deserialize<AppearanceSettings>(reader.ReadToEnd(), ClassificationRules.JsonOptions)
+            var raw = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.AppearanceSettings)
                 ?? throw new InvalidDataException("Appearance JSON deserialized to null.");
             var prefs = MigrateLegacyCardLayout(raw.Normalize());
             if (prefs.ArtworkId is { } id && !File.Exists(ArtworkPath(directory, id)))
@@ -271,7 +270,7 @@ internal sealed record AppearanceSettings
     }
 
     internal void Save(string directory) => ClassificationStore.WriteAtomic(Path.Combine(directory, FileName),
-        JsonSerializer.Serialize(Normalize(), ClassificationRules.JsonOptions));
+        JsonSerializer.Serialize(Normalize(), AppStoresJsonContext.WebIndented.AppearanceSettings));
 }
 
 /// <summary>

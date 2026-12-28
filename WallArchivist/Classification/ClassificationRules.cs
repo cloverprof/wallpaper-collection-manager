@@ -119,7 +119,7 @@ public sealed partial record ClassificationRules(
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
                 RejectRemovedVisualFields(doc.RootElement);
         }
-        var rules = JsonSerializer.Deserialize<ClassificationRules>(json, JsonOptions);
+        var rules = JsonSerializer.Deserialize(json, ClassificationJsonContext.WebIndented.ClassificationRules);
         if (rules is null || rules.Version != CurrentVersion)
             throw new InvalidDataException(UiText.Get("规则文件的 version 必须为 1。"));
         rules.Validate();
@@ -158,7 +158,7 @@ public sealed partial record ClassificationRules(
         }
     }
 
-    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+    public string ToJson() => JsonSerializer.Serialize(this, ClassificationJsonContext.WebIndented.ClassificationRules);
 
     private void Validate()
     {

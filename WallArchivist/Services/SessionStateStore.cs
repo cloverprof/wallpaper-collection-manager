@@ -6,7 +6,7 @@ using WallArchivist.Classification;
 
 namespace WallArchivist.Services;
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<SessionWindowMode>))]
 internal enum SessionWindowMode
 {
     Dock = 0,
@@ -14,7 +14,7 @@ internal enum SessionWindowMode
     Fullscreen = 2
 }
 
-[JsonConverter(typeof(JsonStringEnumConverter))]
+[JsonConverter(typeof(JsonStringEnumConverter<SessionWorkspaceSection>))]
 internal enum SessionWorkspaceSection
 {
     Classification = 0,
@@ -47,42 +47,42 @@ internal sealed record SessionState
     internal const int MaxWorkshopFavoriteIds = 10_000;
     internal const double MaxScrollOffset = 10_000_000d;
 
-    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
-    public DateTimeOffset UpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     // Window mode, normal windowed placement & sidebar pane state
-    public SessionWindowMode WindowMode { get; init; } = SessionWindowMode.Dock;
-    public SessionWindowBounds? WindowBounds { get; init; }
-    public bool IsMaximized { get; init; }
-    public bool? IsPaneOpen { get; init; }
+    public SessionWindowMode WindowMode { get; set; } = SessionWindowMode.Dock;
+    public SessionWindowBounds? WindowBounds { get; set; }
+    public bool IsMaximized { get; set; }
+    public bool? IsPaneOpen { get; set; }
 
     // Exact library location
-    public SessionWorkspaceSection ActiveSection { get; init; } = SessionWorkspaceSection.Classification;
-    public bool GeneralSceneryOnly { get; init; }
-    public bool ClassificationOpen { get; init; } = true;
-    public bool FoldersBeforeScenery { get; init; } = true;
-    public string SearchBeforeSceneryMode { get; init; } = "";
-    public SavedGalleryFolder[] ClassificationFolders { get; init; } = [];
-    public Dictionary<int, FacetKind> ClassificationGroupings { get; init; } = [];
-    public bool ShowAllInFolder { get; init; }
-    public Guid? SelectedWallpaperSetId { get; init; }
-    public string WallpaperSetSearchText { get; init; } = "";
-    public int WallpaperSetSortIndex { get; init; }
-    public double ScrollVerticalOffset { get; init; }
+    public SessionWorkspaceSection ActiveSection { get; set; } = SessionWorkspaceSection.Classification;
+    public bool GeneralSceneryOnly { get; set; }
+    public bool ClassificationOpen { get; set; } = true;
+    public bool FoldersBeforeScenery { get; set; } = true;
+    public string SearchBeforeSceneryMode { get; set; } = "";
+    public SavedGalleryFolder[] ClassificationFolders { get; set; } = [];
+    public Dictionary<int, FacetKind> ClassificationGroupings { get; set; } = [];
+    public bool ShowAllInFolder { get; set; }
+    public Guid? SelectedWallpaperSetId { get; set; }
+    public string WallpaperSetSearchText { get; set; } = "";
+    public int WallpaperSetSortIndex { get; set; }
+    public double ScrollVerticalOffset { get; set; }
 
     // Active search, filter & sort state
-    public string SearchText { get; init; } = "";
-    public string ClassificationSearchText { get; init; } = "";
-    public WallpaperRatingFilter AgeRatings { get; init; } = WallpaperRatingFilter.All;
-    public int RatingFilterVersion { get; init; } = 0;
-    public string SelectedCategory { get; init; } = "All";
-    public bool MissingCharacterOnly { get; init; }
-    public bool UnclassifiedOnly { get; init; }
-    public bool ThemeCachedOnly { get; init; }
-    public bool WorkshopFavoritesOnly { get; init; }
-    public ulong[] WorkshopFavoriteIds { get; init; } = [];
-    public GallerySortRule[] SortRules { get; init; } = [];
-    public bool HasActiveViewSortOverride { get; init; }
+    public string SearchText { get; set; } = "";
+    public string ClassificationSearchText { get; set; } = "";
+    public WallpaperRatingFilter AgeRatings { get; set; } = WallpaperRatingFilter.All;
+    public int RatingFilterVersion { get; set; } = 0;
+    public string SelectedCategory { get; set; } = "All";
+    public bool MissingCharacterOnly { get; set; }
+    public bool UnclassifiedOnly { get; set; }
+    public bool ThemeCachedOnly { get; set; }
+    public bool WorkshopFavoritesOnly { get; set; }
+    public ulong[] WorkshopFavoriteIds { get; set; } = [];
+    public GallerySortRule[] SortRules { get; set; } = [];
+    public bool HasActiveViewSortOverride { get; set; }
 
     internal SessionState Normalize()
     {
@@ -425,7 +425,7 @@ public sealed class SessionStateStore : IDisposable
                 }
             }
 
-            string json = JsonSerializer.Serialize(snapshot, JsonOptions);
+            string json = JsonSerializer.Serialize(snapshot, AppStoresJsonContext.WebIndented.SessionState);
             if (TryWriteAtomicCore(_filePath, json))
             {
                 lock (_stateGate)
@@ -616,7 +616,7 @@ public sealed class SessionStateStore : IDisposable
                 return null;
 
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var parsed = JsonSerializer.Deserialize<SessionState>(fs, JsonOptions);
+            var parsed = JsonSerializer.Deserialize(fs, AppStoresJsonContext.WebIndented.SessionState);
             if (parsed is null || parsed.SchemaVersion != SessionState.CurrentSchemaVersion)
                 return null;
 

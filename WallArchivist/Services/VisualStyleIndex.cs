@@ -18,16 +18,16 @@ internal enum VisualStyleFieldLock
 
 internal sealed record VisualStyleEntry
 {
-    public string[] ColorTones { get; init; } = [];
-    public string Brightness { get; init; } = "balanced";
-    public string Complexity { get; init; } = "moderate";
-    public string[] StyleScales { get; init; } = [];
-    public long PreviewWriteTicks { get; init; }
-    public long PreviewLength { get; init; }
-    public int AnalyzerVersion { get; init; } = VisualStyleIndex.CurrentAnalyzerVersion;
-    public bool HasSemantic { get; init; }
+    public string[] ColorTones { get; set; } = [];
+    public string Brightness { get; set; } = "balanced";
+    public string Complexity { get; set; } = "moderate";
+    public string[] StyleScales { get; set; } = [];
+    public long PreviewWriteTicks { get; set; }
+    public long PreviewLength { get; set; }
+    public int AnalyzerVersion { get; set; } = VisualStyleIndex.CurrentAnalyzerVersion;
+    public bool HasSemantic { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public VisualStyleFieldLock LockedFields { get; init; }
+    public VisualStyleFieldLock LockedFields { get; set; }
 
     internal bool IsLocked(VisualStyleFieldLock field) => (LockedFields & field) != 0;
 
@@ -189,8 +189,8 @@ internal sealed record VisualStyleEntry
 
 internal sealed record VisualStyleIndexDocument
 {
-    public int Version { get; init; } = VisualStyleIndex.CurrentVersion;
-    public Dictionary<string, VisualStyleEntry> Entries { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public int Version { get; set; } = VisualStyleIndex.CurrentVersion;
+    public Dictionary<string, VisualStyleEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -205,14 +205,6 @@ internal sealed class VisualStyleIndex
     internal const int CurrentVersion = 2;
     internal const int CurrentAnalyzerVersion = 2;
     private const int MaxIndexBytes = 16 * 1024 * 1024;
-
-    private static readonly JsonSerializerOptions CompactJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = false
-    };
 
     private readonly string _filePath;
     private readonly object _gate = new();
@@ -439,7 +431,7 @@ internal sealed class VisualStyleIndex
     private void SaveLocked()
     {
         var doc = new VisualStyleIndexDocument { Version = CurrentVersion, Entries = _entries };
-        string json = JsonSerializer.Serialize(doc, CompactJsonOptions);
+        string json = JsonSerializer.Serialize(doc, VisualStyleJsonContext.Default.VisualStyleIndexDocument);
         ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
     }
 
@@ -462,7 +454,7 @@ internal sealed class VisualStyleIndex
         }
 
         var doc = new VisualStyleIndexDocument { Version = CurrentVersion, Entries = merged };
-        return JsonSerializer.SerializeToUtf8Bytes(doc, CompactJsonOptions);
+        return JsonSerializer.SerializeToUtf8Bytes(doc, VisualStyleJsonContext.Default.VisualStyleIndexDocument);
     }
 
     private static VisualStyleEntry MergeEntry(VisualStyleEntry local, VisualStyleEntry imported)
@@ -511,7 +503,7 @@ internal sealed class VisualStyleIndex
             : bytes.AsSpan();
         try
         {
-            var doc = JsonSerializer.Deserialize<VisualStyleIndexDocument>(span, CompactJsonOptions);
+            var doc = JsonSerializer.Deserialize(span, VisualStyleJsonContext.Default.VisualStyleIndexDocument);
             if (doc is null || doc.Version != CurrentVersion || doc.Entries is null) return null;
             var interned = new Dictionary<string, VisualStyleEntry>(doc.Entries.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (k, v) in doc.Entries)
@@ -540,7 +532,7 @@ internal sealed class VisualStyleIndex
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxIndexBytes) return null;
-            var doc = JsonSerializer.Deserialize<VisualStyleIndexDocument>(stream, CompactJsonOptions);
+            var doc = JsonSerializer.Deserialize(stream, VisualStyleJsonContext.Default.VisualStyleIndexDocument);
             if (doc is null || doc.Version != CurrentVersion || doc.Entries is null) return null;
             var interned = new Dictionary<string, VisualStyleEntry>(doc.Entries.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (k, v) in doc.Entries)

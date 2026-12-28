@@ -10,20 +10,20 @@ public enum WallpaperDisplayContext { RootSingle, WorkSingle, InsideCharacterFol
 
 internal sealed record WallpaperDisplayPrefixSettings
 {
-    public WallpaperDisplayPrefixMode Mode { get; init; } = WallpaperDisplayPrefixMode.SmartByContext;
-    public FacetKind[] RootSingleKinds { get; init; } = [FacetKind.Work, FacetKind.Character];
-    public FacetKind[] WorkSingleKinds { get; init; } = [FacetKind.Character];
-    public FacetKind[] InsideCharacterFolderKinds { get; init; } = [];
-    public FacetKind[] FlatViewKinds { get; init; } = [FacetKind.Character];
-    public FacetKind[] UniformKinds { get; init; } = [FacetKind.Character];
-    public WallpaperPrefixFormat Format { get; init; } = WallpaperPrefixFormat.Separator;
-    public string Separator { get; init; } = " · ";
-    public bool SkipTitleMatches { get; init; } = true;
-    public bool SkipAliasMatches { get; init; } = true;
-    public bool SkipCurrentFolderFacets { get; init; } = true;
-    public bool SkipUniformScopeTags { get; init; } = true;
-    public bool SkipTopicWorks { get; init; } = true;
-    public bool RespectCustomDisplayName { get; init; } = true;
+    public WallpaperDisplayPrefixMode Mode { get; set; } = WallpaperDisplayPrefixMode.SmartByContext;
+    public FacetKind[] RootSingleKinds { get; set; } = [FacetKind.Work, FacetKind.Character];
+    public FacetKind[] WorkSingleKinds { get; set; } = [FacetKind.Character];
+    public FacetKind[] InsideCharacterFolderKinds { get; set; } = [];
+    public FacetKind[] FlatViewKinds { get; set; } = [FacetKind.Character];
+    public FacetKind[] UniformKinds { get; set; } = [FacetKind.Character];
+    public WallpaperPrefixFormat Format { get; set; } = WallpaperPrefixFormat.Separator;
+    public string Separator { get; set; } = " · ";
+    public bool SkipTitleMatches { get; set; } = true;
+    public bool SkipAliasMatches { get; set; } = true;
+    public bool SkipCurrentFolderFacets { get; set; } = true;
+    public bool SkipUniformScopeTags { get; set; } = true;
+    public bool SkipTopicWorks { get; set; } = true;
+    public bool RespectCustomDisplayName { get; set; } = true;
 
     public static WallpaperDisplayPrefixSettings Default { get; } = new();
 

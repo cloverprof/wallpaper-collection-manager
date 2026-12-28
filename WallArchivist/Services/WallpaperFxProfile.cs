@@ -587,7 +587,7 @@ public sealed class WallpaperFxStore
     internal const string FileName = "wallpaper-fx.json";
     internal const int CurrentSchemaVersion = 1;
 
-    private static readonly JsonSerializerOptions StoreJsonOptions = new()
+    internal static readonly JsonSerializerOptions StoreJsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -595,7 +595,7 @@ public sealed class WallpaperFxStore
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private sealed class PersistedFxDocument
+    internal sealed class PersistedFxDocument
     {
         public int Version { get; set; } = CurrentSchemaVersion;
         public Dictionary<string, WallpaperFxProfile> ProfilesByWallpaper { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -931,13 +931,12 @@ public sealed class WallpaperFxStore
             }
         }
 
-        string mergedJson = JsonSerializer.Serialize(local, StoreJsonOptions);
-        return Encoding.UTF8.GetBytes(mergedJson);
+        return JsonSerializer.SerializeToUtf8Bytes(local, AppStoresJsonContext.FxStore.PersistedFxDocument);
     }
 
     private void SaveStateLocked()
     {
-        string json = JsonSerializer.Serialize(_state, StoreJsonOptions);
+        string json = JsonSerializer.Serialize(_state, AppStoresJsonContext.FxStore.PersistedFxDocument);
         ClassificationStore.WriteAtomic(_storePath, json, keepBackup: true);
     }
 
@@ -965,7 +964,7 @@ public sealed class WallpaperFxStore
     private static PersistedFxDocument? DeserializeDocument(byte[] bytes)
     {
         if (bytes.Length == 0) return null;
-        var parsed = JsonSerializer.Deserialize<PersistedFxDocument>(bytes, StoreJsonOptions);
+        var parsed = JsonSerializer.Deserialize(bytes, AppStoresJsonContext.FxStore.PersistedFxDocument);
         if (parsed is null) return null;
 
         var normalized = new PersistedFxDocument { Version = CurrentSchemaVersion };

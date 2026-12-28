@@ -165,11 +165,11 @@ internal sealed record ClassificationDirectorySettings(Dictionary<int, FacetKind
 {
     public const string GenericTopicWorkIdPrefix = "topic-";
 
-    public GallerySortRule[] SortRules { get; init; } = [];
-    public SavedGalleryView[] SavedViews { get; init; } = [];
-    public SceneryShortcut? SceneryShortcut { get; init; }
-    public WallpaperDisplayPrefixSettings DisplayPrefixes { get; init; } = WallpaperDisplayPrefixSettings.Default;
-    public bool ShowTopicWorksInWorkView { get; init; } = true;
+    public GallerySortRule[] SortRules { get; set; } = [];
+    public SavedGalleryView[] SavedViews { get; set; } = [];
+    public SceneryShortcut? SceneryShortcut { get; set; }
+    public WallpaperDisplayPrefixSettings DisplayPrefixes { get; set; } = WallpaperDisplayPrefixSettings.Default;
+    public bool ShowTopicWorksInWorkView { get; set; } = true;
 
     public static bool IsGenericTopicWorkId(string? id) =>
         !string.IsNullOrEmpty(id) && id.StartsWith(GenericTopicWorkIdPrefix, StringComparison.OrdinalIgnoreCase);

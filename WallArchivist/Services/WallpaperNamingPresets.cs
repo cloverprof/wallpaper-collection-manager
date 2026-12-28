@@ -63,10 +63,10 @@ internal sealed record WallpaperNamingPresetsDocument
 {
     public const int CurrentSchemaVersion = 1;
 
-    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
-    public string? ActivePresetId { get; init; }
-    public WallpaperNamingPersistedRule? LastRule { get; init; }
-    public WallpaperNamingPreset[] Presets { get; init; } = [];
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    public string? ActivePresetId { get; set; }
+    public WallpaperNamingPersistedRule? LastRule { get; set; }
+    public WallpaperNamingPreset[] Presets { get; set; } = [];
 }
 
 /// <summary>
@@ -79,7 +79,7 @@ internal sealed class WallpaperNamingPresetsStore
     internal const int MaxPresets = 50;
     private const int MaxFileBytes = 512 * 1024;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -278,7 +278,7 @@ internal sealed class WallpaperNamingPresetsStore
             LastRule = normLocal.LastRule ?? normImp.LastRule,
             Presets = byId.Values.OrderByDescending(static p => p.UpdatedUtc).Take(MaxPresets).ToArray()
         });
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
     }
 
     private bool Save()
@@ -287,7 +287,7 @@ internal sealed class WallpaperNamingPresetsStore
         {
             var snap = NormalizeDocument(_document);
             _document = snap;
-            string json = JsonSerializer.Serialize(snap, JsonOptions);
+            string json = JsonSerializer.Serialize(snap, AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
             return TryWriteAtomic(_filePath, json);
         }
     }
@@ -337,7 +337,7 @@ internal sealed class WallpaperNamingPresetsStore
     {
         try
         {
-            var doc = JsonSerializer.Deserialize<WallpaperNamingPresetsDocument>(StripUtf8Bom(bytes), JsonOptions);
+            var doc = JsonSerializer.Deserialize(StripUtf8Bom(bytes), AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
             return doc is { SchemaVersion: WallpaperNamingPresetsDocument.CurrentSchemaVersion } ? doc : null;
         }
         catch (JsonException) { return null; }
@@ -350,7 +350,7 @@ internal sealed class WallpaperNamingPresetsStore
             var info = new FileInfo(path);
             if (!info.Exists || info.Length == 0 || info.Length > MaxFileBytes) return null;
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var parsed = JsonSerializer.Deserialize<WallpaperNamingPresetsDocument>(fs, JsonOptions);
+            var parsed = JsonSerializer.Deserialize(fs, AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
             return parsed is { SchemaVersion: WallpaperNamingPresetsDocument.CurrentSchemaVersion } ? parsed : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)

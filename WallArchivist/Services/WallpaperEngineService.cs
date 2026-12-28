@@ -18,10 +18,10 @@ namespace WallArchivist.Services
         public string? ThemeColor { get; set; }
         public string? Category { get; set; }
         public bool IsFavorite { get; set; }
-        public string? WorkshopId { get; init; }
-        public string? WallpaperType { get; init; }
-        public string? ProjectAuthor { get; init; }
-        public string[] WorkshopTags { get; init; } = [];
+        public string? WorkshopId { get; set; }
+        public string? WallpaperType { get; set; }
+        public string? ProjectAuthor { get; set; }
+        public string[] WorkshopTags { get; set; } = [];
         internal WallpaperContentRating ProjectRating { get; init; }
         internal WallpaperContentRating WorkshopRating { get; set; }
         internal WallpaperContentRating RawWorkshopRating =>
@@ -63,7 +63,7 @@ namespace WallArchivist.Services
                 }
             }
         }
-        public bool IsApproved { get; init; }
+        public bool IsApproved { get; set; }
         internal uint LocalCreatedUnix { get; init; }
         internal uint LocalModifiedUnix { get; init; }
         public List<string>? Groups { get; set; }

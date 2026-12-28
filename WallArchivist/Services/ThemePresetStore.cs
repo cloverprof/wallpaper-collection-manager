@@ -13,55 +13,55 @@ namespace WallArchivist.Services;
 /// </summary>
 internal sealed record ThemePresetSettings
 {
-    public string Scene { get; init; } = SceneTheme.DefaultId;
+    public string Scene { get; set; } = SceneTheme.DefaultId;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ArtworkId { get; init; }
+    public string? ArtworkId { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ArtworkTint { get; init; }
+    public string? ArtworkTint { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ArtworkAccent { get; init; }
+    public string? ArtworkAccent { get; set; }
 
-    public double ArtworkAspect { get; init; } = 16d / 9;
-    public int FocusX { get; init; } = 50;
-    public int FocusY { get; init; } = 50;
-    public int Zoom { get; init; } = 100;
+    public double ArtworkAspect { get; set; } = 16d / 9;
+    public int FocusX { get; set; } = 50;
+    public int FocusY { get; set; } = 50;
+    public int Zoom { get; set; } = 100;
 
-    public int RailX { get; init; } = 50;
-    public int RailY { get; init; } = 50;
-    public int RailZoom { get; init; } = 100;
-    public bool RailVisible { get; init; } = true;
-    public bool RailFollowWindowMaterial { get; init; } = true;
-    public bool RailTranslucent { get; init; } = true;
-    public int RailSurface { get; init; } = 35;
-    public int RailArtworkOpacity { get; init; } = 45;
+    public int RailX { get; set; } = 50;
+    public int RailY { get; set; } = 50;
+    public int RailZoom { get; set; } = 100;
+    public bool RailVisible { get; set; } = true;
+    public bool RailFollowWindowMaterial { get; set; } = true;
+    public bool RailTranslucent { get; set; } = true;
+    public int RailSurface { get; set; } = 35;
+    public int RailArtworkOpacity { get; set; } = 45;
 
-    public TextReadabilityMode TextReadability { get; init; } = TextReadabilityMode.Auto;
-    public WindowFinish Finish { get; init; }
-    public int Surface { get; init; } = 38;
-    public int Tint { get; init; } = 45;
-    public int Frost { get; init; } = 31;
-    public int Refraction { get; init; } = 69;
-    public bool RealtimeGlass { get; init; }
-    public int Saturation { get; init; } = 62;
-    public bool FreezeBehind { get; init; } = true;
+    public TextReadabilityMode TextReadability { get; set; } = TextReadabilityMode.Auto;
+    public WindowFinish Finish { get; set; }
+    public int Surface { get; set; } = 38;
+    public int Tint { get; set; } = 45;
+    public int Frost { get; set; } = 31;
+    public int Refraction { get; set; } = 69;
+    public bool RealtimeGlass { get; set; }
+    public int Saturation { get; set; } = 62;
+    public bool FreezeBehind { get; set; } = true;
 
-    public int Shade { get; init; } = 12;
-    public int Pattern { get; init; } = 1;
-    public int Texture { get; init; } = 70;
-    public ThemePreference Mode { get; init; } = ThemePreference.FollowSystem;
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Accent { get; init; }
+    public int Shade { get; set; } = 12;
+    public int Pattern { get; set; } = 1;
+    public int Texture { get; set; } = 70;
+    public ThemePreference Mode { get; set; } = ThemePreference.FollowSystem;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Background { get; init; }
+    public string? Accent { get; set; }
 
-    public bool CompactHeader { get; init; }
-    public bool FollowWallpaper { get; init; } = true;
-    public bool SmartFaceFraming { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Background { get; set; }
+
+    public bool CompactHeader { get; set; }
+    public bool FollowWallpaper { get; set; } = true;
+    public bool SmartFaceFraming { get; set; } = true;
 
     [JsonIgnore]
     internal bool Personal => Scene == SceneTheme.CustomId;
@@ -269,15 +269,15 @@ internal sealed record ThemePresetSettings
 
 internal sealed record ThemePreset
 {
-    public Guid Id { get; init; } = Guid.NewGuid();
-    public string Name { get; init; } = "";
-    public ThemePresetSettings Settings { get; init; } = new();
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public ThemePresetSettings Settings { get; set; } = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SourceWallpaperKey { get; init; }
+    public string? SourceWallpaperKey { get; set; }
 
-    public DateTimeOffset CreatedUtc { get; init; } = DateTimeOffset.UtcNow;
-    public DateTimeOffset UpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
     internal ThemePreset Normalize()
     {
@@ -727,7 +727,7 @@ public sealed class ThemePresetStore
             return ids;
         try
         {
-            var doc = JsonSerializer.Deserialize<ThemePresetDocument>(themePresetsJsonBytes, ClassificationRules.JsonOptions);
+            var doc = JsonSerializer.Deserialize(themePresetsJsonBytes, AppStoresJsonContext.WebIndented.ThemePresetDocument);
             if (doc?.Presets is null) return ids;
             foreach (var preset in doc.Presets)
             {
@@ -772,12 +772,12 @@ public sealed class ThemePresetStore
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .Take(MaxPresets)
             .ToList();
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new ThemePresetDocument(CurrentVersion, merged), ClassificationRules.JsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(new ThemePresetDocument(CurrentVersion, merged), AppStoresJsonContext.WebIndented.ThemePresetDocument);
     }
 
     internal static JsonElement NormalizeDocumentJson(JsonElement value)
     {
-        var doc = value.Deserialize<ThemePresetDocument>(ClassificationRules.JsonOptions);
+        var doc = value.Deserialize(AppStoresJsonContext.WebIndented.ThemePresetDocument);
         var presets = (doc?.Presets ?? [])
             .Where(p => p is not null)
             .Select(p => p.Normalize())
@@ -786,13 +786,13 @@ public sealed class ThemePresetStore
             .OrderBy(p => p.CreatedUtc)
             .Take(MaxPresets)
             .ToList();
-        return JsonSerializer.SerializeToElement(new ThemePresetDocument(CurrentVersion, presets), ClassificationRules.JsonOptions);
+        return JsonSerializer.SerializeToElement(new ThemePresetDocument(CurrentVersion, presets), AppStoresJsonContext.WebIndented.ThemePresetDocument);
     }
 
     private void SaveLocked()
     {
         var doc = new ThemePresetDocument(CurrentVersion, _presets);
-        string json = JsonSerializer.Serialize(doc, ClassificationRules.JsonOptions);
+        string json = JsonSerializer.Serialize(doc, AppStoresJsonContext.WebIndented.ThemePresetDocument);
         ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
     }
 
@@ -809,7 +809,7 @@ public sealed class ThemePresetStore
     private static List<ThemePreset> DeserializeDocument(byte[] bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaxStoreBytes) return [];
-        var doc = JsonSerializer.Deserialize<ThemePresetDocument>(bytes, ClassificationRules.JsonOptions);
+        var doc = JsonSerializer.Deserialize(bytes, AppStoresJsonContext.WebIndented.ThemePresetDocument);
         return doc?.Presets?.Where(p => p is not null).ToList() ?? [];
     }
 
@@ -820,7 +820,7 @@ public sealed class ThemePresetStore
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length == 0 || stream.Length > MaxStoreBytes) return false;
-            var doc = JsonSerializer.Deserialize<ThemePresetDocument>(stream, ClassificationRules.JsonOptions);
+            var doc = JsonSerializer.Deserialize(stream, AppStoresJsonContext.WebIndented.ThemePresetDocument);
             if (doc?.Presets is null) return false;
             result = doc.Presets
                 .Where(p => p is not null)

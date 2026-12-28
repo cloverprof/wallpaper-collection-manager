@@ -63,15 +63,15 @@ namespace WallArchivist.Services
     {
         // An empty override restores the original title while retaining the legacy classification hint.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? DisplayNameOverride { get; init; }
+        public string? DisplayNameOverride { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonConverter(typeof(JsonStringEnumConverter<ArchiveRating>))]
-        public ArchiveRating? RefinedRating { get; init; }
+        public ArchiveRating? RefinedRating { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         [JsonConverter(typeof(JsonStringEnumConverter<RatingSource>))]
-        public RatingSource? RatingSource { get; init; }
+        public RatingSource? RatingSource { get; set; }
 
         internal string? CustomDisplayName => ResolveDisplayName(Alias, DisplayNameOverride);
 
@@ -149,14 +149,18 @@ namespace WallArchivist.Services
         private static bool IsReadFailure(Exception error) =>
             error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException;
 
-        private static T ReadJsonWithFallback<T>(string path, Func<T> createDefault, bool throwOnUnrecoverableCorruption)
+        private static T ReadJsonWithFallback<T>(
+            string path,
+            System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
+            Func<T> createDefault,
+            bool throwOnUnrecoverableCorruption)
             where T : class
         {
             if (!File.Exists(path)) return createDefault();
             try
             {
                 string json = ReadBoundedText(path);
-                return JsonSerializer.Deserialize<T>(json) ?? throw new InvalidDataException($"JSON root null: {path}");
+                return JsonSerializer.Deserialize(json, typeInfo) ?? throw new InvalidDataException($"JSON root null: {path}");
             }
             catch (Exception error) when (IsReadFailure(error))
             {
@@ -166,7 +170,7 @@ namespace WallArchivist.Services
                     try
                     {
                         string backupJson = ReadBoundedText(backup);
-                        if (JsonSerializer.Deserialize<T>(backupJson) is { } recovered)
+                        if (JsonSerializer.Deserialize(backupJson, typeInfo) is { } recovered)
                         {
                             System.Diagnostics.Debug.WriteLine($"Recovered {Path.GetFileName(path)} from backup after error: {error.Message}");
                             return recovered;
@@ -187,8 +191,11 @@ namespace WallArchivist.Services
         {
             try
             {
-                var metadata = ReadJsonWithFallback<Dictionary<string, WallpaperMetadata>>(
-                    _metadataFilePath, () => new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
+                var metadata = ReadJsonWithFallback(
+                    _metadataFilePath,
+                    DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata,
+                    () => new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase),
+                    throwOnUnrecoverableCorruption: true);
                 if (metadata.Values.Any(item => item is null))
                     throw new InvalidDataException("壁纸元数据格式有误。");
                 var normalized = new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase);
@@ -218,7 +225,7 @@ namespace WallArchivist.Services
             {
                 var metadata = ReadMetadata();
                 if (!update(metadata)) return null;
-                ClassificationStore.WriteAtomic(_metadataFilePath, JsonSerializer.Serialize(metadata), keepBackup);
+                ClassificationStore.WriteAtomic(_metadataFilePath, JsonSerializer.Serialize(metadata, DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata), keepBackup);
                 return metadata;
             }
         }
@@ -413,13 +420,13 @@ namespace WallArchivist.Services
         }
 
         private List<string> LoadGroups(bool strict = false) =>
-            ReadJsonWithFallback<List<string>>(_groupsFilePath, () => new List<string>(), strict);
+            ReadJsonWithFallback(_groupsFilePath, DefaultCompactJsonContext.Default.ListString, () => new List<string>(), strict);
 
         private bool SaveGroups(List<string> groups)
         {
             try
             {
-                ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups), keepBackup: true);
+                ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups, DefaultCompactJsonContext.Default.ListString), keepBackup: true);
                 return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))
@@ -469,7 +476,7 @@ namespace WallArchivist.Services
                 return changed;
             }, keepBackup: true) is not null;
 
-            if (removedGroup) ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups), keepBackup: true);
+            if (removedGroup) ClassificationStore.WriteAtomic(_groupsFilePath, JsonSerializer.Serialize(groups, DefaultCompactJsonContext.Default.ListString), keepBackup: true);
             if (removedAssignments || removedGroup) OnDataChanged("groups");
         }
 
@@ -520,11 +527,11 @@ namespace WallArchivist.Services
 
         // 批量加载方法：单次磁盘读取后内存查找，避免在循环中反复重读 JSON
         public HashSet<string> GetFavoritesSet() =>
-            new HashSet<string>(ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: false), StringComparer.OrdinalIgnoreCase);
+            new HashSet<string>(ReadJsonWithFallback(_favoritesFilePath, DefaultCompactJsonContext.Default.ListString, () => new List<string>(), throwOnUnrecoverableCorruption: false), StringComparer.OrdinalIgnoreCase);
 
         public Dictionary<string, string> GetAllCategoryMap()
         {
-            var raw = ReadJsonWithFallback<Dictionary<string, string>>(_categoriesFilePath, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: false);
+            var raw = ReadJsonWithFallback(_categoriesFilePath, DefaultCompactJsonContext.Default.DictionaryStringString, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: false);
             var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (k, v) in raw) normalized[k] = v;
             return normalized;
@@ -536,13 +543,13 @@ namespace WallArchivist.Services
         }
 
         public List<string> GetFavorites() =>
-            ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: false);
+            ReadJsonWithFallback(_favoritesFilePath, DefaultCompactJsonContext.Default.ListString, () => new List<string>(), throwOnUnrecoverableCorruption: false);
 
         public void AddFavorite(string projectJsonPath)
         {
             try
             {
-                List<string> favorites = ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: true);
+                List<string> favorites = ReadJsonWithFallback(_favoritesFilePath, DefaultCompactJsonContext.Default.ListString, () => new List<string>(), throwOnUnrecoverableCorruption: true);
                 if (!favorites.Contains(projectJsonPath) && !favorites.Contains(WorkshopWallpaperReference.ForPath(projectJsonPath)))
                 {
                     favorites.Add(projectJsonPath);
@@ -560,7 +567,7 @@ namespace WallArchivist.Services
         {
             try
             {
-                List<string> favorites = ReadJsonWithFallback<List<string>>(_favoritesFilePath, () => new List<string>(), throwOnUnrecoverableCorruption: true);
+                List<string> favorites = ReadJsonWithFallback(_favoritesFilePath, DefaultCompactJsonContext.Default.ListString, () => new List<string>(), throwOnUnrecoverableCorruption: true);
                 string reference = WorkshopWallpaperReference.ForPath(projectJsonPath);
                 if (favorites.RemoveAll(item => item == projectJsonPath || item == reference) > 0)
                 {
@@ -609,8 +616,8 @@ namespace WallArchivist.Services
         {
             try
             {
-                var raw = ReadJsonWithFallback<Dictionary<string, string>>(
-                    _categoriesFilePath, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
+                var raw = ReadJsonWithFallback(
+                    _categoriesFilePath, DefaultCompactJsonContext.Default.DictionaryStringString, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
                 var categoriesData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var (k, v) in raw) categoriesData[k] = v;
                 categoriesData[WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath)] = category;
@@ -627,7 +634,7 @@ namespace WallArchivist.Services
         {
             try
             {
-                ClassificationStore.WriteAtomic(_favoritesFilePath, JsonSerializer.Serialize(favorites), keepBackup: true);
+                ClassificationStore.WriteAtomic(_favoritesFilePath, JsonSerializer.Serialize(favorites, DefaultCompactJsonContext.Default.ListString), keepBackup: true);
                 return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))
@@ -641,7 +648,7 @@ namespace WallArchivist.Services
         {
             try
             {
-                ClassificationStore.WriteAtomic(_categoriesFilePath, JsonSerializer.Serialize(categoriesData), keepBackup: true);
+                ClassificationStore.WriteAtomic(_categoriesFilePath, JsonSerializer.Serialize(categoriesData, DefaultCompactJsonContext.Default.DictionaryStringString), keepBackup: true);
                 return true;
             }
             catch (Exception ex) when (IsReadFailure(ex))

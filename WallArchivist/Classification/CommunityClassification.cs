@@ -38,13 +38,13 @@ public sealed record CommunitySubmissionEnvelope(
 
 public sealed record CommunityLocalState
 {
-    public bool Enabled { get; init; } = true;
-    public string? InstalledVersion { get; init; }
-    public int InstalledRevision { get; init; }
-    public DateTimeOffset? UpdatedAt { get; init; }
-    public string? Sha256 { get; init; }
-    public string Source { get; init; } = "bundled";
-    public Dictionary<string, string>? CategoryRedirects { get; init; }
+    public bool Enabled { get; set; } = true;
+    public string? InstalledVersion { get; set; }
+    public int InstalledRevision { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public string? Sha256 { get; set; }
+    public string Source { get; set; } = "bundled";
+    public Dictionary<string, string>? CategoryRedirects { get; set; }
 
     public CommunityLocalState WithRedirect(FacetKey source, FacetKey target)
     {

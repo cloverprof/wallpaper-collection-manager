@@ -88,7 +88,7 @@ internal sealed record ClassificationReviewQueue(int Version, HashSet<string> Kn
 
     public static ClassificationReviewQueue Read(Stream input)
     {
-        var queue = JsonSerializer.Deserialize<ClassificationReviewQueue>(input, ClassificationRules.JsonOptions);
+        var queue = JsonSerializer.Deserialize(input, ClassificationJsonContext.WebIndented.ClassificationReviewQueue);
         if (queue is not { Version: CurrentVersion, KnownWorkshopIds: not null, Pending: not null }
             || queue.KnownWorkshopIds.Any(id => !IsWorkshopId(id))
             || queue.Pending.Any(pair => !queue.KnownWorkshopIds.Contains(pair.Key)

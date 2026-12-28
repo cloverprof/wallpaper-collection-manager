@@ -22,8 +22,8 @@ public sealed record CachedWallpaperScan(
 public sealed class WallpaperScanCache
 {
     private const int CurrentVersion = 1;
-    private sealed record CacheWritePayload(int Version, IReadOnlyDictionary<string, CachedWallpaperScan> Entries);
-    private sealed record CachePayload(int Version, Dictionary<string, CachedWallpaperScan> Entries);
+    internal sealed record CacheWritePayload(int Version, IReadOnlyDictionary<string, CachedWallpaperScan> Entries);
+    internal sealed record CachePayload(int Version, Dictionary<string, CachedWallpaperScan> Entries);
 
     private readonly string _path;
     private readonly ConcurrentDictionary<string, CachedWallpaperScan> _entries;
@@ -43,7 +43,7 @@ public sealed class WallpaperScanCache
             if (File.Exists(path))
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                var payload = JsonSerializer.Deserialize<CachePayload>(stream, ClassificationRules.JsonOptions);
+                var payload = JsonSerializer.Deserialize(stream, ClassificationJsonContext.WebIndented.CachePayload);
                 if (payload is { Version: CurrentVersion, Entries: not null })
                     return new WallpaperScanCache(path, payload.Entries);
             }
@@ -84,7 +84,7 @@ public sealed class WallpaperScanCache
             tempPath = _path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
             using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
             {
-                JsonSerializer.Serialize(fs, new CacheWritePayload(CurrentVersion, _entries), ClassificationRules.JsonOptions);
+                JsonSerializer.Serialize(fs, new CacheWritePayload(CurrentVersion, _entries), ClassificationJsonContext.WebIndented.CacheWritePayload);
             }
             if (File.Exists(_path))
                 File.Replace(tempPath, _path, null, ignoreMetadataErrors: true);
