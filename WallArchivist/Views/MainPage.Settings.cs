@@ -73,7 +73,8 @@ public sealed partial class MainPage
                     separatorBrush.Color = ComputeSettingsSeparatorColor(active, isLightNow);
                     segmentTrackBrush.Color = ComputeSettingsSegmentTrackColor(active, isLightNow);
                     segmentBorderBrush.Color = ComputeSettingsSegmentBorderColor(active, isLightNow);
-                    UiFlyouts.RefreshTheme(flyout);
+                    if (flyout.IsOpen)
+                        UiFlyouts.RefreshTheme(flyout);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
                 {

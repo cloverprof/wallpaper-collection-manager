@@ -440,7 +440,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (!show)
         {
             EmptyStateTitle.Text = UiText.Get("暂无扫描结果");
-            EmptyStateSubtitle.Text = UiText.Get("扫码登录后选择来源开始扫描，或切换到「JSON 导入」。");
+            EmptyStateSubtitle.Text = UiText.Get("扫码登录后选择来源开始扫描，或切换到“JSON 导入”。");
             EmptyStateQrButton.Content = UiText.Get("扫码登录 / 选择来源");
             EmptyStateAiButton.Content = UiText.Get("免登录 JSON 导入");
         }

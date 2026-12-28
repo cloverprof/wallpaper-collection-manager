@@ -313,6 +313,7 @@
                             </Border>
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,10">
+                            <Border x:Name="NowPlayingBar" CornerRadius="10" BorderThickness="1" Padding="8,7" Margin="0,2,0,6" />
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,4" />
                             <Button x:Name="OpenWallpaperEngineButton" Style="{StaticResource RailToolButton}" Click="OpenWallpaperEngineButton_Click"
                                     AutomationProperties.Name="{StaticResource Text_OpenWallpaperEngine}" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}">
@@ -358,9 +359,8 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid x:Name="Sky" Grid.RowSpan="4" VerticalAlignment="Top" IsHitTestVisible="False">
+                        <Grid x:Name="Sky" Grid.RowSpan="3" VerticalAlignment="Top" IsHitTestVisible="False">
                             <Grid x:Name="BannerLayer">
                                 <Grid x:Name="BannerSource">
                                     <Border x:Name="ArtHost" />
@@ -379,7 +379,7 @@
                             <Grid x:Name="BannerBlend" />
                             <Border x:Name="Horizon" VerticalAlignment="Bottom" Height="100" />
                         </Grid>
-                        <Border x:Name="WashTail" Grid.RowSpan="4" Height="72" VerticalAlignment="Top" IsHitTestVisible="False" />
+                        <Border x:Name="WashTail" Grid.RowSpan="3" Height="72" VerticalAlignment="Top" IsHitTestVisible="False" />
                         <Border x:Name="CaptionShade" IsHitTestVisible="False" Width="386" Height="100"
                                 HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
                             <Border.Background>
@@ -958,7 +958,6 @@
                             </Border>
                         </Grid>
                         <Border x:Name="WallpaperSetsHost" Grid.Row="2" Visibility="Collapsed" />
-                        <Border x:Name="NowPlayingBar" Grid.Row="3" BorderThickness="0,1,0,0" Padding="14,6" MinHeight="44" SizeChanged="NowPlayingBar_SizeChanged" />
                     </Grid>
                     <Grid x:Name="WallpaperConfigSidebarHost" Grid.Column="1" Width="360" Visibility="Collapsed"
                           BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">

@@ -15,6 +15,7 @@ internal static class V14NowPlayingAndCopyChecks
         CheckNowPlayingResolution(check);
         CheckClassificationHierarchyLocator(check);
         CheckUiGuardrailsAndHitTesting(check);
+        CheckBackdropAndThemeFlipSafety(check);
         Console.WriteLine("V14 now playing & copy UX checks passed.");
     }
 
@@ -304,7 +305,15 @@ internal static class V14NowPlayingAndCopyChecks
         string bilibiliWsCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
         string usageDashCs = File.ReadAllText(Path.Combine(viewsDir, "UsageStatsWindow.Dashboard.cs"));
 
-        check(mainXaml.Contains("x:Name=\"NowPlayingBar\"", StringComparison.Ordinal)
+        string mainShellCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Shell.cs"));
+        int paneIdx = mainXaml.IndexOf("<SplitView.Pane>", StringComparison.Ordinal);
+        int paneEndIdx = mainXaml.IndexOf("</SplitView.Pane>", StringComparison.Ordinal);
+        int nowPlayingIdx = mainXaml.IndexOf("x:Name=\"NowPlayingBar\"", StringComparison.Ordinal);
+
+        check(paneIdx >= 0 && paneEndIdx > paneIdx && nowPlayingIdx > paneIdx && nowPlayingIdx < paneEndIdx
+            && !mainXaml.Contains("x:Name=\"NowPlayingBar\" Grid.Row=\"3\"", StringComparison.Ordinal)
+            && mainShellCs.Contains("ReferenceEquals(node, NowPlayingBar)", StringComparison.Ordinal)
+            && nowPlayingCs.Contains("FlyoutPlacementMode.RightEdgeAlignedBottom", StringComparison.Ordinal)
             && nowPlayingCs.Contains("NowPlayingTitleText", StringComparison.Ordinal)
             && nowPlayingCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
             && mainXaml.Contains("IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
@@ -313,6 +322,57 @@ internal static class V14NowPlayingAndCopyChecks
             && workshopDetailCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
             && bilibiliWsCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
             && usageDashCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal),
-            "V14 Guardrails: text selection & copy actions wired across NowPlaying, QuickLook, Workshop, Bilibili, and UsageStats");
+            "V14 Guardrails: NowPlaying card lives in Left Sidebar pane (excluded from rail ink overrides, right-aligned flyout) and text selection/copy actions are wired across views");
+    }
+
+    private static void CheckBackdropAndThemeFlipSafety(Action<bool, string> check)
+    {
+        var repoRoot = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Services", "DesktopGlass.cs");
+        check(repoRoot is not null, "V14 BackdropSafety: locate repository root");
+        if (repoRoot is null) return;
+
+        string servicesDir = Path.Combine(repoRoot.FullName, "WallArchivist", "Services");
+        string viewsDir = Path.Combine(repoRoot.FullName, "WallArchivist", "Views");
+
+        // 1. GlassUnderlay overrides OnDefaultSystemBackdropConfigurationChanged as a safe no-op (never calling base)
+        //    to prevent WinAppSDK 1.8 E_INVALIDARG ("target") crashes on live Dark <-> Light theme flips.
+        string desktopGlassCs = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));
+        int underlayStart = desktopGlassCs.IndexOf("internal sealed class GlassUnderlay : SystemBackdrop", StringComparison.Ordinal);
+        int underlayEnd = desktopGlassCs.IndexOf("internal sealed class DesktopGlass", StringComparison.Ordinal);
+        string underlayBody = underlayStart >= 0 && underlayEnd > underlayStart ? desktopGlassCs[underlayStart..underlayEnd] : "";
+        check(underlayBody.Contains("protected override void OnDefaultSystemBackdropConfigurationChanged(", StringComparison.Ordinal)
+            && !underlayBody.Contains("base.OnDefaultSystemBackdropConfigurationChanged(", StringComparison.Ordinal)
+            && underlayBody.Contains("if (target is null || root is null) return;", StringComparison.Ordinal)
+            && underlayBody.Contains("ArgumentException or COMException", StringComparison.Ordinal),
+            "V14 BackdropSafety: GlassUnderlay safely overrides OnDefaultSystemBackdropConfigurationChanged without calling base and guards null/ArgumentException");
+
+        // 2. FrostedBackdrop tracks connected target and guards ArgumentException/COMException on configuration changes & disconnect.
+        string frostedCs = File.ReadAllText(Path.Combine(servicesDir, "FrostedBackdrop.cs"));
+        check(frostedCs.Contains("_connectedTarget", StringComparison.Ordinal)
+            && frostedCs.Contains("!ReferenceEquals(target, _connectedTarget)", StringComparison.Ordinal)
+            && frostedCs.Contains("catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException)", StringComparison.Ordinal),
+            "V14 BackdropSafety: FrostedBackdrop verifies connected target identity and guards ArgumentException/COMException");
+
+        // 3. Settings flyout checks IsOpen before RefreshTheme, and UiFlyouts guards UpdateLiveFlyoutPresenter.
+        string settingsCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Settings.cs"));
+        string flyoutsCs = File.ReadAllText(Path.Combine(servicesDir, "UiFlyouts.cs"));
+        check(settingsCs.Contains("if (flyout.IsOpen)", StringComparison.Ordinal)
+            && flyoutsCs.Contains("catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException)", StringComparison.Ordinal),
+            "V14 BackdropSafety: Settings flyout & UiFlyouts guard live theme refresh on open/closing flyout presenters");
+
+        // 4. ThemeService.Brush checks ThemeDictionaries BEFORE top-level TryGetValue so Light ContentDialogBackground resolves correctly (P2-1).
+        string themeServiceCs = File.ReadAllText(Path.Combine(servicesDir, "ThemeService.cs"));
+        int brushIdx = themeServiceCs.IndexOf("internal static SolidColorBrush Brush(string key)", StringComparison.Ordinal);
+        int themeDictIdx = themeServiceCs.IndexOf("resources.ThemeDictionaries.TryGetValue(themeKey", brushIdx, StringComparison.Ordinal);
+        int directIdx = themeServiceCs.IndexOf("resources.TryGetValue(key, out var direct)", brushIdx, StringComparison.Ordinal);
+        check(brushIdx >= 0 && themeDictIdx > brushIdx && directIdx > themeDictIdx,
+            "V14 Polish: ThemeService.Brush checks active ThemeDictionaries before top-level TryGetValue (fixes Light AppearanceEditor scroll fade polarity)");
+
+        // 5. P2-2 & P2-3 guards: uniform window-material Saturation scrubber + clean quotes in BilibiliHarvest empty state.
+        string materialsCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Materials.cs"));
+        string biliXamlCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
+        check(!materialsCs.Contains("StudioRamp.Saturation", StringComparison.Ordinal)
+            && !biliXamlCs.Contains("「JSON 导入」", StringComparison.Ordinal),
+            "V14 Polish: Window-material Saturation slider uses uniform fill ramp and BilibiliHarvest empty state uses standard quotes");
     }
 }

@@ -2675,7 +2675,7 @@
     "扫码登录 / 选择来源": "QR sign-in / Choose sources",
     "扫码登录 B 站并直接扫描稍后再看或收藏夹。": "Sign in with the Bilibili app to scan Watch Later or favorite folders.",
     "扫码登录后选择「稍后再看」或收藏夹点击开始只读扫描，或切换到「AI 浏览器联动模式」导入 JSON。": "Sign in by QR code, select Watch Later or Favorites, and start a read-only scan—or switch to AI Browser Bridge mode to import JSON.",
-    "扫码登录后选择来源开始扫描，或切换到「JSON 导入」。": "Sign in via QR code and start a scan, or switch to JSON Import.",
+    "扫码登录后选择来源开始扫描，或切换到“JSON 导入”。": "Sign in via QR code and start a scan, or switch to JSON Import.",
     "扫码登录后选择稍后再看或收藏夹": "Scan QR to sign in and choose Watch Later or Favorites",
     "批量写入或恢复固定显示名": "Batch write or restore fixed display names",
     "批量勾选与下载队列": "Selection & download queue",

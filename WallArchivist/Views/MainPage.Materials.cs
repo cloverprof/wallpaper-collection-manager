@@ -563,7 +563,7 @@ public sealed partial class MainPage
             Mixer("背景染色", 45, p => p.Tint, v => Current with { Tint = v });
             Mixer("磨砂强度", 31, p => p.Frost, v => Current with { Frost = v });
             Mixer("边缘折射", 69, p => p.Refraction, v => Current with { Refraction = v });
-            Mixer("饱和度", 62, p => p.Saturation, v => Current with { Saturation = v }, StudioRamp.Saturation);
+            Mixer("饱和度", 62, p => p.Saturation, v => Current with { Saturation = v });
 
             _freeze = CreateToggleTile(UiText.Get("后台冻结玻璃"), defaultValue: true, initialValue: Current.FreezeBehind,
                 value => Current with { FreezeBehind = value });

@@ -182,23 +182,27 @@ internal static class UiFlyouts
 
     private static void UpdateLiveFlyoutPresenter(FrameworkElement content, Surface? surface, Surface? previous)
     {
-        for (DependencyObject? node = content; node is not null; node = VisualTreeHelper.GetParent(node))
+        try
         {
-            if (node is not FlyoutPresenter presenter) continue;
-            presenter.RequestedTheme = surface?.Theme ?? TryGetThemeService()?.Mode ?? ElementTheme.Dark;
-            if (surface is not null)
+            for (DependencyObject? node = content; node is not null; node = VisualTreeHelper.GetParent(node))
             {
-                presenter.Background = surface.Background;
-                presenter.BorderBrush = surface.Border;
-                presenter.BorderThickness = surface.Thickness;
+                if (node is not FlyoutPresenter presenter) continue;
+                presenter.RequestedTheme = surface?.Theme ?? TryGetThemeService()?.Mode ?? ElementTheme.Dark;
+                if (surface is not null)
+                {
+                    presenter.Background = surface.Background;
+                    presenter.BorderBrush = surface.Border;
+                    presenter.BorderThickness = surface.Thickness;
+                }
+                else if (previous is not null && ReferenceEquals(presenter.Background, previous.Background))
+                {
+                    presenter.ClearValue(Control.BackgroundProperty);
+                    presenter.ClearValue(Control.BorderBrushProperty);
+                    presenter.ClearValue(Control.BorderThicknessProperty);
+                }
+                return;
             }
-            else if (previous is not null && ReferenceEquals(presenter.Background, previous.Background))
-            {
-                presenter.ClearValue(Control.BackgroundProperty);
-                presenter.ClearValue(Control.BorderBrushProperty);
-                presenter.ClearValue(Control.BorderThicknessProperty);
-            }
-            return;
         }
+        catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 }

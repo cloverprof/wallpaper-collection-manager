@@ -11,6 +11,7 @@ internal sealed class FrostedBackdrop : SystemBackdrop
 {
     private DesktopAcrylicController? _controller;
     private SystemBackdropConfiguration? _configuration;
+    private ICompositionSupportsSystemBackdrop? _connectedTarget;
     private AppearanceSettings _prefs = new();
     private Color _base;
     private bool _light;
@@ -18,23 +19,27 @@ internal sealed class FrostedBackdrop : SystemBackdrop
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
+        if (target is null || xamlRoot is null) return;
         base.OnTargetConnected(target, xamlRoot);
-        var defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        _connectedTarget = target;
+        SystemBackdropConfiguration? defaultConfig = null;
+        try { defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot); }
+        catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
         _configuration = new SystemBackdropConfiguration
         {
             // Keep IsInputActive permanently true while connected so transient focus changes
             // (opening ComboBox/MenuFlyout/ContentDialog/Toast or activating a sibling window)
             // never snap DesktopAcrylicController to opaque dark FallbackColor (black flash).
             IsInputActive = true,
-            IsHighContrast = defaultConfig.IsHighContrast,
-            HighContrastBackgroundColor = defaultConfig.HighContrastBackgroundColor,
-            Theme = defaultConfig.Theme
+            IsHighContrast = defaultConfig?.IsHighContrast ?? false,
+            HighContrastBackgroundColor = defaultConfig?.HighContrastBackgroundColor,
+            Theme = defaultConfig?.Theme ?? (_light ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark)
         };
         if (_controller is { } existing)
         {
             _controller = null;
             try { existing.Dispose(); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
         }
         _controller = new DesktopAcrylicController();
         _controller.SetSystemBackdropConfiguration(_configuration);
@@ -47,11 +52,27 @@ internal sealed class FrostedBackdrop : SystemBackdrop
         ICompositionSupportsSystemBackdrop target,
         XamlRoot xamlRoot)
     {
-        base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
-        if (_configuration is not { } config || target is null || xamlRoot is null)
+        if (_configuration is not { } config
+            || target is null
+            || xamlRoot is null
+            || !ReferenceEquals(target, _connectedTarget))
+        {
             return;
+        }
 
-        var defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        SystemBackdropConfiguration defaultConfig;
+        try
+        {
+            base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+            defaultConfig = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        }
+        catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            // WinAppSDK 1.8 can raise this callback with an invalidated target during live theme flips
+            // while a Flyout/Popup is open or closing; ignore cleanly instead of crashing the app.
+            return;
+        }
+
         if (config.IsHighContrast != defaultConfig.IsHighContrast)
             config.IsHighContrast = defaultConfig.IsHighContrast;
         if (config.HighContrastBackgroundColor != defaultConfig.HighContrastBackgroundColor)
@@ -64,17 +85,25 @@ internal sealed class FrostedBackdrop : SystemBackdrop
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
+        _connectedTarget = null;
         _lastPaintState = null;
         _configuration = null;
         if (_controller is { } previous)
         {
             _controller = null;
-            try { previous.RemoveSystemBackdropTarget(target); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            if (target is not null)
+            {
+                try { previous.RemoveSystemBackdropTarget(target); }
+                catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
             try { previous.Dispose(); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
         }
-        base.OnTargetDisconnected(target);
+        if (target is not null)
+        {
+            try { base.OnTargetDisconnected(target); }
+            catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
     }
 
     internal void Configure(AppearanceSettings prefs, Color background, bool light)

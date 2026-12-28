@@ -1583,7 +1583,9 @@ public sealed partial class MainPage
 
         void Walk(DependencyObject node, bool inScrollViewer)
         {
-            if (ReferenceEquals(node, RailArt) || ReferenceEquals(node, PinnedSavedViewsPanel)) return;
+            if (ReferenceEquals(node, RailArt)
+                || ReferenceEquals(node, PinnedSavedViewsPanel)
+                || ReferenceEquals(node, NowPlayingBar)) return;
             if (node is Canvas { Name: "RailTextShadowHost" }) return;
 
             bool childInScroll = inScrollViewer || ReferenceEquals(node, RailScrollViewer);

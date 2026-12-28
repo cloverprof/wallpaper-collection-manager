@@ -826,9 +826,6 @@ public sealed partial class ThemeService : IThemeService
     internal static SolidColorBrush Brush(string key)
     {
         var resources = App.Current.Resources;
-        if (resources.TryGetValue(key, out var direct) && direct is SolidColorBrush directBrush)
-            return directBrush;
-
         var svc = App.Current.Services.GetService(typeof(IThemeService)) as ThemeService;
         string themeKey = svc switch
         {
@@ -836,11 +833,15 @@ public sealed partial class ThemeService : IThemeService
             { Mode: ElementTheme.Light } => "Light",
             _ => "Default"
         };
+        // Check active ThemeDictionary FIRST: WinUI 3's ResourceDictionary.TryGetValue(key)
+        // resolves ThemeDictionaries["Default"] directly, which would return Dark brushes in Light mode.
         if (resources.ThemeDictionaries.TryGetValue(themeKey, out var themeDictObj)
             && themeDictObj is ResourceDictionary themeDict
             && themeDict.TryGetValue(key, out var themed)
             && themed is SolidColorBrush themedBrush)
             return themedBrush;
+        if (resources.TryGetValue(key, out var direct) && direct is SolidColorBrush directBrush)
+            return directBrush;
         if (!string.Equals(themeKey, "Default", StringComparison.Ordinal)
             && resources.ThemeDictionaries.TryGetValue("Default", out var defaultDictObj)
             && defaultDictObj is ResourceDictionary defaultDict

@@ -16,6 +16,7 @@ internal sealed class GlassUnderlay : SystemBackdrop
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
     {
+        if (target is null || root is null) return;
         base.OnTargetConnected(target, root);
         // A cold start in live mode hasn't created the system queue that Acrylic
         // normally sets up. WinUI's DispatcherQueue owns its lifetime on this thread.
@@ -26,14 +27,31 @@ internal sealed class GlassUnderlay : SystemBackdrop
         target.SystemBackdrop = _brush;
     }
 
+    protected override void OnDefaultSystemBackdropConfigurationChanged(
+        ICompositionSupportsSystemBackdrop target,
+        XamlRoot xamlRoot)
+    {
+        // Intentional no-op (do not call base): GlassUnderlay paints a constant transparent brush
+        // behind wall_glass.dll and needs no SystemBackdropConfiguration updates. In WinAppSDK 1.8,
+        // flipping RequestedTheme while a Flyout is open can invoke this callback with a transient
+        // or detached target, causing SystemBackdrop's base implementation to throw E_INVALIDARG ("target").
+    }
+
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop target)
     {
-        try { target.SystemBackdrop = null; }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        if (target is not null)
+        {
+            try { target.SystemBackdrop = null; }
+            catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
         try { _brush?.Dispose(); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
         _brush = null;
-        base.OnTargetDisconnected(target);
+        if (target is not null)
+        {
+            try { base.OnTargetDisconnected(target); }
+            catch (Exception ex) when (ex is ArgumentException or COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
     }
 }
 

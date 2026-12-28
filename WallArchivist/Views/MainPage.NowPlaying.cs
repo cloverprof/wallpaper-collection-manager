@@ -41,17 +41,15 @@ public sealed partial class MainPage
     private SolidColorBrush? _nowPlayingBgBrush;
     private SolidColorBrush? _nowPlayingBorderBrush;
     private SolidColorBrush? _nowPlayingThumbBgBrush;
-    private bool _nowPlayingCompact;
     private Flyout? _nowPlayingInspectFlyout;
     private (string ProjectPath, WallpaperRatingFilter AgeRatings, bool GeneralSceneryOnly, bool ShowTopicWorks, int LibraryCount, ClassificationIndex? Index, ClassificationLocatePlan Plan)? _nowPlayingLocatePlanCache;
 
-    // NowPlayingBar child controls (built in code to keep MainPage.xaml lean < 1000 lines)
+    // NowPlayingBar child controls (compact fixed-width Left Sidebar card built in code to keep MainPage.xaml lean < 1000 lines)
     private Button NowPlayingThumbButton = null!;
     private FontIcon NowPlayingThumbGlyph = null!;
     private Image NowPlayingThumbImage = null!;
     private TextBlock NowPlayingStatusLabel = null!;
     private TextBlock NowPlayingTitleText = null!;
-    private StackPanel NowPlayingMetaRow = null!;
     private TextBlock NowPlayingWorkshopIdText = null!;
     private TextBlock NowPlayingPathHintText = null!;
     private DropDownButton NowPlayingMonitorButton = null!;
@@ -73,6 +71,49 @@ public sealed partial class MainPage
         var primaryBrush = ThemeService.Brush("TextPrimaryBrush");
         var secondaryBrush = ThemeService.Brush("TextSecondaryBrush");
 
+        // Row 0: Compact eyebrow label + optional multi-monitor switcher
+        NowPlayingStatusLabel = new TextBlock
+        {
+            FontSize = 11,
+            LineHeight = 14,
+            FontWeight = FontWeights.SemiBold,
+            CharacterSpacing = 40,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = secondaryBrush,
+            Text = UiText.Get("当前播放")
+        };
+
+        NowPlayingMonitorLabel = new TextBlock
+        {
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Typography.SetNumeralAlignment(NowPlayingMonitorLabel, FontNumeralAlignment.Tabular);
+        NowPlayingMonitorFlyout = UiFlyouts.CreateMenu();
+        NowPlayingMonitorFlyout.Placement = FlyoutPlacementMode.RightEdgeAlignedBottom;
+        NowPlayingMonitorButton = new DropDownButton
+        {
+            Height = 20,
+            MinHeight = 20,
+            Padding = new Thickness(5, 0, 5, 0),
+            CornerRadius = new CornerRadius(5),
+            Visibility = Visibility.Collapsed,
+            Content = NowPlayingMonitorLabel,
+            Flyout = NowPlayingMonitorFlyout
+        };
+        if (ghostDropStyle is not null) NowPlayingMonitorButton.Style = ghostDropStyle;
+        AutomationProperties.SetName(NowPlayingMonitorButton, UiText.Get("切换显示器"));
+
+        var headerRow = new Grid { ColumnSpacing = 4 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.Children.Add(NowPlayingStatusLabel);
+        Grid.SetColumn(NowPlayingMonitorButton, 1);
+        headerRow.Children.Add(NowPlayingMonitorButton);
+
+        // Row 1: Compact 36x36 thumbnail + title & tabular monospace Workshop ID
         NowPlayingThumbGlyph = new FontIcon
         {
             Glyph = "\uE91B",
@@ -88,16 +129,18 @@ public sealed partial class MainPage
         };
         NowPlayingThumbButton = new Button
         {
-            Width = 34,
-            Height = 34,
+            Width = 36,
+            Height = 36,
+            MinWidth = 36,
+            MinHeight = 36,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new Grid
             {
-                Width = 32,
-                Height = 32,
+                Width = 34,
+                Height = 34,
                 Children = { NowPlayingThumbGlyph, NowPlayingThumbImage }
             }
         };
@@ -105,43 +148,46 @@ public sealed partial class MainPage
         AutomationProperties.SetName(NowPlayingThumbButton, UiText.Get("查看当前壁纸详情"));
         ToolTipService.SetToolTip(NowPlayingThumbButton, UiText.Get("点击查看完整壁纸名、工坊号、分类路径与复制选项"));
 
-        NowPlayingStatusLabel = new TextBlock
-        {
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            CharacterSpacing = 40,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = secondaryBrush,
-            Text = UiText.Get("当前播放")
-        };
         NowPlayingTitleText = new TextBlock
         {
-            FontSize = 13,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            LineHeight = 18,
-            VerticalAlignment = VerticalAlignment.Center,
+            LineHeight = 16,
+            MaxLines = 1,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
             Foreground = primaryBrush
         };
-        var titleRow = new Grid { ColumnSpacing = 6 };
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        titleRow.Children.Add(NowPlayingStatusLabel);
-        Grid.SetColumn(NowPlayingTitleText, 1);
-        titleRow.Children.Add(NowPlayingTitleText);
 
         NowPlayingWorkshopIdText = new TextBlock
         {
             FontSize = 11,
-            LineHeight = 15,
+            LineHeight = 14,
             FontFamily = NowPlayingMonoFont,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
-            Foreground = secondaryBrush
+            Foreground = secondaryBrush,
+            Visibility = Visibility.Collapsed
         };
         Typography.SetNumeralAlignment(NowPlayingWorkshopIdText, FontNumeralAlignment.Tabular);
 
+        var titleStack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 2,
+            Children = { NowPlayingTitleText, NowPlayingWorkshopIdText }
+        };
+
+        var heroRow = new Grid { ColumnSpacing = 8 };
+        heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroRow.Children.Add(NowPlayingThumbButton);
+        Grid.SetColumn(titleStack, 1);
+        heroRow.Children.Add(titleStack);
+
+        // Row 2: Optional single-line classification / series tag
         NowPlayingPathHintText = new TextBlock
         {
             FontSize = 11,
@@ -153,62 +199,33 @@ public sealed partial class MainPage
             Visibility = Visibility.Collapsed
         };
 
-        NowPlayingMetaRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Visibility = Visibility.Collapsed,
-            Children = { NowPlayingWorkshopIdText, NowPlayingPathHintText }
-        };
-
-        var infoStack = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 1,
-            Children = { titleRow, NowPlayingMetaRow }
-        };
-
-        NowPlayingMonitorLabel = new TextBlock
-        {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Typography.SetNumeralAlignment(NowPlayingMonitorLabel, FontNumeralAlignment.Tabular);
-        NowPlayingMonitorFlyout = UiFlyouts.CreateMenu();
-        NowPlayingMonitorFlyout.Placement = FlyoutPlacementMode.TopEdgeAlignedRight;
-        NowPlayingMonitorButton = new DropDownButton
-        {
-            Height = 28,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(6),
-            Visibility = Visibility.Collapsed,
-            Content = NowPlayingMonitorLabel,
-            Flyout = NowPlayingMonitorFlyout
-        };
-        if (ghostDropStyle is not null) NowPlayingMonitorButton.Style = ghostDropStyle;
-        AutomationProperties.SetName(NowPlayingMonitorButton, UiText.Get("切换显示器"));
-
+        // Row 3: Sleek compact action row (Copy | Locate | Inspect)
         NowPlayingCopyIcon = new FontIcon
         {
             Glyph = "\uE8C8",
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center
         };
         NowPlayingCopyLabel = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
-            Text = UiText.Get("复制名称+工坊号")
+            Text = UiText.Get("复制")
         };
         NowPlayingCopyButton = new Button
         {
-            Height = 28,
-            Padding = new Thickness(8, 0, 8, 0),
+            Height = 26,
+            MinHeight = 26,
+            MinWidth = 0,
+            Padding = new Thickness(5, 0, 5, 0),
             CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 5,
+                Spacing = 4,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Children = { NowPlayingCopyIcon, NowPlayingCopyLabel }
             }
         };
@@ -220,22 +237,27 @@ public sealed partial class MainPage
 
         NowPlayingLocateLabel = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
-            Text = UiText.Get("定位到分类")
+            Text = UiText.Get("定位")
         };
         NowPlayingLocateButton = new Button
         {
-            Height = 28,
-            Padding = new Thickness(8, 0, 8, 0),
+            Height = 26,
+            MinHeight = 26,
+            MinWidth = 0,
+            Padding = new Thickness(5, 0, 5, 0),
             CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 5,
+                Spacing = 4,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE8B7", FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    new FontIcon { Glyph = "\uE8B7", FontSize = 11, VerticalAlignment = VerticalAlignment.Center },
                     NowPlayingLocateLabel
                 }
             }
@@ -247,8 +269,10 @@ public sealed partial class MainPage
 
         NowPlayingInspectButton = new Button
         {
-            Width = 28,
-            Height = 28,
+            Width = 26,
+            Height = 26,
+            MinWidth = 26,
+            MinHeight = 26,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { Glyph = "\uE946", FontSize = 12 }
@@ -258,26 +282,21 @@ public sealed partial class MainPage
         AutomationProperties.SetName(NowPlayingInspectButton, UiText.Get("查看当前壁纸详情"));
         ToolTipService.SetToolTip(NowPlayingInspectButton, UiText.Get("点击查看完整壁纸名、工坊号、分类路径与复制选项"));
 
-        var actionsPanel = new StackPanel
+        var actionsRow = new Grid { ColumnSpacing = 4 };
+        actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionsRow.Children.Add(NowPlayingCopyButton);
+        Grid.SetColumn(NowPlayingLocateButton, 1);
+        actionsRow.Children.Add(NowPlayingLocateButton);
+        Grid.SetColumn(NowPlayingInspectButton, 2);
+        actionsRow.Children.Add(NowPlayingInspectButton);
+
+        NowPlayingBar.Child = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { NowPlayingMonitorButton, NowPlayingCopyButton, NowPlayingLocateButton, NowPlayingInspectButton }
+            Spacing = 6,
+            Children = { headerRow, heroRow, NowPlayingPathHintText, actionsRow }
         };
-
-        var rootGrid = new Grid { ColumnSpacing = 10 };
-        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 80 });
-        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        rootGrid.Children.Add(NowPlayingThumbButton);
-        Grid.SetColumn(infoStack, 1);
-        rootGrid.Children.Add(infoStack);
-        Grid.SetColumn(actionsPanel, 2);
-        rootGrid.Children.Add(actionsPanel);
-
-        NowPlayingBar.Child = rootGrid;
     }
 
     private void InitializeNowPlayingHooks()
@@ -481,14 +500,16 @@ public sealed partial class MainPage
         ToolTipService.SetToolTip(NowPlayingTitleText, item.DisplayTitle);
 
         // Workshop ID / local badge + classification path hint
-        NowPlayingMetaRow.Visibility = Visibility.Visible;
+        NowPlayingWorkshopIdText.Visibility = Visibility.Visible;
         if (item.WorkshopId is { Length: > 0 } wid)
         {
-            NowPlayingWorkshopIdText.Text = UiText.IsEnglish ? $"ID: {wid}" : $"工坊号: {wid}";
+            NowPlayingWorkshopIdText.Text = $"ID {wid}";
+            ToolTipService.SetToolTip(NowPlayingWorkshopIdText, UiText.IsEnglish ? $"Workshop ID: {wid}" : $"工坊号: {wid}");
         }
         else
         {
             NowPlayingWorkshopIdText.Text = UiText.Get("本地壁纸");
+            ToolTipService.SetToolTip(NowPlayingWorkshopIdText, null);
         }
 
         string? pathHint = null;
@@ -498,8 +519,9 @@ public sealed partial class MainPage
             if (!string.IsNullOrWhiteSpace(plan.DisplayPath))
                 pathHint = plan.DisplayPath;
         }
-        NowPlayingPathHintText.Text = pathHint is not null ? $"· {pathHint}" : "";
-        NowPlayingPathHintText.Visibility = !string.IsNullOrEmpty(pathHint) && !_nowPlayingCompact
+        NowPlayingPathHintText.Text = pathHint ?? "";
+        ToolTipService.SetToolTip(NowPlayingPathHintText, pathHint);
+        NowPlayingPathHintText.Visibility = !string.IsNullOrEmpty(pathHint)
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -520,9 +542,7 @@ public sealed partial class MainPage
         if (_nowPlayingCopyTimer is null)
         {
             NowPlayingCopyIcon.Glyph = "\uE8C8";
-            NowPlayingCopyLabel.Text = item.WorkshopId is not null
-                ? UiText.Get("复制名称+工坊号")
-                : UiText.Get("复制名称");
+            NowPlayingCopyLabel.Text = UiText.Get("复制");
         }
         ToolTipService.SetToolTip(NowPlayingCopyButton, item.WorkshopId is not null
             ? UiText.Get("一键复制「壁纸名 + 工坊号」分享给好友（右键可单选复制）")
@@ -574,7 +594,8 @@ public sealed partial class MainPage
         NowPlayingStatusLabel.Text = UiText.Get("当前播放");
         NowPlayingTitleText.Text = UiText.Get("未检测到正在播放的壁纸");
         ToolTipService.SetToolTip(NowPlayingTitleText, UiText.Get("启动 Wallpaper Engine 或在库中切换一张壁纸后将自动显示"));
-        NowPlayingMetaRow.Visibility = Visibility.Collapsed;
+        NowPlayingWorkshopIdText.Visibility = Visibility.Collapsed;
+        NowPlayingPathHintText.Visibility = Visibility.Collapsed;
         NowPlayingMonitorButton.Visibility = Visibility.Collapsed;
         NowPlayingCopyButton.IsEnabled = false;
         NowPlayingLocateButton.IsEnabled = false;
@@ -678,21 +699,6 @@ public sealed partial class MainPage
         }
     }
 
-    private void NowPlayingBar_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (e.NewSize.Width <= 0 || NowPlayingCopyLabel is null) return;
-        bool compact = App.Current.IsDockMode || e.NewSize.Width < 620;
-        if (_nowPlayingCompact == compact && e.PreviousSize.Width > 0) return;
-        _nowPlayingCompact = compact;
-        NowPlayingCopyLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        NowPlayingLocateLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        NowPlayingCopyButton.Padding = compact ? new Thickness(7, 0, 7, 0) : new Thickness(8, 0, 8, 0);
-        NowPlayingLocateButton.Padding = compact ? new Thickness(7, 0, 7, 0) : new Thickness(8, 0, 8, 0);
-        NowPlayingPathHintText.Visibility = !compact && !string.IsNullOrEmpty(NowPlayingPathHintText.Text)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-    }
-
     private void ApplyNowPlayingTheme(ThemeService theme)
     {
         if (NowPlayingBar is null || NowPlayingThumbButton is null) return;
@@ -776,15 +782,7 @@ public sealed partial class MainPage
 
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         NowPlayingCopyIcon.Glyph = "\uE73E";
-        NowPlayingCopyLabel.Text = kind switch
-        {
-            WallpaperCopyKind.TitleOnly => UiText.Get("已复制壁纸名"),
-            WallpaperCopyKind.WorkshopIdOnly => UiText.Get("已复制工坊号"),
-            _ => UiText.Get("已复制")
-        };
-
-        if (_nowPlayingCompact)
-            ShowToastNotification(UiText.Get("已复制"), copied);
+        NowPlayingCopyLabel.Text = UiText.Get("已复制");
 
         StopNowPlayingCopyTimer();
         _nowPlayingCopyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
@@ -807,8 +805,7 @@ public sealed partial class MainPage
         StopNowPlayingCopyTimer();
         if (!CanTouchUi) return;
         NowPlayingCopyIcon.Glyph = "\uE8C8";
-        bool hasId = _nowPlayingSnapshot.ActiveItem?.WorkshopId is not null;
-        NowPlayingCopyLabel.Text = hasId ? UiText.Get("复制名称+工坊号") : UiText.Get("复制名称");
+        NowPlayingCopyLabel.Text = UiText.Get("复制");
     }
 
     private void NowPlayingInspect_Click(object sender, RoutedEventArgs e)
@@ -1022,7 +1019,7 @@ public sealed partial class MainPage
 
         var flyout = new Flyout
         {
-            Placement = FlyoutPlacementMode.TopEdgeAlignedRight,
+            Placement = FlyoutPlacementMode.RightEdgeAlignedBottom,
             Content = root
         };
         UiFlyouts.Decorate(flyout);
