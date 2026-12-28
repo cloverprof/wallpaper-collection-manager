@@ -140,6 +140,7 @@
     <Compile Include="..\..\WallArchivist\Services\GalleryCollectionSync.cs" Link="GalleryCollectionSync.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiBatchCoalescer.cs" Link="UiBatchCoalescer.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperSwitchHistory.cs" Link="WallpaperSwitchHistory.cs" />
+    <Compile Include="..\..\WallArchivist\Services\NowPlayingAndCopyLogic.cs" Link="NowPlayingAndCopyLogic.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopSubscriptions*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
