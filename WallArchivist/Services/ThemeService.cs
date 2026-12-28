@@ -90,6 +90,8 @@ public sealed partial class ThemeService : IThemeService
     internal bool SecondaryLiveGlassYielded => _secondaryGlassYield;
     internal event Action? MainGlassLookApplied;
 
+    internal void NotifySecondaryGlassLookApplied() => _mainLookInvalidatedBySecondary = true;
+
     /// <summary>
     /// Temporarily yields MainWindow's live-glass priority to a foreground secondary window without
     /// detaching MainWindow's rf-glass SwapChain/DComp target or churning SystemBackdrop.
@@ -111,7 +113,9 @@ public sealed partial class ThemeService : IThemeService
             if (!yield && !_mainWindowActive && Glass.Attached)
             {
                 // Keep MainWindow's watch parked while unfocused (e.g. user switched to Chrome)
-                // instead of forcing a background wa_glass_apply + GPU blur.
+                // instead of forcing a background wa_glass_apply + GPU blur, and mark look dirty
+                // so SetMainWindowActive(true) reconciles LookParams + FreezeBehind on return.
+                _mainLookInvalidatedBySecondary = true;
                 Glass.InvalidateAppliedCache();
                 Glass.SetWindowActive(false);
                 return;

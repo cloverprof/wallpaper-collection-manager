@@ -80,7 +80,8 @@ internal readonly record struct WindowMaterialSignature(
     bool LiveGlassAttached = false,
     double? BackdropLuma = null,
     int Refraction = 69,
-    int Saturation = 62)
+    int Saturation = 62,
+    bool LiveGlassRequested = false)
 {
     private static double GentleCurve(double t) => 0.55 * t + 0.45 * t * t;
 
@@ -465,6 +466,15 @@ internal static class DesktopGlassWatchPolicy
         isMinimizedOrHidden
         || (!isActive && status > 0)
         || (!isActive && isOccluded);
+
+    /// <summary>
+    /// Returns true only when a secondary window may write its LookParams to rf-glass during Sync().
+    /// Already-attached unfocused secondary windows MUST NOT call wa_glass_apply while MainWindow
+    /// (or another foreground window) owns rf-glass's process-global LookParams; instead they defer
+    /// resync until Activated.
+    /// </summary>
+    internal static bool ShouldApplySecondaryLookInSync(bool isActive, bool alreadyAttached) =>
+        isActive || !alreadyAttached;
 }
 
 internal readonly record struct WindowBoundsRect(int Left, int Top, int Right, int Bottom)

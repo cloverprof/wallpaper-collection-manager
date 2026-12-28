@@ -243,15 +243,6 @@ public sealed class SessionStateStore : IDisposable
     internal const int DefaultDebounceMs = 400;
     internal const int MaxFileBytes = 4 * 1024 * 1024;
 
-    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     private readonly string _filePath;
     private readonly int _debounceMs;
     private readonly object _stateGate = new();

@@ -38,6 +38,24 @@ internal static class V14PerfRound3Checks
             && DesktopGlassWatchPolicy.ShouldParkTimer(status: 0, isActive: false, isMinimizedOrHidden: false, isOccluded: true),
             "V14R3 GlassPolicy: Unfocused Starting window polls only when unoccluded and parks immediately when covered");
 
+        // 1b. DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync prevents unfocused secondary Sync()
+        //     from clobbering rf-glass process-global LookParams owned by foreground MainWindow.
+        check(DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(isActive: true, alreadyAttached: true)
+            && DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(isActive: true, alreadyAttached: false)
+            && DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(isActive: false, alreadyAttached: false)
+            && !DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(isActive: false, alreadyAttached: true),
+            "V14R3 GlassPolicy: Already-attached unfocused secondary skips wa_glass_apply during Sync() to protect MainWindow LookParams");
+
+        // 1c. WindowMaterialSignature invalidates when toggling MainWindowOnlyLiveGlass / RealtimeGlass
+        //     even while LiveGlassAttached is still true on already-open secondary windows.
+        var sigLiveOn = new WindowMaterialSignature(
+            IsLight: false, Finish: WindowFinish.Glass, Translucent: true,
+            CanvasColor: new ArgbColor(255, 7, 29, 41), Surface: 38, Frost: 31, Tint: 45,
+            LiveGlassAttached: true, LiveGlassRequested: true);
+        var sigMainOnlyToggled = sigLiveOn with { LiveGlassRequested = false };
+        check(sigLiveOn != sigMainOnlyToggled,
+            "V14R3 GlassSig: Toggling MainWindowOnlyLiveGlass/RealtimeGlass invalidates WindowMaterialSignature on already-open secondary windows");
+
         // 2. DesktopGlassOcclusionMath pure geometry checks.
         var target = new WindowBoundsRect(100, 100, 1100, 800);
         var coveringFg = new WindowBoundsRect(0, 0, 1920, 1080);
@@ -325,6 +343,84 @@ internal static class V14PerfRound3Checks
         string pbRef = JsonSerializer.Serialize(playback, reflectionDefault);
         check(string.Equals(pbSg, pbRef, StringComparison.Ordinal),
             "V14R3 JsonParity: LibraryBackupStore.PlaybackSettings preserves default PascalCase wire format");
+
+        // 2j. HdExport, NamingPresets (typed generic enum converters, zero reflection JsonStringEnumConverter),
+        //     PinnedItemsPayload, and WallpaperFxStore.PersistedFxDocument byte-for-byte parity.
+        bool noNonGenericEnumConv = AppStoresJsonContext.HdExport.Options.Converters.All(c => c.GetType() != typeof(JsonStringEnumConverter))
+            && AppStoresJsonContext.NamingPresets.Options.Converters.All(c => c.GetType() != typeof(JsonStringEnumConverter));
+        check(noNonGenericEnumConv,
+            "V14R3 JsonSourceGen: HdExport and NamingPresets use typed JsonStringEnumConverter<TEnum> with zero non-generic reflection converter");
+
+        var reflectionWebStringEnums = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            WriteIndented = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            Converters = { new JsonStringEnumConverter() },
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+
+        var hdPrefs = new WallpaperHdExportPreferences
+        {
+            Version = 1,
+            LastExportDirectory = @"D:\导出\壁纸",
+            ImageFormat = ExportImageFormat.Webp,
+            ResolutionPreset = ExportResolutionPreset.Qhd1440p,
+            CustomWidth = 2560,
+            CustomHeight = 1440,
+            ConvertTexToPng = false,
+            UnpackFilter = "Visual"
+        };
+        string hdSg = JsonSerializer.Serialize(hdPrefs, AppStoresJsonContext.HdExport.WallpaperHdExportPreferences);
+        string hdRef = JsonSerializer.Serialize(hdPrefs, reflectionWebStringEnums);
+        var hdBack = JsonSerializer.Deserialize(hdSg, AppStoresJsonContext.HdExport.WallpaperHdExportPreferences);
+        check(string.Equals(hdSg, hdRef, StringComparison.Ordinal) && hdBack == hdPrefs,
+            "V14R3 JsonParity: WallpaperHdExportPreferences matches reflection byte-for-byte with typed enum converters");
+
+        var namingDoc = new WallpaperNamingPresetsDocument
+        {
+            SchemaVersion = 1,
+            ActivePresetId = "p1",
+            LastRule = new WallpaperNamingPersistedRule(WallpaperNamingMode.Replace, [FacetKind.Work, FacetKind.Character], " · ", true, false, true, false),
+            Presets = [new WallpaperNamingPreset("p1", "角色替换", new WallpaperNamingPersistedRule(WallpaperNamingMode.Prefix, [FacetKind.Scenery]), new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero))]
+        };
+        string namingSg = JsonSerializer.Serialize(namingDoc, AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
+        string namingRef = JsonSerializer.Serialize(namingDoc, reflectionWebStringEnums);
+        var namingBack = JsonSerializer.Deserialize(namingSg, AppStoresJsonContext.NamingPresets.WallpaperNamingPresetsDocument);
+        check(string.Equals(namingSg, namingRef, StringComparison.Ordinal) && namingBack?.Presets.Length == 1 && namingBack.LastRule?.Mode == WallpaperNamingMode.Replace,
+            "V14R3 JsonParity: WallpaperNamingPresetsDocument matches reflection byte-for-byte with typed enum converters");
+
+        var pinnedPayload = new PinnedItemsPayload(1, new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["all"] = ["folder:Work:waves", "workshop:1001"]
+        });
+        var reflectionPinnedWrite = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+        string pinSg = JsonSerializer.Serialize(pinnedPayload, ClassificationJsonContext.PinnedWrite.PinnedItemsPayload);
+        string pinRef = JsonSerializer.Serialize(pinnedPayload, reflectionPinnedWrite);
+        var pinBack = JsonSerializer.Deserialize(Encoding.UTF8.GetBytes(pinSg), ClassificationJsonContext.PinnedRead.PinnedItemsPayload);
+        check(string.Equals(pinSg, pinRef, StringComparison.Ordinal) && pinBack?.Scopes["all"].Count == 2,
+            "V14R3 JsonParity: PinnedItemsPayload matches reflection byte-for-byte on write & case-insensitive read");
+
+        var fxDoc = new WallpaperFxStore.PersistedFxDocument
+        {
+            Version = 1,
+            ProfilesByWallpaper = new Dictionary<string, WallpaperFxProfile>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["workshop:777"] = new WallpaperFxProfile { Enabled = true, Temperature = 12.5, VignetteStrength = 25.0 }
+            },
+            CustomFxRecipes = [new CustomFxRecipe { Id = "r1", Name = "夜景微调", FxProfile = new WallpaperFxProfile { Enabled = true, NightDim = 18.0 }, CreatedUtc = new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero), UpdatedUtc = new DateTimeOffset(2026, 12, 20, 0, 0, 0, TimeSpan.Zero) }]
+        };
+        string fxSg = JsonSerializer.Serialize(fxDoc, AppStoresJsonContext.FxStore.PersistedFxDocument);
+        string fxRef = JsonSerializer.Serialize(fxDoc, reflectionVault);
+        var fxBack = JsonSerializer.Deserialize(fxSg, AppStoresJsonContext.FxStore.PersistedFxDocument);
+        check(string.Equals(fxSg, fxRef, StringComparison.Ordinal) && fxBack?.ProfilesByWallpaper.ContainsKey("workshop:777") == true && fxBack.CustomFxRecipes.Count == 1,
+            "V14R3 JsonParity: WallpaperFxStore.PersistedFxDocument matches reflection byte-for-byte");
     }
 
     private static void CheckJsonSourceGeneratorAllocationAndLatency(Action<bool, string> check)
@@ -442,18 +538,22 @@ internal static class V14PerfRound3Checks
         int swapIdx = materialHelperCs.IndexOf("window.SystemBackdrop = next;", StringComparison.Ordinal);
         int deferredStopIdx = materialHelperCs.IndexOf("glassToStopAfterBackdropSwap?.Stop();", StringComparison.Ordinal);
         check(materialHelperCs.Contains("!theme.Current.MainWindowOnlyLiveGlass", StringComparison.Ordinal)
+            && materialHelperCs.Contains("LiveGlassRequested: theme.Current.RealtimeGlass && !theme.Current.MainWindowOnlyLiveGlass", StringComparison.Ordinal)
+            && materialHelperCs.Contains("DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(", StringComparison.Ordinal)
+            && materialHelperCs.Contains("theme.NotifySecondaryGlassLookApplied();", StringComparison.Ordinal)
             && materialHelperCs.Contains("EnsureLifecycleHooks(", StringComparison.Ordinal)
             && materialHelperCs.Contains("window.Activated -= actHandler;", StringComparison.Ordinal)
             && materialHelperCs.Contains("appWindow.Changed -= changedHandler;", StringComparison.Ordinal)
             && materialHelperCs.Contains("MainGlassLookApplied -= mainLookHandler;", StringComparison.Ordinal)
             && swapIdx > 0 && deferredStopIdx > swapIdx,
-            "V14R3 Guard: WindowMaterialHelper honors MainWindowOnlyLiveGlass, swaps backdrop before Stop(), and unsubscribes all lifecycle hooks on Detach()");
+            "V14R3 Guard: WindowMaterialHelper tracks LiveGlassRequested, protects MainWindow LookParams during unfocused Sync, swaps backdrop before Stop(), and unsubscribes all lifecycle hooks on Detach()");
 
         check(themeServiceCs.Contains("internal void SetMainWindowActive(bool active)", StringComparison.Ordinal)
+            && themeServiceCs.Contains("internal void NotifySecondaryGlassLookApplied()", StringComparison.Ordinal)
             && themeServiceCs.Contains("MainGlassLookApplied?.Invoke();", StringComparison.Ordinal)
             && appCs.Contains("window.Activated += MainWindow_Activated;", StringComparison.Ordinal)
             && materialsCs.Contains("MainWindowOnlyLiveGlass", StringComparison.Ordinal),
-            "V14R3 Guard: MainWindow Activated focus throttling and MainWindowOnlyLiveGlass UI toggle are wired end-to-end");
+            "V14R3 Guard: MainWindow Activated focus throttling, secondary look dirty tracking, and MainWindowOnlyLiveGlass UI toggle are wired end-to-end");
     }
 
     private static VisualStyleIndexDocument BuildSampleVisualStyleDoc(int count)

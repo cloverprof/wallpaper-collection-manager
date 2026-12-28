@@ -300,7 +300,8 @@ internal static class WindowMaterialHelper
         LiveGlassAttached: IsLiveGlassAttached(window),
         BackdropLuma: ResolveBackdropLuma(theme),
         Refraction: theme.Current.Refraction,
-        Saturation: theme.Current.Saturation);
+        Saturation: theme.Current.Saturation,
+        LiveGlassRequested: theme.Current.RealtimeGlass && !theme.Current.MainWindowOnlyLiveGlass);
 
     internal static SecondaryThemeSignature CaptureSecondaryThemeSignature(ThemeService theme, Window? window = null) => new(
         Material: CaptureMaterialSignature(theme, window),
@@ -399,29 +400,46 @@ internal static class WindowMaterialHelper
         if (wantsLiveGlass && !isMinimizedOrHidden && RegisterActiveLiveGlassSecondary(hwnd, isFocused: cache.IsActive))
         {
             var glass = EnsureLiveGlass(window, root, cache);
-            var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
-            // Attach/resume secondary first with freeze-when-behind enabled so rf-glass keeps the
-            // D3D11 device warm and automatically freezes covered/behind MainWindow without
-            // destroying or recreating MainWindow's SwapChain/DComp target.
-            bool applied = glass.Apply(
-                window,
-                theme.Current,
-                light,
-                preserveProcessFreeze: true,
-                lookOverride: secondaryLook,
-                forceFreezeBehind: true);
-            if (applied)
+            if (!DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(cache.IsActive, glass.Attached))
             {
-                cache.LookInvalidatedByMain = false;
-                if (!cache.IsActive)
-                    glass.SetWindowActive(false);
+                // Already attached & unfocused (e.g. MainWindow is foreground during ThemeChanged):
+                // never clobber rf-glass's process-global LookParams from an unfocused secondary window.
+                // Defer secondary LookParams resync until Activated and keep its watcher parked.
+                cache.LookInvalidatedByMain = true;
+                glass.InvalidateAppliedCache();
+                glass.SetWindowActive(false);
                 SyncMainWindowGlassYield(theme);
                 live = glass.Status > 0;
             }
             else
             {
-                UnregisterActiveLiveGlassSecondary(hwnd);
-                SyncMainWindowGlassYield(theme);
+                var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
+                // Attach/resume secondary first with freeze-when-behind enabled so rf-glass keeps the
+                // D3D11 device warm and automatically freezes covered/behind MainWindow without
+                // destroying or recreating MainWindow's SwapChain/DComp target.
+                bool applied = glass.Apply(
+                    window,
+                    theme.Current,
+                    light,
+                    preserveProcessFreeze: true,
+                    lookOverride: secondaryLook,
+                    forceFreezeBehind: true);
+                if (applied)
+                {
+                    cache.LookInvalidatedByMain = false;
+                    if (!cache.IsActive)
+                    {
+                        theme.NotifySecondaryGlassLookApplied();
+                        glass.SetWindowActive(false);
+                    }
+                    SyncMainWindowGlassYield(theme);
+                    live = glass.Status > 0;
+                }
+                else
+                {
+                    UnregisterActiveLiveGlassSecondary(hwnd);
+                    SyncMainWindowGlassYield(theme);
+                }
             }
         }
         else if (wantsLiveGlass && isMinimizedOrHidden)
@@ -671,21 +689,28 @@ internal static class WindowMaterialHelper
                 if (!wantsLive)
                     return;
 
-                RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
                 if (c.LookInvalidatedByMain || c.LiveGlass is null || !c.LiveGlass.Attached)
                 {
-                    if (c.LiveGlass is { } g)
+                    var g = EnsureLiveGlass(w, r, c);
+                    bool light = theme.Mode == ElementTheme.Light;
+                    var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
+                    if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true))
                     {
-                        bool light = theme.Mode == ElementTheme.Light;
-                        var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
-                        if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true))
-                            c.LookInvalidatedByMain = false;
+                        c.LookInvalidatedByMain = false;
+                        RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
+                    }
+                    else
+                    {
+                        UnregisterActiveLiveGlassSecondary(hwnd);
                     }
                 }
                 else
                 {
                     // Returning focus from an external app (e.g. browser): read-only status sync with zero GPU re-blur.
+                    RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
                     c.LiveGlass.SetWindowActive(true);
+                    if (!c.LiveGlass.Attached && c.LiveGlass.Status < 0)
+                        UnregisterActiveLiveGlassSecondary(hwnd);
                 }
                 SyncMainWindowGlassYield(theme);
             };

@@ -60,16 +60,6 @@ internal sealed class WallpaperHdExportPreferencesStore
     internal const string FileName = "hd-export-preferences.json";
     private const int MaxFileBytes = 64 * 1024;
 
-    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() },
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     private readonly string _filePath;
     private readonly object _gate = new();
 

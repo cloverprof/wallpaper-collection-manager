@@ -21,14 +21,6 @@ internal sealed class PinnedItemsStore(string profileDirectory)
     internal const int MaxScopes = 10_000;
     internal const int MaxItemsPerScope = 2_000;
 
-    internal static readonly JsonSerializerOptions ReadJsonOptions = new() { PropertyNameCaseInsensitive = true };
-    internal static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     private readonly object _gate = new();
     private readonly string _path = Path.Combine(
         !string.IsNullOrWhiteSpace(profileDirectory) ? profileDirectory : throw new ArgumentException("Profile directory is required.", nameof(profileDirectory)),

@@ -48,7 +48,13 @@ internal sealed partial class AppStoresJsonContext : JsonSerializerContext
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() },
+        Converters =
+        {
+            new JsonStringEnumConverter<ExportImageFormat>(),
+            new JsonStringEnumConverter<ExportResolutionPreset>(),
+            new JsonStringEnumConverter<WallpaperNamingMode>(),
+            new JsonStringEnumConverter<FacetKind>()
+        },
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 

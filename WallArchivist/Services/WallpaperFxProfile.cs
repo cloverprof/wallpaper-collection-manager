@@ -587,14 +587,6 @@ public sealed class WallpaperFxStore
     internal const string FileName = "wallpaper-fx.json";
     internal const int CurrentSchemaVersion = 1;
 
-    internal static readonly JsonSerializerOptions StoreJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     internal sealed class PersistedFxDocument
     {
         public int Version { get; set; } = CurrentSchemaVersion;

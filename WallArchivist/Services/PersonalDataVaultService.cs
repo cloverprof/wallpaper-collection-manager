@@ -104,14 +104,6 @@ public sealed class PersonalDataVaultService : IDisposable
     internal const long MaxSinglePresetArtworkBytes = 12L * 1024 * 1024;
     internal const long MaxTotalUncompressedBytes = 80L * 1024 * 1024;
 
-    internal static readonly JsonSerializerOptions VaultJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     /// <summary>
     /// Curated allowlist of portable personal JSON/state files inside Library.
     /// Explicitly excludes heavy binary caches (theme-cache/*.jpg), rebuildable scan caches,
