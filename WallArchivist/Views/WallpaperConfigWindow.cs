@@ -8,7 +8,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.UI;
 using WinRT.Interop;
@@ -44,7 +46,7 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly TextBlock _collapsedTitleText;
     private readonly Button _expandButton;
     private readonly SolidColorBrush _barForegroundBrush = new(Colors.White);
-    private readonly SolidColorBrush _expandedBorderBrush = new(Color.FromArgb(62, 255, 255, 255));
+    private readonly LinearGradientBrush _expandedRimBrush = CreateExpandedRimBrush();
     private readonly SolidColorBrush _barBackgroundBrush = new(Color.FromArgb(148, 16, 20, 30));
     private readonly SolidColorBrush _barBorderBrush = new(Color.FromArgb(90, 255, 255, 255));
     private DispatcherTimer? _opacitySaveTimer;
@@ -93,7 +95,7 @@ internal sealed class WallpaperConfigWindow : Window
         {
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            BorderBrush = _expandedBorderBrush,
+            BorderBrush = _expandedRimBrush,
             Background = new SolidColorBrush(Colors.Transparent),
             Child = _panelHost
         };
@@ -258,8 +260,6 @@ internal sealed class WallpaperConfigWindow : Window
             _isVisibleForTrim = true;
             MemoryTrimHelper.RegisterWindowOpened();
         }
-        ApplyThemeSurface();
-        _attachedPanel?.OnHostWindowShown();
         ExpandIfCollapsed(showAfter: false);
         if (_expandedBounds.Width >= 260 && _expandedBounds.Height >= 260)
         {
@@ -277,6 +277,9 @@ internal sealed class WallpaperConfigWindow : Window
         if (IsIconic(_hwnd))
             _ = ShowWindow(_hwnd, SwRestore);
         AppWindow.Show();
+        _lastThemeSignature = null;
+        ApplyThemeSurface();
+        _attachedPanel?.OnHostWindowShown();
         nint insertAfter = _alwaysOnTop ? HwndTopMost : HwndTop;
         _ = SetWindowPos(_hwnd, insertAfter, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
         _ = SetForegroundWindow(_hwnd);
@@ -303,7 +306,7 @@ internal sealed class WallpaperConfigWindow : Window
     public void SetOpacity(double opacity)
     {
         if (!double.IsFinite(opacity)) return;
-        _opacity = Math.Clamp(opacity, .55, 1.0);
+        _opacity = Math.Clamp(opacity, 0.0, 1.0);
         // Debounce disk write while dragging opacity slider so transparency stays 60fps
         if (_opacitySaveTimer is null)
         {
@@ -404,6 +407,7 @@ internal sealed class WallpaperConfigWindow : Window
     private void OnLiveGlassChanged()
     {
         if (_isCleanedUp || !IsWindowVisible(_hwnd)) return;
+        _lastThemeSignature = null;
         ApplyThemeSurface();
     }
 
@@ -418,11 +422,30 @@ internal sealed class WallpaperConfigWindow : Window
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
-        WindowMaterialHelper.SetBrushColor(_expandedBorderBrush, palette.BorderHairline);
+        var (rimTop, rimMid, rimBottom) = GlassControlTokens.ComputeSpecularRimStops(palette, theme.IsHighContrast);
+        SetGradientStopColor(_expandedRimBrush.GradientStops[0], WindowMaterialHelper.ToWinUiColor(rimTop));
+        SetGradientStopColor(_expandedRimBrush.GradientStops[1], WindowMaterialHelper.ToWinUiColor(rimMid));
+        SetGradientStopColor(_expandedRimBrush.GradientStops[2], WindowMaterialHelper.ToWinUiColor(rimBottom));
         WindowMaterialHelper.SetBrushColor(_barBackgroundBrush, palette.PillBackground);
         WindowMaterialHelper.SetBrushColor(_barBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_barForegroundBrush, palette.TextPrimary);
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
+        _attachedPanel?.NotifyHostMaterialChanged();
+    }
+
+    private static LinearGradientBrush CreateExpandedRimBrush()
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        brush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(99, 255, 255, 255) });
+        brush.GradientStops.Add(new GradientStop { Offset = 0.5, Color = Color.FromArgb(62, 255, 255, 255) });
+        brush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(34, 255, 255, 255) });
+        return brush;
+    }
+
+    private static void SetGradientStopColor(GradientStop stop, Color color)
+    {
+        if (stop.Color != color)
+            stop.Color = color;
     }
 
     private void RestoreInitialBounds(WallpaperConfigWindowPreferences prefs)
@@ -554,7 +577,7 @@ internal sealed class WallpaperConfigWindow : Window
         var current = source;
         while (current is not null)
         {
-            if (current is ButtonBase or TextBox or StudioScrubberBar or ComboBox or ToggleSwitch or RangeBase or Thumb)
+            if (current is ButtonBase or TextBox or StudioScrubberBar or ToggleTileCard or NumericScrubPill or SegmentedIconStrip or ColorTintPad2D or ComboBox or ToggleSwitch or RangeBase or Thumb)
                 return true;
             current = VisualTreeHelper.GetParent(current);
         }

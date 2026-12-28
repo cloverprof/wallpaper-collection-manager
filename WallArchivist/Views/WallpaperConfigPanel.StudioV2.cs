@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -75,12 +76,18 @@ internal sealed partial class WallpaperConfigPanel
     private MonitorFramingCanvas? _framingCanvas;
     private FrameworkElement? _framingStudioRoot;
     private FrameworkElement? _colorStudioRoot;
+    private Expander? _rawAlignmentExpander;
     private TextBlock? _framingMonitorBadgeText;
     private TextBlock? _framingWallpaperBadgeText;
     private TextBlock? _framingReadoutText;
-    private StudioScrubberBar? _framingZoomSlider;
+    private NumericScrubPill? _framingXPill;
+    private NumericScrubPill? _framingYPill;
+    private NumericScrubPill? _framingZoomPill;
     private ToggleButton? _framingStepToggle;
     private ToggleButton? _framingFlipToggle;
+    private ColorTintPad2D? _colorTintPad;
+    private NumericScrubPill? _tempPill;
+    private NumericScrubPill? _tintPill;
     private bool _framingMicroStep;
     private DetectedFace? _cachedFace;
     private string? _cachedFaceImagePath;
@@ -156,14 +163,10 @@ internal sealed partial class WallpaperConfigPanel
 
     private void ApplyStudioV2ThemeBrushes()
     {
-        PaintSurface();
+        PaintSurface(applyPanelBackground: _isFloatingMode);
         var theme = ThemeService.Active;
         bool light = theme.Mode == ElementTheme.Light;
-        var accent = theme.AccentColor;
-        if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
-            accent = primaryBrush.Color;
-        if (accent.A == 0)
-            accent = ThemeService.Brush("TextPrimaryBrush").Color;
+        var accent = ResolveAccentColor(theme);
 
         AlertInfoBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)42, accent.R, accent.G, accent.B);
         _thumbImage.Stretch = Stretch.Uniform;
@@ -199,23 +202,21 @@ internal sealed partial class WallpaperConfigPanel
             DividerBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(36, 255, 255, 255);
             SwatchBorderBrush.Color = light ? Color.FromArgb(90, 15, 23, 42) : Color.FromArgb(120, 255, 255, 255);
 
-            _studioCardBgBrush.Color = light ? Color.FromArgb(115, 241, 245, 249) : Color.FromArgb(14, 255, 255, 255);
-            _studioCardBorderBrush.Color = light ? Color.FromArgb(36, 15, 23, 42) : Color.FromArgb(26, 255, 255, 255);
-            _studioChipBgBrush.Color = light ? Color.FromArgb(95, 226, 232, 240) : Color.FromArgb(20, 255, 255, 255);
-            _studioTagBgBrush.Color = light ? Color.FromArgb(140, 226, 232, 240) : Color.FromArgb(42, 255, 255, 255);
-            _studioMutedFgBrush.Color = light ? Color.FromArgb(255, 71, 85, 105) : Color.FromArgb(255, 198, 208, 222);
-            _studioAccentTintBrush.Color = Color.FromArgb(light ? (byte)34 : (byte)48, accent.R, accent.G, accent.B);
-            _studioAccentBorderBrush.Color = Color.FromArgb(light ? (byte)130 : (byte)145, accent.R, accent.G, accent.B);
+            _studioCardBgBrush.Color = _glassBrushes.Card.Color;
+            _studioCardBorderBrush.Color = _glassBrushes.Border.Color;
+            _studioChipBgBrush.Color = _glassBrushes.Card.Color;
+            _studioTagBgBrush.Color = _glassBrushes.Card.Color;
+            _studioMutedFgBrush.Color = _glassBrushes.TextSecondary.Color;
+            _studioAccentTintBrush.Color = _glassBrushes.CardOn.Color;
+            _studioAccentBorderBrush.Color = _glassBrushes.BorderHover.Color;
 
-            _studioSegmentTrackBgBrush.Color = light ? Color.FromArgb(24, 15, 23, 42) : Color.FromArgb(56, 8, 13, 22);
-            _studioSegmentBorderBrush.Color = light ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(34, 255, 255, 255);
-            _studioSegmentActiveBgBrush.Color = light
-                ? Color.FromArgb(42, accent.R, accent.G, accent.B)
-                : Color.FromArgb(54, accent.R, accent.G, accent.B);
-            _studioPresetBgBrush.Color = light ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(16, 255, 255, 255);
-            _studioGhostHoverBrush.Color = light ? Color.FromArgb(16, 15, 23, 42) : Color.FromArgb(20, 255, 255, 255);
-            _studioGhostPressedBrush.Color = light ? Color.FromArgb(26, 15, 23, 42) : Color.FromArgb(30, 255, 255, 255);
-            _studioHairlineBrush.Color = light ? Color.FromArgb(30, 15, 23, 42) : Color.FromArgb(28, 255, 255, 255);
+            _studioSegmentTrackBgBrush.Color = _glassBrushes.Card.Color;
+            _studioSegmentBorderBrush.Color = _glassBrushes.Border.Color;
+            _studioSegmentActiveBgBrush.Color = _glassBrushes.CardOn.Color;
+            _studioPresetBgBrush.Color = _glassBrushes.Card.Color;
+            _studioGhostHoverBrush.Color = _glassBrushes.CardHover.Color;
+            _studioGhostPressedBrush.Color = _glassBrushes.CardPressed.Color;
+            _studioHairlineBrush.Color = WindowMaterialHelper.ToWinUiColor(_panelPalette.BorderHairline);
         }
 
         SyncWorkspaceTabTheme();
@@ -234,12 +235,18 @@ internal sealed partial class WallpaperConfigPanel
         _fxTourTarget = _recipeShelf = null;
         _framingStudioRoot = null;
         _colorStudioRoot = null;
+        _rawAlignmentExpander = null;
         _framingMonitorBadgeText = null;
         _framingWallpaperBadgeText = null;
         _framingReadoutText = null;
-        _framingZoomSlider = null;
+        _framingXPill = null;
+        _framingYPill = null;
+        _framingZoomPill = null;
         _framingStepToggle = null;
         _framingFlipToggle = null;
+        _colorTintPad = null;
+        _tempPill = null;
+        _tintPill = null;
         _shadowMoodSlider = null;
         _shadowMoodValueText = null;
         _recipeChipsHost = null;
@@ -388,6 +395,52 @@ internal sealed partial class WallpaperConfigPanel
         _framingCanvas.FramingChanged += OnCanvasFramingChanged;
         root.Children.Add(_framingCanvas);
 
+        // §2.4: Compact [X] [Y] [缩放] numeric scrub pill triplet directly under MonitorFramingCanvas
+        WallpaperFramingState EnsureFreeFramingState()
+        {
+            var cur = WallpaperFramingState.FromPropertyMap(_values);
+            if (cur.Alignment != WallpaperAlignmentMode.Free)
+            {
+                var layout = WallpaperFramingMath.ComputeLayout(_activeMonitorGeom, _activeWallpaperAspect, cur);
+                cur = WallpaperFramingMath.FromImageRect(_activeMonitorGeom, _activeWallpaperAspect, layout.ImageRect, cur.FlipHorizontal);
+            }
+            return cur;
+        }
+
+        _framingXPill = new NumericScrubPill(UiText.Get("X"), 0, 100, 0.5, 50, v => $"{v:0.#}%", _glassBrushes, UiText.Get("水平"));
+        _framingYPill = new NumericScrubPill(UiText.Get("Y"), 0, 100, 0.5, 50, v => $"{v:0.#}%", _glassBrushes, UiText.Get("垂直"));
+        _framingZoomPill = new NumericScrubPill(UiText.Get("缩放"), WallpaperFramingMath.MinZoom, WallpaperFramingMath.MaxZoom, 0.5, 100, v => $"{v:0.#}%", _glassBrushes, UiText.Get("缩放"));
+        WireScrubSource(_framingXPill, fx: false);
+        WireScrubSource(_framingYPill, fx: false);
+        WireScrubSource(_framingZoomPill, fx: false);
+
+        _framingXPill.Edited += (v, immediate) =>
+        {
+            if (_suppressEvents) return;
+            var next = (EnsureFreeFramingState() with { Alignment = WallpaperAlignmentMode.Free, AlignmentX = Math.Round(v, 1) }).Clamped();
+            ApplyFramingStateToPanel(next, immediate);
+        };
+        _framingYPill.Edited += (v, immediate) =>
+        {
+            if (_suppressEvents) return;
+            var next = (EnsureFreeFramingState() with { Alignment = WallpaperAlignmentMode.Free, AlignmentY = Math.Round(v, 1) }).Clamped();
+            ApplyFramingStateToPanel(next, immediate);
+        };
+        _framingZoomPill.Edited += (v, immediate) =>
+        {
+            if (_suppressEvents) return;
+            var next = (EnsureFreeFramingState() with { Alignment = WallpaperAlignmentMode.Free, AlignmentZoom = Math.Round(v, 1) }).Clamped();
+            ApplyFramingStateToPanel(next, immediate);
+        };
+
+        var framingPillRow = new Grid { ColumnSpacing = 8 };
+        for (int c = 0; c < 3; c++)
+            framingPillRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        SetColumn(_framingXPill, 0); framingPillRow.Children.Add(_framingXPill);
+        SetColumn(_framingYPill, 1); framingPillRow.Children.Add(_framingYPill);
+        SetColumn(_framingZoomPill, 2); framingPillRow.Children.Add(_framingZoomPill);
+        root.Children.Add(framingPillRow);
+
         // 5 One-Click Smart Fit Buttons: 3 equal columns on row 1, 2 equal (50%/50%) columns on row 2
         var smartFitHost = new StackPanel { Spacing = 4 };
         var smartFitRow1 = new Grid { ColumnSpacing = 4 };
@@ -462,26 +515,6 @@ internal sealed partial class WallpaperConfigPanel
         zoomHeader.Children.Add(_framingFlipToggle);
         zoomStack.Children.Add(zoomHeader);
 
-        _framingZoomSlider = MakeScrubber(UiText.Get("缩放"), WallpaperFramingMath.MinZoom,
-            WallpaperFramingMath.MaxZoom, .1, 100, x => $"{x:0.0}%");
-        _framingZoomSlider.Edited += (x, immediate) =>
-        {
-            if (_suppressEvents) return;
-            var cur = WallpaperFramingState.FromPropertyMap(_values);
-            if (cur.Alignment != WallpaperAlignmentMode.Free)
-            {
-                var layout = WallpaperFramingMath.ComputeLayout(_activeMonitorGeom, _activeWallpaperAspect, cur);
-                cur = WallpaperFramingMath.FromImageRect(_activeMonitorGeom, _activeWallpaperAspect, layout.ImageRect, cur.FlipHorizontal);
-            }
-            var next = (cur with
-            {
-                Alignment = WallpaperAlignmentMode.Free,
-                AlignmentZoom = Math.Round(x, 1)
-            }).Clamped();
-            ApplyFramingStateToPanel(next, immediate);
-        };
-        zoomStack.Children.Add(_framingZoomSlider);
-
         // Compact Nudge Pad row (±0.5% / ±0.1%)
         var nudgeRow = new Grid { ColumnSpacing = 4 };
         nudgeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -492,7 +525,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = UiText.Get("微调"),
             FontSize = 12,
-            Opacity = 0.85,
+            Foreground = _glassBrushes.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center
         });
 
@@ -813,8 +846,12 @@ internal sealed partial class WallpaperConfigPanel
 
     private void UpdateFramingReadoutAndSlider(WallpaperFramingState state)
     {
-        if (_framingZoomSlider is not null)
-            _framingZoomSlider.Value = Math.Clamp(state.AlignmentZoom, WallpaperFramingMath.MinZoom, WallpaperFramingMath.MaxZoom);
+        if (_framingXPill is not null)
+            _framingXPill.Value = Math.Clamp(state.AlignmentX, 0, 100);
+        if (_framingYPill is not null)
+            _framingYPill.Value = Math.Clamp(state.AlignmentY, 0, 100);
+        if (_framingZoomPill is not null)
+            _framingZoomPill.Value = Math.Clamp(state.AlignmentZoom, WallpaperFramingMath.MinZoom, WallpaperFramingMath.MaxZoom);
         if (_framingFlipToggle is not null)
             _framingFlipToggle.IsChecked = state.FlipHorizontal;
         if (_framingReadoutText is not null)
@@ -867,13 +904,17 @@ internal sealed partial class WallpaperConfigPanel
         recipeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         recipeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        recipeHeader.Children.Add(new TextBlock
+        var recipeTitle = new TextBlock
         {
             Text = UiText.Get("自定义滤镜"),
             FontSize = 13,
+            LineHeight = 18,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        RegisterScrolledShadowTarget(recipeTitle);
+        recipeHeader.Children.Add(recipeTitle);
 
         var importRecipeBtn = new Button
         {
@@ -916,7 +957,16 @@ internal sealed partial class WallpaperConfigPanel
         moodTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         moodTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        moodTop.Children.Add(new TextBlock { Text = UiText.Get("光影"), FontSize = 16, FontWeight = FontWeights.SemiBold });
+        var lightHeader = new TextBlock
+        {
+            Text = UiText.Get("光影"),
+            FontSize = 15,
+            LineHeight = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextPrimary
+        };
+        RegisterScrolledShadowTarget(lightHeader);
+        moodTop.Children.Add(lightHeader);
 
         _shadowMoodValueText = new TextBlock
         {
@@ -1216,7 +1266,7 @@ internal sealed partial class WallpaperConfigPanel
             {
                 Text = UiText.Get("没有匹配的滤镜，试试其他关键词或分类。"),
                 FontSize = 12,
-                Opacity = 0.82,
+                Foreground = _glassBrushes.TextSecondary,
                 Margin = new Thickness(4, 8, 4, 8)
             });
             return;
@@ -1265,7 +1315,7 @@ internal sealed partial class WallpaperConfigPanel
             {
                 Text = desc.GetDescription(),
                 FontSize = 12,
-                Opacity = 0.85,
+                Foreground = _glassBrushes.TextSecondary,
                 TextWrapping = TextWrapping.Wrap
             });
             SetColumn(textCol, 1);
@@ -1673,13 +1723,18 @@ internal sealed partial class WallpaperConfigPanel
 
         var titleCol = new StackPanel { Spacing = 3 };
         var titleRow = new StackPanel { Spacing = 4 };
-        titleRow.Children.Add(new TextBlock
+        var fxTitle = new TextBlock
         {
             Text = UiText.Get("桌面 GPU 氛围滤镜"),
-            FontSize = 17, TextWrapping = TextWrapping.Wrap,
+            FontSize = 15,
+            LineHeight = 20,
+            TextWrapping = TextWrapping.Wrap,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        RegisterScrolledShadowTarget(fxTitle);
+        titleRow.Children.Add(fxTitle);
 
         _fxStatusBadgeText = new TextBlock { FontSize = 12, Foreground = _studioMutedFgBrush };
         _fxStatusBadge = new Border
@@ -1746,7 +1801,7 @@ internal sealed partial class WallpaperConfigPanel
             Text = UiText.Get("桌面滤镜已从托盘暂停，当前调整会保存但暂不会显示在桌面上。"),
             FontSize = 12,
             LineHeight = 18,
-            Opacity = 0.88,
+            Foreground = _glassBrushes.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -1859,26 +1914,71 @@ internal sealed partial class WallpaperConfigPanel
         presetSection.Children.Add(presetGrid);
         stack.Children.Add(presetSection);
 
-        // Group 1: Color & Tone (色温、色调、黑点、护眼压暗、光学暗角)
+        // Group 1: Color & Tone (ColorTintPad2D Temp×Tint + BlackPoint, NightDim, Vignette)
         var tonePanel = new StackPanel { Spacing = 8 };
-        tonePanel.Children.Add(CreateFxSliderControl(
-            UiText.Get("色温"),
-            UiText.Get("左拉偏冷月光蓝，右拉偏暖琥珀光；适合统一桌面冷暖氛围。"),
-            -100, 100, 1, 0,
-            p => p.Temperature, (p, v) => p.Temperature = v,
-            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Temperature));
-        tonePanel.Children.Add(CreateFxSliderControl(
-            UiText.Get("色调"),
-            UiText.Get("左拉偏青绿，右拉偏玫红；用于校正偏色或打造空气感粉调。"),
-            -100, 100, 1, 0,
-            p => p.Tint, (p, v) => p.Tint = v,
-            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Tint));
+
+        // §2.6: Flagship 2-D Temperature × Tint pad + paired [色温] [色调] NumericScrubPills
+        _colorTintPad = new ColorTintPad2D(_glassBrushes);
+        _colorTintPad.SyncTheme(_panelPalette, ThemeService.Active.IsHighContrast);
+        WireScrubSource(_colorTintPad, fx: true);
+
+        _tempPill = new NumericScrubPill(
+            UiText.Get("色温"), -100, 100, 1, 0,
+            v => v > 0 ? $"+{v:0}" : $"{v:0}",
+            _glassBrushes,
+            UiText.Get("左拉偏冷月光蓝，右拉偏暖琥珀光；适合统一桌面冷暖氛围。"));
+        _tintPill = new NumericScrubPill(
+            UiText.Get("色调"), -100, 100, 1, 0,
+            v => v > 0 ? $"+{v:0}" : $"{v:0}",
+            _glassBrushes,
+            UiText.Get("左拉偏青绿，右拉偏玫红；用于校正偏色或打造空气感粉调。"));
+        WireScrubSource(_tempPill, fx: true);
+        WireScrubSource(_tintPill, fx: true);
+
+        _colorTintPad.Edited += (temp, tint, isCommit) =>
+        {
+            if (_suppressFxEvents) return;
+            _fxProfile.Temperature = Math.Round(temp, 2);
+            _fxProfile.Tint = Math.Round(tint, 2);
+            if (_tempPill is not null) _tempPill.Value = _fxProfile.Temperature;
+            if (_tintPill is not null) _tintPill.Value = _fxProfile.Tint;
+            OnFxProfileEdited(immediate: isCommit, autoEnable: !(isCommit && _fxProfile.Temperature == 0 && _fxProfile.Tint == 0));
+        };
+        _tempPill.Edited += (v, isCommit) =>
+        {
+            if (_suppressFxEvents) return;
+            _fxProfile.Temperature = Math.Round(v, 2);
+            _colorTintPad?.SetValues(_fxProfile.Temperature, _fxProfile.Tint);
+            OnFxProfileEdited(immediate: isCommit, autoEnable: !(isCommit && _fxProfile.Temperature == 0));
+        };
+        _tintPill.Edited += (v, isCommit) =>
+        {
+            if (_suppressFxEvents) return;
+            _fxProfile.Tint = Math.Round(v, 2);
+            _colorTintPad?.SetValues(_fxProfile.Temperature, _fxProfile.Tint);
+            OnFxProfileEdited(immediate: isCommit, autoEnable: !(isCommit && _fxProfile.Tint == 0));
+        };
+        _fxRefreshers.Add(p =>
+        {
+            _colorTintPad?.SetValues(p.Temperature, p.Tint);
+            if (_tempPill is not null) _tempPill.Value = p.Temperature;
+            if (_tintPill is not null) _tintPill.Value = p.Tint;
+        });
+
+        tonePanel.Children.Add(_colorTintPad);
+        var tempTintPills = new Grid { ColumnSpacing = 8 };
+        tempTintPills.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tempTintPills.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        SetColumn(_tempPill, 0); tempTintPills.Children.Add(_tempPill);
+        SetColumn(_tintPill, 1); tempTintPills.Children.Add(_tintPill);
+        tonePanel.Children.Add(tempTintPills);
+
         tonePanel.Children.Add(CreateFxSliderControl(
             UiText.Get("黑点（哑光 / 压黑）"),
             UiText.Get("左拉压深暗部增强质感，右拉抬高黑点呈现胶片哑光褪色。"),
             -50, 100, 1, 0,
             p => p.BlackPoint, (p, v) => p.BlackPoint = v,
-            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Light));
+            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Fill));
         tonePanel.Children.Add(CreateFxSliderControl(
             UiText.Get("护眼压暗"),
             UiText.Get("柔和降低桌面亮度减少刺眼感，适合深夜使用且零动画耗电。"),
@@ -1906,6 +2006,7 @@ internal sealed partial class WallpaperConfigPanel
             UiText.Get("色温、色调与光影"),
             tonePanel,
             isExpanded: true);
+        RegisterScrolledShadowTarget(_fxToneHeaderText);
         stack.Children.Add(_fxToneExpander);
 
         // Group 2: Film & Texture (胶片颗粒、复古扫描线)
@@ -1942,30 +2043,31 @@ internal sealed partial class WallpaperConfigPanel
         scanlineSub.Children.Add(CreateFxScanlineOrientationControl(
             UiText.Get("扫描线方向"),
             UiText.Get("切换横向 CRT 扫线、竖向栅格或 Amadeus 风格双向网格。")));
-        scanlineSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("扫描线间距"),
-            UiText.Get("左拉线条更密集细腻，右拉间距更宽更具复古显示器感。"),
-            1, 4, 0.5, WallpaperFxProfile.DefaultScanlineDensity,
-            p => p.ScanlineDensity, (p, v) => p.ScanlineDensity = v,
-            v => $"{v:0.#} px"));
+        scanlineSub.Children.Add(CreateFxPillRow(
+            CreateFxNumericPill(
+                UiText.Get("间距"),
+                UiText.Get("左拉线条更密集细腻，右拉间距更宽更具复古显示器感。"),
+                1, 4, 0.5, WallpaperFxProfile.DefaultScanlineDensity,
+                p => p.ScanlineDensity, (p, v) => p.ScanlineDensity = v,
+                v => $"{v:0.#}px"),
+            CreateFxNumericPill(
+                UiText.Get("闪烁"),
+                UiText.Get("0% 为静止零耗电；调高后出现 Amadeus 风格随机信号闪烁与干扰亮带，全屏自动暂停。"),
+                0, 100, 1, WallpaperFxProfile.DefaultScanlineFlicker,
+                p => p.ScanlineFlicker, (p, v) => p.ScanlineFlicker = v,
+                v => $"{v:0}%"),
+            CreateFxNumericPill(
+                UiText.Get("速度"),
+                UiText.Get("调整随机干扰闪烁与亮带刷新的节奏。"),
+                20, 250, 5, WallpaperFxProfile.DefaultScanlineFlickerSpeed,
+                p => p.ScanlineFlickerSpeed, (p, v) => p.ScanlineFlickerSpeed = v,
+                v => $"{v:0}%")));
         scanlineSub.Children.Add(CreateFxColorControl(
             UiText.Get("扫描线颜色"),
             UiText.Get("默认经典暗色；选用青绿、琥珀或冰蓝等颜色可呈现终端发光扫线。"),
             WallpaperFxProfile.DefaultScanlineColorHex,
             p => p.ScanlineColorHex, (p, hex) => p.ScanlineColorHex = hex,
             ["#000000", "#38E8B5", "#F2A83B", "#5AA8FF", "#FF4D6D", "#E8F0FF"]));
-        scanlineSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("动态闪烁"),
-            UiText.Get("0% 为静止零耗电；调高后出现 Amadeus 风格随机信号闪烁与干扰亮带，全屏自动暂停。"),
-            0, 100, 1, WallpaperFxProfile.DefaultScanlineFlicker,
-            p => p.ScanlineFlicker, (p, v) => p.ScanlineFlicker = v,
-            v => $"{v:0}%"));
-        scanlineSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("闪烁速度"),
-            UiText.Get("调整随机干扰闪烁与亮带刷新的节奏。"),
-            20, 250, 5, WallpaperFxProfile.DefaultScanlineFlickerSpeed,
-            p => p.ScanlineFlickerSpeed, (p, v) => p.ScanlineFlickerSpeed = v,
-            v => $"{v:0}%"));
         _fxScanlineSubGroup = scanlineSub;
         filmPanel.Children.Add(scanlineSub);
 
@@ -1973,6 +2075,7 @@ internal sealed partial class WallpaperConfigPanel
             UiText.Get("胶片颗粒与复古扫描线"),
             filmPanel,
             isExpanded: _fxProfile.GrainStrength > 0.01 || _fxProfile.ScanlineStrength > 0.01);
+        RegisterScrolledShadowTarget(_fxFilmHeaderText);
         stack.Children.Add(_fxFilmExpander);
 
         // Group 3: Atmosphere, Static Fog, Dynamic Drift Fog & Dust Motes
@@ -2011,30 +2114,33 @@ internal sealed partial class WallpaperConfigPanel
             v => $"{v:0}%"));
 
         var dynFogSub = CreateFxSubGroupContainer();
-        dynFogSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("流动速度"),
-            UiText.Get("左拉缓慢轻飘如晨雾，右拉加快流动营造云海或风雨感。"),
-            10, 200, 5, WallpaperFxProfile.DefaultDynamicFogSpeed,
-            p => p.DynamicFogSpeed, (p, v) => p.DynamicFogSpeed = v,
-            v => $"{v:0}%"));
-        dynFogSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("雾团尺度"),
-            UiText.Get("左拉雾团细碎轻盈，右拉雾团宽大绵密。"),
-            40, 200, 5, WallpaperFxProfile.DefaultDynamicFogScale,
-            p => p.DynamicFogScale, (p, v) => p.DynamicFogScale = v,
-            v => $"{v:0}%"));
-        dynFogSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("流动雾高度"),
-            UiText.Get("左拉贴近底部缓缓漂移，右拉覆盖更高画面区域。"),
-            20, 100, 1, WallpaperFxProfile.DefaultDynamicFogHeight,
-            p => p.DynamicFogHeight, (p, v) => p.DynamicFogHeight = v,
-            v => $"{v:0}%"));
-        dynFogSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("飘动方向"),
-            UiText.Get("调整雾气飘动的风向角度，0° 水平向右，正负改变斜向。"),
-            -180, 180, 5, WallpaperFxProfile.DefaultDynamicFogAngleDeg,
-            p => p.DynamicFogAngleDeg, (p, v) => p.DynamicFogAngleDeg = v,
-            v => $"{v:0}°"));
+        dynFogSub.Children.Add(CreateFxPillRow(
+            CreateFxNumericPill(
+                UiText.Get("速度"),
+                UiText.Get("左拉缓慢轻飘如晨雾，右拉加快流动营造云海或风雨感。"),
+                10, 200, 5, WallpaperFxProfile.DefaultDynamicFogSpeed,
+                p => p.DynamicFogSpeed, (p, v) => p.DynamicFogSpeed = v,
+                v => $"{v:0}%"),
+            CreateFxNumericPill(
+                UiText.Get("尺度"),
+                UiText.Get("左拉雾团细碎轻盈，右拉雾团宽大绵密。"),
+                40, 200, 5, WallpaperFxProfile.DefaultDynamicFogScale,
+                p => p.DynamicFogScale, (p, v) => p.DynamicFogScale = v,
+                v => $"{v:0}%")));
+        dynFogSub.Children.Add(CreateFxPillRow(
+            CreateFxNumericPill(
+                UiText.Get("高度"),
+                UiText.Get("左拉贴近底部缓缓漂移，右拉覆盖更高画面区域。"),
+                20, 100, 1, WallpaperFxProfile.DefaultDynamicFogHeight,
+                p => p.DynamicFogHeight, (p, v) => p.DynamicFogHeight = v,
+                v => $"{v:0}%"),
+            CreateFxNumericPill(
+                UiText.Get("角度"),
+                UiText.Get("调整雾气飘动的风向角度，0° 水平向右，正负改变斜向。"),
+                -180, 180, 1, WallpaperFxProfile.DefaultDynamicFogAngleDeg,
+                p => p.DynamicFogAngleDeg, (p, v) => p.DynamicFogAngleDeg = v,
+                v => $"{v:0}°",
+                postSnapTransform: ScrubMath.ApplyAngleSoftSnap)));
         dynFogSub.Children.Add(CreateFxColorControl(
             UiText.Get("流动雾颜色"),
             UiText.Get("自定义流动雾气色调，适配夜景蓝雾、晨曦暖雾或奇幻氛围。"),
@@ -2052,18 +2158,19 @@ internal sealed partial class WallpaperConfigPanel
             v => $"{v:0}%"));
 
         var dustSub = CreateFxSubGroupContainer();
-        dustSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("飘浮速度"),
-            UiText.Get("左拉如静止悬浮的细尘，右拉飘浮更轻快灵动。"),
-            10, 200, 5, WallpaperFxProfile.DefaultDustSpeed,
-            p => p.DustSpeed, (p, v) => p.DustSpeed = v,
-            v => $"{v:0}%"));
-        dustSub.Children.Add(CreateFxSliderControl(
-            UiText.Get("粒子大小"),
-            UiText.Get("左拉细小星点微尘，右拉柔和梦幻散景光斑。"),
-            50, 200, 5, WallpaperFxProfile.DefaultDustSize,
-            p => p.DustSize, (p, v) => p.DustSize = v,
-            v => $"{v:0}%"));
+        dustSub.Children.Add(CreateFxPillRow(
+            CreateFxNumericPill(
+                UiText.Get("速度"),
+                UiText.Get("左拉如静止悬浮的细尘，右拉飘浮更轻快灵动。"),
+                10, 200, 5, WallpaperFxProfile.DefaultDustSpeed,
+                p => p.DustSpeed, (p, v) => p.DustSpeed = v,
+                v => $"{v:0}%"),
+            CreateFxNumericPill(
+                UiText.Get("大小"),
+                UiText.Get("左拉细小星点微尘，右拉柔和梦幻散景光斑。"),
+                50, 200, 5, WallpaperFxProfile.DefaultDustSize,
+                p => p.DustSize, (p, v) => p.DustSize = v,
+                v => $"{v:0}%")));
         dustSub.Children.Add(CreateFxColorControl(
             UiText.Get("微尘颜色"),
             UiText.Get("暖金白像午后阳光尘埃，淡青蓝更适合夜空萤火氛围。"),
@@ -2077,6 +2184,7 @@ internal sealed partial class WallpaperConfigPanel
             UiText.Get("静态雾、流动雾与微尘"),
             atmosPanel,
             isExpanded: _fxProfile.StaticFogDensity > 0.01 || _fxProfile.DynamicFogDensity > 0.01 || _fxProfile.DustDensity > 0.01);
+        RegisterScrolledShadowTarget(_fxAtmosHeaderText);
         stack.Children.Add(_fxAtmosExpander);
 
 
@@ -2153,56 +2261,59 @@ internal sealed partial class WallpaperConfigPanel
         return slider;
     }
 
+    private NumericScrubPill CreateFxNumericPill(
+        string label,
+        string hint,
+        double min,
+        double max,
+        double step,
+        double defaultValue,
+        Func<WallpaperFxProfile, double> getter,
+        Action<WallpaperFxProfile, double> setter,
+        Func<double, string> formatter,
+        Func<double, bool, double>? postSnapTransform = null)
+    {
+        var pill = new NumericScrubPill(label, min, max, step, defaultValue, formatter, _glassBrushes, hint, postSnapTransform);
+        WireScrubSource(pill, fx: true);
+        pill.Edited += (x, isCommit) =>
+        {
+            if (_suppressFxEvents) return;
+            double value = Math.Round(x, 2);
+            setter(_fxProfile, value);
+            OnFxProfileEdited(immediate: isCommit, autoEnable: !isCommit);
+        };
+        _fxRefreshers.Add(profile => pill.Value = getter(profile));
+        return pill;
+    }
+
+    private static Grid CreateFxPillRow(params NumericScrubPill[] pills)
+    {
+        var row = new Grid { ColumnSpacing = 8 };
+        for (int i = 0; i < pills.Length; i++)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            SetColumn(pills[i], i);
+            row.Children.Add(pills[i]);
+        }
+        return row;
+    }
+
     private FrameworkElement CreateFxBoolControl(
         string label,
         string hint,
         Func<WallpaperFxProfile, bool> getter,
         Action<WallpaperFxProfile, bool> setter)
     {
-        var root = new StackPanel { Spacing = 2 };
-        ToolTipService.SetToolTip(root, hint);
-
-        var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        row.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        var toggle = new ToggleSwitch
-        {
-            OnContent = "",
-            OffContent = "",
-            MinWidth = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsOn = getter(_fxProfile)
-        };
-        toggle.Toggled += (_, _) =>
+        var tile = new ToggleTileCard(label, defaultValue: false, initialValue: getter(_fxProfile), _glassBrushes);
+        ToolTipService.SetToolTip(tile, hint);
+        tile.Toggled += isOn =>
         {
             if (_suppressFxEvents) return;
-            setter(_fxProfile, toggle.IsOn);
+            setter(_fxProfile, isOn);
             OnFxProfileEdited(immediate: true, autoEnable: true);
         };
-        SetColumn(toggle, 1);
-        row.Children.Add(toggle);
-        root.Children.Add(row);
-
-        root.Children.Add(new TextBlock
-        {
-            Text = hint,
-            FontSize = 12,
-            Foreground = _studioMutedFgBrush,
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        _fxRefreshers.Add(p => toggle.IsOn = getter(p));
-        return root;
+        _fxRefreshers.Add(p => tile.IsOn = getter(p));
+        return tile;
     }
 
     private FrameworkElement CreateFxScanlineOrientationControl(string label, string hint)
@@ -2214,135 +2325,71 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = label,
             FontSize = 12,
-            FontWeight = FontWeights.SemiBold
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextSecondary
         });
 
-        var grid = new Grid { ColumnSpacing = 2 };
-        for (int i = 0; i < 3; i++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        (ScanlineOrientation Mode, string Text)[] options =
+        ScanlineOrientation[] modes = [ScanlineOrientation.Horizontal, ScanlineOrientation.Vertical, ScanlineOrientation.Grid];
+        SegmentedOption[] options =
         [
-            (ScanlineOrientation.Horizontal, UiText.Get("横向")),
-            (ScanlineOrientation.Vertical, UiText.Get("竖向")),
-            (ScanlineOrientation.Grid, UiText.Get("网格"))
+            new(UiText.Get("横向")),
+            new(UiText.Get("竖向")),
+            new(UiText.Get("网格"))
         ];
 
-        var buttons = new List<(ScanlineOrientation Mode, Button Btn)>(3);
-        void SyncStyles(ScanlineOrientation active)
+        int initial = Array.IndexOf(modes, _fxProfile.ScanlineOrientation);
+        var strip = new SegmentedIconStrip(options, initial >= 0 ? initial : 0, _glassBrushes, label);
+        strip.SelectionChanged += idx =>
         {
-            foreach (var (mode, btn) in buttons)
-            {
-                bool selected = mode == active;
-                btn.Background = selected ? _studioSegmentActiveBgBrush : TransparentBrush;
-                btn.BorderBrush = selected ? _studioAccentBorderBrush : TransparentBrush;
-                btn.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
-            }
-        }
-
-        for (int i = 0; i < options.Length; i++)
+            if (_suppressFxEvents || idx < 0 || idx >= modes.Length) return;
+            _fxProfile.ScanlineOrientation = modes[idx];
+            OnFxProfileEdited(immediate: true, autoEnable: true);
+        };
+        root.Children.Add(strip);
+        _fxRefreshers.Add(p =>
         {
-            var (mode, optText) = options[i];
-            var btn = new Button
-            {
-                Content = optText,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Height = 26,
-                Padding = new Thickness(6, 0, 6, 0),
-                VerticalContentAlignment = VerticalAlignment.Center,
-                FontSize = 12,
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1)
-            };
-            btn.Click += (_, _) =>
-            {
-                if (_suppressFxEvents) return;
-                _fxProfile.ScanlineOrientation = mode;
-                SyncStyles(mode);
-                OnFxProfileEdited(immediate: true, autoEnable: true);
-            };
-            SetColumn(btn, i);
-            grid.Children.Add(btn);
-            buttons.Add((mode, btn));
-        }
-
-        root.Children.Add(new Border
-        {
-            Background = _studioSegmentTrackBgBrush,
-            BorderBrush = _studioSegmentBorderBrush,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(2),
-            Child = grid
+            int idx = Array.IndexOf(modes, p.ScanlineOrientation);
+            strip.SelectedIndex = idx >= 0 ? idx : 0;
         });
-        _fxRefreshers.Add(p => SyncStyles(p.ScanlineOrientation));
-        SyncStyles(_fxProfile.ScanlineOrientation);
         return root;
     }
 
     private FrameworkElement CreateFxFogPlacementControl(string label, string hint)
     {
-        var root = new StackPanel { Spacing = 3 };
+        var root = new StackPanel { Spacing = 4 };
         ToolTipService.SetToolTip(root, hint);
 
         root.Children.Add(new TextBlock
         {
             Text = label,
             FontSize = 12,
-            FontWeight = FontWeights.SemiBold
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextSecondary
         });
 
-        var combo = new ComboBox
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 32,
-            MinHeight = 30,
-            FontSize = 12,
-            CornerRadius = new CornerRadius(6),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(10, 0, 8, 0)
-        };
-        (FogPlacement Mode, string Label)[] options =
+        FogPlacement[] modes = [FogPlacement.Bottom, FogPlacement.Top, FogPlacement.Edges, FogPlacement.Full];
+        SegmentedOption[] options =
         [
-            (FogPlacement.Bottom, UiText.Get("底部（衬托任务栏）")),
-            (FogPlacement.Top, UiText.Get("顶部（空气感天光）")),
-            (FogPlacement.Edges, UiText.Get("四周边缘柔焦")),
-            (FogPlacement.Full, UiText.Get("全屏均匀漫射"))
+            new(UiText.Get("底部"), ToolTip: UiText.Get("底部（衬托任务栏）")),
+            new(UiText.Get("顶部"), ToolTip: UiText.Get("顶部（空气感天光）")),
+            new(UiText.Get("四周"), ToolTip: UiText.Get("四周边缘柔焦")),
+            new(UiText.Get("全屏"), ToolTip: UiText.Get("全屏均匀漫射"))
         ];
-        foreach (var (mode, optLabel) in options)
-            combo.Items.Add(new ComboBoxItem { Content = optLabel, Tag = mode });
 
-        combo.SelectionChanged += (_, _) =>
+        int initial = Array.IndexOf(modes, _fxProfile.StaticFogPlacement);
+        var strip = new SegmentedIconStrip(options, initial >= 0 ? initial : 0, _glassBrushes, label);
+        strip.SelectionChanged += idx =>
         {
-            if (_suppressFxEvents) return;
-            if (combo.SelectedItem is ComboBoxItem { Tag: FogPlacement mode })
-            {
-                _fxProfile.StaticFogPlacement = mode;
-                OnFxProfileEdited(immediate: true, autoEnable: true);
-            }
+            if (_suppressFxEvents || idx < 0 || idx >= modes.Length) return;
+            _fxProfile.StaticFogPlacement = modes[idx];
+            OnFxProfileEdited(immediate: true, autoEnable: true);
         };
-        root.Children.Add(combo);
-        root.Children.Add(new TextBlock
-        {
-            Text = hint,
-            FontSize = 12,
-            Foreground = _studioMutedFgBrush,
-            TextWrapping = TextWrapping.Wrap
-        });
-
+        root.Children.Add(strip);
         _fxRefreshers.Add(p =>
         {
-            for (int i = 0; i < combo.Items.Count; i++)
-            {
-                if (combo.Items[i] is ComboBoxItem { Tag: FogPlacement mode } && mode == p.StaticFogPlacement)
-                {
-                    combo.SelectedIndex = i;
-                    return;
-                }
-            }
-            combo.SelectedIndex = 0;
+            int idx = Array.IndexOf(modes, p.StaticFogPlacement);
+            strip.SelectedIndex = idx >= 0 ? idx : 0;
         });
-
         return root;
     }
 
@@ -2585,7 +2632,7 @@ internal sealed partial class WallpaperConfigPanel
 
         // SetLivePreview normalizes its own copy. Defer layout-changing subgroup updates
         // until release to keep the active strip at the same screen coordinates.
-        if (_dragBar is null || immediate) UpdateFxChromeState();
+        if (_dragSource is null || immediate) UpdateFxChromeState();
         PublishFxLivePreview(_fxProfile);
 
         if (immediate)
@@ -2789,6 +2836,7 @@ internal sealed partial class WallpaperConfigPanel
             if (_fxPresetDots.TryGetValue(preset.Id, out var dot))
                 dot.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
         }
+        UpdateWorkspaceActiveDots();
     }
 
     private CustomFxRecipe? FindPairedFxRecipe(string id, string name)

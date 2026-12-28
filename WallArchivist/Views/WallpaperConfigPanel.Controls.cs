@@ -9,6 +9,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Storage.Pickers;
 using Windows.UI;
@@ -20,15 +21,21 @@ internal sealed partial class WallpaperConfigPanel
 {
     private void BuildPropertyControls()
     {
+        DetachWiredScrubSources();
         ResetStudioV2References();
         _sectionsHost.Children.Clear();
         _bindings.Clear();
         _conditionalBindings.Clear();
         _bindingByKey.Clear();
+        _toggleGrids.Clear();
+        _scrolledShadowTargets.Clear();
+        Array.Clear(_tabScrollOffsets, 0, _tabScrollOffsets.Length);
 
         if (_document is null)
         {
             _sectionsHost.Children.Add(_emptyHint);
+            UpdateWorkspaceActiveDots();
+            RefreshReadabilityTextShadows();
             return;
         }
 
@@ -40,31 +47,53 @@ internal sealed partial class WallpaperConfigPanel
         _pages.Clear();
         _framingStudioRoot = BuildFramingStudioWidget();
         _colorStudioRoot = BuildColorFilterStudioWidget();
-        var framing = BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps);
-        var color = BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps);
-        var props = new StackPanel { Spacing = 14 };
+        var framingRaw = BuildSectionCard(UiText.Get("对齐与位置"), alignmentProps, useToggleTileGrid: false, includeHeader: false);
+        (_rawAlignmentExpander, var rawAlignHeader) = CreateFxGroupExpander(
+            UiText.Get("原始对齐参数"),
+            framingRaw,
+            isExpanded: false);
+        RegisterScrolledShadowTarget(rawAlignHeader);
+        var color = BuildSectionCard(UiText.Get("主题色、调色与滤镜"), colorProps, useToggleTileGrid: false);
+        var props = new StackPanel { Spacing = 16 };
         if (customProps.Count > 0)
-            props.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps));
+            props.Children.Add(BuildSectionCard(UiText.Format($"壁纸自定义属性 ({customProps.Count})"), customProps, useToggleTileGrid: true));
         if (playbackProps.Count > 0)
-            props.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps));
+            props.Children.Add(BuildSectionCard(UiText.Get("播放与交互"), playbackProps, useToggleTileGrid: true));
 
-        AddPage(Workspace.Frame, framing);
+        AddPage(Workspace.Frame, _rawAlignmentExpander);
         AddPage(Workspace.Color, color);
         AddPage(Workspace.Fx, BuildDesktopGpuFxStudioCard());
         AddPage(Workspace.Props, props);
         _sectionsHost.Children.Insert(0, _framingStudioRoot);
         _sectionsHost.Children.Insert(1, _colorStudioRoot);
         _sectionsHost.Children.Add(BuildRecipeShelf());
-        SelectWorkspace(_workspace);
+
+        // Smart default workspace (§3.1): session manual pick -> Props if custom value props exist -> Frame
+        _workspace = (Workspace)(int)_workspaceSelector.ResolveDefault(_document.WallpaperFileKey, _document.Properties);
+        SelectWorkspace(_workspace, isManual: false, resetScroll: true);
+        UpdateWorkspaceActiveDots();
+        RefreshReadabilityTextShadows();
     }
 
-    private StackPanel BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs)
+    private StackPanel BuildSectionCard(string header, List<WallpaperPropertyDefinition> defs, bool useToggleTileGrid = false, bool includeHeader = true)
     {
-        var panel = new StackPanel { Spacing = 9 };
-        panel.Children.Add(new TextBlock
+        var panel = new StackPanel { Spacing = 8 };
+        if (includeHeader)
         {
-            Text = header, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap
-        });
+            var headerText = new TextBlock
+            {
+                Text = header,
+                FontSize = 15,
+                LineHeight = 20,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _glassBrushes.TextPrimary,
+                TextWrapping = TextWrapping.Wrap
+            };
+            RegisterScrolledShadowTarget(headerText);
+            panel.Children.Add(headerText);
+        }
+
+        ToggleTileGrid? activeGrid = null;
         foreach (var def in defs)
         {
             var binding = CreatePropertyControl(def);
@@ -73,7 +102,22 @@ internal sealed partial class WallpaperConfigPanel
                 _conditionalBindings.Add(binding);
             if (def.IsValueProperty)
                 _bindingByKey[def.Key] = binding;
-            panel.Children.Add(binding.Container);
+
+            if (useToggleTileGrid && def.Type == "bool" && binding.Container is ToggleTileCard tile)
+            {
+                if (activeGrid is null)
+                {
+                    activeGrid = new ToggleTileGrid();
+                    _toggleGrids.Add(activeGrid);
+                    panel.Children.Add(activeGrid);
+                }
+                activeGrid.Children.Add(tile);
+            }
+            else
+            {
+                activeGrid = null;
+                panel.Children.Add(binding.Container);
+            }
         }
 
         return panel;
@@ -100,19 +144,27 @@ internal sealed partial class WallpaperConfigPanel
         };
     }
 
-    private PropertyBinding CreateGroupHeader(WallpaperPropertyDefinition def) =>
-        new(def, new Border
+    private PropertyBinding CreateGroupHeader(WallpaperPropertyDefinition def)
+    {
+        var headerText = new TextBlock
+        {
+            Text = def.Label,
+            FontSize = 13,
+            LineHeight = 18,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextSecondary,
+            TextWrapping = TextWrapping.Wrap
+        };
+        RegisterScrolledShadowTarget(headerText);
+        return new(def, new Border
         {
             BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = FooterBorderBrush,
             Padding = new Thickness(0, 8, 0, 2),
             Margin = new Thickness(0, 4, 0, 0),
-            Child = new TextBlock
-            {
-                Text = def.Label, FontSize = 13, FontWeight = FontWeights.SemiBold,
-                Opacity = 0.92, TextWrapping = TextWrapping.Wrap
-            }
+            Child = headerText
         }, _ => { }, null);
+    }
 
     private PropertyBinding CreateDividerItem(WallpaperPropertyDefinition def) =>
         new(def, new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4), Background = DividerBrush }, _ => { }, null);
@@ -121,7 +173,16 @@ internal sealed partial class WallpaperConfigPanel
     {
         var stack = new StackPanel { Spacing = 4 };
         if (!string.IsNullOrWhiteSpace(def.Label))
-            stack.Children.Add(new TextBlock { Text = def.Label, FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = def.Label,
+                FontSize = 12,
+                LineHeight = 17,
+                Foreground = _glassBrushes.TextSecondary,
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
 
         foreach (var link in def.Links)
         {
@@ -152,37 +213,17 @@ internal sealed partial class WallpaperConfigPanel
 
     private PropertyBinding CreateBoolControl(WallpaperPropertyDefinition def, JsonNode? initial)
     {
-        var row = new Grid { ColumnSpacing = 8 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        row.Children.Add(MakePropertyLabel(def.Label));
-        var resetBtn = CreateInlineResetButton(def);
-        SetColumn(resetBtn, 1);
-        row.Children.Add(resetBtn);
-
-        var toggle = new ToggleSwitch
+        bool defaultVal = ReadBool(def.DefaultValue, false);
+        bool initialVal = ReadBool(initial, defaultVal);
+        var tile = new ToggleTileCard(def.Label, defaultVal, initialVal, _glassBrushes);
+        tile.Toggled += isOn =>
         {
-            OnContent = "", OffContent = "", MinWidth = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsOn = ReadBool(initial, ReadBool(def.DefaultValue, false))
+            if (!_suppressEvents) OnPropertyEdited(def, JsonValue.Create(isOn), immediate: true);
         };
-        toggle.Toggled += (_, _) =>
-        {
-            if (!_suppressEvents) OnPropertyEdited(def, JsonValue.Create(toggle.IsOn), immediate: true);
-        };
-        SetColumn(toggle, 2);
-        row.Children.Add(toggle);
 
-        void Refresh(JsonNode? node)
-        {
-            toggle.IsOn = ReadBool(node, ReadBool(def.DefaultValue, false));
-            UpdateResetButtonVisibility(resetBtn, def, node);
-        }
+        void Refresh(JsonNode? node) => tile.IsOn = ReadBool(node, defaultVal);
 
-        UpdateResetButtonVisibility(resetBtn, def, initial);
-        return new PropertyBinding(def, row, Refresh, resetBtn);
+        return new PropertyBinding(def, tile, Refresh, null);
     }
 
     private PropertyBinding CreateSliderControl(WallpaperPropertyDefinition def, JsonNode? initial)
@@ -367,6 +408,44 @@ internal sealed partial class WallpaperConfigPanel
     private PropertyBinding CreateComboControl(WallpaperPropertyDefinition def, JsonNode? initial)
     {
         var (root, resetBtn) = CreateStackedHeader(def);
+
+        int ResolveOptionIndex(JsonNode? node)
+        {
+            string targetKey = WallpaperConditionEvaluator.NodeToKeyString(node ?? def.DefaultValue);
+            for (int i = 0; i < def.Options.Count; i++)
+            {
+                if (string.Equals(def.Options[i].RawValueKey, targetKey, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return def.Options.Count > 0 ? 0 : -1;
+        }
+
+        // §2.5: Use SegmentedIconStrip for <=4-option WE combos where every label weighs <=6 (keep alignment as ComboBox).
+        var labels = def.Options.Count > 0 ? def.Options.Select(o => o.Label).ToArray() : [];
+        if (!string.Equals(def.Key, "alignment", StringComparison.OrdinalIgnoreCase)
+            && StudioV2TextMetrics.ShouldUseSegmentedStrip(labels))
+        {
+            var segOptions = new SegmentedOption[def.Options.Count];
+            for (int i = 0; i < def.Options.Count; i++)
+                segOptions[i] = new SegmentedOption(def.Options[i].Label);
+
+            var strip = new SegmentedIconStrip(segOptions, ResolveOptionIndex(initial), _glassBrushes, def.Label);
+            strip.SelectionChanged += idx =>
+            {
+                if (!_suppressEvents && idx >= 0 && idx < def.Options.Count)
+                    OnPropertyEdited(def, def.Options[idx].Value?.DeepClone() ?? JsonValue.Create(""), immediate: true);
+            };
+            root.Children.Add(strip);
+
+            void RefreshStrip(JsonNode? node)
+            {
+                strip.SelectedIndex = ResolveOptionIndex(node);
+                UpdateResetButtonVisibility(resetBtn, def, node);
+            }
+            UpdateResetButtonVisibility(resetBtn, def, initial);
+            return new PropertyBinding(def, root, RefreshStrip, resetBtn);
+        }
+
         var combo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -377,22 +456,7 @@ internal sealed partial class WallpaperConfigPanel
         foreach (var opt in def.Options)
             combo.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt });
 
-        void SelectOption(JsonNode? node)
-        {
-            string targetKey = WallpaperConditionEvaluator.NodeToKeyString(node ?? def.DefaultValue);
-            int idx = -1;
-            for (int i = 0; i < def.Options.Count; i++)
-            {
-                if (string.Equals(def.Options[i].RawValueKey, targetKey, StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            }
-            combo.SelectedIndex = idx >= 0 ? idx : (def.Options.Count > 0 ? 0 : -1);
-        }
-
-        SelectOption(initial);
+        combo.SelectedIndex = ResolveOptionIndex(initial);
         combo.SelectionChanged += (_, _) =>
         {
             if (!_suppressEvents && combo.SelectedItem is ComboBoxItem { Tag: WallpaperPropertyOption opt })
@@ -400,7 +464,7 @@ internal sealed partial class WallpaperConfigPanel
         };
         root.Children.Add(combo);
 
-        void Refresh(JsonNode? node) { SelectOption(node); UpdateResetButtonVisibility(resetBtn, def, node); }
+        void Refresh(JsonNode? node) { combo.SelectedIndex = ResolveOptionIndex(node); UpdateResetButtonVisibility(resetBtn, def, node); }
         UpdateResetButtonVisibility(resetBtn, def, initial);
         return new PropertyBinding(def, root, Refresh, resetBtn);
     }

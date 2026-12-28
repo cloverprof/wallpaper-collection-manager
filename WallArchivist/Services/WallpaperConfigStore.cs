@@ -21,11 +21,16 @@ internal enum WallpaperConfigDisplayMode
 
 internal sealed class WallpaperConfigWindowPreferences
 {
+    public const double DefaultSurfaceOpacity = 0.40;
+    public const double LegacyDefaultSurfaceOpacity = 0.78;
+
     public WallpaperConfigDisplayMode DisplayMode { get; set; } = WallpaperConfigDisplayMode.Floating;
-    public double Opacity { get; set; } = 0.78;
-    // Keep legacy alpha round-trippable for imported backups. Only use it as a surface tint.
+    public double Opacity { get; set; } = DefaultSurfaceOpacity;
+    // Valid surface range is 0..1 (default 0.40 for translucent liquid glass).
     [System.Text.Json.Serialization.JsonIgnore]
-    public double SurfaceOpacity => Opacity is >= .55 and <= 1 ? Opacity : .78;
+    public double SurfaceOpacity => double.IsFinite(Opacity) && Opacity is >= 0.0 and <= 1.0
+        ? Opacity
+        : DefaultSurfaceOpacity;
     public bool AutoCollapse { get; set; } = false;
     public bool AlwaysOnTop { get; set; } = true;
     public bool FollowSelection { get; set; } = true;
@@ -116,7 +121,8 @@ internal sealed class WallpaperConfigStore
 
     private sealed class PersistedState
     {
-        public int Version { get; set; } = 1;
+        public const int CurrentVersion = 2;
+        public int Version { get; set; } = CurrentVersion;
         public WallpaperConfigWindowPreferences Preferences { get; set; } = new();
         public Dictionary<string, List<PersistedPreset>> PresetsByWallpaper { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, Dictionary<string, JsonObject>> CachedValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -171,7 +177,9 @@ internal sealed class WallpaperConfigStore
             return new WallpaperConfigWindowPreferences
             {
                 DisplayMode = p.DisplayMode,
-                Opacity = double.IsFinite(p.Opacity) ? Math.Clamp(p.Opacity, 0.25, 1.0) : 1,
+                Opacity = double.IsFinite(p.Opacity)
+                    ? Math.Clamp(p.Opacity, 0.0, 1.0)
+                    : WallpaperConfigWindowPreferences.DefaultSurfaceOpacity,
                 AutoCollapse = p.AutoCollapse,
                 AlwaysOnTop = p.AlwaysOnTop,
                 FollowSelection = p.FollowSelection,
@@ -188,10 +196,13 @@ internal sealed class WallpaperConfigStore
     {
         lock (_gate)
         {
+            _state.Version = PersistedState.CurrentVersion;
             _state.Preferences = new WallpaperConfigWindowPreferences
             {
                 DisplayMode = prefs.DisplayMode,
-                Opacity = double.IsFinite(prefs.Opacity) ? Math.Clamp(prefs.Opacity, 0.25, 1.0) : 1,
+                Opacity = double.IsFinite(prefs.Opacity)
+                    ? Math.Clamp(prefs.Opacity, 0.0, 1.0)
+                    : WallpaperConfigWindowPreferences.DefaultSurfaceOpacity,
                 AutoCollapse = prefs.AutoCollapse,
                 AlwaysOnTop = prefs.AlwaysOnTop,
                 FollowSelection = prefs.FollowSelection,
@@ -1332,10 +1343,18 @@ internal sealed class WallpaperConfigStore
         if (parsed is null) return new PersistedState();
 
         // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.
+        var prefs = parsed.Preferences ?? new WallpaperConfigWindowPreferences();
+        // One-time migration from legacy v1 default 0.78 -> translucent 0.40; keep any other user-chosen value.
+        if (parsed.Version < PersistedState.CurrentVersion
+            && double.IsFinite(prefs.Opacity)
+            && Math.Abs(prefs.Opacity - WallpaperConfigWindowPreferences.LegacyDefaultSurfaceOpacity) < 1e-6)
+        {
+            prefs.Opacity = WallpaperConfigWindowPreferences.DefaultSurfaceOpacity;
+        }
         var normalized = new PersistedState
         {
-            Version = parsed.Version > 0 ? parsed.Version : 1,
-            Preferences = parsed.Preferences ?? new WallpaperConfigWindowPreferences(),
+            Version = PersistedState.CurrentVersion,
+            Preferences = prefs,
             PresetsByWallpaper = new Dictionary<string, List<PersistedPreset>>(StringComparer.OrdinalIgnoreCase),
             CachedValues = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.OrdinalIgnoreCase),
             FilterRecipes = []
