@@ -113,7 +113,7 @@ public sealed partial class MainPage
         Grid.SetColumn(NowPlayingMonitorButton, 1);
         headerRow.Children.Add(NowPlayingMonitorButton);
 
-        // Row 1: Compact 36x36 thumbnail + title & tabular monospace Workshop ID
+        // Row 1: Compact 34x34 thumbnail + title & tabular monospace Workshop ID
         NowPlayingThumbGlyph = new FontIcon
         {
             Glyph = "\uE91B",
@@ -129,18 +129,18 @@ public sealed partial class MainPage
         };
         NowPlayingThumbButton = new Button
         {
-            Width = 36,
-            Height = 36,
-            MinWidth = 36,
-            MinHeight = 36,
+            Width = 34,
+            Height = 34,
+            MinWidth = 34,
+            MinHeight = 34,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new Grid
             {
-                Width = 34,
-                Height = 34,
+                Width = 32,
+                Height = 32,
                 Children = { NowPlayingThumbGlyph, NowPlayingThumbImage }
             }
         };
@@ -176,7 +176,7 @@ public sealed partial class MainPage
         var titleStack = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 2,
+            Spacing = 1,
             Children = { NowPlayingTitleText, NowPlayingWorkshopIdText }
         };
 
@@ -294,7 +294,7 @@ public sealed partial class MainPage
 
         NowPlayingBar.Child = new StackPanel
         {
-            Spacing = 6,
+            Spacing = 3,
             Children = { headerRow, heroRow, NowPlayingPathHintText, actionsRow }
         };
     }

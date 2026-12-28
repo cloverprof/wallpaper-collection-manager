@@ -61,6 +61,8 @@ public sealed partial class MainPage
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), Margin = new Thickness(12) };
         private readonly Border _frameVeil = new();
         private readonly Border _frameBlendVeil = new() { IsHitTestVisible = false };
+        private LinearGradientBrush? _frameBlendBrush;
+        private (bool Caption, byte R, byte G, byte B)? _frameBlendKey;
         private MainPage? _page;
         private double _railAspect = 187d / 820;
         private double _bannerAspect = ThemeVisualAnalyzer.TypicalBannerAspect;
@@ -398,19 +400,28 @@ public sealed partial class MainPage
                 return;
             }
             bool caption = App.Current.MainWindow.ExtendsContentIntoTitleBar;
-            var stops = caption ? BannerBlendCaptionStops : BannerBlendStandardStops;
             var tint = themes.CanvasColor;
-            var blend = new LinearGradientBrush { StartPoint = new(0.5, 0), EndPoint = new(0.5, 1) };
-            for (int i = 0; i < stops.Length; i++)
+            var key = (caption, tint.R, tint.G, tint.B);
+            if (_frameBlendBrush is null || _frameBlendKey != key)
             {
-                byte veilAlpha = (byte)(255 - stops[i].Alpha);
-                blend.GradientStops.Add(new GradientStop
+                var stops = caption ? BannerBlendCaptionStops : BannerBlendStandardStops;
+                _frameBlendBrush ??= new LinearGradientBrush { StartPoint = new(0.5, 0), EndPoint = new(0.5, 1) };
+                if (_frameBlendBrush.GradientStops.Count != stops.Length)
                 {
-                    Offset = stops[i].Position,
-                    Color = Windows.UI.Color.FromArgb(veilAlpha, tint.R, tint.G, tint.B)
-                });
+                    _frameBlendBrush.GradientStops.Clear();
+                    for (int i = 0; i < stops.Length; i++)
+                        _frameBlendBrush.GradientStops.Add(new GradientStop());
+                }
+                for (int i = 0; i < stops.Length; i++)
+                {
+                    var stop = _frameBlendBrush.GradientStops[i];
+                    stop.Offset = stops[i].Position;
+                    stop.Color = Windows.UI.Color.FromArgb((byte)(255 - stops[i].Alpha), tint.R, tint.G, tint.B);
+                }
+                _frameBlendKey = key;
             }
-            _frameBlendVeil.Background = blend;
+            if (!ReferenceEquals(_frameBlendVeil.Background, _frameBlendBrush))
+                _frameBlendVeil.Background = _frameBlendBrush;
             _frameBlendVeil.Visibility = Visibility.Visible;
         }
 

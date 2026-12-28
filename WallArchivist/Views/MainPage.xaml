@@ -97,7 +97,7 @@
                         <Grid Grid.Row="1">
                             <ScrollViewer x:Name="RailScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                           ViewChanged="RailScrollViewer_OverflowChanged" SizeChanged="RailScrollViewer_OverflowChanged">
-                                <StackPanel x:Name="RailScrollContent" Spacing="2" Padding="0,0,0,8" SizeChanged="RailScrollViewer_OverflowChanged">
+                                <StackPanel x:Name="RailScrollContent" Spacing="2" Padding="0,0,0,2" SizeChanged="RailScrollViewer_OverflowChanged">
                                 <TextBlock Text="{StaticResource Text_Browse}" Style="{StaticResource RailSection}" />
                                 <ToggleButton x:Name="ClassificationToggle" Style="{StaticResource NavTab}" Click="ClassificationToggle_Click"
                                         AutomationProperties.Name="{StaticResource Text_Folders}">
@@ -312,9 +312,9 @@
                                            IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
                             </Border>
                         </Grid>
-                        <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,10">
-                            <Border x:Name="NowPlayingBar" CornerRadius="10" BorderThickness="1" Padding="8,7" Margin="0,2,0,6" />
-                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,4" />
+                        <StackPanel Grid.Row="2" Spacing="2" Margin="0,2,0,4">
+                            <Border x:Name="NowPlayingBar" CornerRadius="10" BorderThickness="1" Padding="8,4" Margin="0,0,0,2" />
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,2" />
                             <Button x:Name="OpenWallpaperEngineButton" Style="{StaticResource RailToolButton}" Click="OpenWallpaperEngineButton_Click"
                                     AutomationProperties.Name="{StaticResource Text_OpenWallpaperEngine}" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}">
                                 <Grid>
