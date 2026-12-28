@@ -128,7 +128,7 @@ internal static class W22FxAndVaultRoundTripChecks
             File.WriteAllBytes(backup, []);
             var fallback = new WallpaperConfigStore(tempDir).GetPreferences();
             check(fallback.DisplayMode == WallpaperConfigDisplayMode.Floating
-                && Math.Abs(fallback.SurfaceOpacity - 0.78) < 0.001,
+                && Math.Abs(fallback.SurfaceOpacity - 0.40) < 0.001,
                 "W22 ConfigStore: Double corruption falls back to safe default preferences");
         }
         finally
