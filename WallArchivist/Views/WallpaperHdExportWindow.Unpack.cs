@@ -12,7 +12,6 @@ using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Services;
@@ -129,32 +128,13 @@ internal sealed partial class WallpaperHdExportWindow
 
     private void UpdateUnpackFilterStyles()
     {
-        var selection = ThemeService.Brush("SelectionBrush");
-        var primary = ThemeService.Brush("PrimaryBrush");
-        var textPrimary = _darkLiveGlassActive ? _darkPrimaryTextBrush : ThemeService.Brush("TextPrimaryBrush");
-        var idleBg = _darkLiveGlassActive ? _unselectedPillDarkBgBrush : _transparentBrush;
-        var idleBorder = _darkLiveGlassActive ? _unselectedPillDarkBorderBrush : _transparentBrush;
-
-        void StylePill(ToggleButton btn, bool active)
+        _unpackFilterStrip.SelectedIndex = _unpackFilter switch
         {
-            btn.IsChecked = active;
-            btn.Background = active ? selection : idleBg;
-            btn.BorderBrush = active ? primary : idleBorder;
-            btn.Foreground = active ? primary : textPrimary;
-        }
-
-        StylePill(FilterAllButton, _unpackFilter == "All");
-        StylePill(FilterVisualButton, _unpackFilter == "Visual");
-        StylePill(FilterAudioButton, _unpackFilter == "Audio");
-        StylePill(FilterVideoButton, _unpackFilter == "Video");
-    }
-
-    private void UnpackFilterButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: string filter }) return;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _unpackFilter = filter;
-        ApplyUnpackFilter();
+            "Visual" => 1,
+            "Audio" => 2,
+            "Video" => 3,
+            _ => 0
+        };
     }
 
     private void SelectHighResButton_Click(object sender, RoutedEventArgs e)
@@ -342,9 +322,11 @@ internal sealed partial class WallpaperHdExportWindow
             UnpackProgressBar.Value = 100;
             OpenOutputFolderButton.Visibility = Visibility.Visible;
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
-            UnpackProgressText.Text = result.FailedCount > 0
+            string unpackSummary = result.FailedCount > 0
                 ? UiText.Format($"已导出 {result.ExtractedCount} 项，失败 {result.FailedCount} 项。")
                 : UiText.Format($"已导出 {result.ExtractedCount} 项。");
+            UnpackProgressText.Text = unpackSummary + " · " + folder.Path;
+            ToolTipService.SetToolTip(UnpackProgressText, folder.Path);
         }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) when (_isClosed) { }

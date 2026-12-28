@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -8,6 +7,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -18,6 +18,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
@@ -25,7 +26,9 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 using WinRT.Interop;
 
 namespace WallArchivist.Views;
@@ -62,13 +65,13 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private double _introDelaySeconds = 3.0;
     private int _nativeWidth;
     private int _nativeHeight;
-    private bool _suppressInputEvents;
     private bool _isUnpackTab;
     private bool _isClosed;
     private bool _isHidden;
     private bool _allowRealClose;
     private bool _isBusy;
     private int _sessionEpoch;
+    private int _tabWheelAccum;
 
     internal bool IsHidden => _isHidden;
     internal bool IsClosed => _isClosed;
@@ -80,27 +83,36 @@ internal sealed partial class WallpaperHdExportWindow : Window
     private byte[]? _previewPngBytes;
     private string? _lastOutputFolder;
 
-    // Shared backdrop/surface brushes updated on ThemeChanged
+    // Shared backdrop/surface brushes & Studio V2 controls updated in-place on ThemeChanged
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly GlassControlBrushes _glassBrushes = new();
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private SecondaryGlassSurfacePalette _currentPalette;
+    private TextShadowHelper? _textShadowHelper;
+    private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private LinearGradientBrush? _bottomScrimBrush;
     private SolidColorBrush? _cardBrush;
     private SolidColorBrush? _cardBorderBrush;
     private SolidColorBrush? _subtleBrush;
     private readonly SolidColorBrush _pkgAvailDarkBrush = new(Color.FromArgb(0xFF, 0xE2, 0xE8, 0xF0));
     private readonly SolidColorBrush _previewEmptyHintDarkBrush = new(Color.FromArgb(0xFF, 0xA9, 0xDE, 0xFF));
-    private readonly SolidColorBrush _darkPrimaryTextBrush = new(Color.FromArgb(0xFF, 0xF6, 0xFA, 0xFF));
-    private readonly SolidColorBrush _darkSecondaryTextBrush = new(Color.FromArgb(0xF0, 0xDC, 0xE6, 0xF5));
-    private readonly SolidColorBrush _actionBtnDarkBgBrush = new(Color.FromArgb(0x4C, 0x08, 0x0D, 0x16));
-    private readonly SolidColorBrush _unselectedPillDarkBgBrush = new(Color.FromArgb(0x2A, 0x08, 0x0D, 0x16));
-    private readonly SolidColorBrush _unselectedPillDarkBorderBrush = new(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
     private readonly SolidColorBrush _filmstripOverlayBgBrush = new(Color.FromArgb(140, 0, 0, 0));
     private readonly SolidColorBrush _filmstripTextFgBrush = new(Colors.White);
     private readonly SolidColorBrush _filmstripSlotBgBrush = new(Color.FromArgb(30, 0, 0, 0));
-    private bool _darkLiveGlassActive;
     private bool? _isUnpackToolbarTwoRows;
     private bool? _isExportActionBarCompact;
     private bool _canCaptureEmptyPreview;
+
+    // Reusable Studio V2 graphical controls
+    private NumericScrubPill _customWidthPill = null!;
+    private NumericScrubPill _customHeightPill = null!;
+    private SegmentedIconStrip _formatStrip = null!;
+    private StudioScrubberBar _videoTimestampScrubber = null!;
+    private NumericScrubPill _delaySecondsPill = null!;
+    private SegmentedIconStrip _delayPresetStrip = null!;
+    private SegmentedIconStrip _unpackFilterStrip = null!;
 
     public WallpaperHdExportWindow(WallpaperInfo wallpaper, string? wallpaperEnginePath = null)
     {
@@ -110,10 +122,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
         InspectSourceForCurrentWallpaper();
 
         InitializeComponent();
-        Typography.SetNumeralAlignment(VideoTimestampBox, FontNumeralAlignment.Tabular);
-        Typography.SetNumeralAlignment(DelaySecondsBox, FontNumeralAlignment.Tabular);
-        Typography.SetNumeralAlignment(CustomWidthBox, FontNumeralAlignment.Tabular);
-        Typography.SetNumeralAlignment(CustomHeightBox, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
+        BuildReusableControls();
         ConfigureWindowChrome();
         InitializeSpotlightTour();
         ApplyLocalizedText();
@@ -124,10 +134,170 @@ internal sealed partial class WallpaperHdExportWindow : Window
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
         Root.PreviewKeyDown += Root_PreviewKeyDown;
+        TabSegmentTrack.PointerWheelChanged += TabSegmentTrack_PointerWheelChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
         _ = InitializePreviewAsync();
+    }
+
+    private void BuildReusableControls()
+    {
+        // 1. Custom dimensions: 2-column NumericScrubPill pair
+        CustomDimensionsHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        CustomDimensionsHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _customWidthPill = new NumericScrubPill(
+            UiText.Get("宽"),
+            WallpaperHdExporter.MinCustomDimension,
+            WallpaperHdExporter.MaxCustomDimension,
+            step: 16,
+            reset: 2560,
+            format: v => $"{Math.Round(v):0} px",
+            _glassBrushes);
+        _customWidthPill.Edited += (_, _) => OnCustomDimensionPillEdited();
+        Grid.SetColumn(_customWidthPill, 0);
+        CustomDimensionsHost.Children.Add(_customWidthPill);
+
+        _customHeightPill = new NumericScrubPill(
+            UiText.Get("高"),
+            WallpaperHdExporter.MinCustomDimension,
+            WallpaperHdExporter.MaxCustomDimension,
+            step: 16,
+            reset: 1440,
+            format: v => $"{Math.Round(v):0} px",
+            _glassBrushes);
+        _customHeightPill.Edited += (_, _) => OnCustomDimensionPillEdited();
+        Grid.SetColumn(_customHeightPill, 1);
+        CustomDimensionsHost.Children.Add(_customHeightPill);
+
+        // 2. Output format: 3-option SegmentedIconStrip
+        _formatStrip = new SegmentedIconStrip(
+            [
+                new SegmentedOption(UiText.Get("PNG 无损")),
+                new SegmentedOption("JPG 95%"),
+                new SegmentedOption("WebP")
+            ],
+            initialIndex: 0,
+            _glassBrushes,
+            UiText.Get("输出格式"));
+        _formatStrip.SelectionChanged += idx =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _format = idx switch
+            {
+                1 => ExportImageFormat.Jpeg,
+                2 => ExportImageFormat.Webp,
+                _ => ExportImageFormat.Png
+            };
+        };
+        FormatStripHost.Children.Add(_formatStrip);
+
+        // 3. Video timestamp: StudioScrubberBar (replaces Slider + TextBox)
+        _videoTimestampScrubber = new StudioScrubberBar(
+            UiText.Get("截取时间"),
+            min: 0,
+            max: 60,
+            step: 0.1,
+            reset: 0,
+            format: v => $"{v:0.0}s",
+            ramp: StudioRamp.Fill,
+            brushes: _glassBrushes);
+        _videoTimestampScrubber.Edited += (val, isCommit) =>
+        {
+            double max = _videoDurationSeconds > 0 ? _videoDurationSeconds : 86400;
+            _videoTimestampSeconds = Math.Clamp(val, 0, max);
+            UpdateFilmstripHighlight();
+            if (isCommit)
+                _ = CapturePreviewAsync();
+        };
+        VideoTimestampScrubberHost.Children.Add(_videoTimestampScrubber);
+
+        // 4. Intro delay: NumericScrubPill + 4-option SegmentedIconStrip
+        _delaySecondsPill = new NumericScrubPill(
+            UiText.Get("延迟"),
+            min: 0,
+            max: WallpaperHdExporter.MaxIntroDelaySeconds,
+            step: 0.5,
+            reset: 3.0,
+            format: v => $"{v:0.#}s",
+            _glassBrushes);
+        _delaySecondsPill.Edited += (val, _) =>
+        {
+            _introDelaySeconds = Math.Clamp(val, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
+            SyncDelayPresetStripFromValue();
+        };
+        DelayPillHost.Children.Add(_delaySecondsPill);
+
+        _delayPresetStrip = new SegmentedIconStrip(
+            [
+                new SegmentedOption("0s"),
+                new SegmentedOption("3s"),
+                new SegmentedOption("5s"),
+                new SegmentedOption(UiText.Get("自定义"))
+            ],
+            initialIndex: 1,
+            _glassBrushes,
+            UiText.Get("延迟秒数"));
+        _delayPresetStrip.SelectionChanged += idx =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _introDelaySeconds = idx switch
+            {
+                0 => 0.0,
+                1 => 3.0,
+                2 => 5.0,
+                _ => IsStandardDelayPreset(_introDelaySeconds) ? 10.0 : _introDelaySeconds
+            };
+            _delaySecondsPill.Value = _introDelaySeconds;
+        };
+        DelayStripHost.Children.Add(_delayPresetStrip);
+
+        // 5. Unpack asset filter: 4-option SegmentedIconStrip
+        _unpackFilterStrip = new SegmentedIconStrip(
+            [
+                new SegmentedOption(UiText.Get("全部")),
+                new SegmentedOption(UiText.Get("贴图与图片"), ToolTip: UiText.Get("筛选贴图与图片资源（TEX、PNG、JPG、WebP 等）")),
+                new SegmentedOption(UiText.Get("音频")),
+                new SegmentedOption(UiText.Get("内嵌视频"), ToolTip: UiText.Get("筛选资源包内嵌视频文件"))
+            ],
+            initialIndex: 0,
+            _glassBrushes,
+            UiText.Get("素材筛选"));
+        _unpackFilterStrip.SelectionChanged += idx =>
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            _unpackFilter = idx switch
+            {
+                1 => "Visual",
+                2 => "Audio",
+                3 => "Video",
+                _ => "All"
+            };
+            ApplyUnpackFilter();
+        };
+        UnpackFilterStripHost.Children.Add(_unpackFilterStrip);
+    }
+
+    private static bool IsStandardDelayPreset(double seconds) =>
+        Math.Abs(seconds - 0.0) < 0.05
+        || Math.Abs(seconds - 3.0) < 0.05
+        || Math.Abs(seconds - 5.0) < 0.05;
+
+    private void SyncDelayPresetStripFromValue()
+    {
+        int idx = Math.Abs(_introDelaySeconds - 0.0) < 0.05 ? 0
+            : Math.Abs(_introDelaySeconds - 3.0) < 0.05 ? 1
+            : Math.Abs(_introDelaySeconds - 5.0) < 0.05 ? 2
+            : 3;
+        _delayPresetStrip.SelectedIndex = idx;
+    }
+
+    private void OnCustomDimensionPillEdited()
+    {
+        _preset = ExportResolutionPreset.Custom;
+        UpdateToggleStyles();
+        UpdateOutputSizeReadout();
     }
 
     private void InspectSourceForCurrentWallpaper()
@@ -201,6 +371,12 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
         PersistExportPreferences();
         ResetSessionResources(forHide: true);
+        _textShadowHelper?.Clear();
+        _videoTimestampScrubber.Cancel();
+        _customWidthPill.Cancel();
+        _customHeightPill.Cancel();
+        _delaySecondsPill.Cancel();
+        _tabWheelAccum = 0;
         DisposeCtsSafely(oldSession);
 
         WindowMaterialHelper.SuspendForHide(this);
@@ -272,6 +448,7 @@ internal sealed partial class WallpaperHdExportWindow : Window
         UpdateTourChromeRightMargin();
         _tourChrome?.UpdateCompactMode(Root.ActualWidth < 860);
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+        RefreshReadabilityTextShadows();
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -279,6 +456,20 @@ internal sealed partial class WallpaperHdExportWindow : Window
         if (_isClosed || _isHidden) return;
         UpdateTourChromeRightMargin();
         _tourChrome?.UpdateCompactMode(e.NewSize.Width < 860);
+    }
+
+    private void TabSegmentTrack_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isClosed || _isHidden || _tourController?.IsActive == true) return;
+        int delta = e.GetCurrentPoint(TabSegmentTrack).Properties.MouseWheelDelta;
+        int current = _isUnpackTab ? 1 : 0;
+        int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, current, 2);
+        if (next != current)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            SwitchTab(toUnpack: next == 1);
+        }
+        e.Handled = true;
     }
 
     private void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -290,10 +481,33 @@ internal sealed partial class WallpaperHdExportWindow : Window
             e.Handled = true;
             _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "高清导出与素材解包",
             [
+                ("Ctrl + Tab", "循环切换标签页"),
                 ("Enter", "在时间戳框内立即跳转到指定帧"),
                 ("Esc", "取消正在进行的捕获，或关闭窗口"),
                 ("F1", "打开本快捷键一览")
             ]);
+            return;
+        }
+        bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+        bool alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & CoreVirtualKeyStates.Down) != 0;
+        if (alt && !ctrl && (e.Key is VirtualKey.Number1 or VirtualKey.NumberPad1 or VirtualKey.Number2 or VirtualKey.NumberPad2))
+        {
+            if (Root.XamlRoot is { } xr && VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count > 0) return;
+            bool targetUnpack = e.Key is VirtualKey.Number2 or VirtualKey.NumberPad2;
+            e.Handled = true;
+            if (_isUnpackTab != targetUnpack)
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                SwitchTab(toUnpack: targetUnpack);
+            }
+            return;
+        }
+        if (ctrl && !alt && e.Key == VirtualKey.Tab)
+        {
+            if (Root.XamlRoot is { } xr && VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count > 0) return;
+            e.Handled = true;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            SwitchTab(toUnpack: !_isUnpackTab);
             return;
         }
         if (e.Key != Windows.System.VirtualKey.Escape) return;
@@ -420,15 +634,24 @@ internal sealed partial class WallpaperHdExportWindow : Window
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        _currentPalette = palette;
         bool darkTranslucent = !palette.IsLight && palette.IsTranslucent && !theme.IsHighContrast;
-        bool darkLiveGlass = darkTranslucent && (signature.Material.LiveGlassAttached || palette.Card.A == 0);
-        _darkLiveGlassActive = darkLiveGlass;
+
+        var accent = theme.AccentColor;
+        if (accent.A == 0) accent = ThemeService.Brush("PrimaryBrush").Color;
+        if (accent.A == 0) accent = ThemeService.Brush("TextPrimaryBrush").Color;
+
+        _glassBrushes.Update(
+            palette,
+            accent,
+            theme.IsHighContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
 
         var cardColor = WindowMaterialHelper.ToWinUiColor(palette.Card);
         var subtleColor = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
-        var borderColor = darkLiveGlass
-            ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)
-            : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
+        var borderColor = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
 
         if (_cardBrush is null) _cardBrush = new SolidColorBrush(cardColor);
         else WindowMaterialHelper.SetBrushColor(_cardBrush, cardColor);
@@ -436,6 +659,20 @@ internal sealed partial class WallpaperHdExportWindow : Window
         else WindowMaterialHelper.SetBrushColor(_subtleBrush, subtleColor);
         if (_cardBorderBrush is null) _cardBorderBrush = new SolidColorBrush(borderColor);
         else WindowMaterialHelper.SetBrushColor(_cardBorderBrush, borderColor);
+
+        var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush,
+            palette.IsTranslucent && !theme.IsHighContrast,
+            palette.IsLight,
+            _cardBorderBrush);
+
+        bool useScrim = palette.IsTranslucent && !theme.IsHighContrast;
+        TitleBarScrim.Background = useScrim
+            ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette, bottomToTop: false) ?? _transparentBrush
+            : _transparentBrush;
+        BottomEdgeScrim.Background = useScrim
+            ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _bottomScrimBrush, palette, bottomToTop: true) ?? _transparentBrush
+            : _transparentBrush;
 
         Border[] cards =
         [
@@ -445,26 +682,27 @@ internal sealed partial class WallpaperHdExportWindow : Window
         foreach (var card in cards)
         {
             card.Background = _cardBrush;
-            card.BorderBrush = _cardBorderBrush;
+            card.BorderBrush = chromeRim;
         }
 
-        Border[] segTracks =
-        [
-            TabSegmentTrack, ResSegmentTrack, FormatSegmentTrack, DelaySegmentTrack, UnpackFilterPanel
-        ];
+        Border[] segTracks = [TabSegmentTrack, ResSegmentTrack];
         foreach (var track in segTracks)
         {
-            track.Background = _subtleBrush;
-            track.BorderBrush = _cardBorderBrush;
+            track.Background = _glassBrushes.Card;
+            track.BorderBrush = _glassBrushes.Border;
         }
-        TypeBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
-        TypeBadgeBorder.BorderBrush = _cardBorderBrush;
+        TypeBadgeBorder.Background = _glassBrushes.CardOn;
+        TypeBadgeBorder.BorderBrush = _glassBrushes.BorderOn;
 
-        Brush secondaryFg = darkLiveGlass ? _darkSecondaryTextBrush : ThemeService.Brush("TextSecondaryBrush");
-        Brush primaryFg = darkLiveGlass ? _darkPrimaryTextBrush : ThemeService.Brush("TextPrimaryBrush");
+        Brush secondaryFg = _glassBrushes.TextSecondary;
+        Brush primaryFg = _glassBrushes.TextPrimary;
+        WindowTitleText.Foreground = primaryFg;
+        ResolutionHeadingText.Foreground = primaryFg;
+        FormatHeadingText.Foreground = primaryFg;
+        DelayHeadingText.Foreground = primaryFg;
         PkgAvailabilityText.Foreground = darkTranslucent
             ? _pkgAvailDarkBrush
-            : ThemeService.Brush("TextSecondaryBrush");
+            : secondaryFg;
         HeaderWallpaperTitle.Foreground = secondaryFg;
         SourceResBadgeText.Foreground = secondaryFg;
         OutputSizeReadout.Foreground = secondaryFg;
@@ -474,17 +712,18 @@ internal sealed partial class WallpaperHdExportWindow : Window
         PreviewMetaText.Foreground = secondaryFg;
         UnpackPackageSummaryText.Foreground = secondaryFg;
         UnpackSelectionSummaryText.Foreground = secondaryFg;
+        UnpackProgressText.Foreground = secondaryFg;
         UnpackEmptyText.Foreground = secondaryFg;
         PreviewEmptyText.Foreground = primaryFg;
         PreviewEmptyHintText.Foreground = darkTranslucent
             ? _previewEmptyHintDarkBrush
-            : ThemeService.Brush("PrimaryBrush");
+            : _glassBrushes.Accent;
         PreviewEmptyPlate.Background = _subtleBrush;
-        PreviewEmptyPlate.BorderBrush = _cardBorderBrush;
+        PreviewEmptyPlate.BorderBrush = chromeRim;
         SourceResBadgeBorder.Background = _subtleBrush;
         SourceResBadgeBorder.BorderBrush = _cardBorderBrush;
-        UpscaleBadgeBorder.Background = ThemeService.Brush("SelectionBrush");
-        UpscaleBadgeBorder.BorderBrush = _cardBorderBrush;
+        UpscaleBadgeBorder.Background = _glassBrushes.CardOn;
+        UpscaleBadgeBorder.BorderBrush = _glassBrushes.BorderOn;
         PreviewMetaPill.Background = _cardBrush;
         PreviewMetaPill.BorderBrush = _cardBorderBrush;
 
@@ -495,11 +734,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
         ];
         foreach (var btn in secondaryActionButtons)
         {
-            if (darkLiveGlass)
+            if (palette.IsTranslucent && !theme.IsHighContrast)
             {
-                btn.Background = _actionBtnDarkBgBrush;
-                btn.BorderBrush = _cardBorderBrush;
-                btn.Foreground = _darkPrimaryTextBrush;
+                btn.Background = _glassBrushes.Card;
+                btn.BorderBrush = _glassBrushes.Border;
+                btn.Foreground = _glassBrushes.TextPrimary;
             }
             else
             {
@@ -514,6 +753,27 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _tourChrome?.UpdateTheme(titleFg, ThemeService.Brush("PrimaryBrush"));
         UpdateToggleStyles();
         UpdateUnpackFilterStyles();
+        RefreshReadabilityTextShadows(theme);
+    }
+
+    private void RefreshReadabilityTextShadows(ThemeService? theme = null)
+    {
+        if (_isClosed || _isHidden || Root.XamlRoot is null) return;
+        theme ??= ThemeService.Active;
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, _currentPalette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            Root,
+            "HdExportTextShadowHost",
+            readability,
+            [
+                WindowTitleText, HeaderWallpaperTitle,
+                ResolutionHeadingText, FormatHeadingText, DelayHeadingText,
+                ExportStatusText, UnpackPackageSummaryText, UnpackSelectionSummaryText
+            ],
+            insertIndex: 0);
+        if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "HdExportTextShadowHost") is { } host)
+            Grid.SetRowSpan(host, 2);
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -530,21 +790,20 @@ internal sealed partial class WallpaperHdExportWindow : Window
     {
         WindowTitleText.Text = UiText.Get("导出图像与素材");
         HeaderWallpaperTitle.Text = _wallpaper.Title;
-        ExportTabLabel.Text = UiText.Get("导出图像");
-        UnpackTabLabel.Text = UiText.Get("素材解包");
+        string exportTabName = UiText.Get("导出图像");
+        string unpackTabName = UiText.Get("素材解包");
+        ExportTabLabel.Text = exportTabName;
+        UnpackTabLabel.Text = unpackTabName;
+        ToolTipService.SetToolTip(ExportTabButton, UiText.Format($"{exportTabName}  Alt+{1}"));
+        ToolTipService.SetToolTip(UnpackTabButton, UiText.Format($"{unpackTabName}  Alt+{2}"));
         ToolTipService.SetToolTip(ExportTabLabel, UiText.Get("将当前壁纸画面导出为静态 PNG / JPEG / WebP 图片。"));
         ToolTipService.SetToolTip(UnpackTabLabel, UiText.Get("解包原始工程中的贴图、音频和视频素材文件。"));
 
         ResolutionHeadingText.Text = UiText.Get("输出分辨率");
         ResOriginalButton.Content = UiText.Get("原画");
         ResCustomButton.Content = UiText.Get("自定义");
-        CustomWidthBox.PlaceholderText = UiText.Get("宽");
-        CustomHeightBox.PlaceholderText = UiText.Get("高");
 
         FormatHeadingText.Text = UiText.Get("输出格式");
-        FormatPngButton.Content = UiText.Get("PNG 无损");
-
-        VideoTimeHeadingText.Text = UiText.Get("截取时间");
         DelayHeadingText.Text = UiText.Get("延迟秒数");
         CancelCaptureButton.Content = UiText.Get("取消");
 
@@ -558,12 +817,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PreviewEmptyCaptureButton, UiText.Get("预览截取"));
         UpscaleBadgeText.Text = UiText.Get("大于原画");
 
-        FilterAllButton.Content = UiText.Get("全部");
-        FilterVisualButton.Content = UiText.Get("贴图与图片");
-        ToolTipService.SetToolTip(FilterVisualButton, UiText.Get("筛选贴图与图片资源（TEX、PNG、JPG、WebP 等）"));
-        FilterAudioButton.Content = UiText.Get("音频");
-        FilterVideoButton.Content = UiText.Get("内嵌视频");
-        ToolTipService.SetToolTip(FilterVideoButton, UiText.Get("筛选资源包内嵌视频文件"));
         SelectHighResButton.Content = UiText.Get("全选高分辨率");
         SelectVisibleButton.Content = UiText.Get("全选当前");
         ClearSelectionButton.Content = UiText.Get("清空");
@@ -623,16 +876,23 @@ internal sealed partial class WallpaperHdExportWindow : Window
             _preset = ExportResolutionPreset.Original;
         }
 
-        _suppressInputEvents = true;
-        DelaySecondsBox.Text = _introDelaySeconds.ToString("0.#", CultureInfo.InvariantCulture);
-        VideoTimestampBox.Text = "0";
-        CustomWidthBox.Text = _hasSavedExportPrefs
-            ? _exportPrefs.CustomWidth.ToString(CultureInfo.InvariantCulture)
-            : (_nativeWidth > 0 ? _nativeWidth.ToString(CultureInfo.InvariantCulture) : "2560");
-        CustomHeightBox.Text = _hasSavedExportPrefs
-            ? _exportPrefs.CustomHeight.ToString(CultureInfo.InvariantCulture)
-            : (_nativeHeight > 0 ? _nativeHeight.ToString(CultureInfo.InvariantCulture) : "1440");
-        _suppressInputEvents = false;
+        _delaySecondsPill.Value = _introDelaySeconds;
+        SyncDelayPresetStripFromValue();
+        _videoTimestampScrubber.Maximum = 60;
+        _videoTimestampScrubber.Value = 0;
+        _customWidthPill.Value = _hasSavedExportPrefs
+            ? _exportPrefs.CustomWidth
+            : (_nativeWidth > 0 ? _nativeWidth : 2560);
+        _customHeightPill.Value = _hasSavedExportPrefs
+            ? _exportPrefs.CustomHeight
+            : (_nativeHeight > 0 ? _nativeHeight : 1440);
+        _formatStrip.SelectedIndex = _format switch
+        {
+            ExportImageFormat.Jpeg => 1,
+            ExportImageFormat.Webp => 2,
+            _ => 0
+        };
+        UpdateUnpackFilterStyles();
 
         UpdateSourceResolutionBadge();
         UpdateOutputSizeReadout();
@@ -652,8 +912,8 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private (int CustomW, int CustomH) ParseCustomDimensions()
     {
-        int.TryParse(CustomWidthBox.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int w);
-        int.TryParse(CustomHeightBox.Text?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int h);
+        int w = (int)Math.Round(_customWidthPill.Value);
+        int h = (int)Math.Round(_customHeightPill.Value);
         return (Math.Clamp(w, 0, WallpaperHdExporter.MaxCustomDimension),
                 Math.Clamp(h, 0, WallpaperHdExporter.MaxCustomDimension));
     }
@@ -680,45 +940,29 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
     private void UpdateToggleStyles()
     {
-        var selection = ThemeService.Brush("SelectionBrush");
-        var primary = ThemeService.Brush("PrimaryBrush");
-        var textPrimary = _darkLiveGlassActive ? _darkPrimaryTextBrush : ThemeService.Brush("TextPrimaryBrush");
-        var textSecondary = _darkLiveGlassActive ? _darkSecondaryTextBrush : ThemeService.Brush("TextSecondaryBrush");
-        var idleBg = _darkLiveGlassActive ? _unselectedPillDarkBgBrush : _transparentBrush;
-        var idleBorder = _darkLiveGlassActive ? _unselectedPillDarkBorderBrush : _transparentBrush;
-
         void StylePill(ToggleButton btn, bool active)
         {
             btn.IsChecked = active;
-            btn.Background = active ? selection : idleBg;
-            btn.BorderBrush = active ? primary : idleBorder;
-            btn.Foreground = active ? primary : textPrimary;
+            btn.Background = active ? _glassBrushes.CardOn : _transparentBrush;
+            btn.BorderBrush = active ? _glassBrushes.BorderHover : _transparentBrush;
+            btn.Foreground = active ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
         }
 
         ExportTabButton.IsChecked = !_isUnpackTab;
-        ExportTabButton.Background = !_isUnpackTab ? selection : _transparentBrush;
-        ExportTabButton.BorderBrush = !_isUnpackTab ? primary : _transparentBrush;
-        ExportTabButton.Foreground = !_isUnpackTab ? primary : textSecondary;
+        ExportTabButton.Background = !_isUnpackTab ? _glassBrushes.CardOn : _transparentBrush;
+        ExportTabButton.BorderBrush = !_isUnpackTab ? _glassBrushes.BorderHover : _transparentBrush;
+        ExportTabButton.Foreground = !_isUnpackTab ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
 
         UnpackTabButton.IsChecked = _isUnpackTab;
-        UnpackTabButton.Background = _isUnpackTab ? selection : _transparentBrush;
-        UnpackTabButton.BorderBrush = _isUnpackTab ? primary : _transparentBrush;
-        UnpackTabButton.Foreground = _isUnpackTab ? primary : textSecondary;
+        UnpackTabButton.Background = _isUnpackTab ? _glassBrushes.CardOn : _transparentBrush;
+        UnpackTabButton.BorderBrush = _isUnpackTab ? _glassBrushes.BorderHover : _transparentBrush;
+        UnpackTabButton.Foreground = _isUnpackTab ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
 
         StylePill(ResOriginalButton, _preset == ExportResolutionPreset.Original);
         StylePill(Res1080Button, _preset == ExportResolutionPreset.Fhd1080p);
         StylePill(Res1440Button, _preset == ExportResolutionPreset.Qhd1440p);
         StylePill(Res4kButton, _preset == ExportResolutionPreset.Uhd4k);
         StylePill(ResCustomButton, _preset == ExportResolutionPreset.Custom);
-
-        StylePill(FormatPngButton, _format == ExportImageFormat.Png);
-        StylePill(FormatJpegButton, _format == ExportImageFormat.Jpeg);
-        StylePill(FormatWebpButton, _format == ExportImageFormat.Webp);
-
-        StylePill(Delay0Button, Math.Abs(_introDelaySeconds - 0) < 0.05);
-        StylePill(Delay3Button, Math.Abs(_introDelaySeconds - 3) < 0.05);
-        StylePill(Delay5Button, Math.Abs(_introDelaySeconds - 5) < 0.05);
-        StylePill(Delay10Button, Math.Abs(_introDelaySeconds - 10) < 0.05);
     }
 
     private void ExportTabButton_Click(object sender, RoutedEventArgs e)
@@ -773,9 +1017,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
         if (twoRows)
         {
             UnpackToolbarGrid.RowSpacing = 8;
-            Grid.SetRow(UnpackFilterPanel, 0);
-            Grid.SetColumn(UnpackFilterPanel, 0);
-            Grid.SetColumnSpan(UnpackFilterPanel, 3);
+            Grid.SetRow(UnpackFilterStripHost, 0);
+            Grid.SetColumn(UnpackFilterStripHost, 0);
+            Grid.SetColumnSpan(UnpackFilterStripHost, 3);
 
             Grid.SetRow(UnpackPackageSummaryText, 1);
             Grid.SetColumn(UnpackPackageSummaryText, 0);
@@ -789,9 +1033,9 @@ internal sealed partial class WallpaperHdExportWindow : Window
         else
         {
             UnpackToolbarGrid.RowSpacing = 0;
-            Grid.SetRow(UnpackFilterPanel, 0);
-            Grid.SetColumn(UnpackFilterPanel, 0);
-            Grid.SetColumnSpan(UnpackFilterPanel, 1);
+            Grid.SetRow(UnpackFilterStripHost, 0);
+            Grid.SetColumn(UnpackFilterStripHost, 0);
+            Grid.SetColumnSpan(UnpackFilterStripHost, 1);
 
             Grid.SetRow(UnpackPackageSummaryText, 0);
             Grid.SetColumn(UnpackPackageSummaryText, 1);
@@ -812,83 +1056,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
         _preset = preset;
         UpdateToggleStyles();
         UpdateOutputSizeReadout();
-    }
-
-    private void CustomDimensionBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressInputEvents) return;
-        _preset = ExportResolutionPreset.Custom;
-        UpdateToggleStyles();
-        UpdateOutputSizeReadout();
-    }
-
-    private void FormatButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: string tag } || !Enum.TryParse<ExportImageFormat>(tag, out var format))
-            return;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _format = format;
-        UpdateToggleStyles();
-    }
-
-    private void DelayPresetButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton { Tag: string tag }
-            || !double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
-            return;
-        UiSoundService.Shared.Play(UiSoundCue.Tap);
-        _introDelaySeconds = Math.Clamp(seconds, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
-        _suppressInputEvents = true;
-        DelaySecondsBox.Text = _introDelaySeconds.ToString("0.#", CultureInfo.InvariantCulture);
-        _suppressInputEvents = false;
-        UpdateToggleStyles();
-    }
-
-    private void DelaySecondsBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_suppressInputEvents) return;
-        if (double.TryParse(DelaySecondsBox.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
-        {
-            _introDelaySeconds = Math.Clamp(val, 0, WallpaperHdExporter.MaxIntroDelaySeconds);
-            UpdateToggleStyles();
-        }
-    }
-
-    private void VideoTimestampSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (_suppressInputEvents) return;
-        _videoTimestampSeconds = Math.Clamp(e.NewValue, 0, Math.Max(0, _videoDurationSeconds));
-        _suppressInputEvents = true;
-        VideoTimestampBox.Text = _videoTimestampSeconds.ToString("0.0", CultureInfo.InvariantCulture);
-        _suppressInputEvents = false;
-        UpdateFilmstripHighlight();
-    }
-
-    private void VideoTimestampBox_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            CommitVideoTimestampText();
-            _ = CapturePreviewAsync();
-        }
-    }
-
-    private void VideoTimestampBox_LostFocus(object sender, RoutedEventArgs e) => CommitVideoTimestampText();
-
-    private void CommitVideoTimestampText()
-    {
-        if (_suppressInputEvents) return;
-        if (double.TryParse(VideoTimestampBox.Text?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
-        {
-            double max = _videoDurationSeconds > 0 ? _videoDurationSeconds : 86400;
-            _videoTimestampSeconds = Math.Clamp(val, 0, max);
-            _suppressInputEvents = true;
-            VideoTimestampBox.Text = _videoTimestampSeconds.ToString("0.0", CultureInfo.InvariantCulture);
-            if (_videoDurationSeconds > 0)
-                VideoTimestampSlider.Value = _videoTimestampSeconds;
-            _suppressInputEvents = false;
-            UpdateFilmstripHighlight();
-        }
     }
 
     private async Task InitializePreviewAsync()
@@ -978,12 +1145,11 @@ internal sealed partial class WallpaperHdExportWindow : Window
             _nativeHeight = probe.Height;
             _videoDurationSeconds = Math.Max(0, probe.DurationSeconds);
 
-            _suppressInputEvents = true;
-            VideoTimestampSlider.Maximum = _videoDurationSeconds > 0 ? _videoDurationSeconds : 60;
+            _videoTimestampScrubber.Maximum = _videoDurationSeconds > 0 ? _videoDurationSeconds : 60;
+            _videoTimestampScrubber.Value = _videoTimestampSeconds;
             VideoDurationText.Text = _videoDurationSeconds > 0
                 ? UiText.Format($"时长 {_videoDurationSeconds:0.0} 秒")
                 : string.Empty;
-            _suppressInputEvents = false;
 
             UpdateSourceResolutionBadge();
             UpdateOutputSizeReadout();
@@ -1007,11 +1173,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
         {
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             _videoTimestampSeconds = capturedTime;
-            _suppressInputEvents = true;
-            VideoTimestampBox.Text = capturedTime.ToString("0.0", CultureInfo.InvariantCulture);
             if (_videoDurationSeconds > 0)
-                VideoTimestampSlider.Value = Math.Clamp(capturedTime, 0, _videoDurationSeconds);
-            _suppressInputEvents = false;
+                _videoTimestampScrubber.Value = Math.Clamp(capturedTime, 0, _videoDurationSeconds);
+            else
+                _videoTimestampScrubber.Value = capturedTime;
             UpdateFilmstripHighlight();
             await CapturePreviewAsync();
         }
@@ -1185,7 +1350,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
 
                 case ExportWallpaperKind.Video when _source.PrimaryFilePath is { Length: > 0 } vidPath:
                 {
-                    CommitVideoTimestampText();
                     SetBusy(true, UiText.Get("正在截取视频帧…"));
                     var frame = await WallpaperHdExporter.ExtractVideoFrameAsync(
                         vidPath, _videoTimestampSeconds, maxEdgeOrNull: PreviewMaxEdge, ct);
@@ -1453,7 +1617,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
             }
             else if (_source.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath)
             {
-                CommitVideoTimestampText();
                 result = await WallpaperHdExporter.ExportVideoFrameAsync(
                     vidPath, _videoTimestampSeconds, _preset, cw, ch, _format, file.Path, windowCt, allowUpscale);
             }
@@ -1485,9 +1648,10 @@ internal sealed partial class WallpaperHdExportWindow : Window
             PersistExportPreferences();
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             string sizeStr = FormatFileSize(result.FileSizeBytes);
-            ExportStatusText.Text = result.UsedWebpFallback
+            string summary = result.UsedWebpFallback
                 ? UiText.Format($"系统缺少 WebP 编码器，已保存为 PNG：{Path.GetFileName(result.OutputPath)}（{result.Width} × {result.Height}，{sizeStr}）")
                 : UiText.Format($"已保存：{Path.GetFileName(result.OutputPath)}（{result.Width} × {result.Height}，{sizeStr}）");
+            ExportStatusText.Text = summary + Environment.NewLine + result.OutputPath;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1522,7 +1686,6 @@ internal sealed partial class WallpaperHdExportWindow : Window
             else if (_source?.Kind == ExportWallpaperKind.Video && _source.PrimaryFilePath is { Length: > 0 } vidPath
                 && (_previewBgra is null || outW > _previewBgra.Width || outH > _previewBgra.Height))
             {
-                CommitVideoTimestampText();
                 var fullFrame = await WallpaperHdExporter.ExtractVideoFrameAsync(vidPath, _videoTimestampSeconds, maxEdgeOrNull: null, windowCt);
                 if (_isClosed || _isHidden) return;
                 await EncodeBgraToPngStreamAsync(fullFrame.Pixels, fullFrame.Width, fullFrame.Height, outW, outH, ras, windowCt);
@@ -1831,11 +1994,14 @@ internal sealed partial class WallpaperHdExportWindow : Window
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
         Root.PreviewKeyDown -= Root_PreviewKeyDown;
+        TabSegmentTrack.PointerWheelChanged -= TabSegmentTrack_PointerWheelChanged;
 
         _tourController?.Dispose();
         _tourController = null;
         _tourChrome?.Dispose();
         _tourChrome = null;
+        _textShadowHelper?.Dispose();
+        _textShadowHelper = null;
 
         CancelCapture();
         CancelFilmstrip();

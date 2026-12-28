@@ -11,7 +11,7 @@
         <Grid.Resources>
             <Style x:Key="CompactPillToggleStyle" TargetType="ToggleButton" BasedOn="{StaticResource GlassSegmentItemStyle}">
                 <Setter Property="MinWidth" Value="40" />
-                <Setter Property="Height" Value="28" />
+                <Setter Property="Height" Value="30" />
                 <Setter Property="Padding" Value="9,0" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
@@ -22,6 +22,10 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+
+        <!-- Adaptive translucent edge scrims for header/footer legibility over live glass -->
+        <Border x:Name="TitleBarScrim" Grid.Row="0" IsHitTestVisible="False" />
+        <Border x:Name="BottomEdgeScrim" Grid.Row="1" Height="68" VerticalAlignment="Bottom" IsHitTestVisible="False" />
 
         <!-- Hidden host used solely during on-demand offscreen WebView2 rendering; disposed immediately after capture. -->
         <Border x:Name="OffscreenWebHostClip"
@@ -144,65 +148,19 @@
                                                   Tag="Custom" Click="ResolutionPresetButton_Click" />
                                 </Grid>
                             </Border>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="CustomWidthBox" Grid.Column="0" Style="{StaticResource GlassCompactTextBoxStyle}"
-                                         InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
-                                         TextChanged="CustomDimensionBox_TextChanged" />
-                                <TextBlock Grid.Column="1" Text="×" FontSize="13" VerticalAlignment="Center"
-                                           Foreground="{StaticResource TextSecondaryBrush}" />
-                                <TextBox x:Name="CustomHeightBox" Grid.Column="2" Style="{StaticResource GlassCompactTextBoxStyle}"
-                                         InputScope="Number" FontSize="12" Height="32" Padding="8,0" CornerRadius="6"
-                                         TextChanged="CustomDimensionBox_TextChanged" />
-                            </Grid>
+                            <Grid x:Name="CustomDimensionsHost" ColumnSpacing="8" />
                         </StackPanel>
 
-                        <!-- Format -->
+                        <!-- Format (Studio V2 SegmentedIconStrip) -->
                         <StackPanel Spacing="7">
                             <TextBlock x:Name="FormatHeadingText" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource TextPrimaryBrush}" />
-                            <Border x:Name="FormatSegmentTrack" Padding="2" CornerRadius="8" BorderThickness="1">
-                                <Grid ColumnSpacing="2">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ToggleButton x:Name="FormatPngButton" Grid.Column="0" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Tag="Png" Click="FormatButton_Click" />
-                                    <ToggleButton x:Name="FormatJpegButton" Grid.Column="1" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="JPG 95%" Tag="Jpeg" Click="FormatButton_Click" />
-                                    <ToggleButton x:Name="FormatWebpButton" Grid.Column="2" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="WebP" Tag="Webp" Click="FormatButton_Click" />
-                                </Grid>
-                            </Border>
+                            <Grid x:Name="FormatStripHost" />
                         </StackPanel>
 
-                        <!-- Video Controls -->
+                        <!-- Video Controls (Studio V2 StudioScrubberBar + filmstrip) -->
                         <StackPanel x:Name="VideoControlsPanel" Spacing="8" Visibility="Collapsed">
-                            <Grid>
-                                <TextBlock x:Name="VideoTimeHeadingText" FontSize="12" FontWeight="SemiBold"
-                                           VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-                                    <TextBox x:Name="VideoTimestampBox" Style="{StaticResource GlassCompactTextBoxStyle}"
-                                             Width="74" Height="28" MinHeight="28" Padding="6,0" CornerRadius="6"
-                                             FontSize="12" TextAlignment="Right"
-                                             InputScope="Number" VerticalContentAlignment="Center"
-                                             KeyDown="VideoTimestampBox_KeyDown"
-                                             LostFocus="VideoTimestampBox_LostFocus" />
-                                    <TextBlock Text="s" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{StaticResource TextSecondaryBrush}" />
-                                </StackPanel>
-                            </Grid>
-                            <Slider x:Name="VideoTimestampSlider" Minimum="0" Maximum="60" StepFrequency="0.1"
-                                    ValueChanged="VideoTimestampSlider_ValueChanged" />
+                            <Grid x:Name="VideoTimestampScrubberHost" />
                             <TextBlock x:Name="VideoDurationText" FontSize="12"
                                        Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
@@ -211,43 +169,14 @@
                             </ScrollViewer>
                         </StackPanel>
 
-                        <!-- Delay Controls (Scene & Web) -->
+                        <!-- Delay Controls (Scene & Web: NumericScrubPill + SegmentedIconStrip) -->
                         <StackPanel x:Name="DelayControlsPanel" Spacing="8" Visibility="Collapsed">
-                            <Grid>
+                            <Grid ColumnSpacing="8">
                                 <TextBlock x:Name="DelayHeadingText" FontSize="12" FontWeight="SemiBold"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-                                    <TextBox x:Name="DelaySecondsBox" Style="{StaticResource GlassCompactTextBoxStyle}"
-                                             Width="70" Height="28" MinHeight="28" Padding="6,0" CornerRadius="6"
-                                             FontSize="12" TextAlignment="Right"
-                                             InputScope="Number" VerticalContentAlignment="Center"
-                                             TextChanged="DelaySecondsBox_TextChanged" />
-                                    <TextBlock Text="s" FontSize="12" VerticalAlignment="Center"
-                                               Foreground="{StaticResource TextSecondaryBrush}" />
-                                </StackPanel>
+                                <Grid x:Name="DelayPillHost" Width="118" HorizontalAlignment="Right" />
                             </Grid>
-                            <Border x:Name="DelaySegmentTrack" Padding="2" CornerRadius="8" BorderThickness="1">
-                                <Grid ColumnSpacing="2">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ToggleButton x:Name="Delay0Button" Grid.Column="0" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="0s" Tag="0" Click="DelayPresetButton_Click" />
-                                    <ToggleButton x:Name="Delay3Button" Grid.Column="1" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="3s" Tag="3" Click="DelayPresetButton_Click" />
-                                    <ToggleButton x:Name="Delay5Button" Grid.Column="2" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="5s" Tag="5" Click="DelayPresetButton_Click" />
-                                    <ToggleButton x:Name="Delay10Button" Grid.Column="3" Style="{StaticResource CompactPillToggleStyle}"
-                                                  MinWidth="0" HorizontalAlignment="Stretch"
-                                                  Content="10s" Tag="10" Click="DelayPresetButton_Click" />
-                                </Grid>
-                            </Border>
+                            <Grid x:Name="DelayStripHost" />
                             <TextBlock x:Name="RenderNoteText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
                                        IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
@@ -261,17 +190,18 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="ExportProgressText" Grid.Column="0" FontSize="12" TextTrimming="CharacterEllipsis"
-                                           Typography.NumeralAlignment="Tabular"
+                                           Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                            VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}" />
-                                <Button x:Name="CancelCaptureButton" Grid.Column="1" MinWidth="72" Padding="10,4" FontSize="12"
+                                <Button x:Name="CancelCaptureButton" Grid.Column="1" MinWidth="72" Height="32" Padding="10,0" FontSize="12"
                                         HorizontalAlignment="Right" CornerRadius="8"
                                         Click="CancelCaptureButton_Click" />
                             </Grid>
                             <ProgressBar x:Name="ExportProgressBar" Minimum="0" Maximum="100" IsIndeterminate="True" />
                         </StackPanel>
 
-                        <!-- Status line -->
+                        <!-- Status line (selectable for paths, filenames, and error messages) -->
                         <TextBlock x:Name="ExportStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                                   IsTextSelectionEnabled="True"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
                 </ScrollViewer>
@@ -299,7 +229,7 @@
                                 <StackPanel x:Name="PreviewEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             Spacing="6">
                                     <FontIcon Glyph="&#xEB9F;" FontSize="26" HorizontalAlignment="Center"
-                                              Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.78" />
+                                              Foreground="{StaticResource TextSecondaryBrush}" />
                                     <TextBlock x:Name="PreviewEmptyText" FontSize="13" LineHeight="20" HorizontalAlignment="Center"
                                                TextAlignment="Center" TextWrapping="Wrap" MaxWidth="320"
                                                Foreground="{StaticResource TextPrimaryBrush}" />
@@ -312,7 +242,7 @@
                         <Border x:Name="PreviewMetaPill" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                 Padding="8,3" CornerRadius="6" BorderThickness="1" Visibility="Collapsed">
                             <TextBlock x:Name="PreviewMetaText" FontSize="12"
-                                       Typography.NumeralAlignment="Tabular"
+                                       Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </Border>
                     </Grid>
@@ -375,29 +305,18 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border x:Name="UnpackFilterPanel" Grid.Row="0" Grid.Column="0" Padding="2" CornerRadius="8" BorderThickness="1">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <ToggleButton x:Name="FilterAllButton" Style="{StaticResource CompactPillToggleStyle}"
-                                          Tag="All" Click="UnpackFilterButton_Click" />
-                            <ToggleButton x:Name="FilterVisualButton" Style="{StaticResource CompactPillToggleStyle}"
-                                          Tag="Visual" Click="UnpackFilterButton_Click" />
-                            <ToggleButton x:Name="FilterAudioButton" Style="{StaticResource CompactPillToggleStyle}"
-                                          Tag="Audio" Click="UnpackFilterButton_Click" />
-                            <ToggleButton x:Name="FilterVideoButton" Style="{StaticResource CompactPillToggleStyle}"
-                                          Tag="Video" Click="UnpackFilterButton_Click" />
-                        </StackPanel>
-                    </Border>
+                    <Grid x:Name="UnpackFilterStripHost" Grid.Row="0" Grid.Column="0" MinWidth="320" />
                     <TextBlock x:Name="UnpackPackageSummaryText" Grid.Row="0" Grid.Column="1" FontSize="12"
-                               Typography.NumeralAlignment="Tabular"
+                               Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackSelectPanel" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="6"
                                 HorizontalAlignment="Right">
-                        <Button x:Name="SelectHighResButton" Height="30" Padding="10,0" FontSize="12"
+                        <Button x:Name="SelectHighResButton" Height="32" Padding="10,0" FontSize="12"
                                 CornerRadius="8" Click="SelectHighResButton_Click" />
-                        <Button x:Name="SelectVisibleButton" Height="30" Padding="10,0" FontSize="12"
+                        <Button x:Name="SelectVisibleButton" Height="32" Padding="10,0" FontSize="12"
                                 CornerRadius="8" Click="SelectVisibleButton_Click" />
-                        <Button x:Name="ClearSelectionButton" Height="30" Padding="10,0" FontSize="12"
+                        <Button x:Name="ClearSelectionButton" Height="32" Padding="10,0" FontSize="12"
                                 CornerRadius="8" Click="ClearSelectionButton_Click" />
                     </StackPanel>
                 </Grid>
@@ -426,26 +345,33 @@
                                     <Border Grid.Column="1" Width="48" Height="48" CornerRadius="6"
                                             Background="{StaticResource GlassInputBgBrush}" VerticalAlignment="Center">
                                         <Grid>
-                                            <FontIcon Glyph="{Binding FallbackGlyph}" FontSize="16" Opacity="0.5"
+                                            <FontIcon Glyph="{Binding FallbackGlyph}" FontSize="16"
+                                                      Foreground="{ThemeResource TextSecondaryBrush}"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <Image Source="{Binding Thumbnail}" Stretch="{Binding PreviewStretch}" />
                                         </Grid>
                                     </Border>
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="SemiBold"
+                                                   IsTextSelectionEnabled="True"
                                                    TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding RelativePath}" FontSize="12" Opacity="0.85"
+                                        <TextBlock Text="{Binding RelativePath}" FontSize="12"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                   IsTextSelectionEnabled="True"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock Grid.Column="3" Text="{Binding DimensionsText}" FontSize="12"
                                                Typography.NumeralAlignment="Tabular"
-                                               Opacity="0.85" VerticalAlignment="Center" MinWidth="96"
+                                               Foreground="{ThemeResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center" MinWidth="96"
                                                TextAlignment="Right" />
                                     <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8"
                                                 VerticalAlignment="Center" MinWidth="124" HorizontalAlignment="Right">
-                                        <TextBlock Text="{Binding CategoryLabel}" FontSize="12" Opacity="0.85"
+                                        <TextBlock Text="{Binding CategoryLabel}" FontSize="12"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
                                                    VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding SizeText}" FontSize="12" Opacity="0.88"
+                                        <TextBlock Text="{Binding SizeText}" FontSize="12"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
                                                    Typography.NumeralAlignment="Tabular"
                                                    VerticalAlignment="Center" MinWidth="66" TextAlignment="Right" />
                                     </StackPanel>
@@ -457,8 +383,9 @@
                     <StackPanel x:Name="UnpackEmptyPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
                                 Spacing="8" Visibility="Collapsed">
                         <FontIcon Glyph="&#xE7B8;" FontSize="32" HorizontalAlignment="Center"
-                                  Foreground="{StaticResource TextSecondaryBrush}" Opacity="0.6" />
+                                  Foreground="{StaticResource TextSecondaryBrush}" />
                         <TextBlock x:Name="UnpackEmptyText" FontSize="13" HorizontalAlignment="Center"
+                                   IsTextSelectionEnabled="True"
                                    TextAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     </StackPanel>
 
@@ -480,13 +407,13 @@
                     <CheckBox x:Name="ConvertTexCheckBox" Grid.Column="0" IsChecked="True" FontSize="12"
                               VerticalAlignment="Center" />
                     <TextBlock x:Name="UnpackSelectionSummaryText" Grid.Column="1" FontSize="12"
-                               Typography.NumeralAlignment="Tabular"
+                               Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
                     <StackPanel x:Name="UnpackProgressPanel" Grid.Column="2" Spacing="3" VerticalAlignment="Center"
                                 Visibility="Collapsed">
                         <TextBlock x:Name="UnpackProgressText" FontSize="12" TextTrimming="CharacterEllipsis"
-                                   Typography.NumeralAlignment="Tabular"
+                                   Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                         <ProgressBar x:Name="UnpackProgressBar" Minimum="0" Maximum="100" Value="0" />
                     </StackPanel>
