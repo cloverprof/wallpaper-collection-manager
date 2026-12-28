@@ -547,6 +547,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         StopImageTimersForHide();
         StopWheelTimersForHide();
         ClearWheelSlotImagesForHide();
+        _chromeTextShadowHelper?.Clear();
         ClearDrawerThumbs();
         _wsSourceCover?.ClearAll();
         CloseInspector();
@@ -636,6 +637,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         _wsSourceCover?.ClearAll();
         DisposeWheel();
         DisposeInspector();
+        try { _chromeTextShadowHelper?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _chromeTextShadowHelper = null;
         ReleaseActiveCards();
         ReleaseCompilationSlots();
         foreach (var card in _cardPool)

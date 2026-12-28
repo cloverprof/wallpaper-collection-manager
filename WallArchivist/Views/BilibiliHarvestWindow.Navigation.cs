@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.System;
 using Windows.UI.Core;
@@ -286,14 +287,18 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (_currentBucketItems.Length <= 1) return;
         var flyout = UiFlyouts.Decorate(new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
-        var box = new NumberBox
+        int total = _currentBucketItems.Length;
+        int initial = Math.Clamp(_selectedWheelIndex + 1, 1, total);
+        var pill = new NumericScrubPill(
+            "#",
+            1, total, 1, initial,
+            v => $"{Math.Round(v):0} / {total}",
+            _glassControlBrushes)
         {
-            Width = 140,
-            Minimum = 1,
-            Maximum = _currentBucketItems.Length,
-            Value = Math.Clamp(_selectedWheelIndex + 1, 1, _currentBucketItems.Length),
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            PlaceholderText = $"1–{_currentBucketItems.Length}"
+            Width = 148,
+            Height = 32,
+            MinHeight = 32,
+            Value = initial
         };
         var go = new Button
         {
@@ -302,17 +307,21 @@ public sealed partial class BilibiliHarvestWindow
             Height = 32,
             CornerRadius = new CornerRadius(6)
         };
-        void Submit()
+        void Submit(double val)
         {
-            if (double.IsFinite(box.Value))
-                SelectWheelIndex((int)Math.Round(box.Value) - 1, animate: true);
+            if (double.IsFinite(val))
+                SelectWheelIndex((int)Math.Round(val) - 1, animate: true);
             flyout.Hide();
         }
-        go.Click += (_, _) => Submit();
-        box.KeyDown += (_, ke) => { if (ke.Key == VirtualKey.Enter) { ke.Handled = true; Submit(); } };
+        go.Click += (_, _) => Submit(pill.Value);
+        pill.Edited += (val, isCommit) =>
+        {
+            if (isCommit && double.IsFinite(val))
+                SelectWheelIndex((int)Math.Round(val) - 1, animate: true);
+        };
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(4) };
-        row.Children.Add(box);
+        row.Children.Add(pill);
         row.Children.Add(go);
         flyout.Content = row;
         flyout.ShowAt(RailJumpButton);

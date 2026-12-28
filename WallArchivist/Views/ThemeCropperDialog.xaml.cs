@@ -94,7 +94,12 @@ public sealed partial class ThemeCropperDialog : Window
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private TextShadowHelper? _textShadowHelper;
+    private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private LinearGradientBrush? _bottomScrimBrush;
     private readonly SolidColorBrush _subtleCardBrush = new(Color.FromArgb(28, 255, 255, 255));
+    private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(62, 255, 255, 255));
+    private readonly SolidColorBrush _mockPaneBrush = new(Color.FromArgb(160, 18, 24, 34));
     private readonly SolidColorBrush _textPrimaryBrush = new(Colors.White);
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(242, 218, 227, 240));
     private readonly SolidColorBrush _helperTextBrush = new(Color.FromArgb(248, 236, 242, 252));
@@ -341,6 +346,7 @@ public sealed partial class ThemeCropperDialog : Window
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         WindowMaterialHelper.SetBrushColor(_subtleCardBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_textPrimaryBrush, palette.TextPrimary);
         WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);
         var helperColor = themes.IsHighContrast
@@ -350,8 +356,17 @@ public sealed partial class ThemeCropperDialog : Window
                 : palette.TextSecondary;
         WindowMaterialHelper.SetBrushColor(_helperTextBrush, helperColor);
 
+        var chromeRim = themes.IsHighContrast
+            ? _borderHairlineBrush
+            : WindowMaterialHelper.UpdateGlassRimBrush(ref _glassRimBrush, palette.IsTranslucent, palette.IsLight, _borderHairlineBrush);
+        TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
+        FooterScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _bottomScrimBrush, palette, bottomToTop: true);
+
         TargetSwitchCard.Background = _subtleCardBrush;
+        TargetSwitchCard.BorderBrush = chromeRim;
         AutoChip.Background = _subtleCardBrush;
+        AutoChip.BorderBrush = chromeRim;
+        Stage.BorderBrush = chromeRim;
         TitleText.Foreground = _textPrimaryBrush;
         SourceText.Foreground = _helperTextBrush;
         HintText.Foreground = _helperTextBrush;
@@ -460,15 +475,18 @@ public sealed partial class ThemeCropperDialog : Window
     {
         var rail = RailSize;
         var banner = BannerSize;
+        var sig = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(sig);
         var side = ThemeService.Brush("SideBrush").Color;
-        var pane = new SolidColorBrush(Color.FromArgb(255, side.R, side.G, side.B));
+        byte paneAlpha = themes.IsHighContrast || !palette.IsTranslucent ? (byte)255 : palette.Panel.A;
+        WindowMaterialHelper.SetBrushColor(_mockPaneBrush, Color.FromArgb(paneAlpha, side.R, side.G, side.B));
         RailMock.Width = rail.Width;
         RailMock.Height = rail.Height;
-        RailMock.Background = pane;
+        RailMock.Background = _mockPaneBrush;
         RailMock.Clip = new RectangleGeometry { Rect = new Rect(0, 0, rail.Width, rail.Height) };
         BannerMock.Width = banner.Width;
         BannerMock.Height = banner.Height;
-        BannerMock.Background = pane;
+        BannerMock.Background = _mockPaneBrush;
         BannerMock.Clip = new RectangleGeometry { Rect = new Rect(0, 0, banner.Width, banner.Height) };
 
         bool light = themes.Mode == ElementTheme.Light;

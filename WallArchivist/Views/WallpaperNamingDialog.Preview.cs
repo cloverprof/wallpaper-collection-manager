@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.UI;
 
@@ -21,36 +22,41 @@ internal sealed partial class WallpaperNamingDialog
     private int _previewGeneration;
     private bool _dialogClosed;
 
-    private SolidColorBrush _cardBrush = new(Color.FromArgb(200, 20, 27, 38));
-    private SolidColorBrush _borderBrush = new(Color.FromArgb(62, 255, 255, 255));
-    private SolidColorBrush _primaryBrush = new(Color.FromArgb(255, 245, 247, 251));
-    private SolidColorBrush _secondaryBrush = new(Color.FromArgb(184, 245, 247, 251));
-    private SolidColorBrush _accentBrush = new(Color.FromArgb(255, 245, 247, 251));
+    private readonly GlassControlBrushes _glassBrushes = new();
+    private LinearGradientBrush? _cardRimBrush;
+    private SolidColorBrush _cardBrush => _glassBrushes.Card;
+    private SolidColorBrush _borderBrush => _glassBrushes.Border;
+    private SolidColorBrush _primaryBrush => _glassBrushes.TextPrimary;
+    private SolidColorBrush _secondaryBrush => _glassBrushes.TextSecondary;
+    private SolidColorBrush _accentBrush => _glassBrushes.Accent;
     private SolidColorBrush _thumbFallbackBrush = new(Color.FromArgb(40, 128, 128, 128));
     private CornerRadius _cardCornerRadius = new(10);
     private Stretch _previewStretch = Stretch.Uniform;
+    private Brush _cardBorderBrush = null!;
 
     private void RefreshThemeTokens()
     {
         var theme = ThemeService.Active;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(
             WindowMaterialHelper.CaptureSecondaryThemeSignature(theme));
-        var cardColor = WindowMaterialHelper.ToWinUiColor(palette.Card);
-        var borderColor = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
         var ink = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
-        var secondaryColor = WindowMaterialHelper.ToWinUiColor(palette.TextSecondary);
         var accent = theme.AccentColor;
         if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
             accent = primaryBrush.Color;
         if (accent.A == 0)
             accent = ink;
 
-        WindowMaterialHelper.SetBrushColor(_cardBrush, cardColor);
-        WindowMaterialHelper.SetBrushColor(_borderBrush, borderColor);
-        WindowMaterialHelper.SetBrushColor(_primaryBrush, ink);
-        WindowMaterialHelper.SetBrushColor(_secondaryBrush, secondaryColor);
-        WindowMaterialHelper.SetBrushColor(_accentBrush, accent);
+        _glassBrushes.Update(
+            palette,
+            accent,
+            theme.IsHighContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
         WindowMaterialHelper.SetBrushColor(_thumbFallbackBrush, WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle));
+        _cardBorderBrush = theme.IsHighContrast
+            ? _borderBrush
+            : WindowMaterialHelper.UpdateGlassRimBrush(ref _cardRimBrush, palette.IsTranslucent, palette.IsLight, _borderBrush);
 
         _previewStretch = Stretch.Uniform;
         if (Application.Current?.Resources.TryGetValue("CardCornerRadius", out var radiusRes) == true)
@@ -112,7 +118,7 @@ internal sealed partial class WallpaperNamingDialog
         return new Border
         {
             Background = _cardBrush,
-            BorderBrush = _borderBrush,
+            BorderBrush = _cardBorderBrush ?? _borderBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = _cardCornerRadius,
             Padding = new Thickness(12),
@@ -153,7 +159,9 @@ internal sealed partial class WallpaperNamingDialog
             {
                 Text = UiText.Format($"…共 {totalCount:N0} 项"),
                 FontSize = 12,
+                LineHeight = 18,
                 Foreground = _secondaryBrush,
+                IsTextSelectionEnabled = true,
                 Margin = new Thickness(0, 2, 0, 0)
             });
         }
@@ -205,7 +213,9 @@ internal sealed partial class WallpaperNamingDialog
         {
             Text = before,
             FontSize = 12,
+            LineHeight = 18,
             Foreground = _secondaryBrush,
+            IsTextSelectionEnabled = true,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -229,7 +239,9 @@ internal sealed partial class WallpaperNamingDialog
         var tb = new TextBlock
         {
             FontSize = 13,
+            LineHeight = 19,
             Foreground = _primaryBrush,
+            IsTextSelectionEnabled = true,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis

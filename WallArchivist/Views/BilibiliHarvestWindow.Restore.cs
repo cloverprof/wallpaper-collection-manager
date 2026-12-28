@@ -105,6 +105,7 @@ public sealed partial class BilibiliHarvestWindow
             Text = UiText.Get("上次使用了旧版封面识别") + " · " + UiText.Get("新版更适合识别裁切和缩放后的图片"),
             FontSize = 13,
             Foreground = _textPrimaryBrush,
+            IsTextSelectionEnabled = true,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -127,9 +128,9 @@ public sealed partial class BilibiliHarvestWindow
 
         var dismissBtn = new Button
         {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
-            Width = 26,
-            Height = 26,
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
+            Width = 30,
+            Height = 30,
             Padding = new Thickness(0),
             Background = _transparentBrush,
             BorderThickness = new Thickness(0),
@@ -243,7 +244,7 @@ public sealed partial class BilibiliHarvestWindow
         _rescoreCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var ct = _rescoreCts.Token;
 
-        var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var browseBtn = new Button
         {
             Content = UiText.Get("继续浏览"),

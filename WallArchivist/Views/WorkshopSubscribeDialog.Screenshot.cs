@@ -69,7 +69,7 @@ internal sealed partial class WorkshopSubscribeDialog
     private readonly Button _batchSearchScreenshotsButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(0), IsEnabled = false };
     private readonly Button _cancelScreenshotOpButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
     private readonly Button _clearScreenshotsButton = new() { Height = 32, Padding = new Thickness(11, 0, 11, 0), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), IsEnabled = false };
-    private readonly TextBlock _screenshotHintText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _screenshotHintText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly Border _ocrWarningBanner = new()
     {
         CornerRadius = new CornerRadius(6),
@@ -77,7 +77,7 @@ internal sealed partial class WorkshopSubscribeDialog
         BorderThickness = new Thickness(1),
         Visibility = Visibility.Collapsed
     };
-    private readonly TextBlock _ocrWarningText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _ocrWarningText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly Border _unmatchedAlertBanner = new()
     {
         CornerRadius = new CornerRadius(6),
@@ -85,10 +85,10 @@ internal sealed partial class WorkshopSubscribeDialog
         BorderThickness = new Thickness(1),
         Visibility = Visibility.Collapsed
     };
-    private readonly TextBlock _unmatchedAlertText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly Button _copyCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
-    private readonly Button _saveCollageButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
-    private readonly Button _copyUnmatchedTextButton = new() { Height = 28, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
+    private readonly TextBlock _unmatchedAlertText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    private readonly Button _copyCollageButton = new() { Height = 30, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
+    private readonly Button _saveCollageButton = new() { Height = 30, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
+    private readonly Button _copyUnmatchedTextButton = new() { Height = 30, Padding = new Thickness(10, 0, 10, 0), FontSize = 12, CornerRadius = new CornerRadius(5) };
 
     private const int MaxSourceCoverBitmaps = 24;
     private ScreenshotImportCoordinator? _screenshotCoordinator;
@@ -1163,9 +1163,11 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Text = UiText.Format($"原文：{rawDisplay}"),
                 FontSize = 12,
+                LineHeight = 18,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             rawBlock.Foreground = secBrush;
             ToolTipService.SetToolTip(rawBlock, rawDisplay);
@@ -1291,8 +1293,10 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Text = UiText.Format($"该行搜索失败：{err}"),
                 FontSize = 12,
+                LineHeight = 18,
                 Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 220, 38, 38)),
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             };
             rightPanel.Children.Add(errText);
         }
@@ -1304,7 +1308,9 @@ internal sealed partial class WorkshopSubscribeDialog
                     ? UiText.Get("待搜索：请先核对左侧原封面与搜索词，再点击上方“批量搜索”或左侧“重搜”。")
                     : card.ReviewNote,
                 FontSize = 12,
-                TextWrapping = TextWrapping.Wrap
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             };
             pendingText.Foreground = secBrush;
             rightPanel.Children.Add(pendingText);
@@ -1317,8 +1323,10 @@ internal sealed partial class WorkshopSubscribeDialog
                 {
                     Text = card.ReviewNote,
                     FontSize = 12,
+                    LineHeight = 18,
                     Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 217, 119, 6)),
-                    TextWrapping = TextWrapping.Wrap
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
                 };
                 rightPanel.Children.Add(noteText);
             }
@@ -1329,7 +1337,9 @@ internal sealed partial class WorkshopSubscribeDialog
                 {
                     Text = UiText.Get("未找到匹配候选，请修改左侧搜索词后点击“重搜”。"),
                     FontSize = 12,
-                    TextWrapping = TextWrapping.Wrap
+                    LineHeight = 18,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
                 };
                 noResText.Foreground = secBrush;
                 rightPanel.Children.Add(noResText);
@@ -1364,6 +1374,7 @@ internal sealed partial class WorkshopSubscribeDialog
                 {
                     Text = UiText.Format($"{wpTitle}（本地已入库 · 封面 {pct}%）"),
                     FontSize = 12,
+                    IsTextSelectionEnabled = true,
                     VerticalAlignment = VerticalAlignment.Center
                 });
                 if (wp.ProjectJsonPath is { Length: > 0 } pPath)
@@ -1491,10 +1502,12 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Text = item.Title,
             FontSize = 12,
+            LineHeight = 18,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 2
+            MaxLines = 2,
+            IsTextSelectionEnabled = true
         };
         string detailTip = BuildItemDetailTooltip(item, locallyInstalled, subscribed, live);
         ToolTipService.SetToolTip(titleBlock, detailTip);
@@ -1526,9 +1539,11 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Text = string.Join(" · ", metaParts),
             FontSize = 12,
+            LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         metaBlock.Foreground = secBrush;
         infoStack.Children.Add(metaBlock);
@@ -1637,7 +1652,9 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Text = sourceCard.Analysis.NormalizedText,
             FontSize = 12,
-            TextWrapping = TextWrapping.Wrap
+            LineHeight = 18,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
         });
         compareGrid.Children.Add(leftCol);
 
@@ -1648,7 +1665,8 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Text = UiText.Format($"工坊候选预览（ID {candidate.Item.Id}）"),
                 FontSize = 12,
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeights.SemiBold,
+                IsTextSelectionEnabled = true
             });
             var candImg = new Image { Width = 340, Height = 192, Stretch = Stretch.Uniform };
             if (TryGetCachedBitmap(candidate.Item.Id, out var cBmp))
@@ -1676,7 +1694,9 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Text = $"{candidate.Item.Title}\n{candType} · {candSize}{candRes}{gifTag} · {candidate.EvidenceSummary}",
                 FontSize = 12,
-                TextWrapping = TextWrapping.Wrap
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             });
             Grid.SetColumn(rightCol, 1);
             compareGrid.Children.Add(rightCol);

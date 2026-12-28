@@ -1,5 +1,7 @@
 using Microsoft.UI;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.UI;
 
@@ -12,6 +14,10 @@ public sealed partial class BilibiliHarvestWindow
     private bool _themeBindingsInitialized;
     private bool _candidateMetaShadowsActive;
     private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private LinearGradientBrush? _bottomScrimBrush;
+    private TextShadowHelper? _chromeTextShadowHelper;
+    private readonly GlassControlBrushes _glassControlBrushes = new();
 
     // Theme-resolved owned brushes mutated in-place (zero allocation / zero tree rebuild on theme switch).
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
@@ -25,10 +31,10 @@ public sealed partial class BilibiliHarvestWindow
     private readonly SolidColorBrush _selectedTintBrush = new(Color.FromArgb(0x1F, 96, 165, 250));
     private readonly SolidColorBrush _dupAlertTintBrush = new(Color.FromArgb(0x22, 255, 198, 107));
     private readonly SolidColorBrush _selectionFrameBgBrush = new(Color.FromArgb(0x28, 96, 165, 250));
-    private readonly SolidColorBrush _drawerBrush = new(Color.FromArgb(228, 20, 26, 36));
-    private readonly SolidColorBrush _sourceOverlayBrush = new(Color.FromArgb(228, 20, 26, 36));
+    private readonly SolidColorBrush _drawerBrush = new(Color.FromArgb(105, 18, 24, 34));
+    private readonly SolidColorBrush _sourceOverlayBrush = new(Color.FromArgb(105, 18, 24, 34));
     private readonly SolidColorBrush _backdropDimBrush = new(Colors.Transparent);
-    private readonly SolidColorBrush _inspectorBgBrush = new(Color.FromArgb(236, 14, 19, 28));
+    private readonly SolidColorBrush _inspectorBgBrush = new(Color.FromArgb(105, 18, 24, 34));
     private readonly SolidColorBrush _textPrimaryBrush = new(Color.FromArgb(255, 245, 247, 251));
     private readonly SolidColorBrush _textSecondaryBrush = new(Color.FromArgb(238, 214, 223, 236));
     private readonly SolidColorBrush _borderHairlineBrush = new(Color.FromArgb(52, 255, 255, 255));
@@ -139,25 +145,28 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
 
         // Dark live-glass strictly respects Surface=0 (alpha=0) for Drawer/SourceOverlay/Inspector too;
-        // overlays hide BodyGrid underneath so zero opaque black slabs are ever needed!
-        // Light mode retains crisp white-frost alphas for text contrast.
+        // overlays hide BodyGrid underneath so zero opaque black slabs are ever needed.
+        // Header/footer scrims and chrome text shadows preserve readability across translucent themes.
         byte overlayAlpha = highContrast || !palette.IsTranslucent
             ? (byte)255
             : light
-                ? (byte)Math.Max((int)palette.Panel.A, 224)
-                : darkLiveGlass
-                    ? palette.Panel.A
-                    : (byte)Math.Max((int)palette.Panel.A, 212);
+                ? (byte)Math.Max((int)palette.Panel.A, 208)
+                : palette.Panel.A;
         byte inspectorAlpha = highContrast || !palette.IsTranslucent
             ? (byte)255
             : light
-                ? (byte)Math.Max((int)palette.Panel.A, 220)
-                : darkLiveGlass
-                    ? palette.Panel.A
-                    : (byte)Math.Max((int)palette.Panel.A, 208);
+                ? (byte)Math.Max((int)palette.Panel.A, 204)
+                : palette.Panel.A;
         WindowMaterialHelper.SetBrushColor(_drawerBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
         WindowMaterialHelper.SetBrushColor(_sourceOverlayBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
         WindowMaterialHelper.SetBrushColor(_inspectorBgBrush, Color.FromArgb(inspectorAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
+        _glassControlBrushes.Update(
+            palette,
+            WindowMaterialHelper.ToWinUiColor(accent),
+            highContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
         WindowMaterialHelper.SetBrushColor(_backdropDimBrush,
             darkLiveGlass
                 ? Color.FromArgb((byte)Math.Round(palette.Panel.A * 0.35), 0, 0, 0)
@@ -204,6 +213,29 @@ public sealed partial class BilibiliHarvestWindow
         InspectorOverlay.BorderBrush = chromeBorder;
         FooterCard.BorderBrush = chromeBorder;
         SpaceDrawerPanel.BorderBrush = chromeBorder;
+        TopTitleScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
+        FooterScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _bottomScrimBrush, palette, bottomToTop: true);
+
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _chromeTextShadowHelper,
+            Root,
+            "BilibiliChromeTextShadowHost",
+            readability,
+            [
+                WindowTitleText,
+                SourceSummaryText,
+                RestoreStatusText,
+                ProgressStatusText,
+                EmptyStateTitle,
+                EmptyStateSubtitle,
+                FooterCountText,
+                FooterBreakdownText,
+                FooterSizeText,
+                FooterRemovalText
+            ]);
+        if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "BilibiliChromeTextShadowHost") is { } shadowHost)
+            Grid.SetRowSpan(shadowHost, 3);
 
         if (!_themeBindingsInitialized)
         {

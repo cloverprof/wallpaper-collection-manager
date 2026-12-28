@@ -109,26 +109,26 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly Button _importFileButton = new() { Content = UiText.Get("从文本文件导入…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _openSharePackButton = new() { Content = UiText.Get("导入分享包…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _clearLinksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly TextBlock _linksCountText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _linksCountText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
     private readonly Button _parseLinksButton = new() { Content = UiText.Get("解析封面与详情比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接订阅全部"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
 
     // Shared status, results & footer controls
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly ProgressRing _busyRing = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _statusText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _statusText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
     private readonly ScrollViewer _resultsScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid _cardsGrid = new() { ColumnSpacing = 10, RowSpacing = 10 };
-    private readonly TextBlock _emptyHint = new() { FontSize = 13, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 28, 12, 28) };
+    private readonly TextBlock _emptyHint = new() { FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 28, 12, 28), IsTextSelectionEnabled = true };
 
     private readonly Grid _paginationRow = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
     private readonly Button _prevPageButton = new() { Content = UiText.Get("上一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly TextBlock _pageInfoText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _pageInfoText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, IsTextSelectionEnabled = true };
     private readonly Button _nextPageButton = new() { Content = UiText.Get("下一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
 
     private readonly Button _selectAllUnsubButton = new() { Content = UiText.Get("全选未订阅"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
     private readonly Button _clearSelectionButton = new() { Content = UiText.Get("清空选择"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
     private readonly CheckBox _autoRefreshCheck = new() { Content = UiText.Get("下载完成后自动刷新入库并加入待确认分类"), IsChecked = true };
     private readonly CheckBox _autoApplySingleCheck = new() { Content = UiText.Get("单张下载完成后自动设为桌面壁纸"), IsChecked = false };
     private readonly Button _subscribeSelectedButton = new() { Content = UiText.Get("订阅并下载所选"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6), IsEnabled = false };
@@ -1772,9 +1772,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             Text = item.Title,
             FontWeight = FontWeights.SemiBold,
             FontSize = 13,
+            LineHeight = 19,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
 
         var headerGrid = new Grid { ColumnSpacing = 4 };
@@ -1803,7 +1805,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             Text = string.Join(" · ", metaParts),
             FontSize = 12,
             Foreground = secBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -1820,7 +1823,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
                 Text = _isLinksMode ? UiText.Format($"来自合集：{hintVal}") : UiText.Format($"匹配词：{hintVal}"),
                 FontSize = 12,
                 Foreground = secBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             cardPanel.Children.Add(sourceBlock);
         }

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using static WallArchivist.Services.BilibiliCompareViewModel;
 
@@ -368,17 +369,17 @@ public sealed partial class BilibiliHarvestWindow
         var linked = new CheckBox { Content = UiText.Get("可订阅与需要确认共用规则"), IsChecked = Preferences.LinkTabs };
         panel.Children.Add(linked);
 
-        var visRow = new Grid();
-        visRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        visRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        visRow.Children.Add(new TextBlock { Text = UiText.Get("最低封面相似度"), FontSize = 13, Foreground = _textSecondaryBrush });
-        var pctText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush };
-        Grid.SetColumn(pctText, 1);
-        visRow.Children.Add(pctText);
-        panel.Children.Add(visRow);
-
-        var threshold = new Slider { Minimum = 0, Maximum = 95, StepFrequency = 1, Value = draft.MinVisualPercent };
-        panel.Children.Add(threshold);
+        int defaultThreshold = BilibiliCandidatePolicy.GetDefaultMinVisualPercent(bucket);
+        var thresholdBar = new StudioScrubberBar(
+            UiText.Get("最低封面相似度"),
+            0, 95, 1, defaultThreshold,
+            v => $"{Math.Round(v):0}%",
+            StudioRamp.Fill,
+            brushes: _glassControlBrushes)
+        {
+            Value = draft.MinVisualPercent
+        };
+        panel.Children.Add(thresholdBar);
 
         var subsRow = new Grid { ColumnSpacing = 8 };
         subsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -410,8 +411,12 @@ public sealed partial class BilibiliHarvestWindow
         var res4k = new CheckBox { Content = UiText.Get("仅限 4K 及以上"), IsChecked = draft.MinResolutionHeight.HasValue };
         panel.Children.Add(res4k);
 
-        var cleanup = new ToggleSwitch { OnContent = UiText.Get("订阅联动移出"), OffContent = UiText.Get("订阅联动移出"), IsOn = Preferences.AutoCleanupOnSelect };
-        panel.Children.Add(cleanup);
+        var cleanupTile = new ToggleTileCard(
+            UiText.Get("订阅联动移出"),
+            defaultValue: true,
+            initialValue: Preferences.AutoCleanupOnSelect,
+            _glassControlBrushes);
+        panel.Children.Add(cleanupTile);
 
         var footer = new Grid { ColumnSpacing = 8 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -430,18 +435,17 @@ public sealed partial class BilibiliHarvestWindow
             ulong subs = minimum.SelectedIndex is >= 0 and < 5 ? choices[minimum.SelectedIndex] : 0;
             draft = (draft with
             {
-                MinVisualPercent = (int)threshold.Value,
+                MinVisualPercent = (int)Math.Round(thresholdBar.Value),
                 MinSubscribers = subs,
                 AllowedTypes = types.Where((_, i) => boxes[i].IsChecked == true).ToArray(),
                 MinResolutionHeight = res4k.IsChecked == true ? 2160 : null
             }).Normalize();
-            pctText.Text = $"{draft.MinVisualPercent}%";
             int matched = rows.Count(r => _coordinator.EvaluateItem(r, draft).Eligible.Length > 0);
             preview.Text = $"{matched} / {rows.Length}";
         }
 
         Read();
-        threshold.ValueChanged += (_, _) => Read();
+        thresholdBar.Edited += (_, _) => Read();
         minimum.SelectionChanged += (_, _) => Read();
         res4k.Click += (_, _) => Read();
         foreach (var b in boxes) b.Click += (_, _) => Read();
@@ -450,7 +454,7 @@ public sealed partial class BilibiliHarvestWindow
             // Reset all filter rules INCLUDING hidden size rules, while NEVER modifying user's AutoCleanupOnSelect toggle!
             var def = BilibiliCandidatePolicy.CreateDefault(bucket);
             draft = def with { Sort = draft.Sort };
-            threshold.Value = def.MinVisualPercent;
+            thresholdBar.Value = def.MinVisualPercent;
             minimum.SelectedIndex = 0;
             res4k.IsChecked = false;
             for (int i = 0; i < types.Length; i++) boxes[i].IsChecked = true;
@@ -459,7 +463,7 @@ public sealed partial class BilibiliHarvestWindow
         apply.Click += (_, _) =>
         {
             Read();
-            var next = Preferences with { LinkTabs = linked.IsChecked == true, AutoCleanupOnSelect = cleanup.IsOn };
+            var next = Preferences with { LinkTabs = linked.IsChecked == true, AutoCleanupOnSelect = cleanupTile.IsOn };
             flyout.Hide();
             CommitPreferences(next.WithUpdatedPolicy(bucket, draft));
         };

@@ -411,8 +411,8 @@ public sealed partial class BilibiliHarvestWindow
             var copyBtn = new Button
             {
                 Content = UiText.Get("复制链接"),
-                Height = 24,
-                Padding = new Thickness(8, 0, 8, 0),
+                Height = 30,
+                Padding = new Thickness(10, 0, 10, 0),
                 FontSize = 12,
                 CornerRadius = new CornerRadius(6),
                 VerticalAlignment = VerticalAlignment.Center

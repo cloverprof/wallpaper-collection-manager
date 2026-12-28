@@ -89,7 +89,7 @@ public sealed partial class BilibiliHarvestWindow
         var title = new TextBlock
         {
             FontSize = 13,
-            LineHeight = 16,
+            LineHeight = 18,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             FontWeight = FontWeights.Normal,
             Foreground = _textPrimaryBrush,
@@ -102,7 +102,7 @@ public sealed partial class BilibiliHarvestWindow
         var subStatus = new TextBlock
         {
             FontSize = 11,
-            LineHeight = 14,
+            LineHeight = 16,
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,

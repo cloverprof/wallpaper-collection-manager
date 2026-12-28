@@ -152,6 +152,7 @@ public sealed partial class BilibiliHarvestWindow
         var msg = new TextBlock
         {
             FontSize = 13,
+            IsTextSelectionEnabled = true,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
@@ -210,9 +211,9 @@ public sealed partial class BilibiliHarvestWindow
 
         var dismissBtn = new Button
         {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
-            Width = 26,
-            Height = 26,
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
+            Width = 30,
+            Height = 30,
             Padding = new Thickness(0),
             Background = _transparentBrush,
             BorderThickness = new Thickness(0),

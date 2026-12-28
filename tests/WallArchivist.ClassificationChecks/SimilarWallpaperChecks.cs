@@ -233,7 +233,9 @@ internal static class SimilarWallpaperChecks
         string setsXaml = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.xaml"));
         check(biliTheme.Contains("WindowMaterialHelper.SetBrushColor(_textSecondaryBrush, palette.TextSecondary);", StringComparison.Ordinal)
             && !biliNav.Contains("Opacity = active ? 1.0 : 0.78;", StringComparison.Ordinal)
-            && namingPreview.Contains("WindowMaterialHelper.ToWinUiColor(palette.TextSecondary)", StringComparison.Ordinal)
+            && (namingPreview.Contains("WindowMaterialHelper.ToWinUiColor(palette.TextSecondary)", StringComparison.Ordinal)
+                || (namingPreview.Contains("GlassControlBrushes", StringComparison.Ordinal)
+                    && namingPreview.Contains("_glassBrushes.Update(", StringComparison.Ordinal)))
             && toastWin.Contains("theme.IsHighContrast ? palette.TextPrimary : palette.TextSecondary", StringComparison.Ordinal)
             && !hdExportXaml.Contains("TextTrimming=\"CharacterEllipsis\" Opacity=\"0.82\"", StringComparison.Ordinal)
             && !setsXaml.Contains("FontSize=\"10.5\" Opacity=\"0.6\"", StringComparison.Ordinal),

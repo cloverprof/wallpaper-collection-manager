@@ -48,6 +48,7 @@
         </Grid.RowDefinitions>
 
         <!-- Custom title bar (drag region). Caption buttons sit in the right inset. -->
+        <Border x:Name="TitleBarScrim" Grid.Row="0" IsHitTestVisible="False" />
         <Grid x:Name="TitleBarArea" Height="44" Padding="20,0,196,0" ColumnSpacing="10" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -59,6 +60,7 @@
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                        Foreground="{StaticResource TextPrimaryBrush}" />
             <TextBlock x:Name="SourceText" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Margin="2,1,0,0"
+                       IsTextSelectionEnabled="True"
                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1"
                        Foreground="{StaticResource TextSecondaryBrush}" />
         </Grid>
@@ -89,7 +91,8 @@
                     </ToggleButton>
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="HintText" Grid.Column="1" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"
+            <TextBlock x:Name="HintText" Grid.Column="1" FontSize="12" LineHeight="18" VerticalAlignment="Center" TextWrapping="Wrap"
+                       IsTextSelectionEnabled="True"
                        Foreground="{StaticResource TextSecondaryBrush}" />
         </Grid>
 
@@ -259,7 +262,7 @@
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                         <TextBlock x:Name="PreviewTitle" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                        <TextBlock x:Name="PreviewHint" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="PreviewHint" FontSize="12" LineHeight="18" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{StaticResource TextSecondaryBrush}" />
                         <Border x:Name="AutoChip" HorizontalAlignment="Left" CornerRadius="6" Padding="8,3"
                                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -329,14 +332,17 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="StageCaption" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               IsTextSelectionEnabled="True"
                                Foreground="{StaticResource TextSecondaryBrush}" />
                     <TextBlock x:Name="Readout" Grid.Column="1" FontSize="12" VerticalAlignment="Center"
+                               Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" Foreground="{StaticResource TextPrimaryBrush}" />
                 </Grid>
             </Grid>
         </Grid>
 
         <!-- Footer actions -->
+        <Border x:Name="FooterScrim" Grid.Row="3" IsHitTestVisible="False" />
         <Grid Grid.Row="3" Padding="20,14,20,18" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

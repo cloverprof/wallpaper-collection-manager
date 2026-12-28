@@ -83,7 +83,7 @@ public sealed partial class BilibiliHarvestWindow
         var ct = localCts.Token;
         UpdateBatchButtonLabels();
 
-        var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        var statusText = new TextBlock { FontSize = 13, Foreground = _textPrimaryBrush, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center };
         var cancelBtn = new Button
         {
             Content = UiText.Get("取消"),
@@ -133,7 +133,7 @@ public sealed partial class BilibiliHarvestWindow
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 retryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 13, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+                var msg = new TextBlock { Text = $"{UiText.Get("已完成")} · {res.Succeeded}/{res.Requested}", FontSize = 13, Foreground = _textPrimaryBrush, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center };
                 var retryBtn = new Button
                 {
                     Content = UiText.Get("重试失败项"),
@@ -153,9 +153,9 @@ public sealed partial class BilibiliHarvestWindow
                 };
                 var dismiss = new Button
                 {
-                    Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
-                    Width = 26,
-                    Height = 26,
+                    Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
+                    Width = 30,
+                    Height = 30,
                     Padding = new Thickness(0),
                     Background = _transparentBrush,
                     BorderThickness = new Thickness(0),

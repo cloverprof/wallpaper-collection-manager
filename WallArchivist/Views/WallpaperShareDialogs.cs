@@ -70,8 +70,8 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private readonly CheckBox _exportLinksTxtCheck = new() { Content = UiText.Get("同时生成纯链接清单 TXT（方便发到群聊或评论区）"), IsChecked = false };
     private readonly CheckBox _openFolderCheck = new() { Content = UiText.Get("导出完成后打开所在文件夹"), IsChecked = true };
 
-    private readonly TextBlock _summaryText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _feedbackText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _summaryText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    private readonly TextBlock _feedbackText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
 
     private bool _titleTouched;
     private bool _updatingTitle;
@@ -388,8 +388,8 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly Action _onLibraryUpdated;
     private readonly Action _onWallpaperSetsUpdated;
 
-    private readonly TextBlock _headerInfoText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _noteText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _headerInfoText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+    private readonly TextBlock _noteText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
 
     private readonly CheckBox _rateG = new();
     private readonly CheckBox _ratePg13 = new();
@@ -397,11 +397,11 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly CheckBox _rateR18 = new();
     private readonly CheckBox _rateUnknown = new();
 
-    private readonly Button _selectAllWorksButton = new() { Content = UiText.Get("全选"), Height = 28, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5) };
-    private readonly Button _selectMissingWorksButton = new() { Content = UiText.Get("仅选含未入库项"), Height = 28, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5) };
-    private readonly Button _clearWorksButton = new() { Content = UiText.Get("清空"), Height = 28, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(5) };
+    private readonly Button _selectAllWorksButton = new() { Content = UiText.Get("全选"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _selectMissingWorksButton = new() { Content = UiText.Get("仅选含未入库项"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearWorksButton = new() { Content = UiText.Get("清空"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
     private readonly StackPanel _workListPanel = new() { Spacing = 4 };
-    private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 
     private readonly CheckBox _subscribeMissingCheck = new() { Content = UiText.Get("向 Steam 订阅并高优先级下载所选缺失壁纸"), IsChecked = true };
     private readonly CheckBox _mergeRulesCheck = new() { Content = UiText.Get("增量合并作品/角色/景色分类规则（保留我原有的规则与手动标签）"), IsChecked = true };
@@ -412,7 +412,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
 
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly ProgressRing _busyRing = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
-    private readonly TextBlock _statusText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _statusText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, VerticalAlignment = VerticalAlignment.Center };
 
     private readonly Dictionary<string, CheckBox> _workChecks = new(StringComparer.Ordinal);
     private SharePackWorkGroup[] _visibleGroups = [];
@@ -727,7 +727,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             {
                 Content = label,
                 IsChecked = selectAll,
-                MinHeight = 26
+                MinHeight = 32
             };
             if (group.SampleTitles.Length > 0)
             {
