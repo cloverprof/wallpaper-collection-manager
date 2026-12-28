@@ -718,14 +718,17 @@ public sealed partial class WorkshopBrowserWindow
         IReadOnlyList<string> aliasTerms,
         CancellationToken ct)
     {
-        var pageCursors = _aliasHistory.CursorsFor(effectiveQuery.NormalizedPage);
         int epoch = _aliasRequestEpoch;
-        var multiPage = await GetOrCreateMultiAliasCoordinator()
-            .SearchAsync(effectiveQuery, aliasTerms, pageCursors, ct);
+        var multiPage = await WorkshopBrowseSessionHelper.ExecuteMultiAliasPageAsync(
+            GetOrCreateMultiAliasCoordinator(),
+            _aliasHistory,
+            effectiveQuery,
+            aliasTerms,
+            isStale: () => epoch != _aliasRequestEpoch,
+            ct);
+        if (multiPage is null)
+            return new WorkshopBrowsePage([], 0u, effectiveQuery.NormalizedPage, WorkshopPagination.HttpSsrPageSize);
 
-        ct.ThrowIfCancellationRequested();
-        if (epoch != _aliasRequestEpoch) return multiPage.Page;
-        multiPage = _aliasHistory.Accept(multiPage);
         _lastMultiAliasPage = multiPage;
         return multiPage.Page;
     }

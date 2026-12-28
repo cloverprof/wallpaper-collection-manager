@@ -18,7 +18,7 @@ internal static class WorkshopDiagnosticsChecks
         TestPrivacyRedaction(check);
         TestSendWithFallbackPreservesStatusCodes(check).GetAwaiter().GetResult();
         TestBrowseDualFailurePreservesSecondaryCode(check).GetAwaiter().GetResult();
-        TestControllerPopulatesLastDiagnostic(check).GetAwaiter().GetResult();
+        TestLiveBrowsePopulatesDiagnosticAndSuppressesStale(check).GetAwaiter().GetResult();
     }
 
     private static void TestNetworkAndHttpClassification(Action<bool, string> check)
@@ -289,17 +289,46 @@ internal static class WorkshopDiagnosticsChecks
         WorkshopSubscriptions.ResetHttpBrowseCircuitForTesting();
     }
 
-    private static async Task TestControllerPopulatesLastDiagnostic(Action<bool, string> check)
+    private static async Task TestLiveBrowsePopulatesDiagnosticAndSuppressesStale(Action<bool, string> check)
     {
         var mock = new StubWorkshopBrowserGateway(new HttpRequestException("bad", null, HttpStatusCode.ServiceUnavailable));
-        using var controller = new WorkshopBrowseController(mock);
-        await controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "x" });
-        var snap = controller.GetSnapshot();
-        check(snap.LastDiagnostic is { Code: WorkshopErrorCodes.WorkshopServerError }
-            && !snap.IsLoading
-            && snap.ErrorMessage is not null
-            && snap.ErrorMessage.Contains(WorkshopErrorCodes.WorkshopServerError, StringComparison.Ordinal),
-            "WorkshopBrowseController populates LastDiagnostic, ErrorMessage with code, and clears IsLoading");
+        var aliasHistory = new WorkshopAliasPageHistory();
+        var cursors = new Dictionary<uint, string>();
+
+        var liveOutcome = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { SearchText = "x" },
+            activeMultiAliasTerms: null,
+            () => new WorkshopMultiAliasSearchCoordinator(mock),
+            aliasHistory,
+            cursors,
+            isStale: () => false,
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None);
+
+        check(!liveOutcome.IsStale
+            && liveOutcome.Diagnostic is { Code: WorkshopErrorCodes.WorkshopServerError } diag
+            && diag.CodeChipText.Contains(WorkshopErrorCodes.WorkshopServerError, StringComparison.Ordinal)
+            && diag.FormatCompactLine().Contains(WorkshopErrorCodes.WorkshopServerError, StringComparison.Ordinal),
+            "Live ExecuteBrowsePageAsync classifies HTTP 503 into WA-WS-5XX diagnostic with code chip");
+
+        var staleOutcome = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { SearchText = "stale" },
+            activeMultiAliasTerms: null,
+            () => new WorkshopMultiAliasSearchCoordinator(mock),
+            aliasHistory,
+            cursors,
+            isStale: () => true,
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None);
+
+        check(staleOutcome.IsStale && staleOutcome.Diagnostic is null,
+            "Live ExecuteBrowsePageAsync suppresses diagnostics from superseded stale requests");
     }
 
     private sealed class StubHandler(HttpStatusCode status, string body, int? retryAfterSeconds = null) : HttpMessageHandler

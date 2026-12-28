@@ -708,31 +708,30 @@ public sealed partial class WorkshopBrowserWindow
 
     private void SetRatingFilterImmediate(WallpaperRatingFilter next)
     {
-        if (next == WallpaperRatingFilter.None)
-            next = WallpaperRatingFilter.Everyone;
+        var rev = WorkshopBrowseSessionHelper.ApplyRatingRevocation(
+            _ratingFilter,
+            next,
+            _rawPageItems,
+            _selectedItems,
+            _activeDetailItem);
 
-        bool widened = (next & ~_ratingFilter) != 0;
-        _ratingFilter = next;
+        _ratingFilter = rev.EffectiveFilter;
         SyncRatingCheckboxes();
         UpdateRatingSafetyPill();
 
         // Hard anti-NSFW-leak rule: immediately detach live images, remove items/selection/detail,
         // rebuild visible list, and ONLY THEN dispose underlying GIF streams (prevents 0xc000027b).
-        var removedIds = _rawPageItems.Where(item => !_ratingFilter.Allows(item.Item.Rating)).Select(item => item.Id).ToArray();
-        if (removedIds.Length > 0)
-            DetachPreviewElements(removedIds);
-        _rawPageItems.RemoveAll(item => !_ratingFilter.Allows(item.Item.Rating));
-        foreach (ulong disallowedId in _selectedItems.Where(kv => !_ratingFilter.Allows(kv.Value.Item.Rating)).Select(kv => kv.Key).ToArray())
-            _selectedItems.Remove(disallowedId);
-        if (_activeDetailItem is not null && !_ratingFilter.Allows(_activeDetailItem.Item.Rating))
+        if (rev.RemovedIds.Length > 0)
+            DetachPreviewElements(rev.RemovedIds);
+        if (rev.ShouldCloseDetail)
             CloseDetailDrawer();
 
         RebuildVisibleItems();
-        if (removedIds.Length > 0)
-            PurgePreviewEntries(removedIds);
+        if (rev.RemovedIds.Length > 0)
+            PurgePreviewEntries(rev.RemovedIds);
         UpdateSelectionSummary();
 
-        if (widened)
+        if (rev.Widened)
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
     }
 
@@ -903,8 +902,8 @@ public sealed partial class WorkshopBrowserWindow
             foreach (string t in q.ExcludedTags) _excludedTags.Add(t);
             foreach (string tag in _tagButtons.Keys) UpdateTagButtonVisual(tag);
 
-            var nextRating = preserveStricterRating ? (_ratingFilter & q.RatingFilter) : q.RatingFilter;
-            _ratingFilter = nextRating == WallpaperRatingFilter.None ? WallpaperRatingFilter.Everyone : nextRating;
+            _ratingFilter = WorkshopBrowseSessionHelper.ClampRestoredRating(
+                _ratingFilter, q.RatingFilter, preserveStricterRating);
             SyncRatingCheckboxes();
             UpdateRatingSafetyPill();
         }

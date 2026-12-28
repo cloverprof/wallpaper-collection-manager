@@ -638,16 +638,12 @@ public sealed partial class WorkshopBrowserWindow
     private void RebuildVisibleItems()
     {
         var sizeFilter = BuildFileSizeFilter();
-        var filtered = new List<WorkshopBrowseItem>(_rawPageItems.Count);
-        foreach (var browseItem in _rawPageItems)
-        {
-            if (!_ratingFilter.Allows(browseItem.Item.Rating)) continue;
-            if (_hideLocallyInstalled && (_options.IsLocallyInstalled?.Invoke(browseItem.Id) == true || browseItem.Item.IsInstalledOnSteam))
-                continue;
-            if (sizeFilter is { IsRestricted: true } && browseItem.Item.FileSizeBytes > 0 && !sizeFilter.Matches(browseItem.Item.FileSizeBytes))
-                continue;
-            filtered.Add(browseItem);
-        }
+        var filtered = WorkshopBrowseSessionHelper.FilterVisibleItems(
+            _rawPageItems,
+            _ratingFilter,
+            _hideLocallyInstalled,
+            _options.IsLocallyInstalled,
+            sizeFilter);
 
         var activeIds = new HashSet<ulong>(filtered.Count);
         foreach (var item in filtered)

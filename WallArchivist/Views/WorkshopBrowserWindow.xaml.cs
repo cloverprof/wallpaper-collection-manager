@@ -91,22 +91,14 @@ public sealed partial class WorkshopBrowserWindow : Window
         public override string ToString() => Label;
     }
 
-    private sealed record BreadcrumbEntry(
-        WorkshopBrowseMode Mode,
-        string Label,
-        WorkshopSearchQuery Query,
-        double ScrollOffset,
-        string? ContextName);
-
     private readonly WorkshopBrowserWindowOptions _options;
     private readonly CancellationTokenSource _windowCts = new();
     private CancellationTokenSource? _searchCts;
     private DispatcherTimer? _searchDebounceTimer;
-    private readonly List<BreadcrumbEntry> _history = [];
+    private readonly WorkshopBrowseHistoryStack _history = new();
     private readonly Dictionary<uint, string> _cursorByPage = [];
     private string _lastQuerySignature = "";
     private bool _hasSavedApiKey;
-    private int _historyIndex = -1;
 
     private WorkshopBrowserTab _activeTab = WorkshopBrowserTab.Explore;
     private WorkshopPreviewMotionMode _motionMode = WorkshopPreviewMotionMode.HoverOnly;
@@ -1035,7 +1027,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         if (_queueEntries.Count > 0)
         {
             RenderQueueList();
-            if (_queueEntries.Any(e => e.State is QueueItemState.Queued or QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending)
+            if (!WorkshopBrowserQueueLogic.ShouldClearEntriesOnHide(_queueEntries)
                 && !_queuePollTimer.IsEnabled)
             {
                 _queuePollTimer.Start();
@@ -1079,7 +1071,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         _rawPageItems.Clear();
         _selectedItems.Clear();
         _history.Clear();
-        _historyIndex = -1;
         _cursorByPage.Clear();
         _detailTagButtons.Clear();
         _currentPageData = null;

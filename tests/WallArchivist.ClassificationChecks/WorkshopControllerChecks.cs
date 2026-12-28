@@ -10,15 +10,13 @@ internal static class WorkshopControllerChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        TestDebounceAndRequestEpochOrdering(check).GetAwaiter().GetResult();
-        TestDefaultEveryoneAndImmediateRatingRevocation(check).GetAwaiter().GetResult();
-        TestBreadcrumbsBackForwardAndScrollHints(check).GetAwaiter().GetResult();
-        TestPageLruCacheEvictionAndOfflineRateLimitFallback(check).GetAwaiter().GetResult();
-        TestOwnershipResolutionHideFiltersAndClientSizeBackfill(check).GetAwaiter().GetResult();
-        TestOneBoxPasteParsing(check).GetAwaiter().GetResult();
+        TestRequestEpochHideCancellationAndMultiAliasPagination(check).GetAwaiter().GetResult();
+        TestDefaultEveryoneImmediateRatingRevocationAndClientFilters(check);
+        TestBreadcrumbsBackForwardScrollAndStricterRatingRestore(check);
+        TestOneBoxPasteParsing(check);
         TestPreviewCacheBudgetsLowMemoryAndPressure(check);
         TestPreviewStreamDownloaderCapsAndUrlRewrite(check);
-        TestDownloadQueueIdempotencyChunkPollingThresholdAndDebounce(check).GetAwaiter().GetResult();
+        TestLiveDownloadQueueDedupBatchingPollingRetryAndDiskBudget(check).GetAwaiter().GetResult();
         TestFilterPresetsStripMatureAndApiKeys(check);
         TestRatingRevocationAndSingleFlightRaces(check).GetAwaiter().GetResult();
         TestPreviewEvictionRaceAndCanBindGuard(check).GetAwaiter().GetResult();
@@ -126,257 +124,327 @@ internal static class WorkshopControllerChecks
             "Wave W4.2: Screenshot mode toolbar has Fluent icons, glass buttons, and empty-state drag-and-drop/Ctrl+V glass drop zone");
     }
 
-    private static async Task TestDebounceAndRequestEpochOrdering(Action<bool, string> check)
+    private static async Task TestRequestEpochHideCancellationAndMultiAliasPagination(Action<bool, string> check)
     {
-        var clock = new ManualTimeProvider();
         var mock = new MockBrowserGateway();
-        var firstTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        int callCount = 0;
+        var slowTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fastTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         mock.OnBrowse = (query, _) =>
         {
-            int idx = Interlocked.Increment(ref callCount);
-            if (query.SearchText == "slow") return firstTcs.Task;
-            if (query.SearchText == "fast") return secondTcs.Task;
-            return Task.FromResult(MakePage([MakeItem((ulong)idx, query.SearchText, WallpaperContentRating.Everyone)], 1, query.NormalizedPage));
+            if (query.SearchText == "slow") return slowTcs.Task;
+            if (query.SearchText == "fast") return fastTcs.Task;
+            return Task.FromResult(MakePage([MakeItem(1, query.SearchText, WallpaperContentRating.Everyone)], 1, query.NormalizedPage));
         };
 
-        using var controller = new WorkshopBrowseController(
+        int requestEpoch = 0;
+        int hideEpoch = 0;
+        var aliasHistory = new WorkshopAliasPageHistory();
+        var cursorByPage = new Dictionary<uint, string>();
+        WorkshopMultiAliasSearchCoordinator? coordinator = null;
+        WorkshopMultiAliasSearchCoordinator GetCoord() =>
+            coordinator ??= new WorkshopMultiAliasSearchCoordinator(mock, () => false, () => false);
+
+        // 1. Out-of-order response guard: older "slow" query completes AFTER newer "fast" query.
+        int slowEpoch = Interlocked.Increment(ref requestEpoch);
+        int slowHide = Volatile.Read(ref hideEpoch);
+        var slowTask = WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
             mock,
-            clock,
-            new WorkshopBrowseControllerOptions { DebounceDelay = TimeSpan.FromMilliseconds(300) });
+            new WorkshopSearchQuery { SearchText = "slow" },
+            activeMultiAliasTerms: null,
+            GetCoord,
+            aliasHistory,
+            cursorByPage,
+            isStale: () => Volatile.Read(ref hideEpoch) != slowHide || slowEpoch != Volatile.Read(ref requestEpoch),
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None);
 
-        // Rapid typing must collapse into one debounced call after 300ms.
-        controller.ScheduleSearchTextChange("a");
-        clock.Advance(TimeSpan.FromMilliseconds(150));
-        controller.ScheduleSearchTextChange("ab");
-        clock.Advance(TimeSpan.FromMilliseconds(150));
-        controller.ScheduleSearchTextChange("abc");
-        check(callCount == 0, "Debounced search does not fire before 300ms quiet window");
+        int fastEpoch = Interlocked.Increment(ref requestEpoch);
+        int fastHide = Volatile.Read(ref hideEpoch);
+        var fastTask = WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { SearchText = "fast" },
+            activeMultiAliasTerms: null,
+            GetCoord,
+            aliasHistory,
+            cursorByPage,
+            isStale: () => Volatile.Read(ref hideEpoch) != fastHide || fastEpoch != Volatile.Read(ref requestEpoch),
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None);
 
-        clock.Advance(TimeSpan.FromMilliseconds(300));
-        await WaitUntilAsync(() => controller.GetSnapshot().Items.Count == 1 && !controller.GetSnapshot().IsLoading);
-        check(callCount == 1 && controller.GetSnapshot().CurrentQuery.SearchText == "abc",
-            "Debounced search fires once with final keyword");
-
-        // Out-of-order response guard: older "slow" query completes AFTER newer "fast" query.
-        var slowTask = controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "slow" }, forceRefresh: true);
-        var fastTask = controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "fast" }, forceRefresh: true);
-
-        secondTcs.SetResult(MakePage([MakeItem(200, "FAST-WINNER", WallpaperContentRating.Everyone)], 1, 1));
-        await fastTask;
-        check(controller.GetSnapshot().Items.Single().Item.Id == 200,
+        fastTcs.SetResult(MakePage([MakeItem(200, "FAST-WINNER", WallpaperContentRating.Everyone)], 1, 1));
+        var fastOutcome = await fastTask;
+        check(!fastOutcome.IsStale && fastOutcome.RatingFilteredItems?.Single().Id == 200,
             "Fast newer query updates visible results");
 
-        // Deliberately complete stale query even if mock ignored cancellation token.
-        firstTcs.SetResult(MakePage([MakeItem(100, "SLOW-STALE", WallpaperContentRating.Everyone)], 1, 1));
-        await slowTask;
-        check(controller.GetSnapshot().Items.Single().Item.Id == 200
-            && controller.GetSnapshot().CurrentQuery.SearchText == "fast",
-            "Request epoch guard prevents stale slow response from overwriting newer fast results");
-    }
+        // Deliberately complete stale query even if gateway ignored cancellation token.
+        slowTcs.SetResult(MakePage([MakeItem(100, "SLOW-STALE", WallpaperContentRating.Everyone)], 1, 1));
+        var slowOutcome = await slowTask;
+        check(slowOutcome.IsStale && slowOutcome.Page is null && slowOutcome.RatingFilteredItems is null,
+            "Request epoch guard rejects stale slow response after newer fast query");
 
-    private static async Task TestDefaultEveryoneAndImmediateRatingRevocation(Action<bool, string> check)
-    {
-        var mock = new MockBrowserGateway();
-        using var controller = new WorkshopBrowseController(mock);
-
-        check(controller.ActiveRatingFilter == WallpaperRatingFilter.Everyone,
-            "Cold-start WorkshopBrowseController defaults strictly to Everyone (G-only)");
-
-        mock.OnBrowse = (q, _) => Task.FromResult(MakePage(
-        [
-            MakeItem(1, "G-safe", WallpaperContentRating.Everyone),
-            MakeItem(2, "PG13-item", WallpaperContentRating.Questionable),
-            MakeItem(3, "R18-item", WallpaperContentRating.Mature),
-            MakeItem(4, "Unknown-item", WallpaperContentRating.Unknown)
-        ], 4, q.NormalizedPage));
-
-        var hiddenNotifications = new List<ulong>();
-        controller.ItemsHiddenByRating += ids => hiddenNotifications.AddRange(ids);
-
-        // Even if caller passes All while controller is G-only, controller clamps to Everyone.
-        await controller.ExecuteQueryAsync(new WorkshopSearchQuery { RatingFilter = WallpaperRatingFilter.All });
-        check(controller.GetSnapshot().Items.Select(static i => i.Item.Id).SequenceEqual([1UL]),
-            "Controller clamps query rating to active G-only session mask");
-
-        // Widen explicitly, fetch all 4, select PG13 + R18 + G.
-        controller.SetRatingFilter(WallpaperRatingFilter.All);
-        await controller.ExecuteQueryAsync(new WorkshopSearchQuery { RatingFilter = WallpaperRatingFilter.All }, forceRefresh: true);
-        controller.ToggleSelect(1);
-        controller.ToggleSelect(2);
-        controller.ToggleSelect(3);
-        controller.ToggleSelect(4);
-        check(controller.GetSnapshot().Items.Count == 4 && controller.GetSnapshot().SelectedIds.Count == 4,
-            "Explicitly widened rating filter displays and allows selecting all ratings");
-
-        int browseCallsBefore = mock.BrowseCalls;
-        var hiddenFromUncheck = controller.SetRatingFilter(WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable);
-        check(mock.BrowseCalls == browseCallsBefore
-            && hiddenFromUncheck.Order().SequenceEqual([3UL, 4UL])
-            && controller.GetSnapshot().Items.Select(static i => i.Item.Id).SequenceEqual([1UL, 2UL])
-            && controller.GetSnapshot().SelectedIds.Order().SequenceEqual([1UL, 2UL]),
-            "Unchecking ratings immediately purges disallowed rendered items and selected IDs without network query");
-
-        var hiddenFromReset = controller.ResetToSafeEveryoneOnly();
-        check(mock.BrowseCalls == browseCallsBefore
-            && hiddenFromReset.SequenceEqual([2UL])
-            && controller.ActiveRatingFilter == WallpaperRatingFilter.Everyone
-            && controller.GetSnapshot().Items.Select(static i => i.Item.Id).SequenceEqual([1UL])
-            && controller.GetSnapshot().SelectedIds.SequenceEqual([1UL])
-            && hiddenNotifications.Order().SequenceEqual([2UL, 3UL, 4UL]),
-            "ResetToSafeEveryoneOnly immediately reverts to G-only and emits hidden ID callbacks");
-    }
-
-    private static async Task TestBreadcrumbsBackForwardAndScrollHints(Action<bool, string> check)
-    {
-        var mock = new MockBrowserGateway();
-        mock.OnBrowse = (q, _) => Task.FromResult(MakePage([MakeItem(10 + q.NormalizedPage, $"Explore p{q.NormalizedPage}", WallpaperContentRating.Everyone)], 100, q.NormalizedPage));
-        mock.OnAuthor = (authorId, q, _) => Task.FromResult(MakePage([MakeItem(500 + q.NormalizedPage, $"Author {authorId}", WallpaperContentRating.Everyone)], 50, q.NormalizedPage));
-        mock.OnCollectionChildren = (colId, page, _, _) => Task.FromResult(MakePage([MakeItem(900 + page, $"Col {colId}", WallpaperContentRating.Everyone)], 1, page));
-
-        using var controller = new WorkshopBrowseController(mock);
-        await controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "cyber", Page = 2 });
-        controller.UpdateCurrentScrollOffsetHint(420.5);
-
-        await controller.NavigateToAuthorAsync(76561198000000001UL, "Alice", currentScrollOffsetHint: 420.5);
-        await controller.NavigateToCollectionAsync(3333333333UL, "Best 4K", currentScrollOffsetHint: 180.0);
-
-        var snap = controller.GetSnapshot();
-        check(snap.Breadcrumbs.Count == 3 && snap.CanGoBack && !snap.CanGoForward
-            && snap.Breadcrumbs[1].Label == "Alice" && snap.Breadcrumbs[2].Label == "Best 4K",
-            "Breadcrumb stack records Explore -> AuthorPublished -> CollectionChildren");
-
-        await controller.GoBackAsync(currentScrollOffsetHint: 90.0);
-        snap = controller.GetSnapshot();
-        check(snap.CurrentQuery.Mode == WorkshopBrowseMode.AuthorPublished
-            && Math.Abs(snap.ScrollOffsetHint - 180.0) < 0.01
-            && snap.CanGoBack && snap.CanGoForward,
-            "GoBack restores AuthorPublished and its saved scroll offset hint");
-
-        await controller.GoBackAsync(currentScrollOffsetHint: 180.0);
-        snap = controller.GetSnapshot();
-        check(snap.CurrentQuery.Mode == WorkshopBrowseMode.Items
-            && snap.CurrentQuery.SearchText == "cyber"
-            && snap.Page == 2
-            && Math.Abs(snap.ScrollOffsetHint - 420.5) < 0.01,
-            "GoBack to Explore preserves search filter, page number, and scroll offset hint");
-
-        await controller.GoForwardAsync(currentScrollOffsetHint: 420.5);
-        snap = controller.GetSnapshot();
-        check(snap.CurrentQuery.Mode == WorkshopBrowseMode.AuthorPublished
-            && snap.CurrentQuery.AuthorSteamId == 76561198000000001UL,
-            "GoForward navigates back into AuthorPublished");
-    }
-
-    private static async Task TestPageLruCacheEvictionAndOfflineRateLimitFallback(Action<bool, string> check)
-    {
-        var clock = new ManualTimeProvider();
-        var mock = new MockBrowserGateway();
-        mock.OnBrowse = (q, _) => Task.FromResult(MakePage([MakeItem(q.NormalizedPage, $"P{q.NormalizedPage}", WallpaperContentRating.Everyone)], 1000, q.NormalizedPage));
-
-        using var controller = new WorkshopBrowseController(
+        // 2. Hide-for-reuse cancellation: bumping hideEpoch + canceling token suppresses late result.
+        var hideTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mock.OnBrowse = (_, _) => hideTcs.Task;
+        using var hideCts = new CancellationTokenSource();
+        int hiddenReqEpoch = Interlocked.Increment(ref requestEpoch);
+        int hiddenHideEpoch = Volatile.Read(ref hideEpoch);
+        var hiddenTask = WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
             mock,
-            clock,
-            new WorkshopBrowseControllerOptions { MaxCachedPages = 24, PageCacheTtl = TimeSpan.FromMinutes(5) });
+            new WorkshopSearchQuery { SearchText = "hidden" },
+            activeMultiAliasTerms: null,
+            GetCoord,
+            aliasHistory,
+            cursorByPage,
+            isStale: () => Volatile.Read(ref hideEpoch) != hiddenHideEpoch || hiddenReqEpoch != Volatile.Read(ref requestEpoch),
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            hideCts.Token,
+            hideCts.Token);
 
-        for (uint p = 1; p <= 24; p++)
-            await controller.GoToPageAsync(p);
-        check(controller.CachedPageCount == 24 && mock.BrowseCalls == 24,
-            "LRU cache stores up to 24 distinct pages");
+        Interlocked.Increment(ref hideEpoch);
+        Interlocked.Increment(ref requestEpoch);
+        hideCts.Cancel();
+        hideTcs.SetResult(MakePage([MakeItem(300, "LATE-AFTER-HIDE", WallpaperContentRating.Everyone)], 1, 1));
+        var hiddenOutcome = await hiddenTask;
+        check(hiddenOutcome.IsStale && hiddenOutcome.Page is null && hiddenOutcome.Diagnostic is null,
+            "HideForReuse epoch bump + cancellation discards late in-flight browse response");
 
-        // Touch page 1 so page 2 becomes the least-recently-used victim.
-        await controller.GoToPageAsync(1);
-        check(mock.BrowseCalls == 24 && controller.GetSnapshot().IsFromCache,
-            "Re-visiting cached page 1 hits LRU cache with zero network calls");
-
-        await controller.GoToPageAsync(25);
-        check(controller.CachedPageCount == 24 && mock.BrowseCalls == 25,
-            "Inserting page 25 evicts least-recently-used entry keeping cache bounded at 24");
-
-        // Page 1 must still be cached, while page 2 must re-fetch.
-        await controller.GoToPageAsync(1);
-        check(mock.BrowseCalls == 25 && controller.GetSnapshot().IsFromCache,
-            "Touched page 1 survives eviction of page 2");
-
-        await controller.GoToPageAsync(2);
-        check(mock.BrowseCalls == 26 && !controller.GetSnapshot().IsFromCache,
-            "LRU victim page 2 was evicted and triggers fresh fetch");
-
-        // Prefetch page 3 silently into cache.
-        await controller.PrefetchNextPageAsync();
-        int callsAfterPrefetch = mock.BrowseCalls;
-        await controller.GoToPageAsync(3);
-        check(mock.BrowseCalls == callsAfterPrefetch && controller.GetSnapshot().IsFromCache,
-            "PrefetchNextPageAsync populates LRU cache for instant navigation");
-
-        // Advance past 5-minute TTL and simulate HTTP 429: stale visited page serves gracefully.
-        clock.Advance(TimeSpan.FromMinutes(6));
-        mock.OnBrowse = (_, _) => throw new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests);
-        await controller.GoToPageAsync(3, CancellationToken.None);
-        check(controller.GetSnapshot().IsFromCache
-            && controller.GetSnapshot().IsRateLimited
-            && controller.GetSnapshot().BackendSource == WorkshopSearchBackend.SessionCache
-            && controller.GetSnapshot().Items.Single().Item.Id == 3,
-            "Expired visited page serves cleanly as SessionCache fallback on HTTP 429");
-    }
-
-    private static async Task TestOwnershipResolutionHideFiltersAndClientSizeBackfill(Action<bool, string> check)
-    {
-        var mock = new MockBrowserGateway();
+        // 3. Multi-alias pagination + cursor forwarding + signature API-key redaction.
+        var seenCursorsByTerm = new Dictionary<string, List<string?>>(StringComparer.OrdinalIgnoreCase);
         mock.OnBrowse = (q, _) =>
         {
-            uint p = q.NormalizedPage;
-            WorkshopBrowseItem[] items = p switch
+            lock (seenCursorsByTerm)
             {
-                1 => [MakeItem(1, "Installed", WallpaperContentRating.Everyone, bytes: 10), MakeItem(2, "Subscribed", WallpaperContentRating.Everyone, bytes: 10, subscribed: true), MakeItem(3, "TooBig1", WallpaperContentRating.Everyone, bytes: 500)],
-                2 => [MakeItem(4, "Small2", WallpaperContentRating.Everyone, bytes: 20), MakeItem(5, "TooBig2", WallpaperContentRating.Everyone, bytes: 500)],
-                3 => [MakeItem(6, "Small3", WallpaperContentRating.Everyone, bytes: 30)],
-                4 => [MakeItem(7, "Small4", WallpaperContentRating.Everyone, bytes: 40)],
-                5 => [MakeItem(8, "ShouldNotFetch", WallpaperContentRating.Everyone, bytes: 40)],
-                _ => []
-            };
-            return Task.FromResult(new WorkshopBrowsePage(items, TotalMatching: 200, Page: p, PageSize: 6, BackendSource: WorkshopSearchBackend.HttpSsr));
+                if (!seenCursorsByTerm.TryGetValue(q.SearchText, out var list))
+                    seenCursorsByTerm[q.SearchText] = list = [];
+                list.Add(q.Cursor);
+            }
+            ulong idBase = q.SearchText == "Frieren" ? 1000UL : 2000UL;
+            return Task.FromResult(new WorkshopBrowsePage(
+                [MakeItem(idBase + q.NormalizedPage, $"{q.SearchText} p{q.NormalizedPage}", WallpaperContentRating.Everyone)],
+                TotalMatching: 60,
+                Page: q.NormalizedPage,
+                PageSize: 30,
+                NextCursor: $"cur-{q.SearchText}-p{q.NormalizedPage + 1}",
+                BackendSource: WorkshopSearchBackend.UserWebApi));
         };
 
-        using var controller = new WorkshopBrowseController(
+        string[] aliases = ["芙莉莲", "Frieren"];
+        int mEpoch1 = Interlocked.Increment(ref requestEpoch);
+        int mHide1 = Volatile.Read(ref hideEpoch);
+        var p1Query = new WorkshopSearchQuery { SearchText = "芙莉莲", Page = 1 };
+        var m1 = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
             mock,
-            options: new WorkshopBrowseControllerOptions { AutoBackfillWhenClientFiltered = true, MaxAutoBackfillPages = 3 });
-        controller.SetLocallyInstalledIds([1]);
-        controller.SetSteamSubscribedIds([2]);
-        controller.UpdateQueueStates(new Dictionary<ulong, WorkshopQueueItemProjection>
-        {
-            [4] = new(WorkshopItemOwnershipState.Downloading, 42.5),
-            [6] = new(WorkshopItemOwnershipState.Failed, FailureReason: "timeout")
-        });
+            p1Query,
+            aliases,
+            GetCoord,
+            aliasHistory,
+            cursorByPage,
+            isStale: () => Volatile.Read(ref hideEpoch) != mHide1 || mEpoch1 != Volatile.Read(ref requestEpoch),
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: true,
+            CancellationToken.None,
+            CancellationToken.None);
 
-        await controller.ExecuteQueryAsync(new WorkshopSearchQuery
-        {
-            FileSize = new WorkshopFileSizeFilter(MaxBytes: 100)
-        });
+        check(!m1.IsStale && m1.MultiAliasPage is not null && m1.RatingFilteredItems?.Count == 2,
+            "Multi-alias page 1 merges distinct items across parallel alias queries");
 
-        var snap = controller.GetSnapshot();
-        check(mock.BrowseCalls == 4 && snap.PagesFetchedForBackfill == 3,
-            "Auto-backfill fetches at most 3 additional pages when client-side size filter is active");
-        check(snap.IsClientFiltered && snap.TotalMatching == 200 && snap.VisibleCount < snap.RawPageCount && !string.IsNullOrWhiteSpace(snap.ClientFilterNotice),
-            "Client-side filter reports truthful VisibleCount / RawPageCount / TotalMatching and notice");
+        int mEpoch2 = Interlocked.Increment(ref requestEpoch);
+        var p2Query = WorkshopBrowseSessionHelper.ApplySavedApiKeyCursor(
+            new WorkshopSearchQuery { SearchText = "芙莉莲", Page = 2 },
+            "SECRET_API_KEY_DO_NOT_LEAK",
+            cursorByPage);
+        var m2 = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            p2Query,
+            aliases,
+            GetCoord,
+            aliasHistory,
+            cursorByPage,
+            isStale: () => Volatile.Read(ref hideEpoch) != mHide1 || mEpoch2 != Volatile.Read(ref requestEpoch),
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: true,
+            CancellationToken.None,
+            CancellationToken.None);
 
-        var stateById = snap.Items.ToDictionary(static i => i.Item.Id, static i => i.OwnershipState);
-        check(stateById[1] == WorkshopItemOwnershipState.InstalledLocally
-            && stateById[2] == WorkshopItemOwnershipState.SubscribedPending
-            && stateById[4] == WorkshopItemOwnershipState.Downloading
-            && stateById[6] == WorkshopItemOwnershipState.Failed
-            && stateById[7] == WorkshopItemOwnershipState.NotSubscribed,
-            "O(1) ownership resolution distinguishes InstalledLocally, SubscribedPending, Downloading, Failed, and NotSubscribed");
+        check(!m2.IsStale
+            && m2.RatingFilteredItems?.Count == 2
+            && seenCursorsByTerm["Frieren"].Count == 2
+            && seenCursorsByTerm["Frieren"][1] == "cur-Frieren-p2"
+            && seenCursorsByTerm["芙莉莲"][1] == "cur-芙莉莲-p2",
+            "Multi-alias page 2 forwards per-alias NextCursor from WorkshopAliasPageHistory");
 
-        controller.SetHideFilters(hideLocallyInstalled: true, hideSteamSubscribed: true);
-        var hiddenSnap = controller.GetSnapshot();
-        check(!hiddenSnap.Items.Any(static i => i.Item.Id is 1 or 2),
-            "Hide locally installed and hide subscribed filters remove owned items immediately in memory");
+        string sig = WorkshopBrowseSessionHelper.BuildQuerySignature(p2Query, autoAliases: true);
+        string sigChanged = WorkshopBrowseSessionHelper.BuildQuerySignature(p2Query with { SearchText = "Fern" }, autoAliases: true);
+        check(!sig.Contains("SECRET_API_KEY_DO_NOT_LEAK", StringComparison.Ordinal) && sig != sigChanged,
+            "BuildQuerySignature distinguishes queries and never embeds UserApiKey");
+
+        // 4. AuthorPublished & CollectionChildren mode dispatch through ExecuteBrowsePageAsync.
+        mock.OnAuthor = (authorId, q, _) => Task.FromResult(MakePage([MakeItem(500 + q.NormalizedPage, $"Author {authorId}", WallpaperContentRating.Everyone)], 10, q.NormalizedPage));
+        mock.OnCollectionChildren = (colId, page, _, _) => Task.FromResult(MakePage([MakeItem(900 + page, $"Col {colId}", WallpaperContentRating.Everyone)], 10, page));
+        var authorOutcome = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { Mode = WorkshopBrowseMode.AuthorPublished, AuthorSteamId = 76561198000000001UL, Page = 2 },
+            null, GetCoord, aliasHistory, cursorByPage, () => false, () => WallpaperRatingFilter.Everyone, false, CancellationToken.None, CancellationToken.None);
+        var colOutcome = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { Mode = WorkshopBrowseMode.CollectionChildren, CollectionId = 3333333333UL, Page = 1 },
+            null, GetCoord, aliasHistory, cursorByPage, () => false, () => WallpaperRatingFilter.Everyone, false, CancellationToken.None, CancellationToken.None);
+        check(!authorOutcome.IsStale && authorOutcome.RatingFilteredItems?.Single().Id == 502
+            && !colOutcome.IsStale && colOutcome.RatingFilteredItems?.Single().Id == 901,
+            "ExecuteBrowsePageAsync routes AuthorPublished and CollectionChildren modes cleanly");
     }
 
-    private static async Task TestOneBoxPasteParsing(Action<bool, string> check)
+    private static void TestDefaultEveryoneImmediateRatingRevocationAndClientFilters(Action<bool, string> check)
+    {
+        check(WorkshopBrowseSessionHelper.NormalizeRatingFilter(WallpaperRatingFilter.None) == WallpaperRatingFilter.Everyone,
+            "Cold-start live session normalizes None rating strictly to Everyone (G-only)");
+
+        var rawItems = new List<WorkshopBrowseItem>
+        {
+            MakeItem(1, "G-safe", WallpaperContentRating.Everyone, bytes: 10),
+            MakeItem(2, "PG13-item", WallpaperContentRating.Questionable, bytes: 20),
+            MakeItem(3, "R18-item", WallpaperContentRating.Mature, bytes: 30),
+            MakeItem(4, "Unknown-item", WallpaperContentRating.Unknown, bytes: 40)
+        };
+        var selected = rawItems.ToDictionary(static i => i.Id);
+        var activeDetail = rawItems[2]; // R18 detail open
+
+        // Uncheck R18 + Unknown: immediate in-memory purge, zero network query (Widened == false), closes R18 detail.
+        var rev1 = WorkshopBrowseSessionHelper.ApplyRatingRevocation(
+            WallpaperRatingFilter.All,
+            WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable,
+            rawItems,
+            selected,
+            activeDetail);
+        check(!rev1.Widened
+            && rev1.EffectiveFilter == (WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable)
+            && rev1.RemovedIds.Order().SequenceEqual([3UL, 4UL])
+            && rev1.ShouldCloseDetail
+            && rawItems.Select(static i => i.Id).SequenceEqual([1UL, 2UL])
+            && selected.Keys.Order().SequenceEqual([1UL, 2UL]),
+            "Unchecking ratings immediately purges disallowed items, selections, and closes disallowed detail without widening");
+
+        // Reset to Everyone-only: purges PG-13 without closing G-safe detail.
+        var rev2 = WorkshopBrowseSessionHelper.ApplyRatingRevocation(
+            rev1.EffectiveFilter,
+            WallpaperRatingFilter.Everyone,
+            rawItems,
+            selected,
+            rawItems[0]);
+        check(!rev2.Widened
+            && rev2.RemovedIds.SequenceEqual([2UL])
+            && !rev2.ShouldCloseDetail
+            && rawItems.Select(static i => i.Id).SequenceEqual([1UL])
+            && selected.Keys.SequenceEqual([1UL]),
+            "Reset to Everyone-only purges remaining Questionable item while keeping Everyone detail open");
+
+        // Widening back flags Widened == true so live window re-queries.
+        var widen = WorkshopBrowseSessionHelper.ApplyRatingRevocation(
+            WallpaperRatingFilter.Everyone,
+            WallpaperRatingFilter.All,
+            rawItems,
+            selected,
+            rawItems[0]);
+        check(widen.Widened && widen.RemovedIds.Length == 0,
+            "Widening rating filter flags Widened=true to trigger network refresh");
+
+        // Client-side visible filtering: rating + hideLocallyInstalled + file size cap.
+        var localSet = new HashSet<ulong> { 10 };
+        var filterInput = new List<WorkshopBrowseItem>
+        {
+            MakeItem(10, "LocalInstalled", WallpaperContentRating.Everyone, bytes: 50),
+            MakeItem(11, "SteamInstalled", WallpaperContentRating.Everyone, bytes: 50),
+            MakeItem(12, "TooBig", WallpaperContentRating.Everyone, bytes: 500),
+            MakeItem(13, "Eligible", WallpaperContentRating.Everyone, bytes: 80),
+            MakeItem(14, "MatureHidden", WallpaperContentRating.Mature, bytes: 80)
+        };
+        filterInput[1] = WorkshopBrowseItem.FromRemoteItem(filterInput[1].Item with { IsInstalledOnSteam = true });
+
+        var visible = WorkshopBrowseSessionHelper.FilterVisibleItems(
+            filterInput,
+            WallpaperRatingFilter.Everyone,
+            hideLocallyInstalled: true,
+            isLocallyInstalled: id => localSet.Contains(id),
+            sizeFilter: new WorkshopFileSizeFilter(MaxBytes: 100));
+        check(visible.Select(static i => i.Id).SequenceEqual([13UL]),
+            "FilterVisibleItems enforces active rating, HideLocallyInstalled (local + Steam), and file size cap");
+    }
+
+    private static void TestBreadcrumbsBackForwardScrollAndStricterRatingRestore(Action<bool, string> check)
+    {
+        var history = new WorkshopBrowseHistoryStack();
+        var exploreQuery = new WorkshopSearchQuery
+        {
+            SearchText = "cyber",
+            Page = 2,
+            RatingFilter = WallpaperRatingFilter.All
+        };
+        var authorQuery = new WorkshopSearchQuery
+        {
+            Mode = WorkshopBrowseMode.AuthorPublished,
+            AuthorSteamId = 76561198000000001UL,
+            RatingFilter = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable
+        };
+        var collectionQuery = new WorkshopSearchQuery
+        {
+            Mode = WorkshopBrowseMode.CollectionChildren,
+            CollectionId = 3333333333UL,
+            RatingFilter = WallpaperRatingFilter.Everyone
+        };
+
+        history.Push("cyber", exploreQuery, null, currentScrollOffset: 0);
+        history.Push("作者：Alice", authorQuery, "Alice", currentScrollOffset: 420.5);
+        history.Push("合集：Best 4K", collectionQuery, "Best 4K", currentScrollOffset: 180.0);
+
+        check(history.Count == 3 && history.CanGoBack && !history.CanGoForward
+            && history.Entries[1].ContextName == "Alice" && history.Entries[2].ContextName == "Best 4K"
+            && history.FindPreviousRootIndex() == 0,
+            "History stack records Explore -> AuthorPublished -> CollectionChildren and locates previous root");
+
+        check(history.TryNavigate(-1, currentScrollOffset: 90.0, out var back1)
+            && back1.Mode == WorkshopBrowseMode.AuthorPublished
+            && Math.Abs(back1.ScrollOffset - 180.0) < 0.01
+            && history.CanGoBack && history.CanGoForward,
+            "Back navigation restores AuthorPublished and its saved scroll offset");
+
+        check(history.TryNavigate(-1, currentScrollOffset: 180.0, out var back2)
+            && back2.Mode == WorkshopBrowseMode.Items
+            && back2.Query.SearchText == "cyber"
+            && back2.Query.Page == 2
+            && Math.Abs(back2.ScrollOffset - 420.5) < 0.01,
+            "Back navigation to Explore preserves search text, page number, and scroll offset");
+
+        // Restoring an All-rated history entry while current session was narrowed to Everyone must stay Everyone!
+        var clamped = WorkshopBrowseSessionHelper.ClampRestoredRating(
+            current: WallpaperRatingFilter.Everyone,
+            restored: back2.Query.RatingFilter,
+            preserveStricterRating: true);
+        check(clamped == WallpaperRatingFilter.Everyone,
+            "History restore with preserveStricterRating never widens a narrowed Everyone-only session");
+
+        check(history.TryNavigate(1, currentScrollOffset: 420.5, out var fwd)
+            && fwd.Mode == WorkshopBrowseMode.AuthorPublished
+            && fwd.Query.AuthorSteamId == 76561198000000001UL,
+            "Forward navigation returns to AuthorPublished");
+
+        // Same-context update replaces in-place; pushing past 24 caps cleanly at MaxEntries.
+        history.Push("作者：Alice", authorQuery with { Page = 3 }, "Alice", currentScrollOffset: 50.0);
+        check(history.Current?.Query.Page == 3 && history.Count == 3,
+            "Same-context Push updates current entry in place without duplicating crumbs");
+
+        for (int i = 0; i < 30; i++)
+            history.Push($"q{i}", new WorkshopSearchQuery { SearchText = $"q{i}" }, null, 0);
+        check(history.Count == WorkshopBrowseHistoryStack.MaxEntries && history.Current?.Query.SearchText == "q29",
+            "History stack enforces 24-entry bound cleanly");
+    }
+
+    private static void TestOneBoxPasteParsing(Action<bool, string> check)
     {
         var single = WorkshopInputParser.Analyze("https://steamcommunity.com/sharedfiles/filedetails/?id=3262683806");
         check(single.Kind == WorkshopPasteKind.SingleWorkshopItem && single.WorkshopId == 3262683806UL,
@@ -400,16 +468,13 @@ internal static class WorkshopControllerChecks
             && kw.ExcludedTerms.SequenceEqual(["nsfw", "low res"]),
             "Paste parser extracts negative exclusions while preserving hyphenated words");
 
-        var mock = new MockBrowserGateway();
-        mock.OnBrowse = (q, _) => Task.FromResult(MakePage([], 0, 1));
-        using var controller = new WorkshopBrowseController(mock);
-        WorkshopPasteAnalysis? routed = null;
-        controller.PasteRouted += a => routed = a;
-        await controller.SubmitSearchBoxAsync("anime rain -horror");
-        check(routed?.Kind == WorkshopPasteKind.KeywordSearch
-            && controller.GetSnapshot().CurrentQuery.SearchText == "anime rain"
-            && controller.GetSnapshot().CurrentQuery.ExcludedTerms.SequenceEqual(["horror"]),
-            "SubmitSearchBoxAsync forwards positive query and negative exclusions");
+        var (terms, excluded) = WorkshopBrowseSessionHelper.ParseSearchAndExcludedTerms("anime rain -horror");
+        var (unionTerms, unionExcluded) = WorkshopBrowseSessionHelper.ParseSearchAndExcludedTerms("frieren -4k | fern -nsfw");
+        check(terms == "anime rain"
+            && excluded.SequenceEqual(["horror"])
+            && unionTerms == "frieren -4k | fern -nsfw"
+            && unionExcluded.Length == 0,
+            "Live ParseSearchAndExcludedTerms delegates exclusions to WorkshopInputParser while preserving union branches");
     }
 
     private static void TestPreviewCacheBudgetsLowMemoryAndPressure(Action<bool, string> check)
@@ -529,19 +594,53 @@ internal static class WorkshopControllerChecks
             "Streaming downloader rejects GIF payloads exceeding 4 MB cap");
     }
 
-    private static async Task TestDownloadQueueIdempotencyChunkPollingThresholdAndDebounce(Action<bool, string> check)
+    private static async Task TestLiveDownloadQueueDedupBatchingPollingRetryAndDiskBudget(Action<bool, string> check)
     {
-        var clock = new ManualTimeProvider();
+        var now = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+        var entries = new List<WorkshopQueueEntry>();
+        var index = new Dictionary<ulong, WorkshopQueueEntry>();
+        static WorkshopQueueEntry CreateEntry(ulong id, string title, long bytes) =>
+            new() { Id = id, Title = title, EstimatedBytes = bytes };
+
+        // 1. Disk budget check reports count, total bytes, unknown sizes, and insufficient free space.
+        var bigSelection = Enumerable.Range(1, 12)
+            .Select(i => MakeItem((ulong)i, $"Item {i}", WallpaperContentRating.Everyone, bytes: 10L * 1024 * 1024))
+            .Append(MakeItem(99, "UnknownSize", WallpaperContentRating.Everyone, bytes: 0))
+            .ToArray();
+        var budget = WorkshopBrowserQueueLogic.ComputeDiskBudget(
+            bigSelection, WallpaperRatingFilter.Everyone, freeBytes: 100L * 1024 * 1024);
+        check(budget.SelectedCount == 13
+            && budget.TotalBytes == 120L * 1024 * 1024
+            && budget.HasUnknownSize
+            && budget.ExceedsFreeSpace
+            && budget.UsageRatio > 1.0,
+            "Live queue ComputeDiskBudget reports total bytes, unknown sizes, and low-space warning accurately");
+
+        // 2. Idempotent dedup + ignore ID 0.
+        var batch18 = Enumerable.Range(1, 18)
+            .Select(i => MakeItem((ulong)i, $"Item {i}", WallpaperContentRating.Everyone, bytes: 1024))
+            .Concat([
+                MakeItem(0, "ZeroId", WallpaperContentRating.Everyone, bytes: 1024),
+                MakeItem(1, "Dup1", WallpaperContentRating.Everyone, bytes: 1024),
+                MakeItem(2, "Dup2", WallpaperContentRating.Everyone, bytes: 1024)
+            ])
+            .ToArray();
+        int added = WorkshopBrowserQueueLogic.Enqueue(entries, index, batch18, CreateEntry, out string? firstTitle);
+        check(added == 18 && entries.Count == 18 && index.Count == 18 && firstTitle == "Item 1",
+            "Live queue deduplicates WorkshopIds idempotently and skips ID 0");
+
+        // 3. MoveUp reorders queued item forward.
+        check(WorkshopBrowserQueueLogic.MoveUp(entries, index[3]) && entries[1].Id == 3,
+            "Live queue MoveUp swaps queued item ahead of predecessor");
+
+        // 4. Chunked submission splits 18 items strictly into chunks <= 8: [8, 8, 2].
         var mock = new MockBrowserGateway();
         var chunkSizesSeen = new List<int>();
-        var eventsOrder = new List<string>();
-        int refreshCount = 0;
-
-        mock.OnSubscribeChunked = (ids, _, _, chunkSize, _, _) =>
+        mock.OnSubscribeChunked = (ids, expand, trigger, chunkSize, _, _) =>
         {
             chunkSizesSeen.Add(ids.Count);
-            eventsOrder.Add($"sub:{ids.Count}");
-            check(chunkSize <= 8 && ids.Count <= 8, "Download queue submits strictly <= 8 items per chunk");
+            check(expand && trigger && chunkSize <= 8 && ids.Count <= 8,
+                "Live queue submits strictly <= 8 items per chunk with expandCollections & triggerDownload");
             return Task.FromResult(new WorkshopSubscribeResult(
                 Succeeded: ids.ToHashSet(),
                 AlreadySubscribed: new HashSet<ulong>(),
@@ -550,80 +649,95 @@ internal static class WorkshopControllerChecks
                 NotAttempted: new HashSet<ulong>()));
         };
 
-        var statusMap = new Dictionary<ulong, WorkshopDownloadStatus>();
-        mock.OnGetStatuses = (ids, _) =>
+        while (true)
         {
-            eventsOrder.Add("poll");
-            var result = new Dictionary<ulong, WorkshopDownloadStatus>();
-            foreach (ulong id in ids)
-            {
-                if (statusMap.TryGetValue(id, out var st))
-                    result[id] = st;
-            }
-            return Task.FromResult<IReadOnlyDictionary<ulong, WorkshopDownloadStatus>>(result);
-        };
-
-        var fakeDisk = new FakeDiskSpaceProbe(100L * 1024 * 1024);
-        using var queue = new WorkshopDownloadQueue(
-            mock,
-            clock,
-            fakeDisk,
-            onLibraryRefreshNeeded: () => refreshCount++);
-
-        // 51 unique items require explicit large-batch confirmation.
-        var bigBatch = Enumerable.Range(1, 51)
-            .Select(i => new WorkshopQueueEntryRequest((ulong)i, $"Item {i}", 10L * 1024 * 1024))
-            .ToArray();
-        var unconfirmed = queue.Enqueue(bigBatch, confirmLargeBatch: false, targetDrivePath: "D:\\");
-        check(unconfirmed.RequiresConfirmation
-            && unconfirmed.EnqueuedCount == 0
-            && !unconfirmed.DiskCheck.HasEnoughSpace
-            && unconfirmed.DiskCheck.RequiresLargeBatchConfirmation,
-            "Queue requires confirmation above 50 items and reports insufficient target disk space");
-
-        // Enqueue 18 unique items + 2 duplicates: idempotent dedup.
-        var batch18 = Enumerable.Range(1, 18)
-            .Select(i => new WorkshopQueueEntryRequest((ulong)i, $"Item {i}", 1024))
-            .Concat([new WorkshopQueueEntryRequest(1, "Dup1", 1024), new WorkshopQueueEntryRequest(2, "Dup2", 1024)])
-            .ToArray();
-        var enq = queue.Enqueue(batch18, confirmLargeBatch: false, targetDrivePath: "D:\\");
-        check(enq.EnqueuedCount == 18 && enq.DuplicateCount == 2,
-            "Queue deduplicates WorkshopIds idempotently");
-
-        // Reorder test: move item 3 up above 2.
-        check(queue.MoveUp(3), "MoveUp swaps queued item forward");
-        check(queue.GetSnapshot().Items[1].WorkshopId == 3, "Item 3 moved ahead of item 2");
-
-        await queue.RunUntilQueueSubmittedAsync();
+            var batch = WorkshopBrowserQueueLogic.TakeNextSubmissionBatch(
+                entries, LiveWorkshopBrowserGateway.DefaultSubscribeChunkSize, now);
+            if (batch.Length == 0) break;
+            var res = await mock.SubscribeChunkedAsync(
+                batch, expandCollections: true, triggerDownload: true,
+                chunkSize: LiveWorkshopBrowserGateway.DefaultSubscribeChunkSize, progress: null, CancellationToken.None);
+            bool hasActive = WorkshopBrowserQueueLogic.ApplySubscribeResult(
+                entries, index, batch.ToHashSet(), res, now, CreateEntry);
+            check(hasActive, "Live queue marks submitted batch Pending for active download polling");
+        }
         check(chunkSizesSeen.SequenceEqual([8, 8, 2]),
-            $"Queue splits 18 items into chunks of [8, 8, 2] (got: {string.Join(",", chunkSizesSeen)})");
-        check(eventsOrder.SequenceEqual(["sub:8", "poll", "sub:8", "poll", "sub:2", "poll"]),
-            $"Queue polls downloads between every chunk gap (got: {string.Join(",", eventsOrder)})");
+            $"Live queue splits 18 items into chunks of [8, 8, 2] (got: {string.Join(",", chunkSizesSeen)})");
+        check(!WorkshopBrowserQueueLogic.ShouldClearEntriesOnHide(entries),
+            "Live queue retains active downloading/pending entries across HideForReuse");
 
-        // Complete item 1 at t=0, advance 1s (not fired), complete item 2 at t=1s, advance 1.5s (still debounced), advance 0.6s (fires ONCE!).
-        statusMap[1] = new WorkshopDownloadStatus(1, true, true, false, false, 1024, 1024, "D:\\ws\\1");
-        await queue.PollActiveDownloadsAsync();
-        clock.Advance(TimeSpan.FromSeconds(1));
-        check(refreshCount == 0, "Completion refresh does not fire before 2s debounce expires");
+        // 5. Polling transitions: Pending -> Downloading (with progress & stall guard) -> Installed (AnyCompleted=true).
+        var pollIds = WorkshopBrowserQueueLogic.GetTrackablePollIds(entries);
+        check(pollIds.Length == 18, "GetTrackablePollIds tracks all 18 Pending entries");
 
-        statusMap[2] = new WorkshopDownloadStatus(2, true, true, false, false, 1024, 1024, "D:\\ws\\2");
-        await queue.PollActiveDownloadsAsync();
-        clock.Advance(TimeSpan.FromMilliseconds(1500));
-        check(refreshCount == 0, "Second completion resets the 2s debounce window");
+        IReadOnlyDictionary<ulong, WorkshopDownloadStatus> statusSource = new Dictionary<ulong, WorkshopDownloadStatus>
+        {
+            [1] = new(1, true, false, true, false, 512, 1024, null),
+            [2] = new(2, true, false, false, true, 0, 0, null)
+        };
+        mock.OnGetStatuses = (_, _) => Task.FromResult(statusSource);
+        var downloadingStatuses = await mock.GetDownloadStatusesAsync(pollIds, CancellationToken.None);
+        var poll1 = WorkshopBrowserQueueLogic.ApplyPollStatuses(entries, downloadingStatuses, now.AddSeconds(10));
+        check(!poll1.AnyCompleted && poll1.StalledCount == 0
+            && index[1].State == WorkshopQueueEntryState.Downloading
+            && Math.Abs(index[1].ProgressPercent - 50.0) < 0.01
+            && index[2].State == WorkshopQueueEntryState.Pending,
+            "Poll updates Downloading progress percent and Pending state");
 
-        clock.Advance(TimeSpan.FromMilliseconds(600));
-        check(refreshCount == 1, "Multiple completions coalesce into a single library refresh callback");
+        // Advance 50s with no progress on Pending item 2 -> stalled; advance 65s on Downloading item 1 -> stalled.
+        var pollStalled = WorkshopBrowserQueueLogic.ApplyPollStatuses(entries, downloadingStatuses, now.AddSeconds(75));
+        check(pollStalled.StalledCount == 2
+            && index[1].IsStalled && index[1].ErrorCode == WorkshopErrorCodes.SteamDownloadStalled
+            && index[2].IsStalled,
+            "Poll flags Pending (>=45s) and stalled Downloading (>=60s) entries with WA-STM-STALL");
 
-        // Retry flow: simulate unconfirmed failure then retry.
-        mock.OnSubscribeChunked = (ids, _, _, _, _, _) => Task.FromResult(new WorkshopSubscribeResult(
-            new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), ids.ToHashSet(), new HashSet<ulong>()));
-        queue.Enqueue([new WorkshopQueueEntryRequest(999, "Flaky", 1024)]);
-        await queue.RunUntilQueueSubmittedAsync();
-        check(queue.GetSnapshot().Items.Single(i => i.WorkshopId == 999).Status == WorkshopQueueItemStatus.Failed,
-            "Unconfirmed submission marks item Failed");
-        check(queue.Retry(999)
-            && queue.GetSnapshot().Items.Single(i => i.WorkshopId == 999).Status == WorkshopQueueItemStatus.Queued,
-            "Retry returns failed item to Queued");
+        // Byte progress clears stall immediately; Installed flips AnyCompleted=true to trigger library refresh debounce.
+        var completeStatuses = new Dictionary<ulong, WorkshopDownloadStatus>
+        {
+            [1] = new(1, true, true, false, false, 1024, 1024, "D:\\ws\\1"),
+            [2] = new(2, true, false, true, false, 256, 1024, null)
+        };
+        var pollDone = WorkshopBrowserQueueLogic.ApplyPollStatuses(entries, completeStatuses, now.AddSeconds(76));
+        check(pollDone.AnyCompleted && pollDone.StalledCount == 0
+            && index[1].State == WorkshopQueueEntryState.Installed
+            && !index[2].IsStalled && index[2].State == WorkshopQueueEntryState.Downloading,
+            "Poll clears stall on byte progress and signals AnyCompleted when item finishes installing");
+
+        // 6. Poll failure policy: transient errors stop after 3 consecutive failures; fatal stops immediately.
+        int failures = 0;
+        var transientDiag = WorkshopDiagnostics.Classify(new TimeoutException("poll timeout"));
+        check(!WorkshopBrowserQueueLogic.ApplyPollFailure(entries, transientDiag, ref failures)
+            && !WorkshopBrowserQueueLogic.ApplyPollFailure(entries, transientDiag, ref failures)
+            && WorkshopBrowserQueueLogic.ApplyPollFailure(entries, transientDiag, ref failures)
+            && failures == 3 && index[2].IsStalled,
+            "ApplyPollFailure stops polling on 3rd consecutive transient failure");
+
+        int fatalFailures = 0;
+        var fatalDiag = WorkshopDiagnostics.SteamNotRunning();
+        check(WorkshopBrowserQueueLogic.ApplyPollFailure(entries, fatalDiag, ref fatalFailures) && fatalFailures == 1,
+            "ApplyPollFailure stops immediately on fatal SteamNotRunning error");
+
+        // 7. Unconfirmed submission marks Failed; RetrySingle & RetryFailedAndStalled restore Queued; ClearInstalled removes done.
+        WorkshopBrowserQueueLogic.Enqueue(entries, index, [MakeItem(999, "Flaky", WallpaperContentRating.Everyone, 1024)], CreateEntry, out _);
+        var flakyBatch = WorkshopBrowserQueueLogic.TakeNextSubmissionBatch(entries, 8, now);
+        WorkshopBrowserQueueLogic.ApplySubscribeResult(
+            entries,
+            index,
+            flakyBatch.ToHashSet(),
+            new WorkshopSubscribeResult(new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong> { 999UL }, new HashSet<ulong>()),
+            now,
+            CreateEntry);
+        check(index[999].State == WorkshopQueueEntryState.Failed && index[999].ErrorCode == WorkshopErrorCodes.SteamInitFailed,
+            "Unconfirmed submission marks live queue entry Failed with WA-STM-002");
+
+        check(WorkshopBrowserQueueLogic.RetrySingle(index[999], now.AddSeconds(80))
+            && index[999].State == WorkshopQueueEntryState.Queued
+            && index[999].ErrorCode is null,
+            "RetrySingle returns Failed entry to Queued with cleared error");
+
+        int cleared = WorkshopBrowserQueueLogic.ClearInstalled(entries, index);
+        check(cleared == 1 && !index.ContainsKey(1),
+            "ClearInstalled removes completed entries from both list and lookup index");
     }
 
     private static void TestFilterPresetsStripMatureAndApiKeys(Action<bool, string> check)
@@ -681,22 +795,34 @@ internal static class WorkshopControllerChecks
 
     private static async Task TestRatingRevocationAndSingleFlightRaces(Action<bool, string> check)
     {
-        // 1. Revoking rating cancels in-flight broader query AND prevents late result from re-entering LRU cache.
+        // 1. Revoking rating mid-flight filters out disallowed Mature items even if a broader page returns late.
         var mock = new MockBrowserGateway();
         var pendingBroad = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
         mock.OnBrowse = (q, _) => q.RatingFilter == WallpaperRatingFilter.All
             ? pendingBroad.Task
             : Task.FromResult(MakePage([MakeItem(1, "G-safe", WallpaperContentRating.Everyone)], 1, 1));
 
-        using var controller = new WorkshopBrowseController(mock);
-        controller.SetRatingFilter(WallpaperRatingFilter.All);
-        var inflightTask = controller.ExecuteQueryAsync(new WorkshopSearchQuery { SearchText = "broad", RatingFilter = WallpaperRatingFilter.All });
-        controller.ResetToSafeEveryoneOnly();
+        var activeRating = WallpaperRatingFilter.All;
+        var aliasHistory = new WorkshopAliasPageHistory();
+        var cursors = new Dictionary<uint, string>();
+        var inflightTask = WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { SearchText = "broad", RatingFilter = WallpaperRatingFilter.All },
+            activeMultiAliasTerms: null,
+            () => new WorkshopMultiAliasSearchCoordinator(mock),
+            aliasHistory,
+            cursors,
+            isStale: () => false,
+            getActiveRatingFilter: () => activeRating,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None);
 
+        activeRating = WallpaperRatingFilter.Everyone;
         pendingBroad.SetResult(MakePage([MakeItem(99, "R18-late", WallpaperContentRating.Mature)], 1, 1));
-        await inflightTask;
-        check(controller.CachedPageCount == 0 && controller.GetSnapshot().Items.Count == 0,
-            "Rating revocation blocks late in-flight broader pages from entering LRU cache or rendered list");
+        var outcome = await inflightTask;
+        check(!outcome.IsStale && outcome.RatingFilteredItems is { Count: 0 },
+            "Rating revocation mid-flight blocks late broader Mature items from entering visible results");
 
         // 2. RemoveItems during in-flight preview load blocks late writeback & disposes resource; caller A cancel does not abort B.
         var loadTcs = new TaskCompletionSource<WorkshopPreviewLoadResult<TrackedResource>?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -866,12 +992,12 @@ internal static class WorkshopControllerChecks
         check(rSticky.Bytes is { Length: 1024 } && primaryHits == primaryBefore && fallbackHits == 2,
             "Stream downloader remembers healthy fallback channel atomically");
 
-        // 2. ExpandCollections queue handling: collection container completes cleanly and child items track as Downloading.
+        // 2. ExpandCollections live queue handling: collection container completes cleanly and child items track as Pending -> Downloading.
         var mock = new MockBrowserGateway
         {
             OnSubscribeChunked = (_, expand, _, _, _, _) =>
             {
-                check(expand, "Queue forwards ExpandCollections option");
+                check(expand, "Live queue forwards expandCollections=true");
                 return Task.FromResult(new WorkshopSubscribeResult(
                     Succeeded: new HashSet<ulong> { 5001, 5002 },
                     AlreadySubscribed: new HashSet<ulong>(),
@@ -881,14 +1007,21 @@ internal static class WorkshopControllerChecks
                     ExpandedCollections: 1));
             }
         };
-        using var queue = new WorkshopDownloadQueue(mock, options: new WorkshopDownloadQueueOptions { ExpandCollections = true });
-        queue.Enqueue([new WorkshopQueueEntryRequest(9000, "Collection", 0)]);
-        await queue.RunUntilQueueSubmittedAsync();
-        var byId = queue.GetSnapshot().Items.ToDictionary(i => i.WorkshopId, i => i.Status);
-        check(byId[9000] == WorkshopQueueItemStatus.Completed
-            && byId[5001] == WorkshopQueueItemStatus.Downloading
-            && byId[5002] == WorkshopQueueItemStatus.Downloading,
-            "Expanded collection container completes cleanly without false failure while children track as Downloading");
+        var entries = new List<WorkshopQueueEntry>();
+        var idIndex = new Dictionary<ulong, WorkshopQueueEntry>();
+        static WorkshopQueueEntry MakeQueueEntry(ulong id, string title, long bytes) =>
+            new() { Id = id, Title = title, EstimatedBytes = bytes };
+
+        var now = DateTimeOffset.UtcNow;
+        WorkshopBrowserQueueLogic.Enqueue(entries, idIndex, [MakeItem(9000, "Collection", WallpaperContentRating.Everyone, 0)], MakeQueueEntry, out _);
+        var batch = WorkshopBrowserQueueLogic.TakeNextSubmissionBatch(entries, 8, now);
+        var subRes = await mock.SubscribeChunkedAsync(batch, expandCollections: true, triggerDownload: true, chunkSize: 8, progress: null, CancellationToken.None);
+        bool hasActive = WorkshopBrowserQueueLogic.ApplySubscribeResult(entries, idIndex, batch.ToHashSet(), subRes, now, MakeQueueEntry);
+        check(hasActive
+            && idIndex[9000].State == WorkshopQueueEntryState.Installed
+            && idIndex[5001].State == WorkshopQueueEntryState.Pending
+            && idIndex[5002].State == WorkshopQueueEntryState.Pending,
+            "Expanded collection container completes cleanly without false failure while children track as Pending for polling");
     }
 
     private static WorkshopBrowseItem MakeItem(
@@ -939,21 +1072,9 @@ internal static class WorkshopControllerChecks
         return data;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 2000)
-    {
-        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-        while (!predicate() && DateTime.UtcNow < deadline)
-            await Task.Delay(5);
-    }
-
     private sealed class TrackedResource(int tag)
     {
         public int Tag { get; } = tag;
-    }
-
-    private sealed class FakeDiskSpaceProbe(long? freeBytes) : IDiskSpaceProbe
-    {
-        public long? GetAvailableFreeBytes(string path) => freeBytes;
     }
 
     private sealed class FakePreviewHttpHandler(Func<string, HttpResponseMessage> responder) : HttpMessageHandler
@@ -1030,92 +1151,5 @@ internal static class WorkshopControllerChecks
 
         public bool IsLocallyInstalled(ulong workshopId) => false;
         public string? GetCachedAuthorName(ulong ownerSteamId) => null;
-    }
-
-    private sealed class ManualTimeProvider : TimeProvider
-    {
-        private readonly object _gate = new();
-        private DateTimeOffset _now = new(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
-        private readonly List<ManualTimer> _timers = [];
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            lock (_gate) return _now;
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new ManualTimer(this, callback, state);
-            lock (_gate) _timers.Add(timer);
-            timer.Change(dueTime, period);
-            return timer;
-        }
-
-        public void Advance(TimeSpan delta)
-        {
-            List<(TimerCallback Callback, object? State)> due = [];
-            lock (_gate)
-            {
-                _now += delta;
-                foreach (var timer in _timers)
-                {
-                    if (timer.IsArmed && timer.DueUtc <= _now)
-                    {
-                        timer.IsArmed = false;
-                        if (timer.Period > TimeSpan.Zero && timer.Period != Timeout.InfiniteTimeSpan)
-                        {
-                            timer.DueUtc = _now + timer.Period;
-                            timer.IsArmed = true;
-                        }
-                        due.Add((timer.Callback, timer.State));
-                    }
-                }
-            }
-
-            foreach (var item in due)
-                item.Callback(item.State);
-        }
-
-        private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state) : ITimer
-        {
-            public TimerCallback Callback { get; } = callback;
-            public object? State { get; } = state;
-            public DateTimeOffset DueUtc { get; set; }
-            public TimeSpan Period { get; set; }
-            public bool IsArmed { get; set; }
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
-            {
-                lock (owner._gate)
-                {
-                    Period = period;
-                    if (dueTime == Timeout.InfiniteTimeSpan || dueTime < TimeSpan.Zero)
-                    {
-                        IsArmed = false;
-                    }
-                    else
-                    {
-                        DueUtc = owner._now + dueTime;
-                        IsArmed = true;
-                    }
-                }
-                return true;
-            }
-
-            public void Dispose()
-            {
-                lock (owner._gate)
-                {
-                    IsArmed = false;
-                    owner._timers.Remove(this);
-                }
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 }

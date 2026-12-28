@@ -9,7 +9,7 @@ namespace WallArchivist.ClassificationChecks;
 /// <summary>
 /// Wave S5 behavioral &amp; adversarial verification suite for core algorithms:
 /// 1) PkgTexUnpacker &amp; TexImageDecoder (valid v1/v2 + multi-mip + adversarial/fuzz hardening)
-/// 2) WorkshopPageLruCache, BoundedFifoCache, WorkshopPreviewCache, WorkshopThumbnailDiskCache
+/// 2) BoundedLruCache, BoundedFifoCache, WorkshopPreviewCache, WorkshopThumbnailDiskCache
 /// 3) ScreenshotTitleCleaner, OCR normalization &amp; ScreenshotVisualScorer
 /// 4) SimilarWallpaperMatcher perceptual invariance &amp; degenerate flat-image checks
 /// 5) WallpaperHdExporter, WallpaperFramingMath &amp; ThemeCropMath crop/aspect/clamp math
@@ -247,117 +247,74 @@ internal static class CoreAlgorithmVerificationChecks
 
     private static void RunCacheEvictionAndConcurrencyChecks(string root, Action<bool, string> check)
     {
-        // 2A. WorkshopPageLruCache: exact LRU promotion, eviction, duplicate overwrite, TTL, rating revocation, canonical key
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
-        var pageCache = new WorkshopPageLruCache(capacity: 3, ttl: TimeSpan.FromSeconds(60), timeProvider: clock);
+        // 2A. BoundedLruCache: exact LRU promotion, eviction, duplicate overwrite, byte budget, capacity clamp, thread-safety
+        var lru = new BoundedLruCache<byte[]>(
+            maxEntries: 3,
+            maxBytes: 1000,
+            sizeOf: static b => b.Length,
+            comparer: StringComparer.OrdinalIgnoreCase);
 
-        static WorkshopSearchQuery MakeQuery(string text, WallpaperRatingFilter rating = WallpaperRatingFilter.Everyone) =>
-            new() { SearchText = text, RatingFilter = rating, Page = 1 };
+        lru.Set("alpha", new byte[200]);
+        lru.Set("beta", new byte[200]);
+        lru.Set("gamma", new byte[200]);
+        check(lru.Count == 3 && lru.MaxEntries == 3 && lru.TotalBytes == 600,
+            "S5 BoundedLruCache: tracks exact count and byte total up to capacity");
 
-        static WorkshopRemoteItem MakeRemote(ulong id, string title, ulong subs = 100) =>
-            new(id, title, "", 0, 0, 0, 1024, 0, 0, 0f, subs, 0, [], "", WallpaperContentRating.Everyone, "Scene", null, null, false, false);
+        // Access alpha -> promotes alpha to MRU; LRU order is now [beta (oldest), gamma, alpha (newest)]
+        check(lru.TryGet("ALPHA", out var hitA) && hitA?.Length == 200,
+            "S5 BoundedLruCache: TryGet returns cached value with comparer and promotes entry");
 
-        static WorkshopBrowsePage MakePage(ulong id) =>
-            new(
-                Items: [WorkshopBrowseItem.FromRemoteItem(MakeRemote(id, $"Item {id}"))],
-                TotalMatching: 1,
-                Page: 1,
-                PageSize: 30,
-                NextCursor: null,
-                BackendSource: WorkshopSearchBackend.HttpSsr);
+        // Insert delta -> must evict beta (oldest), keeping alpha, gamma, delta
+        lru.Set("delta", new byte[200]);
+        check(lru.Count == 3
+            && !lru.TryGet("beta", out _)
+            && lru.TryGet("alpha", out _)
+            && lru.TryGet("gamma", out _)
+            && lru.TryGet("delta", out _),
+            "S5 BoundedLruCache: exact LRU eviction drops least-recently-used beta after alpha promotion");
 
-        var qA = MakeQuery("alpha");
-        var qB = MakeQuery("beta", WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Questionable);
-        var qC = MakeQuery("gamma", WallpaperRatingFilter.All);
-        var qD = MakeQuery("delta");
+        // Duplicate key overwrite: updates value, adjusts bytes, preserves exact Count == 3
+        lru.Set("alpha", new byte[350]);
+        check(lru.Count == 3 && lru.TotalBytes == 750 && lru.TryGet("alpha", out var updatedA) && updatedA?.Length == 350,
+            "S5 BoundedLruCache: duplicate key overwrite replaces payload and updates bytes without leaking capacity");
 
-        pageCache.Put(qA, MakePage(1));
-        pageCache.Put(qB, MakePage(2));
-        pageCache.Put(qC, MakePage(3));
-        check(pageCache.Count == 3 && pageCache.Capacity == 3,
-            "S5 WorkshopPageLruCache: tracks exact count up to capacity");
+        // Byte-budget eviction: adding 500B forces eviction of oldest entries until TotalBytes <= 1000
+        lru.Set("heavy", new byte[500]);
+        check(lru.TotalBytes <= 1000 && lru.TryGet("heavy", out _) && lru.TryGet("alpha", out _),
+            "S5 BoundedLruCache: enforces byte budget by evicting oldest entries");
 
-        // Access A -> promotes A to MRU; LRU order is now [B (oldest), C, A (newest)]
-        check(pageCache.TryGet(qA, out var hitA) && hitA.Items[0].Id == 1,
-            "S5 WorkshopPageLruCache: TryGet returns cached page and promotes entry");
-
-        // Insert D -> must evict B (oldest), keeping A, C, D
-        pageCache.Put(qD, MakePage(4));
-        check(pageCache.Count == 3
-            && !pageCache.TryGet(qB, out _)
-            && pageCache.TryGet(qA, out _)
-            && pageCache.TryGet(qC, out _)
-            && pageCache.TryGet(qD, out _),
-            "S5 WorkshopPageLruCache: exact LRU eviction drops least-recently-used B after A promotion");
-
-        // Duplicate key overwrite: updates value, promotes to MRU, preserves exact Count == 3
-        pageCache.Put(qA, MakePage(101));
-        check(pageCache.Count == 3 && pageCache.TryGet(qA, out var updatedA) && updatedA.Items[0].Id == 101,
-            "S5 WorkshopPageLruCache: duplicate key overwrite replaces payload without leaking capacity");
-
-        // TTL expiry + allowExpired offline/429 fallback
-        clock.Advance(TimeSpan.FromSeconds(61));
-        check(!pageCache.TryGet(qA, out _, allowExpired: false)
-            && pageCache.TryGet(qA, out var staleA, allowExpired: true) && staleA.Items[0].Id == 101,
-            "S5 WorkshopPageLruCache: TTL expires normal reads while preserving allowExpired fallback");
-
-        // Rating revocation must purge Mature/All entry (qC) while retaining Everyone-only entries (qA, qD)
-        int evictedRatings = pageCache.EvictDisallowedRatings(WallpaperRatingFilter.Everyone);
-        check(evictedRatings == 1
-            && !pageCache.TryGet(qC, out _, allowExpired: true)
-            && pageCache.TryGet(qA, out _, allowExpired: true)
-            && pageCache.TryGet(qD, out _, allowExpired: true),
-            "S5 WorkshopPageLruCache: EvictDisallowedRatings purges sensitive cached pages even when TTL-expired");
+        // Invalid/oversize replacement invalidates existing key cleanly
+        lru.Set("heavy", new byte[1200]);
+        check(!lru.TryGet("heavy", out _) && lru.TotalBytes <= 1000,
+            "S5 BoundedLruCache: oversize replacement invalidates previous key and reclaims bytes");
 
         // Capacity <= 0 clamps cleanly to 1
-        var capZero = new WorkshopPageLruCache(capacity: 0, timeProvider: clock);
-        capZero.Put(qA, MakePage(1));
-        capZero.Put(qB, MakePage(2));
-        check(capZero.Capacity == 1 && capZero.Count == 1 && !capZero.TryGet(qA, out _) && capZero.TryGet(qB, out _),
-            "S5 WorkshopPageLruCache: non-positive capacity clamps safely to 1");
+        var capZero = new BoundedLruCache<string>(maxEntries: 0);
+        capZero.Set("a", "1");
+        capZero.Set("b", "2");
+        check(capZero.MaxEntries == 1 && capZero.Count == 1 && !capZero.TryGet("a", out _) && capZero.TryGet("b", out _),
+            "S5 BoundedLruCache: non-positive capacity clamps safely to 1");
 
-        // BuildCanonicalKey order-independence, case-folding & API key hashing (never leaks raw key)
-        var k1 = WorkshopPageLruCache.BuildCanonicalKey(new WorkshopSearchQuery
-        {
-            SearchText = "  Frieren  ",
-            RequiredTags = ["Anime", "4K"],
-            ExcludedTags = ["Horror", "Gore"],
-            RequiredTagGroups = [new WorkshopTagGroup(["Scene", "Video"])],
-            ApiKeyOptions = new WorkshopApiKeyOptions(WorkshopApiKeyMode.UserProvidedOptional, UserApiKey: "SUPER_SECRET_KEY_12345")
-        });
-        var k2 = WorkshopPageLruCache.BuildCanonicalKey(new WorkshopSearchQuery
-        {
-            SearchText = "frieren",
-            RequiredTags = ["4k", "anime", "ANIME"],
-            ExcludedTags = ["gore", "horror"],
-            RequiredTagGroups = [new WorkshopTagGroup(["video", "scene"])],
-            ApiKeyOptions = new WorkshopApiKeyOptions(WorkshopApiKeyMode.UserProvidedOptional, UserApiKey: "SUPER_SECRET_KEY_12345")
-        });
-        check(k1 == k2 && !k1.Contains("SUPER_SECRET_KEY_12345", StringComparison.Ordinal) && k1.Contains("|key=", StringComparison.Ordinal),
-            "S5 WorkshopPageLruCache: BuildCanonicalKey is order/case-invariant and hashes UserApiKey without secret leak");
-
-        // Concurrent thread-safety stress test on WorkshopPageLruCache
-        var stressPageCache = new WorkshopPageLruCache(capacity: 8, ttl: TimeSpan.FromMinutes(5), timeProvider: clock);
-        Exception? pageStressErr = null;
+        // Concurrent thread-safety stress test on BoundedLruCache
+        var stressLru = new BoundedLruCache<byte[]>(maxEntries: 8, maxBytes: 4096, sizeOf: static b => b.Length);
+        Exception? lruStressErr = null;
         Parallel.For(0, 8, worker =>
         {
             try
             {
                 for (int i = 0; i < 300; i++)
                 {
-                    var rating = (i % 3 == 0) ? WallpaperRatingFilter.All : WallpaperRatingFilter.Everyone;
-                    var q = MakeQuery($"item-{(worker * 7 + i) % 24}", rating);
-                    stressPageCache.Put(q, MakePage((ulong)(i + 1)));
-                    _ = stressPageCache.TryGet(q, out _);
-                    if (i % 40 == 0) stressPageCache.EvictDisallowedRatings(WallpaperRatingFilter.Everyone);
-                    if (stressPageCache.Count > 8)
-                        throw new InvalidOperationException($"Capacity exceeded: {stressPageCache.Count}");
+                    string key = $"item-{(worker * 7 + i) % 24}";
+                    stressLru.Set(key, new byte[256]);
+                    _ = stressLru.TryGet(key, out _);
+                    if (stressLru.Count > 8 || stressLru.TotalBytes > 4096)
+                        throw new InvalidOperationException($"Budget exceeded: count={stressLru.Count}, bytes={stressLru.TotalBytes}");
                 }
             }
-            catch (Exception ex) { Interlocked.CompareExchange(ref pageStressErr, ex, null); }
+            catch (Exception ex) { Interlocked.CompareExchange(ref lruStressErr, ex, null); }
         });
-        check(pageStressErr is null && stressPageCache.Count <= 8,
-            pageStressErr?.Message ?? "S5 WorkshopPageLruCache: 8-thread concurrent stress test passes with strict capacity invariant");
+        check(lruStressErr is null && stressLru.Count <= 8 && stressLru.TotalBytes <= 4096,
+            lruStressErr?.Message ?? "S5 BoundedLruCache: 8-thread concurrent stress test passes with strict count & byte invariants");
 
         // 2B. BoundedFifoCache: true FIFO (overwrite does NOT refresh eviction order) + concurrent stress test
         var fifo = new BoundedFifoCache<string, int>(maxEntries: 3, StringComparer.OrdinalIgnoreCase);
@@ -817,13 +774,6 @@ internal static class CoreAlgorithmVerificationChecks
     // =========================================================================
     // Helper Builders & Test Doubles
     // =========================================================================
-
-    private sealed class FakeTimeProvider(DateTimeOffset startUtc) : TimeProvider
-    {
-        private DateTimeOffset _now = startUtc;
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan delta) => _now = _now.Add(delta);
-    }
 
     private sealed class StubPreviewResource(int id) : IDisposable
     {

@@ -256,13 +256,8 @@ public sealed partial class WorkshopBrowserWindow
         };
     }
 
-    private static (string Terms, string[] Excluded) ParseSearchAndExcludedTerms(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return ("", []);
-        // In a union each exclusion belongs to its own branch.
-        if (SearchSyntax.Branches(raw, 2).Count > 1) return (raw, []);
-        return WorkshopInputParser.ParseSearchTerms(raw);
-    }
+    private static (string Terms, string[] Excluded) ParseSearchAndExcludedTerms(string raw) =>
+        WorkshopBrowseSessionHelper.ParseSearchAndExcludedTerms(raw);
 
     private async Task ExecuteBrowseAsync(WorkshopSearchQuery query, bool pushHistory, double restoreScrollOffset = 0)
     {
@@ -343,45 +338,52 @@ public sealed partial class WorkshopBrowserWindow
                 }
                 else
                 {
-                    string cursor = query.NormalizedPage > 1
-                        && _cursorByPage.TryGetValue(query.NormalizedPage, out string? savedCursor)
-                        ? savedCursor
-                        : "*";
-                    effectiveQuery = query with
-                    {
-                        Cursor = cursor,
-                        ApiKeyOptions = new WorkshopApiKeyOptions(WorkshopApiKeyMode.UserProvidedOptional, apiKey)
-                    };
+                    effectiveQuery = WorkshopBrowseSessionHelper.ApplySavedApiKeyCursor(query, apiKey, _cursorByPage);
                 }
             }
 
             _lastMultiAliasPage = null;
-            WorkshopBrowsePage page;
+            IReadOnlyList<string>? activeMultiTerms = null;
             if (effectiveQuery.Mode == WorkshopBrowseMode.Items
-                && TryGetActiveMultiAliasTerms(effectiveQuery.SearchText, out var activeMultiTerms))
+                && TryGetActiveMultiAliasTerms(effectiveQuery.SearchText, out var resolvedMulti))
             {
-                page = await ExecuteMultiAliasBrowseAsync(effectiveQuery, activeMultiTerms, timeoutCts.Token);
-            }
-            else
-            {
-                page = effectiveQuery.Mode switch
-                {
-                    WorkshopBrowseMode.Collections => await _options.Gateway.BrowseCollectionsAsync(effectiveQuery, timeoutCts.Token),
-                    WorkshopBrowseMode.CollectionChildren when effectiveQuery.CollectionId != 0 =>
-                        await _options.Gateway.GetCollectionChildrenAsync(effectiveQuery.CollectionId, effectiveQuery.NormalizedPage, effectiveQuery.RatingFilter, timeoutCts.Token),
-                    WorkshopBrowseMode.AuthorPublished when effectiveQuery.AuthorSteamId != 0 =>
-                        await _options.Gateway.GetAuthorPublishedAsync(effectiveQuery.AuthorSteamId, effectiveQuery, timeoutCts.Token),
-                    _ => await _options.Gateway.BrowseAsync(effectiveQuery, timeoutCts.Token)
-                };
+                activeMultiTerms = resolvedMulti;
             }
 
-            if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+            bool IsRequestStale() =>
+                IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch;
 
-            if (!string.IsNullOrWhiteSpace(page.NextCursor))
-                _cursorByPage[page.Page + 1u] = page.NextCursor;
+            var outcome = await WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+                _options.Gateway,
+                effectiveQuery,
+                activeMultiTerms,
+                GetOrCreateMultiAliasCoordinator,
+                _aliasHistory,
+                _cursorByPage,
+                IsRequestStale,
+                () => _ratingFilter,
+                _hasSavedApiKey,
+                cts.Token,
+                timeoutCts.Token,
+                executeMultiAliasAsync: (q, terms, token) => ExecuteMultiAliasBrowseAsync(q, terms, token));
 
-            _currentPageData = page;
-            _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
+            if (outcome.IsStale || IsRequestStale()) return;
+
+            if (outcome.Diagnostic is { } diag)
+            {
+                _currentPageData = null;
+                _rawPageItems.Clear();
+                ClearVisibleItems();
+                ClearEmptyStateAliasRescue();
+                ShowErrorEmptyState(diag, () => ExecuteBrowseAsync(query, pushHistory: false));
+                BackendBadgeText.Text = diag.CodeChipText;
+                BackendBadgeBorder.Visibility = Visibility.Visible;
+                ResultSummaryText.Text = "";
+                return;
+            }
+
+            _currentPageData = outcome.Page;
+            _rawPageItems = outcome.RatingFilteredItems ?? [];
             RebuildVisibleItems();
             ApplyMultiAliasStatusSummary(_lastMultiAliasPage);
             if (query.Mode == WorkshopBrowseMode.CollectionChildren && _currentCollectionTitle is null)
@@ -500,41 +502,14 @@ public sealed partial class WorkshopBrowserWindow
 
     private void PushHistoryEntry(string label, WorkshopSearchQuery query)
     {
-        if (_historyIndex >= 0 && _historyIndex < _history.Count)
-        {
-            var current = _history[_historyIndex];
-            _history[_historyIndex] = current with { ScrollOffset = CardsScrollViewer.VerticalOffset };
-            bool sameContext = current.Mode == query.Mode
-                && current.Query.AuthorSteamId == query.AuthorSteamId
-                && current.Query.CollectionId == query.CollectionId
-                && string.Equals(current.Query.SearchText, query.SearchText, StringComparison.Ordinal);
-            if (sameContext)
-            {
-                _history[_historyIndex] = new BreadcrumbEntry(query.Mode, label, query, 0, ContextName);
-                UpdateNavButtons();
-                return;
-            }
-        }
-        if (_historyIndex < _history.Count - 1)
-            _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
-
-        _history.Add(new BreadcrumbEntry(query.Mode, label, query, 0, ContextName));
-        if (_history.Count > 24)
-            _history.RemoveAt(0);
-        _historyIndex = _history.Count - 1;
+        _history.Push(label, query, ContextName, CardsScrollViewer.VerticalOffset);
         UpdateNavButtons();
     }
 
     private void NavigateHistory(int delta)
     {
-        int next = _historyIndex + delta;
-        if (next < 0 || next >= _history.Count) return;
+        if (!_history.TryNavigate(delta, CardsScrollViewer.VerticalOffset, out var entry)) return;
 
-        if (_historyIndex >= 0 && _historyIndex < _history.Count)
-            _history[_historyIndex] = _history[_historyIndex] with { ScrollOffset = CardsScrollViewer.VerticalOffset };
-
-        _historyIndex = next;
-        var entry = _history[next];
         ApplyQueryStateToUi(entry.Query, preserveStricterRating: true);
         _currentAuthorName = entry.Mode == WorkshopBrowseMode.AuthorPublished ? entry.ContextName : null;
         _currentCollectionTitle = entry.Mode == WorkshopBrowseMode.CollectionChildren ? entry.ContextName : null;
@@ -545,8 +520,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateNavButtons()
     {
-        NavBackButton.IsEnabled = _historyIndex > 0;
-        NavForwardButton.IsEnabled = _historyIndex >= 0 && _historyIndex < _history.Count - 1;
+        NavBackButton.IsEnabled = _history.CanGoBack;
+        NavForwardButton.IsEnabled = _history.CanGoForward;
     }
 
     private static readonly Regex UnsafeMetadata = new(
@@ -609,11 +584,9 @@ public sealed partial class WorkshopBrowserWindow
         if (ContextHeader.Visibility != Visibility.Visible) SlideIn(ContextHeader, 0, -5);
         ContextHeader.Visibility = Visibility.Visible;
 
-        if (name is not null && _historyIndex >= 0 && _history[_historyIndex] is { } entry
-            && entry.Mode == _currentMode && entry.Query.CollectionId == _currentCollectionId
-            && entry.Query.AuthorSteamId == _currentAuthorSteamId && entry.ContextName != name)
+        if (name is not null && _history.Current is { } currentEntry
+            && _history.UpdateCurrentContextName(_currentMode, _currentCollectionId, _currentAuthorSteamId, name, BuildBreadcrumbLabel(currentEntry.Query)))
         {
-            _history[_historyIndex] = entry with { ContextName = name, Label = BuildBreadcrumbLabel(entry.Query) };
             RenderBreadcrumbTrail();
         }
     }
@@ -667,13 +640,10 @@ public sealed partial class WorkshopBrowserWindow
         };
         rootBtn.Click += (_, _) =>
         {
-            for (int i = _historyIndex - 1; i >= 0; i--)
+            if (_history.FindPreviousRootIndex() is { } rootIdx)
             {
-                if (_history[i].Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.Collections)
-                {
-                    NavigateHistory(i - _historyIndex);
-                    return;
-                }
+                NavigateHistory(rootIdx - _history.CurrentIndex);
+                return;
             }
             _currentMode = WorkshopBrowseMode.Items;
             _currentAuthorSteamId = 0;
@@ -771,24 +741,8 @@ public sealed partial class WorkshopBrowserWindow
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }
 
-    private string BuildQuerySignature(WorkshopSearchQuery q) => string.Join("|",
-        q.Mode,
-        q.SearchText,
-        _autoAliases,
-        string.Join(",", q.ExcludedTerms),
-        string.Join(",", q.RequiredTags),
-        string.Join(",", q.ExcludedTags),
-        string.Join(",", q.WallpaperTypes),
-        string.Join(",", q.Resolution?.Tags ?? []),
-        q.RatingFilter,
-        q.Sort,
-        q.FileSize,
-        q.HideLocallyInstalled,
-        q.TrendDays,
-        q.CreatedRange?.AfterUtc?.ToUnixTimeSeconds() ?? 0,
-        q.CreatedRange?.BeforeUtc?.ToUnixTimeSeconds() ?? 0,
-        q.AuthorSteamId,
-        q.CollectionId);
+    private string BuildQuerySignature(WorkshopSearchQuery q) =>
+        WorkshopBrowseSessionHelper.BuildQuerySignature(q, _autoAliases);
 
     private string FormatFriendlyError(Exception ex) =>
         WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey).FormatCompactLine();

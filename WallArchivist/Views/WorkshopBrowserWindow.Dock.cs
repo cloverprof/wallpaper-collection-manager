@@ -95,7 +95,7 @@ public sealed partial class WorkshopBrowserWindow
         public readonly Button Remove = new();
 
         public QueueEntry? Entry;
-        public QueueItemState? LastState;
+        public WorkshopQueueEntryState? LastState;
         public bool LastStalled;
         public string? LastErrorCode;
         public int LastPercent = -1;
@@ -224,18 +224,13 @@ public sealed partial class WorkshopBrowserWindow
         row.Action.Click += (_, _) =>
         {
             if (_isClosed || row.Entry is not { } entry) return;
-            if (entry.State == QueueItemState.Failed || entry.IsStalled)
+            if (WorkshopBrowserQueueLogic.RetrySingle(entry, DateTimeOffset.UtcNow))
             {
-                entry.State = QueueItemState.Queued;
-                entry.IsStalled = false;
-                entry.ErrorCode = null;
-                entry.ErrorText = null;
-                entry.LastProgressUtc = DateTimeOffset.UtcNow;
                 _ = ProcessPendingQueueAsync();
             }
-            else if (entry.State == QueueItemState.Queued && _queueEntries.IndexOf(entry) is int index && index > 0)
+            else
             {
-                _queueEntries.Move(index, index - 1);
+                WorkshopBrowserQueueLogic.MoveUp(_queueEntries, entry);
             }
             RenderQueueList();
         };
@@ -253,9 +248,9 @@ public sealed partial class WorkshopBrowserWindow
     private void UpdateQueueRowActionVisibility(QueueRow row)
     {
         if (row.Entry is not { } entry) return;
-        bool failedOrStalled = entry.State == QueueItemState.Failed || entry.IsStalled;
-        bool canMoveUp = entry.State == QueueItemState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry;
-        bool installed = entry.State == QueueItemState.Installed;
+        bool failedOrStalled = entry.State == WorkshopQueueEntryState.Failed || entry.IsStalled;
+        bool canMoveUp = entry.State == WorkshopQueueEntryState.Queued && _queueEntries.Count > 0 && _queueEntries[0] != entry;
+        bool installed = entry.State == WorkshopQueueEntryState.Installed;
         bool canApply = installed && _options.ResolveLocalProjectPath?.Invoke(entry.Id) is { Length: > 0 };
 
         row.ApplyBtn.Visibility = canApply ? Visibility.Visible : Visibility.Collapsed;
@@ -268,9 +263,9 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (row.Entry is not { } entry) return;
         int pct = (int)Math.Round(entry.ProgressPercent);
-        bool failed = entry.State == QueueItemState.Failed;
+        bool failed = entry.State == WorkshopQueueEntryState.Failed;
         bool stalled = entry.IsStalled && !failed;
-        bool hasLocalPath = entry.State == QueueItemState.Installed
+        bool hasLocalPath = entry.State == WorkshopQueueEntryState.Installed
             && _options.ResolveLocalProjectPath?.Invoke(entry.Id) is { Length: > 0 };
 
         if (entry.StaticThumbnail is null && TryGetStaticCardThumbnail(entry.Id) is { } lateThumb)
@@ -293,11 +288,11 @@ public sealed partial class WorkshopBrowserWindow
                 ? _warnAmberBrush
                 : entry.State switch
                 {
-                    QueueItemState.Queued => _textSecondaryBrush,
-                    QueueItemState.Subscribing => _accentBrush,
-                    QueueItemState.Downloading => _infoBlueBrush,
-                    QueueItemState.Pending => _warnAmberBrush,
-                    QueueItemState.Installed => _safeGreenBrush,
+                    WorkshopQueueEntryState.Queued => _textSecondaryBrush,
+                    WorkshopQueueEntryState.Subscribing => _accentBrush,
+                    WorkshopQueueEntryState.Downloading => _infoBlueBrush,
+                    WorkshopQueueEntryState.Pending => _warnAmberBrush,
+                    WorkshopQueueEntryState.Installed => _safeGreenBrush,
                     _ => _dangerRedBrush
                 };
             row.State.Foreground = row.Bar.Foreground = tint;
@@ -311,21 +306,21 @@ public sealed partial class WorkshopBrowserWindow
             ? (rowErrorKey is { Length: > 0 } sc ? UiText.Format($"等待 · {sc}") : UiText.Get("等待响应"))
             : entry.State switch
             {
-                QueueItemState.Queued => UiText.Get("排队中"),
-                QueueItemState.Subscribing => UiText.Get("提交订阅"),
-                QueueItemState.Downloading => entry.BytesTotal > 0 ? UiText.Format($"下载中 {pct}%") : UiText.Get("正在下载"),
-                QueueItemState.Pending => UiText.Get("等待下载"),
-                QueueItemState.Installed => UiText.Get("已入库"),
+                WorkshopQueueEntryState.Queued => UiText.Get("排队中"),
+                WorkshopQueueEntryState.Subscribing => UiText.Get("提交订阅"),
+                WorkshopQueueEntryState.Downloading => entry.BytesTotal > 0 ? UiText.Format($"下载中 {pct}%") : UiText.Get("正在下载"),
+                WorkshopQueueEntryState.Pending => UiText.Get("等待下载"),
+                WorkshopQueueEntryState.Installed => UiText.Get("已入库"),
                 _ => rowErrorKey is { Length: > 0 } fc ? UiText.Format($"失败 · {fc}") : UiText.Get("失败")
             };
         long bytes = entry.BytesTotal is > 0 and <= long.MaxValue ? (long)entry.BytesTotal : entry.EstimatedBytes;
         row.Size.Text = bytes > 0 ? WallpaperDiskSize.FormatCompact(bytes) : "—";
 
-        bool showBar = entry.State is QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending;
+        bool showBar = entry.State is WorkshopQueueEntryState.Subscribing or WorkshopQueueEntryState.Downloading or WorkshopQueueEntryState.Pending;
         row.Bar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
-        row.Bar.IsIndeterminate = !stalled && (entry.State == QueueItemState.Subscribing
-            || (entry.State == QueueItemState.Downloading && entry.BytesTotal == 0));
-        row.Bar.Value = entry.State == QueueItemState.Installed ? 100 : entry.ProgressPercent;
+        row.Bar.IsIndeterminate = !stalled && (entry.State == WorkshopQueueEntryState.Subscribing
+            || (entry.State == WorkshopQueueEntryState.Downloading && entry.BytesTotal == 0));
+        row.Bar.Value = entry.State == WorkshopQueueEntryState.Installed ? 100 : entry.ProgressPercent;
 
         row.LastState = entry.State;
         row.LastStalled = stalled;

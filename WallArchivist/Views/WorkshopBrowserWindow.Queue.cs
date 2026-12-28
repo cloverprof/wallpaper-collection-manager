@@ -15,32 +15,9 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
-    private enum QueueItemState
+    private sealed class QueueEntry : WorkshopQueueEntry
     {
-        Queued,
-        Subscribing,
-        Downloading,
-        Pending,
-        Installed,
-        Failed
-    }
-
-    private sealed class QueueEntry
-    {
-        public required ulong Id { get; init; }
-        public required string Title { get; init; }
-        public required long EstimatedBytes { get; init; }
         public ImageSource? StaticThumbnail { get; set; }
-        public QueueItemState State { get; set; } = QueueItemState.Queued;
-        public ulong BytesDownloaded { get; set; }
-        public ulong BytesTotal { get; set; }
-        public string? ErrorCode { get; set; }
-        public string? ErrorText { get; set; }
-        public DateTimeOffset? ActiveSinceUtc { get; set; }
-        public DateTimeOffset LastProgressUtc { get; set; } = DateTimeOffset.UtcNow;
-        public ulong LastObservedBytes { get; set; }
-        public bool IsStalled { get; set; }
-        public double ProgressPercent => BytesTotal > 0 ? Math.Clamp(BytesDownloaded * 100.0 / BytesTotal, 0, 100) : 0;
     }
 
     private readonly ObservableCollection<QueueEntry> _queueEntries = [];
@@ -83,7 +60,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         percent = 0;
         _queueIdIndex.TryGetValue(id, out var entry);
-        if (entry is { State: QueueItemState.Downloading })
+        if (entry is { State: WorkshopQueueEntryState.Downloading })
         {
             percent = entry.ProgressPercent;
             return true;
@@ -127,17 +104,10 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateSelectionSummary()
     {
-        int count = 0;
-        long total = 0;
-        bool unknown = false;
-        foreach (var item in _selectedItems.Values)
-        {
-            if (!_ratingFilter.Allows(item.Item.Rating)) continue;
-            count++;
-            long size = item.Item.FileSizeBytes;
-            unknown |= size <= 0;
-            if (size > 0) total += Math.Min(size, long.MaxValue - total);
-        }
+        var budget = WorkshopBrowserQueueLogic.ComputeDiskBudget(_selectedItems.Values, _ratingFilter, _freeBytes);
+        int count = budget.SelectedCount;
+        long total = budget.TotalBytes;
+        bool unknown = budget.HasUnknownSize;
 
         string estimate = total == 0 ? UiText.Get("大小待计算")
             : WallpaperDiskSize.FormatCompact(total) + (unknown ? " +" : "");
@@ -167,13 +137,13 @@ public sealed partial class WorkshopBrowserWindow
         ToolTipService.SetToolTip(BudgetHost, count > 0 ? summaryText : DiskSpaceText.Text);
         if (_freeBytes is not { } free) return;
 
-        double ratio = free == 0 ? 1 : (double)total / free;
+        double ratio = budget.UsageRatio;
         var tint = ratio >= 1 ? _dangerRedBrush : ratio >= 0.8 || unknown ? _warnAmberBrush : _safeGreenBrush;
         DiskBudgetBar.Foreground = tint;
         DiskSpaceText.Foreground = count > 0 ? tint : _textSecondaryBrush;
         DiskBudgetBar.Value = Math.Clamp(ratio * 100, 0, 100);
         AutomationProperties.SetName(DiskBudgetBar, summaryText);
-        if (count > 0 && total > free)
+        if (budget.ExceedsFreeSpace)
         {
             ShowDiagnosticBanner(WorkshopDiagnostics.DiskSpaceLow(total, free));
         }
@@ -253,29 +223,23 @@ public sealed partial class WorkshopBrowserWindow
         UpdateSelectionSummary();
     }
 
+    private QueueEntry CreateQueueEntry(ulong id, string title, long estimatedBytes) => new()
+    {
+        Id = id,
+        Title = title,
+        EstimatedBytes = estimatedBytes,
+        StaticThumbnail = TryGetStaticCardThumbnail(id)
+    };
+
     private void EnqueueItems(IReadOnlyList<WorkshopBrowseItem> items, bool startImmediately)
     {
-        int added = 0;
-        string? firstTitle = null;
-        foreach (var bi in items)
-        {
-            if (bi.Id == 0 || _queueIdIndex.ContainsKey(bi.Id)) continue;
-            string title = string.IsNullOrWhiteSpace(bi.Title) ? $"#{bi.Id}" : bi.Title;
-            firstTitle ??= title;
-            var entry = new QueueEntry
-            {
-                Id = bi.Id,
-                Title = title,
-                EstimatedBytes = Math.Max(0, bi.Item.FileSizeBytes),
-                StaticThumbnail = TryGetStaticCardThumbnail(bi.Id)
-            };
-            _queueIdIndex.Add(bi.Id, entry);
-            _queueEntries.Add(entry);
-            _selectedItems.Remove(bi.Id);
-            added++;
-        }
+        int added = WorkshopBrowserQueueLogic.Enqueue(
+            _queueEntries, _queueIdIndex, items, CreateQueueEntry, out string? firstTitle);
         if (added > 0)
         {
+            foreach (var bi in items)
+                _selectedItems.Remove(bi.Id);
+
             // Never auto-open a full-width drawer: update the compact top-bar popover badge, pulse softly, and show lightweight feedback.
             UpdateSelectionSummary();
             RefreshRealizedCardStates();
@@ -298,26 +262,13 @@ public sealed partial class WorkshopBrowserWindow
         {
             while (!_isClosed && !_windowCts.IsCancellationRequested)
             {
-                var pendingIds = _queueEntries
-                    .Where(e => e.State == QueueItemState.Queued)
-                    .Select(e => e.Id)
-                    .ToArray();
+                var pendingIds = WorkshopBrowserQueueLogic.TakeNextSubmissionBatch(
+                    _queueEntries,
+                    LiveWorkshopBrowserGateway.DefaultSubscribeChunkSize,
+                    DateTimeOffset.UtcNow);
                 if (pendingIds.Length == 0) break;
 
                 var batchSet = pendingIds.ToHashSet();
-                var now = DateTimeOffset.UtcNow;
-                foreach (var e in _queueEntries)
-                {
-                    if (batchSet.Contains(e.Id) && e.State == QueueItemState.Queued)
-                    {
-                        e.State = QueueItemState.Subscribing;
-                        e.ErrorCode = null;
-                        e.ErrorText = null;
-                        e.IsStalled = false;
-                        e.ActiveSinceUtc = now;
-                        e.LastProgressUtc = now;
-                    }
-                }
                 RenderQueueList();
 
                 using var batchTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -334,40 +285,10 @@ public sealed partial class WorkshopBrowserWindow
                         batchTimeoutCts.Token);
 
                     if (_isClosed) return;
-                    foreach (var entry in _queueEntries)
-                    {
-                        if (!batchSet.Contains(entry.Id)) continue;
-                        if (result.Succeeded.Contains(entry.Id) || result.AlreadySubscribed.Contains(entry.Id))
-                        {
-                            entry.State = QueueItemState.Pending;
-                            entry.ActiveSinceUtc = DateTimeOffset.UtcNow;
-                            entry.LastProgressUtc = DateTimeOffset.UtcNow;
-                            entry.IsStalled = false;
-                        }
-                        else if (result.ExpandedCollections > 0
-                            && !result.Unconfirmed.Contains(entry.Id)
-                            && !result.NotAttempted.Contains(entry.Id))
-                        {
-                            entry.State = QueueItemState.Installed;
-                            entry.IsStalled = false;
-                        }
-                        else if (result.Unconfirmed.Contains(entry.Id) || result.NotAttempted.Contains(entry.Id))
-                        {
-                            var unconf = WorkshopDiagnostics.SteamInitFailed("UnconfirmedSubscription");
-                            entry.State = QueueItemState.Failed;
-                            entry.ErrorCode = unconf.Code;
-                            entry.ErrorText = UiText.Format($"[{unconf.Code}] Steam 未确认订阅，请检查 Steam 在线状态。");
-                        }
-                        else if (entry.State == QueueItemState.Subscribing)
-                        {
-                            var missing = WorkshopDiagnostics.SteamInitFailed("MissingSubscriptionAck");
-                            entry.State = QueueItemState.Failed;
-                            entry.ErrorCode = missing.Code;
-                            entry.ErrorText = UiText.Format($"[{missing.Code}] 未收到 Steam 订阅回执，请重试。");
-                        }
-                    }
+                    bool hasActiveDownloads = WorkshopBrowserQueueLogic.ApplySubscribeResult(
+                        _queueEntries, _queueIdIndex, batchSet, result, DateTimeOffset.UtcNow, CreateQueueEntry);
                     _consecutiveQueuePollFailures = 0;
-                    if (!_queuePollTimer.IsEnabled && _queueEntries.Any(e => e.State is QueueItemState.Pending or QueueItemState.Downloading))
+                    if (!_queuePollTimer.IsEnabled && hasActiveDownloads)
                         _queuePollTimer.Start();
                 }
                 catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { return; }
@@ -377,12 +298,7 @@ public sealed partial class WorkshopBrowserWindow
                     {
                         bool userCanceled = _windowCts.IsCancellationRequested && !batchTimeoutCts.IsCancellationRequested;
                         var diag = WorkshopDiagnostics.Classify(ex, hasUserApiKey: _hasSavedApiKey, isUserCanceled: userCanceled);
-                        foreach (var entry in _queueEntries.Where(e => batchSet.Contains(e.Id) && e.State == QueueItemState.Subscribing))
-                        {
-                            entry.State = QueueItemState.Failed;
-                            entry.ErrorCode = diag.Code;
-                            entry.ErrorText = diag.FormatCompactLine();
-                        }
+                        WorkshopBrowserQueueLogic.ApplySubscribeFailure(_queueEntries, batchSet, diag);
                         if (diag.Code is WorkshopErrorCodes.SteamNotRunning or WorkshopErrorCodes.SteamNotLoggedIn)
                             ShowDiagnosticBanner(diag, UiText.Get("启动 Steam"), TriggerLaunchSteam);
                         else
@@ -415,10 +331,7 @@ public sealed partial class WorkshopBrowserWindow
     private async Task PollQueueDownloadsAsync()
     {
         if (_isClosed || _queuePollingInFlight) return;
-        var trackIds = _queueEntries
-            .Where(e => e.State is QueueItemState.Pending or QueueItemState.Downloading)
-            .Select(e => e.Id)
-            .ToArray();
+        var trackIds = WorkshopBrowserQueueLogic.GetTrackablePollIds(_queueEntries);
         if (trackIds.Length == 0)
         {
             _queuePollTimer.Stop();
@@ -426,8 +339,6 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         _queuePollingInFlight = true;
-        bool anyCompleted = false;
-        int stalledCount = 0;
         var now = DateTimeOffset.UtcNow;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -436,65 +347,17 @@ public sealed partial class WorkshopBrowserWindow
             var statuses = await _options.Gateway.GetDownloadStatusesAsync(trackIds, timeoutCts.Token);
             if (IsClosingOrHidden) return;
             _consecutiveQueuePollFailures = 0;
-            foreach (var entry in _queueEntries)
+            var outcome = WorkshopBrowserQueueLogic.ApplyPollStatuses(_queueEntries, statuses, now);
+            if (outcome.StalledCount > 0)
             {
-                if (!statuses.TryGetValue(entry.Id, out var st)) continue;
-                entry.BytesDownloaded = st.BytesDownloaded;
-                entry.BytesTotal = st.BytesTotal;
-                if (st.IsInstalled && !st.IsDownloading)
-                {
-                    if (entry.State != QueueItemState.Installed)
-                        anyCompleted = true;
-                    entry.State = QueueItemState.Installed;
-                    entry.IsStalled = false;
-                    entry.ErrorCode = null;
-                    entry.ErrorText = null;
-                }
-                else if (st.IsDownloading)
-                {
-                    entry.State = QueueItemState.Downloading;
-                    if (st.BytesDownloaded > entry.LastObservedBytes)
-                    {
-                        entry.LastObservedBytes = st.BytesDownloaded;
-                        entry.LastProgressUtc = now;
-                        entry.IsStalled = false;
-                        entry.ErrorCode = null;
-                        entry.ErrorText = null;
-                    }
-                    else
-                    {
-                        var threshold = st.BytesTotal == 0 ? TimeSpan.FromSeconds(45) : TimeSpan.FromSeconds(60);
-                        if ((now - entry.LastProgressUtc) >= threshold)
-                        {
-                            entry.IsStalled = true;
-                            entry.ErrorCode = WorkshopErrorCodes.SteamDownloadStalled;
-                            entry.ErrorText = WorkshopDiagnostics.SteamDownloadStalled(1).FormatCompactLine();
-                            stalledCount++;
-                        }
-                    }
-                }
-                else if (st.IsDownloadPending || st.IsSubscribed)
-                {
-                    entry.State = QueueItemState.Pending;
-                    if ((now - entry.LastProgressUtc) >= TimeSpan.FromSeconds(45))
-                    {
-                        entry.IsStalled = true;
-                        entry.ErrorCode = WorkshopErrorCodes.SteamDownloadStalled;
-                        entry.ErrorText = WorkshopDiagnostics.SteamDownloadStalled(1).FormatCompactLine();
-                        stalledCount++;
-                    }
-                }
-            }
-            if (stalledCount > 0)
-            {
-                var stalledDiag = WorkshopDiagnostics.SteamDownloadStalled(stalledCount);
+                var stalledDiag = WorkshopDiagnostics.SteamDownloadStalled(outcome.StalledCount);
                 ShowDiagnosticBanner(stalledDiag, UiText.Get("启动 Steam"), TriggerLaunchSteam);
             }
             else
             {
                 HideDiagnosticBanner(WorkshopErrorCodes.SteamDownloadStalled);
             }
-            if (anyCompleted)
+            if (outcome.AnyCompleted)
             {
                 UpdateDiskSpaceSummary();
                 UpdateSelectionSummary();
@@ -507,21 +370,10 @@ public sealed partial class WorkshopBrowserWindow
         catch (OperationCanceledException) when (_isClosed || _windowCts.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _consecutiveQueuePollFailures++;
             var diag = WorkshopDiagnostics.Classify(ex);
-            bool fatal = diag.Code is WorkshopErrorCodes.SteamNotRunning
-                or WorkshopErrorCodes.SteamNotLoggedIn
-                or WorkshopErrorCodes.WeNotInstalled
-                or WorkshopErrorCodes.DiskFull;
-            if (fatal || _consecutiveQueuePollFailures >= 3)
+            if (WorkshopBrowserQueueLogic.ApplyPollFailure(_queueEntries, diag, ref _consecutiveQueuePollFailures))
             {
                 _queuePollTimer.Stop();
-                foreach (var entry in _queueEntries.Where(e => e.State is QueueItemState.Pending or QueueItemState.Downloading))
-                {
-                    entry.IsStalled = true;
-                    entry.ErrorCode = diag.Code;
-                    entry.ErrorText = diag.FormatCompactLine();
-                }
                 if (diag.Code is WorkshopErrorCodes.SteamNotRunning or WorkshopErrorCodes.SteamNotLoggedIn)
                     ShowDiagnosticBanner(diag, UiText.Get("启动 Steam"), TriggerLaunchSteam);
                 else
@@ -529,7 +381,7 @@ public sealed partial class WorkshopBrowserWindow
                     {
                         HideDiagnosticBanner(diag.Code);
                         var resetAt = DateTimeOffset.UtcNow;
-                        foreach (var entry in _queueEntries.Where(e => e.State is QueueItemState.Pending or QueueItemState.Downloading))
+                        foreach (var entry in _queueEntries.Where(e => e.State is WorkshopQueueEntryState.Pending or WorkshopQueueEntryState.Downloading))
                         {
                             entry.IsStalled = false;
                             entry.ErrorCode = null;
@@ -553,9 +405,9 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateQueueToggleText()
     {
-        int active = _queueEntries.Count(e => e.State is not QueueItemState.Installed);
-        int downloading = _queueEntries.Count(e => e.State is QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending);
-        int failed = _queueEntries.Count(e => e.State == QueueItemState.Failed || e.IsStalled);
+        int active = _queueEntries.Count(e => e.State is not WorkshopQueueEntryState.Installed);
+        int downloading = _queueEntries.Count(e => e.State is WorkshopQueueEntryState.Subscribing or WorkshopQueueEntryState.Downloading or WorkshopQueueEntryState.Pending);
+        int failed = _queueEntries.Count(e => e.State == WorkshopQueueEntryState.Failed || e.IsStalled);
         int total = _queueEntries.Count;
 
         if (active > 0)
@@ -579,14 +431,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void QueueRetryAllButton_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var entry in _queueEntries.Where(q => q.State == QueueItemState.Failed || q.IsStalled))
-        {
-            entry.State = QueueItemState.Queued;
-            entry.IsStalled = false;
-            entry.ErrorCode = null;
-            entry.ErrorText = null;
-            entry.LastProgressUtc = DateTimeOffset.UtcNow;
-        }
+        WorkshopBrowserQueueLogic.RetryFailedAndStalled(_queueEntries, DateTimeOffset.UtcNow);
         HideDiagnosticBanner(WorkshopErrorCodes.SteamDownloadStalled);
         RenderQueueList();
         _ = ProcessPendingQueueAsync();
@@ -594,14 +439,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void QueueClearDoneButton_Click(object sender, RoutedEventArgs e)
     {
-        for (int i = _queueEntries.Count - 1; i >= 0; i--)
-        {
-            if (_queueEntries[i].State == QueueItemState.Installed)
-            {
-                _queueIdIndex.Remove(_queueEntries[i].Id);
-                _queueEntries.RemoveAt(i);
-            }
-        }
+        WorkshopBrowserQueueLogic.ClearInstalled(_queueEntries, _queueIdIndex);
         UpdateQueueToggleText();
         RenderQueueList();
         RefreshRealizedCardStates();
@@ -611,12 +449,12 @@ public sealed partial class WorkshopBrowserWindow
     {
         UpdateQueueToggleText();
         QueueEmptyHost.Visibility = _queueEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool hasFailed = _queueEntries.Any(q => q.State == QueueItemState.Failed || q.IsStalled);
+        bool hasFailed = _queueEntries.Any(q => q.State == WorkshopQueueEntryState.Failed || q.IsStalled);
         QueueRetryAllButton.IsEnabled = hasFailed;
         ToolTipService.SetToolTip(QueueRetryAllButton, hasFailed
             ? UiText.Get("重试下载队列中所有失败的订阅项。")
             : UiText.Get("当前下载队列没有失败项。"));
-        QueueClearDoneButton.IsEnabled = _queueEntries.Any(q => q.State == QueueItemState.Installed);
+        QueueClearDoneButton.IsEnabled = _queueEntries.Any(q => q.State == WorkshopQueueEntryState.Installed);
         if (_activeDetailItem is { } detail && _detailDrawerOpen) UpdateDetailActions(detail);
         if (!_queuePopoverOpen) return;
         foreach (var row in _queueRows)
@@ -656,8 +494,7 @@ public sealed partial class WorkshopBrowserWindow
         _refreshDebounceTimer.Stop();
         foreach (var entry in _queueEntries)
             entry.StaticThumbnail = null;
-        bool hasActive = _queueEntries.Any(e => e.State is QueueItemState.Queued or QueueItemState.Subscribing or QueueItemState.Downloading or QueueItemState.Pending);
-        if (!hasActive)
+        if (WorkshopBrowserQueueLogic.ShouldClearEntriesOnHide(_queueEntries))
         {
             _queueEntries.Clear();
             _queueIdIndex.Clear();
