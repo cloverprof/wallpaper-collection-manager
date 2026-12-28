@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Documents;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -193,13 +195,20 @@ public sealed partial class MainPage
             }
             var activeKeys = new HashSet<string>(libraryByKey.Keys, StringComparer.OrdinalIgnoreCase);
 
-            var summaryTitle = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+            var dialogBrushes = new GlassControlBrushes();
+            UpdateDialogControlBrushes(dialogBrushes, ThemeService.Active);
+
+            var summaryTitle = new TextBlock { FontSize = 13, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            Typography.SetNumeralAlignment(summaryTitle, FontNumeralAlignment.Tabular);
             var breakdownText = new TextBlock
             {
                 FontSize = 12,
+                LineHeight = 17,
                 TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
                 Foreground = ThemeService.Brush("TextSecondaryBrush")
             };
+            Typography.SetNumeralAlignment(breakdownText, FontNumeralAlignment.Tabular);
 
             int[] limitValues = [100, 250, 500, 1000, 0];
             var limitCombo = new ComboBox
@@ -280,11 +289,15 @@ public sealed partial class MainPage
             confirmStack.Children.Add(confirmButtons);
             clearConfirmStrip.Child = confirmStack;
 
-            var sortCombo = new ComboBox
-            {
-                ItemsSource = new[] { UiText.Get("按大小降序"), UiText.Get("按最近使用") },
-                SelectedIndex = 0
-            };
+            var sortStrip = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("按大小降序")),
+                    new(UiText.Get("按最近使用"))
+                ],
+                0,
+                dialogBrushes,
+                UiText.Get("排序方式"));
+            sortStrip.MinWidth = 196;
             var listHeader = new Grid { ColumnSpacing = 8 };
             listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             listHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -295,8 +308,8 @@ public sealed partial class MainPage
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            Grid.SetColumn(sortCombo, 1);
-            listHeader.Children.Add(sortCombo);
+            Grid.SetColumn(sortStrip, 1);
+            listHeader.Children.Add(sortStrip);
 
             var itemsHost = new StackPanel { Spacing = 4 };
             var itemsScroll = new ScrollViewer
@@ -347,7 +360,7 @@ public sealed partial class MainPage
                     return;
                 }
 
-                IEnumerable<ThemeCacheEntry> ordered = sortCombo.SelectedIndex == 1
+                IEnumerable<ThemeCacheEntry> ordered = sortStrip.SelectedIndex == 1
                     ? entries.OrderByDescending(e => e.LastAccessedUtc).ThenByDescending(e => e.ImageBytes)
                     : entries.OrderByDescending(e => e.ImageBytes).ThenByDescending(e => e.LastAccessedUtc);
 
@@ -473,7 +486,11 @@ public sealed partial class MainPage
                 args.Handled = true;
             };
 
-            sortCombo.SelectionChanged += (_, _) => RefreshView();
+            sortStrip.SelectionChanged += _ =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                RefreshView();
+            };
 
             cleanOrphansBtn.Click += (_, _) =>
             {

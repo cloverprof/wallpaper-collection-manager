@@ -63,12 +63,12 @@ internal sealed class ToggleTileCard : UserControl
         }
     }
 
-    public ToggleTileCard(string label, bool defaultValue, bool initialValue, GlassControlBrushes brushes)
+    public ToggleTileCard(string label, bool defaultValue, bool initialValue, GlassControlBrushes brushes, bool? spanTwoColumns = null)
     {
         _label = label;
         _defaultValue = defaultValue;
         _brushes = brushes;
-        SpanTwoColumns = StudioV2TextMetrics.ShouldSpanFullRow(label);
+        SpanTwoColumns = spanTwoColumns ?? StudioV2TextMetrics.ShouldSpanFullRow(label);
 
         IsTabStop = true;
         UseSystemFocusVisuals = true;
