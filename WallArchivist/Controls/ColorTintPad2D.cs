@@ -185,16 +185,34 @@ internal sealed class ColorTintPad2D : UserControl, IScrubSource
     /// </summary>
     public void SyncTheme(SecondaryGlassSurfacePalette palette, bool isHighContrast = false)
     {
-        byte tempA = isHighContrast ? (byte)0 : (palette.IsLight ? (byte)80 : (byte)110);
-        byte tintA = isHighContrast ? (byte)0 : (palette.IsLight ? (byte)60 : (byte)80);
+        byte tempA = isHighContrast ? (byte)0 : (palette.IsLight ? (byte)132 : (byte)120);
+        byte tintA = isHighContrast ? (byte)0 : (palette.IsLight ? (byte)98 : (byte)88);
 
         _tempWashBrush.GradientStops[0].Color = Color.FromArgb(tempA, 0x4A, 0x7B, 0xFF);
         _tempWashBrush.GradientStops[2].Color = Color.FromArgb(tempA, 0xFF, 0xB3, 0x47);
         _tintWashBrush.GradientStops[0].Color = Color.FromArgb(tintA, 0xFF, 0x5F, 0xB0);
         _tintWashBrush.GradientStops[2].Color = Color.FromArgb(tintA, 0x4C, 0xD9, 0x8A);
 
-        var tp = palette.TextPrimary;
-        _crosshairBrush.Color = Color.FromArgb(isHighContrast ? (byte)180 : (byte)40, tp.R, tp.G, tp.B);
+        if (isHighContrast)
+        {
+            var tp = palette.TextPrimary;
+            _crosshairBrush.Color = Color.FromArgb(180, tp.R, tp.G, tp.B);
+            _puckInnerStroke.Color = Color.FromArgb(255, tp.R, tp.G, tp.B);
+            _puckOuterStroke.Color = Color.FromArgb(255, palette.Panel.R, palette.Panel.G, palette.Panel.B);
+        }
+        else if (palette.IsLight)
+        {
+            // Light glass: crisp dark crosshair & dark reticle with white halo for high contrast on light washes.
+            _crosshairBrush.Color = Color.FromArgb(90, 15, 23, 42);
+            _puckInnerStroke.Color = Color.FromArgb(255, 24, 34, 48);
+            _puckOuterStroke.Color = Color.FromArgb(235, 255, 255, 255);
+        }
+        else
+        {
+            _crosshairBrush.Color = Color.FromArgb(65, 255, 255, 255);
+            _puckInnerStroke.Color = Colors.White;
+            _puckOuterStroke.Color = Color.FromArgb(160, 0, 0, 0);
+        }
     }
 
     public void Cancel()
@@ -280,7 +298,8 @@ internal sealed class ColorTintPad2D : UserControl, IScrubSource
         UpdateChromeState();
         UpdateAutomationStatus();
         Scrubbing?.Invoke(this, false);
-        Edited?.Invoke(_temp, _tint, true);
+        if (_temp != _preDragTemp || _tint != _preDragTint)
+            Edited?.Invoke(_temp, _tint, true);
         e.Handled = true;
     }
 

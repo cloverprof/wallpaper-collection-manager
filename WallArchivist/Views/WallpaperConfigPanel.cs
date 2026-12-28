@@ -176,11 +176,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _titleText = new TextBlock
         {
             Text = UiText.Get("壁纸配置"),
-            FontSize = 17,
+            FontSize = 15,
+            LineHeight = 20,
             FontWeight = FontWeights.SemiBold,
             Foreground = _glassBrushes.TextPrimary,
+            TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 1,
+            MaxLines = 2,
             VerticalAlignment = VerticalAlignment.Center
         };
         SetColumn(_titleText, 1);
@@ -407,6 +409,18 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _studioScroll.Content = _sectionsHost;
         SetRow(_studioScroll, 2);
         Children.Add(_studioScroll);
+
+        _scrollBottomFadeLayer = new Border
+        {
+            Height = 20,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsHitTestVisible = false,
+            Background = TransparentBrush
+        };
+        SetRow(_scrollBottomFadeLayer, 2);
+        Children.Add(_scrollBottomFadeLayer);
+
         _filterBox.Visibility = Visibility.Collapsed;
         SyncWorkspaceTabTheme();
 

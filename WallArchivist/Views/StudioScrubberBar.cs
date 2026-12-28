@@ -165,38 +165,41 @@ internal sealed class StudioScrubberBar : UserControl, IScrubSource
 
         _trackCanvas = new Grid { Background = _brushes.Transparent };
 
+        // Always draw clean proportional value fill matching sibling rows; semantic ramps add a crisp 3-DIP bottom spectrum ribbon.
+        _fillBar = new Border
+        {
+            Width = 0,
+            Background = _brushes.AccentFill,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RenderTransform = _fillOffset,
+            IsHitTestVisible = false
+        };
+        _trackCanvas.Children.Add(_fillBar);
+
         if (_isSemanticRamp)
         {
-            // Semantic ramps paint the whole track once at A=70 (~0.275 opacity) + 2-DIP bright value line.
             _trackCanvas.Children.Add(new Border
             {
+                Height = 3,
                 Background = Ramp(ramp),
-                Opacity = 70.0 / 255.0,
+                Opacity = 0.85,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 IsHitTestVisible = false
             });
             _valueLine = new Border
             {
                 Width = 2,
+                Height = 7,
+                CornerRadius = new CornerRadius(1),
                 Background = _brushes.Knob,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Bottom,
                 RenderTransform = _valueLineOffset,
                 IsHitTestVisible = false
             };
             _trackCanvas.Children.Add(_valueLine);
-        }
-        else
-        {
-            _fillBar = new Border
-            {
-                Width = 0,
-                Background = _brushes.AccentFill,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Stretch,
-                RenderTransform = _fillOffset,
-                IsHitTestVisible = false
-            };
-            _trackCanvas.Children.Add(_fillBar);
         }
 
         // 1x15 centered neutral tick (shown when bipolar: min < reset < max)

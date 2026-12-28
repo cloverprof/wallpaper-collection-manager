@@ -27,8 +27,6 @@ internal sealed class NumericScrubPill : UserControl, IScrubSource
     private readonly Grid _progressHost;
     private readonly Border _progressFill;
     private readonly TranslateTransform _progressOffset = new();
-    private readonly Border _neutralTick;
-    private readonly TranslateTransform _tickOffset = new();
     private readonly TextBlock _labelText;
     private readonly TextBlock _valueText;
     private readonly Grid _contentRow;
@@ -176,18 +174,7 @@ internal sealed class NumericScrubPill : UserControl, IScrubSource
             HorizontalAlignment = HorizontalAlignment.Left,
             RenderTransform = _progressOffset
         };
-        _neutralTick = new Border
-        {
-            Width = 1,
-            Height = 4,
-            Background = _brushes.Tick,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            RenderTransform = _tickOffset,
-            Visibility = Visibility.Collapsed
-        };
         _progressHost.Children.Add(_progressFill);
-        _progressHost.Children.Add(_neutralTick);
         _trackGrid.Children.Add(_progressHost);
 
         _surface = new Border
@@ -277,12 +264,9 @@ internal sealed class NumericScrubPill : UserControl, IScrubSource
         double width = Math.Max(0.0, _trackGrid.ActualWidth - ProgressInset * 2.0);
         if (width <= 0.0 || !double.IsFinite(_value)) return;
 
-        var (startFrac, endFrac, showTick, tickFrac) = ScrubMath.ComputeFillSpan(_minimum, _maximum, _reset, _value);
+        var (startFrac, endFrac, _, _) = ScrubMath.ComputeFillSpan(_minimum, _maximum, _reset, _value);
         _progressOffset.X = startFrac * width;
         _progressFill.Width = Math.Max(0.0, (endFrac - startFrac) * width);
-        _neutralTick.Visibility = showTick ? Visibility.Visible : Visibility.Collapsed;
-        if (showTick)
-            _tickOffset.X = tickFrac * width - 0.5;
     }
 
     private bool IsInsideInlineEditor(DependencyObject? source)

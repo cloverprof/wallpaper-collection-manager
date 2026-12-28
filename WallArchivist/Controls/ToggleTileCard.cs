@@ -73,6 +73,7 @@ internal sealed class ToggleTileCard : UserControl
         IsTabStop = true;
         UseSystemFocusVisuals = true;
         HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
         AutomationProperties.SetName(this, label);
 
         var row = new Grid { ColumnSpacing = 0 };
@@ -141,6 +142,7 @@ internal sealed class ToggleTileCard : UserControl
         _surface = new Border
         {
             MinHeight = 44,
+            VerticalAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(8, 9, 10, 9),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),

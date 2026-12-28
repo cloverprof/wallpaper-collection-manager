@@ -22,7 +22,7 @@ internal enum StudioWorkspaceTab
 /// </summary>
 internal static partial class StudioV2TextMetrics
 {
-    public const double TileFullRowWeightThreshold = 12.0;
+    public const double TileFullRowWeightThreshold = 9.0;
     public const double SegmentMaxWeight = 6.0;
     public const int SegmentMaxOptions = 4;
 
@@ -165,10 +165,10 @@ internal static class ToggleTileGridLayout
             }
         }
 
-        // Odd orphan remains half-width, left-aligned (never auto-spanned).
+        // Trailing odd orphan spans full row so lone tiles never leave ragged empty right halves.
         if (pendingLeftIndex >= 0)
         {
-            placements[pendingLeftIndex] = new Placement(true, 0.0, y, colWidth, rowHeight);
+            placements[pendingLeftIndex] = new Placement(true, 0.0, y, fullWidth, rowHeight);
             y += rowHeight + gap;
         }
 
@@ -336,14 +336,15 @@ internal static class ScrubMath
             return (0.0, 0.0, false, 0.0);
 
         double valFrac = Math.Clamp((value - min) / span, 0.0, 1.0);
-        bool bipolar = reset > min + 1e-9 && reset < max - 1e-9;
-        if (bipolar)
-        {
-            double resetFrac = Math.Clamp((reset - min) / span, 0.0, 1.0);
-            return (Math.Min(resetFrac, valFrac), Math.Max(resetFrac, valFrac), true, resetFrac);
-        }
+        bool hasInternalReset = reset > min + 1e-9 && reset < max - 1e-9;
+        double resetFrac = hasInternalReset ? Math.Clamp((reset - min) / span, 0.0, 1.0) : 0.0;
 
-        return (0.0, valFrac, false, 0.0);
+        // Signed ranges (min < 0 < max) use bipolar fill from 0/reset; positive unipolar ranges fill from min -> value.
+        bool isSignedBipolar = min < -1e-9 && max > 1e-9 && hasInternalReset;
+        if (isSignedBipolar)
+            return (Math.Min(resetFrac, valFrac), Math.Max(resetFrac, valFrac), true, resetFrac);
+
+        return (0.0, valFrac, hasInternalReset, resetFrac);
     }
 
     public static bool TryParseNumericInput(string? rawText, out double parsed)
@@ -622,9 +623,22 @@ internal readonly record struct GlassControlTokens(
         var card = p.Card;
         var cardHover = p.CardHover;
         var cardPressed = new ArgbColor((byte)Math.Min(255, cardHover.A + 24), cardHover.R, cardHover.G, cardHover.B);
-        byte cardOnA = p.IsLight ? (byte)34 : (byte)46;
-        var cardOn = new ArgbColor(cardOnA, accent.R, accent.G, accent.B);
-        var cardOnHover = new ArgbColor((byte)Math.Min(255, cardOnA + 12), accent.R, accent.G, accent.B);
+        ArgbColor cardOn;
+        ArgbColor cardOnHover;
+        if (p.IsLight)
+        {
+            // Light glass: crisp frosted porcelain tinted gently with accent (never muddy grey-teal).
+            static byte BlendWhite(byte c, double weight) =>
+                (byte)Math.Clamp((int)Math.Round(255.0 * (1.0 - weight) + c * weight), 0, 255);
+            byte onA = Math.Max(p.Card.A, (byte)204);
+            cardOn = new ArgbColor(onA, BlendWhite(accent.R, 0.11), BlendWhite(accent.G, 0.11), BlendWhite(accent.B, 0.11));
+            cardOnHover = new ArgbColor((byte)Math.Min(244, onA + 18), BlendWhite(accent.R, 0.16), BlendWhite(accent.G, 0.16), BlendWhite(accent.B, 0.16));
+        }
+        else
+        {
+            cardOn = new ArgbColor(46, accent.R, accent.G, accent.B);
+            cardOnHover = new ArgbColor(58, accent.R, accent.G, accent.B);
+        }
         var border = new ArgbColor((byte)Math.Clamp((int)Math.Round(p.PillBorder.A * 0.45), 0, 255), p.PillBorder.R, p.PillBorder.G, p.PillBorder.B);
         var borderHover = new ArgbColor(150, accent.R, accent.G, accent.B);
         var borderOn = new ArgbColor((byte)Math.Round(150 * 0.60), accent.R, accent.G, accent.B);

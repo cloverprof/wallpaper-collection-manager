@@ -25,7 +25,9 @@ internal sealed partial class WallpaperConfigPanel
     private TextShadowHelper? _panelTextShadow;
     private LinearGradientBrush? _headerScrim;
     private LinearGradientBrush? _footerScrim;
+    private LinearGradientBrush? _scrollBottomFadeBrush;
     private Border? _headerScrimLayer;
+    private Border? _scrollBottomFadeLayer;
     private Border? _footerBorder;
     private readonly List<TextBlock> _fixedShadowTargets = [];
     private readonly List<TextBlock> _scrolledShadowTargets = [];
@@ -96,8 +98,44 @@ internal sealed partial class WallpaperConfigPanel
                 ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrim, palette, bottomToTop: true) ?? TransparentBrush
                 : TransparentBrush;
         }
+        if (_scrollBottomFadeLayer is not null)
+        {
+            if (theme.IsHighContrast)
+            {
+                _scrollBottomFadeLayer.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _scrollBottomFadeLayer.Visibility = Visibility.Visible;
+                UpdateScrollBottomFadeBrush(palette);
+                _scrollBottomFadeLayer.Background = _scrollBottomFadeBrush;
+            }
+        }
 
         RefreshReadabilityTextShadows(theme);
+    }
+
+    private void UpdateScrollBottomFadeBrush(SecondaryGlassSurfacePalette palette)
+    {
+        var baseCol = palette.Panel;
+        byte bottomA = palette.IsTranslucent ? (palette.IsLight ? (byte)175 : (byte)165) : (byte)230;
+        var topColor = Color.FromArgb(0, baseCol.R, baseCol.G, baseCol.B);
+        var botColor = Color.FromArgb(bottomA, baseCol.R, baseCol.G, baseCol.B);
+        if (_scrollBottomFadeBrush is null || _scrollBottomFadeBrush.GradientStops.Count != 2)
+        {
+            _scrollBottomFadeBrush = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1)
+            };
+            _scrollBottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 0.0, Color = topColor });
+            _scrollBottomFadeBrush.GradientStops.Add(new GradientStop { Offset = 1.0, Color = botColor });
+            return;
+        }
+        if (_scrollBottomFadeBrush.GradientStops[0].Color != topColor)
+            _scrollBottomFadeBrush.GradientStops[0].Color = topColor;
+        if (_scrollBottomFadeBrush.GradientStops[1].Color != botColor)
+            _scrollBottomFadeBrush.GradientStops[1].Color = botColor;
     }
 
     private static Color ResolveAccentColor(ThemeService theme)
@@ -175,10 +213,10 @@ internal sealed partial class WallpaperConfigPanel
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch,
-                MinHeight = 28,
-                Height = 28,
+                MinHeight = 0,
                 BorderThickness = new Thickness(1),
                 Background = TransparentBrush,
                 BorderBrush = TransparentBrush

@@ -260,8 +260,6 @@ internal sealed class WallpaperConfigWindow : Window
             _isVisibleForTrim = true;
             MemoryTrimHelper.RegisterWindowOpened();
         }
-        ApplyThemeSurface();
-        _attachedPanel?.OnHostWindowShown();
         ExpandIfCollapsed(showAfter: false);
         if (_expandedBounds.Width >= 260 && _expandedBounds.Height >= 260)
         {
@@ -279,6 +277,9 @@ internal sealed class WallpaperConfigWindow : Window
         if (IsIconic(_hwnd))
             _ = ShowWindow(_hwnd, SwRestore);
         AppWindow.Show();
+        _lastThemeSignature = null;
+        ApplyThemeSurface();
+        _attachedPanel?.OnHostWindowShown();
         nint insertAfter = _alwaysOnTop ? HwndTopMost : HwndTop;
         _ = SetWindowPos(_hwnd, insertAfter, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow);
         _ = SetForegroundWindow(_hwnd);
@@ -406,6 +407,7 @@ internal sealed class WallpaperConfigWindow : Window
     private void OnLiveGlassChanged()
     {
         if (_isCleanedUp || !IsWindowVisible(_hwnd)) return;
+        _lastThemeSignature = null;
         ApplyThemeSurface();
     }
 

@@ -58,6 +58,7 @@ internal sealed class ScrubGesture
     private readonly Func<double, bool, double>? _postSnapTransform;
     private readonly Func<bool>? _isEditingInline;
 
+    private DispatcherTimer? _deferredTypeEditTimer;
     private uint? _pointerId;
     private bool _isDragging;
     private double _pressX;
@@ -117,6 +118,7 @@ internal sealed class ScrubGesture
 
     public void Cancel()
     {
+        CancelPendingTypeEdit();
         if (!_pointerId.HasValue) return;
         bool wasDragging = _isDragging;
         double restore = _preDragValue;
@@ -130,8 +132,33 @@ internal sealed class ScrubGesture
         }
     }
 
+    private void CancelPendingTypeEdit()
+    {
+        _deferredTypeEditTimer?.Stop();
+    }
+
+    private void ScheduleDeferredTypeEdit()
+    {
+        if (_onTypeEditRequested is null) return;
+        if (_deferredTypeEditTimer is null)
+        {
+            _deferredTypeEditTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(240) };
+            _deferredTypeEditTimer.Tick += OnDeferredTypeEditTick;
+        }
+        _deferredTypeEditTimer.Stop();
+        _deferredTypeEditTimer.Start();
+    }
+
+    private void OnDeferredTypeEditTick(object? sender, object e)
+    {
+        _deferredTypeEditTimer?.Stop();
+        if (_pointerId.HasValue || _isDragging || _isEditingInline?.Invoke() == true) return;
+        _onTypeEditRequested?.Invoke();
+    }
+
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        CancelPendingTypeEdit();
         if (_isEditingInline?.Invoke() == true) return;
         if (_isExcludedSource?.Invoke(e.OriginalSource as DependencyObject) == true) return;
 
@@ -210,7 +237,8 @@ internal sealed class ScrubGesture
         {
             if (_clickBehavior == ScrubClickBehavior.EnterTypeEdit)
             {
-                _onTypeEditRequested?.Invoke();
+                // Defer type-edit past double-click window so a second click cleanly triggers DoubleTapped reset.
+                ScheduleDeferredTypeEdit();
             }
             else
             {
@@ -256,6 +284,7 @@ internal sealed class ScrubGesture
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        CancelPendingTypeEdit();
         if (_isEditingInline?.Invoke() == true) return;
         if (_isExcludedSource?.Invoke(e.OriginalSource as DependencyObject) == true) return;
         Cancel();

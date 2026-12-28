@@ -107,8 +107,8 @@ internal static class V14StudioV2UxChecks
 
         var lightPal = SecondaryGlassSurfacePalette.Compute(MakeSignature(isLight: true, surface: 40, liveGlass: true));
         var lightTokens = GlassControlTokens.Compute(lightPal, accent);
-        check(lightTokens.CardOn.A == 34 && lightTokens.Track.A == 30 && lightTokens.KnobBorder.A > 0,
-            "Studio V2 P0: Light GlassControlTokens mirror dark tokens with 1px knob border");
+        check(lightTokens.CardOn.A >= 204 && lightTokens.CardOn.R >= 220 && lightTokens.Track.A == 30 && lightTokens.KnobBorder.A > 0,
+            "Studio V2 P0: Light GlassControlTokens use clean luminous porcelain CardOn with 1px knob border");
 
         var hcBg = new ArgbColor(255, 0, 0, 0);
         var hcFg = new ArgbColor(255, 255, 255, 255);
@@ -190,9 +190,9 @@ internal static class V14StudioV2UxChecks
         check(StudioV2TextMetrics.ShouldSpanFullRow("总开关")
             && StudioV2TextMetrics.ShouldSpanFullRow("主开关控制")
             && StudioV2TextMetrics.ShouldSpanFullRow("Enable All Effects")
-            && StudioV2TextMetrics.ShouldSpanFullRow("这是一个超过十二个中文字符的长选项标签")
+            && StudioV2TextMetrics.ShouldSpanFullRow("长发、发带与侧脸微动")
             && !StudioV2TextMetrics.ShouldSpanFullRow("头顶发丝"),
-            "Studio V2 §2.2: Master keywords and >12 CJK-weight labels span 2 columns; short labels stay 1 column");
+            "Studio V2 §2.2: Master keywords and >9 CJK-weight labels span 2 columns; short labels stay 1 column");
 
         check(StudioV2TextMetrics.ShouldUseSegmentedStrip(["横向", "竖向", "网格"])
             && StudioV2TextMetrics.ShouldUseSegmentedStrip(["底部", "顶部", "四周", "全屏"])
@@ -200,14 +200,14 @@ internal static class V14StudioV2UxChecks
             && !StudioV2TextMetrics.ShouldUseSegmentedStrip(["超长选项描述超过六个汉字", "短"]),
             "Studio V2 §2.5: SegmentedIconStrip applies strictly to 2..4 options with weight <= 6");
 
-        // ToggleTileGrid 2-col layout + live reflow + odd orphan stays half-width left
+        // ToggleTileGrid 2-col layout + live reflow + odd orphan spans full width cleanly
         ReadOnlySpan<ToggleTileGridLayout.ItemSpec> specs =
         [
             new(true, true, 44),   // 0: master span-2
             new(true, false, 44),  // 1: left
             new(false, false, 44), // 2: Collapsed (skipped!)
             new(true, false, 48),  // 3: right (reflows next to 1!)
-            new(true, false, 44)   // 4: odd orphan -> half-width left
+            new(true, false, 44)   // 4: odd orphan -> spans full row
         ];
         Span<ToggleTileGridLayout.Placement> placements = stackalloc ToggleTileGridLayout.Placement[5];
         double totalH = ToggleTileGridLayout.Arrange(specs, availableWidth: 360.0, placements, out int visCount);
@@ -217,9 +217,9 @@ internal static class V14StudioV2UxChecks
             && placements[1].IsPlaced && Math.Abs(placements[1].X) < 1e-6 && Math.Abs(placements[1].Width - expectedColW) < 1e-6 && placements[1].Height == 48
             && !placements[2].IsPlaced
             && placements[3].IsPlaced && Math.Abs(placements[3].X - (expectedColW + 6.0)) < 1e-6 && placements[3].Y == placements[1].Y
-            && placements[4].IsPlaced && Math.Abs(placements[4].X) < 1e-6 && Math.Abs(placements[4].Width - expectedColW) < 1e-6
+            && placements[4].IsPlaced && Math.Abs(placements[4].X) < 1e-6 && Math.Abs(placements[4].Width - 360.0) < 1e-6
             && Math.Abs(totalH - (44 + 6 + 48 + 6 + 44)) < 1e-6,
-            "Studio V2 §2.2: ToggleTileGrid reflows across Collapsed items and leaves odd orphan half-width left");
+            "Studio V2 §2.2: ToggleTileGrid reflows across Collapsed items, equalizes row height, and spans odd orphans cleanly");
 
         // Narrow <320 DIP switches to 1 column
         _ = ToggleTileGridLayout.Arrange(specs, availableWidth: 280.0, placements, out _);
@@ -245,12 +245,14 @@ internal static class V14StudioV2UxChecks
         check(Math.Abs(normal - 60.0) < 1e-6 && Math.Abs(fine - 51.0) < 1e-6,
             "Studio V2 §2.1: Relative drag computes normal 1x and Shift 0.1x deltas accurately");
 
-        // Bipolar fill span
+        // Signed bipolar fill expands from neutral 0/reset; positive unipolar (0..100, default 88) fills 0..value with neutral tick
         var (s1, e1, tick1, tf1) = ScrubMath.ComputeFillSpan(-100, 100, 0, -50);
         var (s2, e2, tick2, _) = ScrubMath.ComputeFillSpan(0, 100, 0, 40);
+        var (s3, e3, tick3, tf3) = ScrubMath.ComputeFillSpan(0, 100, 88, 88);
         check(tick1 && Math.Abs(tf1 - 0.5) < 1e-6 && Math.Abs(s1 - 0.25) < 1e-6 && Math.Abs(e1 - 0.5) < 1e-6
-            && !tick2 && Math.Abs(s2) < 1e-6 && Math.Abs(e2 - 0.4) < 1e-6,
-            "Studio V2 §2.3: Bipolar fill expands from neutral reset tick; edge-reset stays unipolar");
+            && !tick2 && Math.Abs(s2) < 1e-6 && Math.Abs(e2 - 0.4) < 1e-6
+            && tick3 && Math.Abs(tf3 - 0.88) < 1e-6 && Math.Abs(s3) < 1e-6 && Math.Abs(e3 - 0.88) < 1e-6,
+            "Studio V2 §2.3: Signed bipolar expands from neutral tick; positive unipolar fills proportionally 0..value");
 
         // Angle soft-snap at 0/±45/±90/±180 within 4°; Alt disables
         check(ScrubMath.ApplyAngleSoftSnap(43.0, altDisablesSnap: false) == 45.0
@@ -413,13 +415,21 @@ internal static class V14StudioV2UxChecks
             && panelCs.Contains("0, 100, 1, 40", StringComparison.Ordinal),
             "Studio V2 §4.4: WallpaperConfigPanel clears shadows on hide, disposes/detaches on close, and uses 0..100 default 40");
 
-        // 4. Specular rim + 0..1 opacity clamp + live-glass panel notification in WallpaperConfigWindow
+        // 4. Specular rim + 0..1 opacity clamp + live-glass attach resync + QA #54 guards
         string windowCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
         check(windowCs.Contains("_expandedRimBrush", StringComparison.Ordinal)
             && windowCs.Contains("Math.Clamp(opacity, 0.0, 1.0)", StringComparison.Ordinal)
             && !windowCs.Contains("Math.Clamp(opacity, .55, 1.0)", StringComparison.Ordinal)
-            && windowCs.Contains("_attachedPanel?.NotifyHostMaterialChanged();", StringComparison.Ordinal),
-            "Studio V2 P0: WallpaperConfigWindow uses 3-stop _expandedRimBrush, 0..1 opacity clamp, and notifies panel on live-glass attach");
+            && windowCs.Contains("_attachedPanel?.NotifyHostMaterialChanged();", StringComparison.Ordinal)
+            && windowCs.IndexOf("AppWindow.Show();", StringComparison.Ordinal) < windowCs.IndexOf("_attachedPanel?.OnHostWindowShown();", StringComparison.Ordinal),
+            "Studio V2 P0: WallpaperConfigWindow uses 3-stop _expandedRimBrush, 0..1 clamp, attaches live-glass post-Show, and notifies panel");
+
+        string gestureCs = File.ReadAllText(Path.Combine(controlsDir, "ScrubGesture.cs"));
+        string padCs = File.ReadAllText(Path.Combine(controlsDir, "ColorTintPad2D.cs"));
+        check(gestureCs.Contains("ScheduleDeferredTypeEdit();", StringComparison.Ordinal)
+            && padCs.Contains("if (_temp != _preDragTemp || _tint != _preDragTint)", StringComparison.Ordinal)
+            && !workspacesCs.Contains("Height = 28,", StringComparison.Ordinal),
+            "Studio V2 QA #54: Deferred pill type-edit preserves double-click reset, ColorTintPad2D skips no-op commit, and tab buttons stretch cleanly");
 
         // 5. StudioScrubberBar restyled in place using ScrubGesture + IScrubSource
         string scrubberCs = File.ReadAllText(Path.Combine(viewsDir, "StudioScrubberBar.cs"));

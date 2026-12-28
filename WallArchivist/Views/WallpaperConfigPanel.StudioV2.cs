@@ -1978,7 +1978,7 @@ internal sealed partial class WallpaperConfigPanel
             UiText.Get("左拉压深暗部增强质感，右拉抬高黑点呈现胶片哑光褪色。"),
             -50, 100, 1, 0,
             p => p.BlackPoint, (p, v) => p.BlackPoint = v,
-            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Light));
+            v => v > 0 ? $"+{v:0}" : $"{v:0}", StudioRamp.Fill));
         tonePanel.Children.Add(CreateFxSliderControl(
             UiText.Get("护眼压暗"),
             UiText.Get("柔和降低桌面亮度减少刺眼感，适合深夜使用且零动画耗电。"),
