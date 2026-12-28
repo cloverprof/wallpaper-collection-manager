@@ -310,7 +310,6 @@ public sealed partial class MainPage
         private int _activeTab;
         private int _tabWheelAccum;
         private Action? _syncScrollFade;
-        private Action? _syncTabsTheme;
 
         internal void DetachGlassSubscription() => themes.Glass.Changed -= SyncGlassMessage;
 
@@ -321,11 +320,9 @@ public sealed partial class MainPage
                 Spacing = 11,
                 KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden
             };
-            var tabs = new Grid { ColumnSpacing = 2 };
             var panels = new[] { column, _materials, _performance, _iconPage };
             var labels = narrow ? new[] { "外观", "材质", "性能", "图标" } : new[] { "主题与配色", "窗口材质", "轮播与性能", "应用图标" };
             var pages = new StackPanel { Padding = new Thickness(0, 0, 0, 8) };
-            var buttons = new List<ToggleButton>(panels.Length);
             var bottomFadeBrush = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
@@ -358,20 +355,19 @@ public sealed partial class MainPage
                 bottomFade.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
             }
             _syncScrollFade = UpdateScrollFade;
-            void SyncTabsTheme()
+            var tabOptions = new SegmentedOption[panels.Length];
+            for (int i = 0; i < panels.Length; i++)
             {
-                for (int j = 0; j < buttons.Count; j++)
-                {
-                    bool active = j == _activeTab;
-                    var btn = buttons[j];
-                    btn.IsChecked = active;
-                    btn.Background = active ? _glassBrushes.CardOn : _glassBrushes.Transparent;
-                    btn.BorderBrush = active ? _glassBrushes.BorderHover : _glassBrushes.Transparent;
-                    btn.Foreground = active ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
-                    btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-                }
+                string localizedLabel = UiText.Get(labels[i]);
+                tabOptions[i] = new SegmentedOption(localizedLabel, ToolTip: UiText.Format($"{localizedLabel}  Alt+{i + 1}"));
+                panels[i].Width = column.Width;
+                pages.Children.Add(panels[i]);
             }
-            _syncTabsTheme = SyncTabsTheme;
+            var tabsStrip = new SegmentedIconStrip(tabOptions, showIcon ? 3 : 0, _glassBrushes, UiText.Get("外观与性能"))
+            {
+                Width = column.Width,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
             void Select(int index, bool playSound = false, bool saveCurrentScroll = true)
             {
                 int target = Math.Clamp(index, 0, panels.Length - 1);
@@ -380,9 +376,9 @@ public sealed partial class MainPage
                 if (playSound && target != _activeTab)
                     UiSoundService.Shared.Play(UiSoundCue.Tap);
                 _activeTab = target;
+                tabsStrip.SelectedIndex = target;
                 for (int j = 0; j < panels.Length; j++)
                     panels[j].Visibility = j == target ? Visibility.Visible : Visibility.Collapsed;
-                SyncTabsTheme();
                 _performanceTabActive = target == 2;
                 UpdateRotationPreviewTimer(_performanceTabActive);
                 double targetOffset = _tabScrollOffsets[target];
@@ -396,34 +392,15 @@ public sealed partial class MainPage
                     UpdateScrollFade();
                 });
             }
-            for (int i = 0; i < panels.Length; i++)
+            tabsStrip.SelectionChanged += index => Select(index, playSound: true);
+            tabsStrip.PointerWheelChanged += (_, e) =>
             {
-                int index = i;
-                string localizedLabel = UiText.Get(labels[i]);
-                tabs.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var tab = new ToggleButton
-                {
-                    Content = localizedLabel,
-                    FontSize = narrow ? 12 : 13,
-                    MinWidth = 0,
-                    MinHeight = 0,
-                    Padding = new Thickness(4, 0, 4, 0),
-                    CornerRadius = new CornerRadius(6),
-                    BorderThickness = new Thickness(1),
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Center,
-                    VerticalContentAlignment = VerticalAlignment.Center
-                };
-                ToolTipService.SetToolTip(tab, UiText.Format($"{localizedLabel}  Alt+{i + 1}"));
-                AutomationProperties.SetName(tab, localizedLabel);
-                tab.Click += (_, _) => Select(index, playSound: true);
-                Grid.SetColumn(tab, index);
-                buttons.Add(tab);
-                tabs.Children.Add(tab);
-                panels[i].Width = column.Width;
-                pages.Children.Add(panels[i]);
-            }
+                int delta = e.GetCurrentPoint(tabsStrip).Properties.MouseWheelDelta;
+                int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, _activeTab, panels.Length);
+                if (next != _activeTab)
+                    Select(next, playSound: true);
+                e.Handled = true;
+            };
             void AddTabAccel(VirtualKey key, VirtualKeyModifiers modifiers, Func<int> resolveTarget)
             {
                 var acc = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
@@ -450,27 +427,7 @@ public sealed partial class MainPage
             var viewportHost = new Grid();
             viewportHost.Children.Add(_viewport);
             viewportHost.Children.Add(bottomFade);
-            var tabsTrack = new Border
-            {
-                Width = column.Width,
-                Height = 32,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(2),
-                Background = _glassBrushes.Card,
-                BorderBrush = _glassBrushes.Border,
-                Child = tabs
-            };
-            tabsTrack.PointerWheelChanged += (_, e) =>
-            {
-                int delta = e.GetCurrentPoint(tabsTrack).Properties.MouseWheelDelta;
-                int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, _activeTab, panels.Length);
-                if (next != _activeTab)
-                    Select(next, playSound: true);
-                e.Handled = true;
-            };
-            root.Children.Add(tabsTrack);
+            root.Children.Add(tabsStrip);
             root.Children.Add(viewportHost);
             Select(showIcon ? 3 : 0, playSound: false, saveCurrentScroll: false);
             return root;
@@ -857,7 +814,6 @@ public sealed partial class MainPage
                 }
                 dialog.RequestedTheme = themes.Mode;
                 UpdateDialogControlBrushes(_glassBrushes, themes);
-                _syncTabsTheme?.Invoke();
                 SyncPresetStrip();
                 _mode.SelectedIndex = Current.Background is null ? (int)Current.Mode :
                     (int)(themes.Mode == ElementTheme.Light ? ThemePreference.Light : ThemePreference.Dark);

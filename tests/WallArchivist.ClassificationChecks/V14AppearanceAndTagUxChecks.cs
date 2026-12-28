@@ -173,6 +173,8 @@ internal static class V14AppearanceAndTagUxChecks
             && appearanceCs.Contains("ToggleTileGrid", StringComparison.Ordinal)
             && appearanceCs.Contains("StudioScrubberBar", StringComparison.Ordinal)
             && appearanceCs.Contains("SegmentedIconStrip", StringComparison.Ordinal)
+            && appearanceCs.Contains("var tabsStrip = new SegmentedIconStrip(", StringComparison.Ordinal)
+            && !appearanceCs.Contains("new ToggleButton", StringComparison.Ordinal)
             && appearanceCs.Contains("StudioWorkspaceSelector.StepTabByWheel(", StringComparison.Ordinal)
             && appearanceCs.Contains("VirtualKey.Number1", StringComparison.Ordinal)
             && appearanceCs.Contains("VirtualKey.Number4", StringComparison.Ordinal)

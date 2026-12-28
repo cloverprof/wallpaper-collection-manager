@@ -159,7 +159,7 @@ public sealed partial class MainPage
                 ],
                 0,
                 _glassBrushes,
-                UiText.Get("顶部横幅"));
+                $"{UiText.Get("顶部横幅")} / {UiText.Get("左栏配图")}");
             _sample = new SceneBackdrop();
             _framing.Background = ThemeService.Brush("SideBrush");
             _framing.Children.Add(_sample);

@@ -453,8 +453,6 @@ public sealed partial class MainPage
             return;
         }
 
-        ApplyTagOrganizerTheme();
-
         _organizerShadowTargets.Clear();
 
         // Row 1 (36 DIP): 6 text dimensions (or dropdown <720) + mode strip + status + undo + refresh + Done.
