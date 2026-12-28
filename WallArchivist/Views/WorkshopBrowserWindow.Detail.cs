@@ -35,6 +35,7 @@ public sealed partial class WorkshopBrowserWindow
     private Button? _detailSecondaryLocalBtn;
     private Button? _detailOpenPageBtn;
     private Button? _detailCopyLinkBtn;
+    private Button? _detailCopyShareBtn;
     private CancellationTokenSource? _detailCts;
     private ulong _detailHeroItemId;
 
@@ -122,8 +123,10 @@ public sealed partial class WorkshopBrowserWindow
         _detailTitleText = new TextBlock
         {
             FontSize = 18,
+            LineHeight = 24,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
             Foreground = _textPrimaryBrush
         };
 
@@ -149,6 +152,7 @@ public sealed partial class WorkshopBrowserWindow
             FontFamily = new FontFamily("Consolas"),
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
+            IsTextSelectionEnabled = true,
             Foreground = _warnAmberBrush
         };
         _detailErrorBadge = new Border
@@ -183,6 +187,7 @@ public sealed partial class WorkshopBrowserWindow
             LineHeight = 21,
             Margin = new Thickness(0, 2, 0, 2),
             TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
             Foreground = _textSecondaryBrush
         };
 
@@ -304,10 +309,22 @@ public sealed partial class WorkshopBrowserWindow
         _detailCopyLinkBtn.Click += (_, _) =>
         {
             if (_activeDetailItem is not { } bi) return;
-            var pkg = new DataPackage();
-            pkg.SetText($"https://steamcommunity.com/sharedfiles/filedetails/?id={bi.Id}");
-            Clipboard.SetContent(pkg);
-            _options.ShowToast?.Invoke(UiText.Get("已复制链接"), $"#{bi.Id}");
+            if (WallpaperClipboardHelper.TryCopyText($"https://steamcommunity.com/sharedfiles/filedetails/?id={bi.Id}"))
+                _options.ShowToast?.Invoke(UiText.Get("已复制链接"), $"#{bi.Id}");
+        };
+
+        _detailCopyShareBtn = new Button
+        {
+            Height = 30,
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = UiText.Get("复制壁纸名 + 工坊号")
+        };
+        _detailCopyShareBtn.Click += (_, _) =>
+        {
+            if (_activeDetailItem is not { } bi) return;
+            if (WallpaperClipboardHelper.TryCopyWallpaper(bi.Item.Title, bi.Id.ToString(CultureInfo.InvariantCulture), WallpaperCopyKind.TitleAndWorkshopId, out string? copied) && copied is not null)
+                _options.ShowToast?.Invoke(UiText.Get("已复制"), copied);
         };
 
         var secondaryRow = new Grid { ColumnSpacing = 6 };
@@ -326,7 +343,7 @@ public sealed partial class WorkshopBrowserWindow
             Child = new StackPanel
             {
                 Spacing = 6,
-                Children = { _detailPrimaryActionBtn, _detailSecondaryLocalBtn, secondaryRow }
+                Children = { _detailPrimaryActionBtn, _detailSecondaryLocalBtn, _detailCopyShareBtn, secondaryRow }
             }
         };
         Grid.SetRow(footer, 2);
@@ -516,6 +533,7 @@ public sealed partial class WorkshopBrowserWindow
             _detailStatsHost.RowDefinitions.Clear();
             string sizeStr = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : UiText.Get("大小未知");
             string updated = detail.UpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "—";
+            AddStatRow(UiText.Get("工坊号"), item.Id.ToString(CultureInfo.InvariantCulture));
             AddStatRow(UiText.Get("规格"), string.Join(" · ", new[] { LocalizedTypeName(item.WallpaperType), item.Resolution ?? "" }.Where(s => s.Length > 0)));
             AddStatRow(UiText.Get("大小"), sizeStr);
             AddStatRow(UiText.Get("口碑"), UiText.Format($"{item.ApprovalPercent}% 好评（+{item.VotesUp:N0} / -{item.VotesDown:N0}）"));
@@ -598,6 +616,7 @@ public sealed partial class WorkshopBrowserWindow
             _detailTagsHost.Children.Add(tags);
         }
 
+        if (_detailCopyShareBtn is not null) _detailCopyShareBtn.IsEnabled = true;
         UpdateDetailActions(detail);
     }
 
@@ -631,6 +650,7 @@ public sealed partial class WorkshopBrowserWindow
         if (_detailAuthorButton is not null) _detailAuthorButton.Visibility = Visibility.Collapsed;
         if (_detailChildrenSection is not null) _detailChildrenSection.Visibility = Visibility.Collapsed;
         if (_detailPrimaryActionBtn is not null) _detailPrimaryActionBtn.IsEnabled = false;
+        if (_detailCopyShareBtn is not null) _detailCopyShareBtn.IsEnabled = false;
         if (_detailSecondaryLocalBtn is not null) _detailSecondaryLocalBtn.Visibility = Visibility.Collapsed;
         _detailStatsHost?.Children.Clear();
         _detailTagButtons.Clear();
@@ -655,6 +675,17 @@ public sealed partial class WorkshopBrowserWindow
     private void AddStatRow(string label, string value)
     {
         if (_detailStatsHost is null) return;
+        var valueBlock = new TextBlock
+        {
+            Text = string.IsNullOrEmpty(value) ? "—" : value,
+            FontSize = 12,
+            LineHeight = 18,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            Foreground = _textPrimaryBrush
+        };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(valueBlock, FontNumeralAlignment.Tabular);
         AddCell(_detailStatsHost, new Border
         {
             CornerRadius = new CornerRadius(6),
@@ -666,11 +697,7 @@ public sealed partial class WorkshopBrowserWindow
                 Children =
                 {
                     new TextBlock { Text = label, FontSize = 11, Foreground = _textSecondaryBrush },
-                    new TextBlock
-                    {
-                        Text = string.IsNullOrEmpty(value) ? "—" : value, FontSize = 12, FontWeight = FontWeights.SemiBold,
-                        TextWrapping = TextWrapping.Wrap, Foreground = _textPrimaryBrush
-                    }
+                    valueBlock
                 }
             }
         });

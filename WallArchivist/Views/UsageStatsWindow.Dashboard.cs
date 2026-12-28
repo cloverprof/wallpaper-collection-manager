@@ -353,14 +353,16 @@ internal sealed partial class UsageStatsWindow
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         });
         var streakText = new TextBlock
         {
             Text = UiText.Format($"本次连续挂图 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentStreakSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(ins.CurrentSessionActiveSeconds)}"),
             FontSize = 12,
             Foreground = _textSecondaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         Typography.SetNumeralAlignment(streakText, FontNumeralAlignment.Tabular);
         info.Children.Add(streakText);
@@ -408,7 +410,8 @@ internal sealed partial class UsageStatsWindow
                 Text = ins.LongestStreakTitle,
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             });
         }
         else
@@ -477,7 +480,8 @@ internal sealed partial class UsageStatsWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 360
+            MaxWidth = 360,
+            IsTextSelectionEnabled = true
         });
         if (item.IsCurrentlyActive)
         {
@@ -502,7 +506,8 @@ internal sealed partial class UsageStatsWindow
             Text = string.IsNullOrWhiteSpace(tagsLine) ? statsLine : $"{statsLine}  |  {tagsLine}",
             FontSize = 12,
             Foreground = _textSecondaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         Typography.SetNumeralAlignment(statsText, FontNumeralAlignment.Tabular);
         details.Children.Add(statsText);
@@ -618,7 +623,8 @@ internal sealed partial class UsageStatsWindow
                 FontSize = 13,
                 FontWeight = FontWeights.Medium,
                 Foreground = _textPrimaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             });
             var right = new TextBlock
             {
@@ -641,7 +647,8 @@ internal sealed partial class UsageStatsWindow
                 Text = meta,
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
             item.Children.Add(metaText);
@@ -693,7 +700,8 @@ internal sealed partial class UsageStatsWindow
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textPrimaryBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 420
+                MaxWidth = 420,
+                IsTextSelectionEnabled = true
             });
             top.Children.Add(new Border
             {
@@ -840,7 +848,8 @@ internal sealed partial class UsageStatsWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textPrimaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             });
             info.Children.Add(new TextBlock
             {

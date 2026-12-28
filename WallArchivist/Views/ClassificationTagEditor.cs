@@ -41,7 +41,7 @@ internal sealed class ClassificationTagEditor
     private readonly TextBlock _currentHeading = new() { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
     private readonly TextBlock _empty = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _noResults = new() { Text = UiText.Get("没有可加入的匹配标签"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _error = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
     private readonly TextBox _search = new() { Header = UiText.Get("搜索标签"), PlaceholderText = UiText.Get("名称或别名"), MaxLength = 200 };
     private readonly Button _create = new() { Content = UiText.Get("新建标签…"), Visibility = Visibility.Collapsed };
     private readonly Button _reset = new() { Content = UiText.Get("恢复自动标签") };
@@ -51,11 +51,11 @@ internal sealed class ClassificationTagEditor
     {
         Header = UiText.Get("角色所属作品"), DisplayMemberPath = nameof(ClassificationTag.Name), HorizontalAlignment = HorizontalAlignment.Stretch
     };
-    private readonly TextBlock _nameText = new() { FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _metaText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock _ratingOriginText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _nameText = new() { FontSize = 14, LineHeight = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+    private readonly TextBlock _metaText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+    private readonly TextBlock _ratingOriginText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
     private readonly Border _ratingSuggestionBanner = new() { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8), Visibility = Visibility.Collapsed };
-    private readonly TextBlock _ratingSuggestionText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _ratingSuggestionText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly CheckBox _acceptRatingSuggestion = new() { MinWidth = 0, FontSize = 12 };
     private PendingRatingSuggestion? _activeRatingSuggestion;
     private readonly Image _coverImage = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };

@@ -41,6 +41,13 @@ public sealed partial class MainPage
     private Button? _quickLookPrevBtn;
     private Button? _quickLookNextBtn;
     private Button? _quickLookFavBtn;
+    private Button? _quickLookCopyShareBtn;
+    private TextBlock? _quickLookCopyShareLabel;
+    private FontIcon? _quickLookCopyShareIcon;
+    private Button? _quickLookCopyTitleBtn;
+    private Button? _quickLookCopyIdBtn;
+    private Grid? _quickLookCopySubRow;
+    private DispatcherTimer? _quickLookCopyFeedbackTimer;
     private Button[]? _quickLookMiniActionButtons;
     private FontIcon? _quickLookFavIcon;
     private Grid? _quickLookLayoutGrid;
@@ -219,6 +226,7 @@ public sealed partial class MainPage
     internal void CloseQuickLookImmediate()
     {
         CancelQuickLookDecode();
+        StopQuickLookCopyFeedbackTimer();
         if (_quickLookThemeSubscribed)
         {
             _quickLookThemeSubscribed = false;
@@ -252,6 +260,12 @@ public sealed partial class MainPage
         _quickLookPrevBtn = null;
         _quickLookNextBtn = null;
         _quickLookFavBtn = null;
+        _quickLookCopyShareBtn = null;
+        _quickLookCopyShareLabel = null;
+        _quickLookCopyShareIcon = null;
+        _quickLookCopyTitleBtn = null;
+        _quickLookCopyIdBtn = null;
+        _quickLookCopySubRow = null;
         _quickLookMiniActionButtons = null;
         _quickLookFavIcon = null;
         _quickLookLayoutGrid = null;
@@ -488,6 +502,7 @@ public sealed partial class MainPage
         _quickLookTitleText = new TextBlock
         {
             FontSize = 15,
+            LineHeight = 22,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
@@ -498,7 +513,8 @@ public sealed partial class MainPage
         _quickLookRatingText = new TextBlock
         {
             FontSize = 12,
-            FontWeight = FontWeights.Medium
+            FontWeight = FontWeights.Medium,
+            IsTextSelectionEnabled = true
         };
 
         _quickLookMetaStack = new StackPanel { Spacing = 6 };
@@ -545,7 +561,65 @@ public sealed partial class MainPage
         var exportBtn = MakeMiniAction("\uE896", UiText.Get("导出图像 / 解包素材…") + " (E)", (_, _) => TriggerQuickLookExport(), out _);
         var tagBtn = MakeMiniAction("\uE8EC", UiText.Get("编辑标签") + " (T)", (_, _) => _ = TriggerQuickLookTagEditorAsync(), out _);
         _quickLookFavBtn = MakeMiniAction("\uE734", UiText.Get("收藏") + " (F)", (_, _) => ToggleQuickLookFavorite(), out _quickLookFavIcon);
-        _quickLookMiniActionButtons = [configBtn, exportBtn, tagBtn, _quickLookFavBtn];
+
+        _quickLookCopyShareIcon = new FontIcon { Glyph = "\uE8C8", FontSize = 13 };
+        _quickLookCopyShareLabel = new TextBlock
+        {
+            Text = UiText.Get("复制壁纸名 + 工坊号"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        _quickLookCopyShareBtn = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children = { _quickLookCopyShareIcon, _quickLookCopyShareLabel }
+            }
+        };
+        if (ghostStyle is not null) _quickLookCopyShareBtn.Style = ghostStyle;
+        _quickLookCopyShareBtn.Click += (_, _) => CopyFromQuickLook(WallpaperCopyKind.TitleAndWorkshopId);
+
+        _quickLookCopyTitleBtn = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = UiText.Get("仅复制壁纸名")
+        };
+        if (ghostStyle is not null) _quickLookCopyTitleBtn.Style = ghostStyle;
+        _quickLookCopyTitleBtn.Click += (_, _) => CopyFromQuickLook(WallpaperCopyKind.TitleOnly);
+
+        _quickLookCopyIdBtn = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = UiText.Get("仅复制工坊号")
+        };
+        if (ghostStyle is not null) _quickLookCopyIdBtn.Style = ghostStyle;
+        _quickLookCopyIdBtn.Click += (_, _) => CopyFromQuickLook(WallpaperCopyKind.WorkshopIdOnly);
+
+        _quickLookCopySubRow = new Grid { ColumnSpacing = 6 };
+        _quickLookCopySubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _quickLookCopySubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_quickLookCopyTitleBtn, 0);
+        Grid.SetColumn(_quickLookCopyIdBtn, 1);
+        _quickLookCopySubRow.Children.Add(_quickLookCopyTitleBtn);
+        _quickLookCopySubRow.Children.Add(_quickLookCopyIdBtn);
+
+        _quickLookMiniActionButtons = [configBtn, exportBtn, tagBtn, _quickLookFavBtn, _quickLookCopyShareBtn, _quickLookCopyTitleBtn, _quickLookCopyIdBtn];
 
         var miniGrid = new Grid { ColumnSpacing = 6 };
         for (int i = 0; i < 4; i++)
@@ -559,7 +633,7 @@ public sealed partial class MainPage
         miniGrid.Children.Add(tagBtn);
         miniGrid.Children.Add(_quickLookFavBtn);
 
-        var actionStack = new StackPanel { Spacing = 8, Children = { applyBtn, miniGrid } };
+        var actionStack = new StackPanel { Spacing = 6, Children = { _quickLookCopyShareBtn, _quickLookCopySubRow, applyBtn, miniGrid } };
 
         var infoInner = new Grid { RowSpacing = 10 };
         _quickLookInfoInner = infoInner;
@@ -705,33 +779,45 @@ public sealed partial class MainPage
         if (_quickLookRatingText is not null)
             _quickLookRatingText.Text = WallpaperContentRatings.DisplayName(wallpaper.EffectiveArchiveRating);
         UpdateQuickLookFavoriteIcon(wallpaper);
+        ResetQuickLookCopyButtons(wallpaper);
 
         if (_quickLookMetaStack is not null)
         {
             _quickLookMetaStack.Children.Clear();
             var secondary = ThemeService.Brush("TextSecondaryBrush");
             var primary = ThemeService.Brush("TextPrimaryBrush");
-            void AddMeta(string label, string? value)
+            void AddMeta(string label, string? value, bool tabular = false)
             {
                 if (string.IsNullOrWhiteSpace(value)) return;
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.Children.Add(new TextBlock { Text = UiText.Get(label), FontSize = 12, Foreground = secondary });
-                var valText = new TextBlock { Text = value, FontSize = 12, Foreground = primary, TextWrapping = TextWrapping.Wrap };
+                var valText = new TextBlock
+                {
+                    Text = value,
+                    FontSize = 12,
+                    LineHeight = 18,
+                    Foreground = primary,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true
+                };
+                if (tabular) Typography.SetNumeralAlignment(valText, FontNumeralAlignment.Tabular);
                 Grid.SetColumn(valText, 1);
                 row.Children.Add(valText);
                 _quickLookMetaStack.Children.Add(row);
             }
 
+            if (WallpaperCopyFormatter.ExtractNumericWorkshopId(wallpaper) is { } workshopId)
+                AddMeta("工坊号", workshopId, tabular: true);
             AddMeta("类型", string.IsNullOrWhiteSpace(wallpaper.WallpaperType) ? null : HealthTypeLabel(wallpaper.WallpaperType));
             if (!string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
             {
                 var aspect = WallpaperAspectClassifier.Shared.Classify(wallpaper);
                 if (aspect.Width > 0 && aspect.Height > 0)
-                    AddMeta("分辨率", $"{aspect.Width} × {aspect.Height}");
+                    AddMeta("分辨率", $"{aspect.Width} × {aspect.Height}", tabular: true);
             }
-            AddMeta("体积", ViewModel.FormatWallpaperDiskSizeLabel(wallpaper));
+            AddMeta("体积", ViewModel.FormatWallpaperDiskSizeLabel(wallpaper), tabular: true);
             AddMeta("作者", wallpaper.ProjectAuthor);
 
             if (ViewModel.CurrentClassificationIndex is { } idxRules && !string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
@@ -961,5 +1047,56 @@ public sealed partial class MainPage
         ViewModel.ToggleFavorite(wp);
         UpdateQuickLookFavoriteIcon(wp);
         UpdateUI();
+    }
+
+    private void ResetQuickLookCopyButtons(WallpaperInfo? wallpaper)
+    {
+        StopQuickLookCopyFeedbackTimer();
+        bool hasId = WallpaperCopyFormatter.ExtractNumericWorkshopId(wallpaper) is not null;
+        if (_quickLookCopyShareIcon is not null) _quickLookCopyShareIcon.Glyph = "\uE8C8";
+        if (_quickLookCopyShareLabel is not null)
+            _quickLookCopyShareLabel.Text = hasId ? UiText.Get("复制壁纸名 + 工坊号") : UiText.Get("复制壁纸名");
+        if (_quickLookCopySubRow is not null)
+            _quickLookCopySubRow.Visibility = hasId ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void StopQuickLookCopyFeedbackTimer()
+    {
+        if (_quickLookCopyFeedbackTimer is { } timer)
+        {
+            timer.Stop();
+            timer.Tick -= OnQuickLookCopyFeedbackTimerTick;
+            _quickLookCopyFeedbackTimer = null;
+        }
+    }
+
+    private void OnQuickLookCopyFeedbackTimerTick(object? sender, object e)
+    {
+        StopQuickLookCopyFeedbackTimer();
+        if (CanTouchUi && IsQuickLookOpen)
+            ResetQuickLookCopyButtons(_quickLookWallpaper);
+    }
+
+    private void CopyFromQuickLook(WallpaperCopyKind kind)
+    {
+        if (_quickLookWallpaper is not { } wp) return;
+        if (!WallpaperClipboardHelper.TryCopyWallpaper(wp, kind, out string? copied) || copied is null)
+            return;
+
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        if (_quickLookCopyShareIcon is not null) _quickLookCopyShareIcon.Glyph = "\uE73E";
+        if (_quickLookCopyShareLabel is not null)
+        {
+            _quickLookCopyShareLabel.Text = kind switch
+            {
+                WallpaperCopyKind.TitleOnly => UiText.Get("已复制壁纸名"),
+                WallpaperCopyKind.WorkshopIdOnly => UiText.Get("已复制工坊号"),
+                _ => UiText.Get("已复制")
+            };
+        }
+        StopQuickLookCopyFeedbackTimer();
+        _quickLookCopyFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+        _quickLookCopyFeedbackTimer.Tick += OnQuickLookCopyFeedbackTimerTick;
+        _quickLookCopyFeedbackTimer.Start();
     }
 }

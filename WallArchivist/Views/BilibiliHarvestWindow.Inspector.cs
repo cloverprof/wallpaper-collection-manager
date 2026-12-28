@@ -66,7 +66,8 @@ public sealed partial class BilibiliHarvestWindow
             Foreground = _textPrimaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         _inspRefToggleBtn = new Button
         {
@@ -140,7 +141,8 @@ public sealed partial class BilibiliHarvestWindow
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             Grid.SetColumn(dim, 1);
             titleRow.Children.Add(head);
@@ -161,7 +163,8 @@ public sealed partial class BilibiliHarvestWindow
                 FontSize = 13,
                 Foreground = _textSecondaryBrush,
                 TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
 
             // Use Star row so image viewport automatically fills remaining height without hardcoded -200 subtraction!

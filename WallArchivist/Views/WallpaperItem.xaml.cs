@@ -75,6 +75,7 @@ public sealed partial class WallpaperItem : UserControl
         {
             _isUnloaded = true;
             _selected = false;
+            _locateHighlighted = false;
             _organizerDisplay = null;
             Art.Opacity = 1.0;
             MetaLeftText.Opacity = 1.0;
@@ -746,6 +747,7 @@ public sealed partial class WallpaperItem : UserControl
         var delete = new MenuFlyoutItem { Text = UiText.Get("永久删除本地文件…"), Icon = new SymbolIcon(Symbol.Delete) };
         delete.Click += async (_, _) => await DeleteWallpaperAsync(projectPath, viewModel);
         files.Items.Add(delete);
+        WallpaperClipboardHelper.InsertCopyMenuItems(menu, wallpaper, menu.Items.Count, ShowToast);
         menu.Items.Add(files);
         if (coverAction is not null) menu.Items.Add(coverAction);
         menu.Items.Add(CreateClassificationMenu(wallpaper, viewModel?.ClassificationTags(wallpaper) ?? []));
@@ -858,11 +860,19 @@ public sealed partial class WallpaperItem : UserControl
             {
                 Text = originNote,
                 FontSize = 12,
+                LineHeight = 18,
                 Foreground = ThemeService.Brush("TextSecondaryBrush"),
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             });
         }
-        contentPanel.Children.Add(new TextBlock { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap });
+        contentPanel.Children.Add(new TextBlock
+        {
+            Text = string.Join("\n\n", lines),
+            LineHeight = 20,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
+        });
         var dialog = new ContentDialog
         {
             Title = wallpaper.DisplayName,
@@ -933,7 +943,9 @@ public sealed partial class WallpaperItem : UserControl
             {
                 Text = UiText.Get("这会永久删除这张壁纸的整个本地文件夹。") + "\n\n" + Path.GetDirectoryName(projectPath)
                     + "\n\n" + UiText.Get("已保存的 AI 分类会保留。重新下载同一工坊 ID 时自动恢复。"),
-                TextWrapping = TextWrapping.Wrap
+                LineHeight = 20,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true
             },
             PrimaryButtonText = UiText.Get("删除"), CloseButtonText = UiText.Get("取消"), DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot
         };

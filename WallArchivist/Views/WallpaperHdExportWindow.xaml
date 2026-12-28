@@ -95,7 +95,7 @@
                                 </Border>
                                 <Border x:Name="SourceResBadgeBorder" Padding="7,2" CornerRadius="4" BorderThickness="1">
                                     <TextBlock x:Name="SourceResBadgeText" FontSize="12"
-                                               Typography.NumeralAlignment="Tabular"
+                                               Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                                Foreground="{StaticResource TextSecondaryBrush}" />
                                 </Border>
                                 <Border x:Name="UpscaleBadgeBorder" Padding="7,2" CornerRadius="4" BorderThickness="1"
@@ -105,6 +105,7 @@
                                 </Border>
                             </StackPanel>
                             <TextBlock x:Name="PkgAvailabilityText" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
 
@@ -114,7 +115,7 @@
                                 <TextBlock x:Name="ResolutionHeadingText" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" />
                                 <TextBlock x:Name="OutputSizeReadout" FontSize="12" HorizontalAlignment="Right"
-                                           Typography.NumeralAlignment="Tabular"
+                                           Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                            Foreground="{StaticResource TextSecondaryBrush}" />
                             </Grid>
                             <Border x:Name="ResSegmentTrack" Padding="3" CornerRadius="8" BorderThickness="1">
@@ -203,7 +204,7 @@
                             <Slider x:Name="VideoTimestampSlider" Minimum="0" Maximum="60" StepFrequency="0.1"
                                     ValueChanged="VideoTimestampSlider_ValueChanged" />
                             <TextBlock x:Name="VideoDurationText" FontSize="12"
-                                       Typography.NumeralAlignment="Tabular"
+                                       Typography.NumeralAlignment="Tabular" IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                 <StackPanel x:Name="FilmstripPanel" Orientation="Horizontal" Spacing="6" Padding="0,2,0,4" />
@@ -248,6 +249,7 @@
                                 </Grid>
                             </Border>
                             <TextBlock x:Name="RenderNoteText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                                       IsTextSelectionEnabled="True"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
                         </StackPanel>
 

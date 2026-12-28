@@ -667,7 +667,12 @@ public sealed partial class MainPage
 
     private static TextBlock BatchDialogText(string text) => new()
     {
-        Text = text, TextWrapping = TextWrapping.Wrap, MaxLines = 11, TextTrimming = TextTrimming.CharacterEllipsis
+        Text = text,
+        LineHeight = 20,
+        TextWrapping = TextWrapping.Wrap,
+        MaxLines = 11,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        IsTextSelectionEnabled = true
     };
 
     private void FitBatchDialog(ContentDialog dialog)

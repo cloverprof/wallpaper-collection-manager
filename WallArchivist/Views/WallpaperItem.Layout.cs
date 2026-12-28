@@ -119,6 +119,7 @@ public sealed partial class WallpaperItem
     private bool _showRatingBadge = true;
     private bool _focused;
     private bool _selected;
+    private bool _locateHighlighted;
     private bool _bandHooksWired;
     private bool _handCursorActive;
     private TagOrganizerCardDisplay? _organizerDisplay;
@@ -484,19 +485,27 @@ public sealed partial class WallpaperItem
         SyncHoverAndFocusVisuals();
     }
 
+    internal void SetLocateHighlighted(bool highlighted)
+    {
+        if (_locateHighlighted == highlighted) return;
+        _locateHighlighted = highlighted;
+        SyncHoverAndFocusVisuals();
+    }
+
     private void SyncHoverAndFocusVisuals(bool applyOverlayBrushes = true)
     {
         var themes = ThemeService.Active;
         bool isLightSurface = themes.IsLightAdaptiveSurface();
         bool isOverlay = CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout);
-        bool active = _hovered || _focused;
+        bool active = _hovered || _focused || _locateHighlighted;
         var neutralHoverBrush = isLightSurface ? HoverBorderLightBrush : HoverBorderDarkBrush;
 
         bool brushHover = _organizerDisplay is { IsBrushHovered: true };
+        bool emphasized = _selected || _locateHighlighted;
         if (isOverlay)
         {
             Tile.Background = ThemeService.Brush("SurfaceBrush");
-            if (_selected)
+            if (emphasized)
             {
                 Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
                 Tile.BorderThickness = SelectedBorderThickness;
@@ -515,11 +524,11 @@ public sealed partial class WallpaperItem
         }
         else
         {
-            // Footer ("题注"): cover Art owns the 1px hairline frame; hover fills the whole card subtly; 2px accent is reserved for selection.
+            // Footer ("题注"): cover Art owns the 1px hairline frame; hover fills the whole card subtly; 2px accent is reserved for selection or locate highlight.
             Tile.Background = active
                 ? (isLightSurface ? FooterHoverLightBrush : FooterHoverDarkBrush)
                 : TransparentBrush;
-            if (_selected)
+            if (emphasized)
             {
                 Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
                 Tile.BorderThickness = SelectedBorderThickness;
@@ -529,7 +538,7 @@ public sealed partial class WallpaperItem
                 Tile.BorderBrush = TransparentBrush;
                 Tile.BorderThickness = ZeroThickness;
             }
-            Art.BorderBrush = brushHover
+            Art.BorderBrush = brushHover || _locateHighlighted
                 ? ThemeService.Brush("PrimaryBrush")
                 : (active ? neutralHoverBrush : ThemeService.Brush("BorderBrush"));
             Art.BorderThickness = OneThickness;

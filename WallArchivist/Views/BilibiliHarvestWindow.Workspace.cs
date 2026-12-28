@@ -70,11 +70,13 @@ public sealed partial class BilibiliHarvestWindow
         _wsSourceTitle = new TextBlock
         {
             FontSize = 18,
+            LineHeight = 24,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         _wsOpenVideoBtn = new HyperlinkButton
         {
@@ -96,7 +98,8 @@ public sealed partial class BilibiliHarvestWindow
             FontSize = 14,
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
         };
         Grid.SetRow(_wsSourceCreator, 1);
         right.Children.Add(_wsSourceCreator);
@@ -111,6 +114,7 @@ public sealed partial class BilibiliHarvestWindow
             Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             Visibility = Visibility.Collapsed
         };
         Grid.SetRow(_wsStatusNote, 3);
@@ -126,11 +130,13 @@ public sealed partial class BilibiliHarvestWindow
         _wsDupAlertText = new TextBlock
         {
             FontSize = 13,
+            LineHeight = 19,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             VerticalAlignment = VerticalAlignment.Center
         };
         _wsDupAlertActionBtn = new Button

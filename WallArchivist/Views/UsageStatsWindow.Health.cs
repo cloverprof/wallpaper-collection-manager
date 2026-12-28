@@ -527,7 +527,8 @@ internal sealed partial class UsageStatsWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 1
+            MaxLines = 1,
+            IsTextSelectionEnabled = true
         };
         ToolTipService.SetToolTip(titleBlock, title);
         info.Children.Add(titleBlock);
@@ -537,7 +538,8 @@ internal sealed partial class UsageStatsWindow
             FontSize = 12,
             LineHeight = 18,
             Foreground = _textSecondaryBrush,
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
         };
         Typography.SetNumeralAlignment(detailBlock, FontNumeralAlignment.Tabular);
         info.Children.Add(detailBlock);
