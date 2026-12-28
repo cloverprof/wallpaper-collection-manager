@@ -37,6 +37,10 @@ internal static class ThemeVisualAnalyzer
     private const int HueBuckets = 36;
     private const int GridW = 32;
     private const int GridH = 18;
+    internal const double TypicalBannerAspect = 4.8;
+    internal const double DefaultFaceBannerAspect = 5.8;
+    internal const double WideBannerAspect = 9.2;
+    internal const double TypicalRailAspect = 0.24;
 
     internal static ThemeVisualAnalysis Analyze(
         ReadOnlySpan<byte> bgra,
@@ -119,13 +123,21 @@ internal static class ThemeVisualAnalyzer
     /// Converts detected face bounding boxes into mathematically aligned Top Banner and Left Sidebar
     /// framing parameters matching <see cref="Views.SceneBackdrop"/> and <see cref="Views.RailBackdrop"/>.
     /// </summary>
+    internal static double CenterToAlignment(double center, double visibleFraction)
+    {
+        if (visibleFraction >= 0.98)
+            return Math.Clamp(center, 0.0, 1.0);
+        return Math.Clamp((center - 0.5 * visibleFraction) / (1.0 - visibleFraction), 0.0, 1.0);
+    }
+
     internal static ThemeFraming ComputeFaceAwareFraming(
         ReadOnlySpan<DetectedFace> faces,
         double fullAspect,
         ThemeFraming fallback,
         bool hasLetterbox = false,
-        double regionRightFraction = 1.0) =>
-        ComputeFaceAwareFraming(faces, fullAspect, fallback, hasLetterbox, regionRightFraction, out _);
+        double regionRightFraction = 1.0,
+        double? targetBannerAspect = null) =>
+        ComputeFaceAwareFraming(faces, fullAspect, fallback, hasLetterbox, regionRightFraction, out _, targetBannerAspect);
 
     internal static ThemeFraming ComputeFaceAwareFraming(
         ReadOnlySpan<DetectedFace> faces,
@@ -133,7 +145,8 @@ internal static class ThemeVisualAnalyzer
         ThemeFraming fallback,
         bool hasLetterbox,
         double regionRightFraction,
-        out bool usedFace)
+        out bool usedFace,
+        double? targetBannerAspect = null)
     {
         usedFace = false;
         if (faces.IsEmpty) return fallback;
@@ -151,7 +164,7 @@ internal static class ThemeVisualAnalyzer
         for (int i = 0; i < faces.Length; i++)
         {
             var f = faces[i];
-            if (f.Confidence < 0.42f || f.Width < 0.025f || f.Height < 0.025f) continue;
+            if (f.Confidence < 0.28f || f.Width < 0.025f || f.Height < 0.025f) continue;
             if (f.CenterX > rightBound + 0.04) continue;
 
             double centerDist = Math.Abs(f.CenterX - regionMidX) / Math.Max(0.2, regionMidX);
@@ -201,17 +214,19 @@ internal static class ThemeVisualAnalyzer
             }
         }
 
-        // 2. Top Banner (~5:1 wide horizontal strip in SceneBackdrop):
+        // 2. Top Banner (wide horizontal strip in SceneBackdrop, ~4.8:1 normal -> 6.8:1..9.2:1 maximized):
         //    Visible height fraction f_v = aspect / (bannerAspect * zoomScale).
         //    SceneBackdrop places top at (h - height) * (FocusY / 100), so visible top in normalized
         //    image coords is y_top = (FocusY/100) * (1 - f_v).
-        //    Place eye line at golden banner line tau_b (~0.42, or 0.46 for large close-up faces)
-        //    so forehead/hair has breathing room above and chin/shoulders stay visible below.
+        //    Align eye line to the sharp un-faded visual midpoint (~0.47, or 0.49 for large close-up faces)
+        //    inside BannerBlend's tightened 0.14..0.62 full-clarity band.
         int bannerZoom = hasLetterbox ? 112 : 100;
         double bannerZoomScale = bannerZoom / 100.0;
-        const double typicalBannerAspect = 4.8;
-        double visibleBannerH = Math.Clamp(aspect / (typicalBannerAspect * bannerZoomScale), 0.14, 0.90);
-        double bannerEyeTarget = effectiveFaceH > 0.36 ? 0.46 : 0.42;
+        double refBannerAspect = targetBannerAspect is { } explicitAspect && double.IsFinite(explicitAspect) && explicitAspect > 0.5
+            ? explicitAspect
+            : DefaultFaceBannerAspect;
+        double visibleBannerH = Math.Clamp(aspect / (refBannerAspect * bannerZoomScale), 0.14, 0.90);
+        double bannerEyeTarget = effectiveFaceH > 0.36 ? 0.49 : 0.47;
 
         double bannerFocusYNorm = visibleBannerH < 0.98
             ? (targetEyeY - bannerEyeTarget * visibleBannerH) / (1.0 - visibleBannerH)
@@ -221,12 +236,26 @@ internal static class ThemeVisualAnalyzer
         if (visibleBannerH < 0.98)
         {
             double maxFocusYForHead = safeHeadTop / (1.0 - visibleBannerH);
-            double minFocusYForChin = Math.Max(0.0, (primary.Bottom + primary.Height * 0.08 - visibleBannerH) / (1.0 - visibleBannerH));
+            double minFocusYForChin = Math.Max(0.0, (primary.Bottom + primary.Height * 0.06 - visibleBannerH) / (1.0 - visibleBannerH));
             if (minFocusYForChin <= maxFocusYForHead)
                 bannerFocusYNorm = Math.Clamp(bannerFocusYNorm, minFocusYForChin, maxFocusYForHead);
         }
 
-        int focusY = Math.Clamp((int)Math.Round(bannerFocusYNorm * 100.0), 4, 88);
+        // When computing a single stored framing (no explicit live aspect), verify that maximizing to a
+        // wide banner (~9.2:1) neither decapitates the face nor pushes the eyes past the sharp fade band.
+        if (targetBannerAspect is null)
+        {
+            double visibleWideH = Math.Clamp(aspect / (WideBannerAspect * bannerZoomScale), 0.12, 0.90);
+            if (visibleWideH < 0.98)
+            {
+                double maxFocusYWide = primary.Top / (1.0 - visibleWideH);
+                double minFocusYWide = (targetEyeY - 0.60 * visibleWideH) / (1.0 - visibleWideH);
+                if (minFocusYWide <= maxFocusYWide)
+                    bannerFocusYNorm = Math.Clamp(bannerFocusYNorm, minFocusYWide, maxFocusYWide);
+            }
+        }
+
+        int focusY = Math.Clamp((int)Math.Round(bannerFocusYNorm * 100.0), 0, 88);
         int focusX = Math.Clamp((int)Math.Round(targetX * 100.0), 8, 92);
 
         // 3. Left Sidebar (tall vertical full-height rail in RailBackdrop, UniformToFill):
@@ -235,7 +264,6 @@ internal static class ThemeVisualAnalyzer
         //    Vertical: place face in the upper-middle sweet spot (~36% down the rail) where the
         //    gradient mask peaks and cleanly avoids both the top brand mark and bottom settings links.
         // Full-height sidebar rail is ~187-221 x 860 DIP (aspect ~0.24).
-        const double typicalRailAspect = 0.24;
         int railZoom = hasLetterbox ? 110 : 100;
         // On wide landscape images with face sitting very low (>0.55) or very high (<0.15), add a
         // gentle zoom so UniformToFill gains vertical slack to position the face in the sweet spot.
@@ -243,15 +271,13 @@ internal static class ThemeVisualAnalyzer
             railZoom = Math.Max(railZoom, 114);
         double railZoomScale = railZoom / 100.0;
 
-        double visibleRailW = Math.Clamp(typicalRailAspect / (aspect * railZoomScale), 0.12, 0.96);
-        double railXNorm = visibleRailW < 0.96
-            ? (targetX - 0.50 * visibleRailW) / (1.0 - visibleRailW)
-            : targetX;
+        double visibleRailW = Math.Clamp(TypicalRailAspect / (aspect * railZoomScale), 0.12, 0.96);
+        double railXNorm = CenterToAlignment(targetX, visibleRailW);
         int railX = Math.Clamp((int)Math.Round(railXNorm * 100.0), 4, 96);
 
-        double visibleRailH = aspect >= typicalRailAspect
+        double visibleRailH = aspect >= TypicalRailAspect
             ? Math.Clamp(1.0 / railZoomScale, 0.40, 1.0)
-            : Math.Clamp(aspect / (typicalRailAspect * railZoomScale), 0.20, 1.0);
+            : Math.Clamp(aspect / (TypicalRailAspect * railZoomScale), 0.20, 1.0);
         const double railSweetSpotY = 0.36;
         double railYNorm = visibleRailH < 0.96
             ? (targetEyeY - railSweetSpotY * visibleRailH) / (1.0 - visibleRailH)
@@ -677,7 +703,16 @@ internal static class ThemeVisualAnalyzer
         for (int i = 0; i < grid.Length; i++)
             if (counts[i] > 0) grid[i] /= counts[i];
 
-        // 1. Top banner framing: horizontal wide strip (~5:1). Pick the strongest upper-middle band.
+        // Trim minor letterbox bars with a subtle zoom only when meaningful margins were stripped.
+        bool significantLetterbox = (minY > height / 14) || (maxY < height - height / 14);
+        int zoom = significantLetterbox ? 112 : 100;
+        int railZoom = significantLetterbox ? 110 : 100;
+        double bannerZoomScale = zoom / 100.0;
+        double railZoomScale = railZoom / 100.0;
+        double aspect = double.IsFinite(fullAspect) && fullAspect > 0.1 ? fullAspect : 16d / 9;
+
+        // 1. Top banner framing: horizontal wide strip (~4.8:1). Pick the strongest upper-middle band,
+        //    then convert desired crop center -> UniformToFill alignment (center - 0.5 * visible) / (1 - visible).
         int bandRows = 5; // ~28% of height
         double bestBandScore = -1;
         int bestBandStart = 4;
@@ -704,52 +739,67 @@ internal static class ThemeVisualAnalyzer
             }
         }
 
-        double bannerCenterYActive = (bestBandStart + bandRows * 0.5) / GridH;
-        double bannerFullY = (minY + bannerCenterYActive * activeH) / height;
-        int focusY = Math.Clamp((int)Math.Round(bannerFullY * 100d), 14, 60);
-
-        double bxSum = 0, bwSum = 0;
+        double bxSum = 0, bySum = 0, bwSum = 0;
         for (int r = bestBandStart; r < bestBandStart + bandRows; r++)
         {
+            double rowY = (r + 0.5) / GridH;
             for (int c = 1; c < GridW - 1; c++)
             {
                 double w = grid[r * GridW + c];
                 bxSum += ((c + 0.5) / GridW) * w;
+                bySum += rowY * w;
                 bwSum += w;
             }
         }
+        double bannerCenterYActive = bwSum > 0.001
+            ? bySum / bwSum
+            : (bestBandStart + bandRows * 0.5) / GridH;
+        double bannerFullY = (minY + bannerCenterYActive * activeH) / height;
+        double visibleBannerH = Math.Clamp(aspect / (TypicalBannerAspect * bannerZoomScale), 0.14, 1.0);
+        double bannerFocusYNorm = CenterToAlignment(bannerFullY, visibleBannerH);
+        int focusY = Math.Clamp((int)Math.Round(bannerFocusYNorm * 100d), 4, 84);
+
         double bannerCenterXActive = bwSum > 0.001 ? bxSum / bwSum : 0.5;
         double bannerFullX = (minX + bannerCenterXActive * activeW) / width;
-        int minFocusX = Math.Clamp((int)Math.Round(((minX + activeW * 0.16) / width) * 100d), 12, 85);
-        int maxFocusX = Math.Clamp((int)Math.Round(((minX + activeW * 0.84) / width) * 100d), minFocusX, 88);
-        int focusX = Math.Clamp((int)Math.Round(bannerFullX * 100d), minFocusX, maxFocusX);
+        double visibleBannerW = aspect >= TypicalBannerAspect
+            ? Math.Clamp(TypicalBannerAspect / (aspect * bannerZoomScale), 0.12, 1.0)
+            : Math.Clamp(1.0 / bannerZoomScale, 0.20, 1.0);
+        double bannerFocusXNorm = CenterToAlignment(bannerFullX, visibleBannerW);
+        int minFocusX = Math.Clamp((int)Math.Round(((minX + activeW * 0.10) / width) * 100d), 4, 88);
+        int maxFocusX = Math.Clamp((int)Math.Round(((minX + activeW * 0.90) / width) * 100d), minFocusX, 96);
+        int focusX = Math.Clamp((int)Math.Round(bannerFocusXNorm * 100d), minFocusX, maxFocusX);
 
-        // 2. Left rail framing (~1:1 square crop). Find the cleanest focal window biased to upper-mid subject.
-        double activeAspect = fullAspect * ((double)activeW / width) / ((double)activeH / height);
-        int squareCols = Math.Clamp((int)Math.Round(GridW / Math.Max(1.0, activeAspect)), 8, GridW);
-        int squareRows = Math.Clamp((int)Math.Round(GridH * 0.72), 8, GridH);
+        // 2. Left rail framing (tall vertical full-height sidebar, aspect ~0.24).
+        //    Scan with a real vertical rail window and convert desired center -> UniformToFill alignment.
+        double activeAspect = aspect * ((double)activeW / width) / ((double)activeH / height);
+        int railCols = Math.Clamp(
+            (int)Math.Round(GridW * Math.Clamp(TypicalRailAspect / Math.Max(0.25, activeAspect), 0.12, 1.0)),
+            4, GridW);
+        int railRows = activeAspect >= TypicalRailAspect
+            ? Math.Clamp((int)Math.Round(GridH * 0.78), 8, GridH)
+            : Math.Clamp((int)Math.Round(GridH * Math.Clamp(activeAspect / TypicalRailAspect, 0.25, 0.85)), 6, GridH);
 
         double bestRailScore = -1;
-        int bestRailCol = (GridW - squareCols) / 2;
+        int bestRailCol = (GridW - railCols) / 2;
         int bestRailRow = 1;
 
-        for (int r0 = 0; r0 <= GridH - squareRows; r0++)
+        for (int r0 = 0; r0 <= GridH - railRows; r0++)
         {
-            double cyNorm = (r0 + squareRows * 0.45) / GridH;
+            double cyNorm = (r0 + railRows * 0.45) / GridH;
             double yPrior = Math.Exp(-Math.Pow((cyNorm - 0.35) / 0.30, 2));
-            for (int c0 = 0; c0 <= GridW - squareCols; c0++)
+            for (int c0 = 0; c0 <= GridW - railCols; c0++)
             {
                 double windowSum = 0;
-                for (int r = r0; r < r0 + squareRows; r++)
+                for (int r = r0; r < r0 + railRows; r++)
                 {
                     // Prefer the subject sitting in the upper 60% of the rail box so the bottom
                     // navigation text ("Wallpaper Engine" / "Settings") stays calm and legible.
-                    double localY = (double)(r - r0) / squareRows;
+                    double localY = (double)(r - r0) / railRows;
                     double rowBias = localY < 0.65 ? 1.15 : 0.72;
-                    for (int c = c0; c < c0 + squareCols; c++)
+                    for (int c = c0; c < c0 + railCols; c++)
                         windowSum += grid[r * GridW + c] * rowBias;
                 }
-                double cxNorm = (c0 + squareCols * 0.5) / GridW;
+                double cxNorm = (c0 + railCols * 0.5) / GridW;
                 double xPrior = 0.82 + 0.18 * (1.0 - Math.Abs(cxNorm - 0.5) * 2);
                 double score = windowSum * (0.60 + 0.40 * yPrior) * xPrior;
                 if (score > bestRailScore)
@@ -761,18 +811,20 @@ internal static class ThemeVisualAnalyzer
             }
         }
 
-        double railCenterXActive = (bestRailCol + squareCols * 0.5) / GridW;
-        double railCenterYActive = (bestRailRow + squareRows * 0.44) / GridH;
+        double railCenterXActive = (bestRailCol + railCols * 0.5) / GridW;
+        double railCenterYActive = (bestRailRow + railRows * 0.44) / GridH;
         double railFullX = (minX + railCenterXActive * activeW) / width;
         double railFullY = (minY + railCenterYActive * activeH) / height;
 
-        int railX = Math.Clamp((int)Math.Round(railFullX * 100d), minFocusX, maxFocusX);
-        int railY = Math.Clamp((int)Math.Round(railFullY * 100d), 14, 48);
+        double visibleRailW = Math.Clamp(TypicalRailAspect / (aspect * railZoomScale), 0.12, 0.96);
+        double railXNorm = CenterToAlignment(railFullX, visibleRailW);
+        double visibleRailH = aspect >= TypicalRailAspect
+            ? Math.Clamp(1.0 / railZoomScale, 0.40, 1.0)
+            : Math.Clamp(aspect / (TypicalRailAspect * railZoomScale), 0.20, 1.0);
+        double railYNorm = CenterToAlignment(railFullY, visibleRailH);
 
-        // Trim minor letterbox bars with a subtle zoom only when meaningful margins were stripped.
-        bool significantLetterbox = (minY > height / 14) || (maxY < height - height / 14);
-        int zoom = significantLetterbox ? 112 : 100;
-        int railZoom = significantLetterbox ? 110 : 100;
+        int railX = Math.Clamp((int)Math.Round(railXNorm * 100d), minFocusX, maxFocusX);
+        int railY = Math.Clamp((int)Math.Round(railYNorm * 100d), 8, 72);
 
         return new ThemeFraming(focusX, focusY, zoom, railX, railY, railZoom);
     }

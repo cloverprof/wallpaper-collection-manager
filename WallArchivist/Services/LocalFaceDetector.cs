@@ -40,13 +40,19 @@ internal sealed class LocalFaceDetector : IDisposable
 {
     internal static readonly LocalFaceDetector Shared = new();
 
-    private const int AnimeInputSize = 480;
+    private const int AnimeInputSize = 640;
     private const int YuNetInputSize = 640;
     private const float AnimeConfidenceThreshold = 0.42f;
+    private const float AnimeFallbackConfidenceThreshold = 0.30f;
+    private const float AnimeCropFallbackConfidenceThreshold = 0.34f;
     private const float AnimeStrongSkipYuNetThreshold = 0.58f;
     private const float YuNetConfidenceThreshold = 0.52f;
     private const float NmsIouThreshold = 0.45f;
     private const float MinFaceNormalizedSize = 0.025f;
+    private const float MaxFallbackFaceWidth = 0.72f;
+    private const float MaxFallbackFaceHeight = 0.82f;
+    private const float MinFallbackPixelAspect = 0.45f;
+    private const float MaxFallbackPixelAspect = 2.20f;
 
     private readonly LazyOnnxSession _animeSession;
     private readonly LazyOnnxSession _yunetSession;
@@ -100,10 +106,10 @@ internal sealed class LocalFaceDetector : IDisposable
 
         List<DetectedFace>? candidates = null;
 
-        // 1. Run compact anime face detector first (covers anime/2D/stylized wallpapers in ~15ms).
+        // 1. Run compact anime face detector first (native 640x640 covers anime/2D/stylized wallpapers).
         if (_animeSession.ModelExists)
         {
-            var animeFaces = RunAnimeDetector(bgra, width, height, regionRightPx, regionScaleX);
+            var animeFaces = RunAnimeDetector(bgra, width, height, regionRightPx);
             if (animeFaces.Count > 0)
             {
                 candidates = animeFaces;
@@ -124,24 +130,110 @@ internal sealed class LocalFaceDetector : IDisposable
             }
         }
 
+        // 3. Zero-hit fallback pass (ONLY when both primary passes found 0 faces so the hot path stays fast):
+        //    horizontal flip TTA + upper-region overlapping tiles with strict pixel-space geometry filtering
+        //    to recover small / side-profile anime heads without introducing false positives on scenery.
+        if (candidates is not { Count: > 0 } && _animeSession.ModelExists)
+        {
+            var fallbackFaces = RunAnimeZeroHitFallback(bgra, width, height, regionRightPx);
+            if (fallbackFaces.Count > 0)
+                candidates = fallbackFaces;
+        }
+
         return candidates is { Count: > 0 } ? ApplyNms(candidates) : [];
     }
 
     private List<DetectedFace> RunAnimeDetector(
-        ReadOnlySpan<byte> bgra, int fullWidth, int fullHeight, int regionWidth, double regionScaleX)
+        ReadOnlySpan<byte> bgra, int fullWidth, int fullHeight, int regionWidth)
     {
         int tensorLen = 3 * AnimeInputSize * AnimeInputSize;
         float[] buffer = ArrayPool<float>.Shared.Rent(tensorLen);
         try
         {
-            var (scale, padX, padY) = FillLetterboxRgb01(bgra, fullWidth, fullHeight, regionWidth, AnimeInputSize, buffer);
+            return RunAnimeCropPass(
+                bgra, fullWidth, fullHeight,
+                cropX: 0, cropY: 0, cropW: regionWidth, cropH: fullHeight,
+                flipX: false, confidenceThreshold: AnimeConfidenceThreshold,
+                applyFallbackFilter: false, buffer);
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(buffer);
+        }
+    }
+
+    private List<DetectedFace> RunAnimeZeroHitFallback(
+        ReadOnlySpan<byte> bgra, int fullWidth, int fullHeight, int regionWidth)
+    {
+        int tensorLen = 3 * AnimeInputSize * AnimeInputSize;
+        float[] buffer = ArrayPool<float>.Shared.Rent(tensorLen);
+        try
+        {
+            // Pass 2a: horizontal-flip TTA on the full primary region at slightly relaxed confidence.
+            var flipped = RunAnimeCropPass(
+                bgra, fullWidth, fullHeight,
+                cropX: 0, cropY: 0, cropW: regionWidth, cropH: fullHeight,
+                flipX: true, confidenceThreshold: AnimeFallbackConfidenceThreshold,
+                applyFallbackFilter: true, buffer);
+            if (flipped.Count > 0)
+                return flipped;
+
+            // Pass 2b: overlapping upper-left and upper-right crops (characters' heads in wide 16:9
+            // wallpapers are frequently small ~5-8% width in the upper 62% of the frame).
+            int upperH = Math.Max(16, (int)Math.Round(fullHeight * 0.62));
+            int tileW = Math.Max(16, (int)Math.Round(regionWidth * 0.58));
+            int rightX = Math.Max(0, regionWidth - tileW);
+
+            var results = RunAnimeCropPass(
+                bgra, fullWidth, fullHeight,
+                cropX: 0, cropY: 0, cropW: tileW, cropH: upperH,
+                flipX: false, confidenceThreshold: AnimeCropFallbackConfidenceThreshold,
+                applyFallbackFilter: true, buffer);
+            if (rightX > 0)
+            {
+                var rightTile = RunAnimeCropPass(
+                    bgra, fullWidth, fullHeight,
+                    cropX: rightX, cropY: 0, cropW: tileW, cropH: upperH,
+                    flipX: false, confidenceThreshold: AnimeCropFallbackConfidenceThreshold,
+                    applyFallbackFilter: true, buffer);
+                if (rightTile.Count > 0)
+                    results.AddRange(rightTile);
+            }
+            return results;
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(buffer);
+        }
+    }
+
+    private List<DetectedFace> RunAnimeCropPass(
+        ReadOnlySpan<byte> bgra,
+        int fullWidth,
+        int fullHeight,
+        int cropX,
+        int cropY,
+        int cropW,
+        int cropH,
+        bool flipX,
+        float confidenceThreshold,
+        bool applyFallbackFilter,
+        float[] buffer)
+    {
+        try
+        {
+            int tensorLen = 3 * AnimeInputSize * AnimeInputSize;
+            var (scale, padX, padY) = FillLetterboxRgb01(
+                bgra, fullWidth, fullHeight, cropX, cropY, cropW, cropH, AnimeInputSize, flipX, buffer);
             var tensor = new DenseTensor<float>(buffer.AsMemory(0, tensorLen), [1, 3, AnimeInputSize, AnimeInputSize]);
 
             if (!_animeSession.TryExecute(session =>
             {
                 using var outputs = session.Run([NamedOnnxValue.CreateFromTensor("images", tensor)]);
                 var raw = outputs.First().AsTensor<float>();
-                return DecodeYoloV8Faces(raw, regionWidth, fullHeight, regionScaleX, scale, padX, padY);
+                return DecodeYoloV8Faces(
+                    raw, fullWidth, fullHeight, cropX, cropY, cropW, cropH,
+                    scale, padX, padY, flipX, confidenceThreshold, applyFallbackFilter);
             }, out var detected))
             {
                 return [];
@@ -152,10 +244,6 @@ internal sealed class LocalFaceDetector : IDisposable
         {
             System.Diagnostics.Debug.WriteLine($"Anime face inference skipped: {ex.Message}");
             return [];
-        }
-        finally
-        {
-            ArrayPool<float>.Shared.Return(buffer);
         }
     }
 
@@ -190,36 +278,69 @@ internal sealed class LocalFaceDetector : IDisposable
         }
     }
 
-    private static List<DetectedFace> DecodeYoloV8Faces(
-        Tensor<float> output, int regionW, int fullH, double regionScaleX, float scale, int padX, int padY)
+    internal static bool IsPlausibleFallbackFace(float normW, float normH, int fullW, int fullH)
+    {
+        if (normW < MinFaceNormalizedSize || normH < MinFaceNormalizedSize) return false;
+        if (normW > MaxFallbackFaceWidth || normH > MaxFallbackFaceHeight) return false;
+        float pxW = normW * Math.Max(1, fullW);
+        float pxH = normH * Math.Max(1, fullH);
+        if (pxH <= 1e-4f) return false;
+        float pxAspect = pxW / pxH;
+        return pxAspect is >= MinFallbackPixelAspect and <= MaxFallbackPixelAspect;
+    }
+
+    internal static List<DetectedFace> DecodeYoloV8Faces(
+        Tensor<float> output,
+        int fullW,
+        int fullH,
+        int cropX,
+        int cropY,
+        int cropW,
+        int cropH,
+        float scale,
+        int padX,
+        int padY,
+        bool flipX = false,
+        float confidenceThreshold = AnimeConfidenceThreshold,
+        bool applyFallbackFilter = false)
     {
         var results = new List<DetectedFace>();
         if (output.Rank != 3 || output.Dimensions[1] < 5) return results;
 
         int anchors = output.Dimensions[2];
         float invScale = 1f / Math.Max(scale, 1e-6f);
-        float invW = 1f / Math.Max(1, regionW);
-        float invH = 1f / Math.Max(1, fullH);
+        float invCropW = 1f / Math.Max(1, cropW);
+        float invCropH = 1f / Math.Max(1, cropH);
+        float invFullW = 1f / Math.Max(1, fullW);
+        float invFullH = 1f / Math.Max(1, fullH);
 
         for (int i = 0; i < anchors; i++)
         {
             float conf = output[0, 4, i];
-            if (conf < AnimeConfidenceThreshold) continue;
+            if (conf < confidenceThreshold) continue;
 
-            float cx = (output[0, 0, i] - padX) * invScale * invW;
-            float cy = (output[0, 1, i] - padY) * invScale * invH;
-            float bw = output[0, 2, i] * invScale * invW;
-            float bh = output[0, 3, i] * invScale * invH;
-            if (bw < MinFaceNormalizedSize || bh < MinFaceNormalizedSize) continue;
-            if (cx is < 0f or > 1f || cy is < 0f or > 1f) continue;
+            float cxCrop = (output[0, 0, i] - padX) * invScale * invCropW;
+            float cyCrop = (output[0, 1, i] - padY) * invScale * invCropH;
+            float bwCrop = output[0, 2, i] * invScale * invCropW;
+            float bhCrop = output[0, 3, i] * invScale * invCropH;
+            if (cxCrop is < 0f or > 1f || cyCrop is < 0f or > 1f) continue;
 
-            float fullCx = (float)(cx * regionScaleX);
-            float fullBw = (float)(bw * regionScaleX);
+            if (flipX) cxCrop = 1f - cxCrop;
+
+            float fullCx = (cropX + cxCrop * cropW) * invFullW;
+            float fullCy = (cropY + cyCrop * cropH) * invFullH;
+            float fullBw = (bwCrop * cropW) * invFullW;
+            float fullBh = (bhCrop * cropH) * invFullH;
+
+            if (fullBw < MinFaceNormalizedSize || fullBh < MinFaceNormalizedSize) continue;
+            if (fullCx is < 0f or > 1f || fullCy is < 0f or > 1f) continue;
+            if (applyFallbackFilter && !IsPlausibleFallbackFace(fullBw, fullBh, fullW, fullH)) continue;
+
             results.Add(new DetectedFace(
                 Math.Clamp(fullCx, 0f, 1f),
-                Math.Clamp(cy, 0f, 1f),
+                Math.Clamp(fullCy, 0f, 1f),
                 Math.Clamp(fullBw, 0f, 1f),
-                Math.Clamp(bh, 0f, 1f),
+                Math.Clamp(fullBh, 0f, 1f),
                 Math.Clamp(conf, 0f, 1f),
                 EyeY: null,
                 IsAnime: true));
@@ -329,11 +450,20 @@ internal sealed class LocalFaceDetector : IDisposable
     }
 
     private static (float Scale, int PadX, int PadY) FillLetterboxRgb01(
-        ReadOnlySpan<byte> bgra, int fullWidth, int fullHeight, int regionWidth, int target, float[] dst)
+        ReadOnlySpan<byte> bgra,
+        int fullWidth,
+        int fullHeight,
+        int cropX,
+        int cropY,
+        int cropW,
+        int cropH,
+        int target,
+        bool flipX,
+        float[] dst)
     {
-        float scale = Math.Min((float)target / regionWidth, (float)target / fullHeight);
-        int nw = Math.Max(1, (int)MathF.Round(regionWidth * scale));
-        int nh = Math.Max(1, (int)MathF.Round(fullHeight * scale));
+        float scale = Math.Min((float)target / cropW, (float)target / cropH);
+        int nw = Math.Max(1, (int)MathF.Round(cropW * scale));
+        int nh = Math.Max(1, (int)MathF.Round(cropH * scale));
         int padX = (target - nw) / 2;
         int padY = (target - nh) / 2;
         int plane = target * target;
@@ -342,12 +472,14 @@ internal sealed class LocalFaceDetector : IDisposable
         const float inv255 = 1f / 255f;
         for (int y = 0; y < nh; y++)
         {
-            int sy = Math.Clamp((int)((y + 0.5f) * fullHeight / nh), 0, fullHeight - 1);
+            int sy = Math.Clamp(cropY + (int)((y + 0.5f) * cropH / nh), 0, fullHeight - 1);
             int srcRow = sy * fullWidth;
             int dstRow = (y + padY) * target + padX;
             for (int x = 0; x < nw; x++)
             {
-                int sx = Math.Clamp((int)((x + 0.5f) * regionWidth / nw), 0, regionWidth - 1);
+                int localX = Math.Clamp((int)((x + 0.5f) * cropW / nw), 0, cropW - 1);
+                if (flipX) localX = cropW - 1 - localX;
+                int sx = Math.Clamp(cropX + localX, 0, fullWidth - 1);
                 int si = (srcRow + sx) * 4;
                 int di = dstRow + x;
                 dst[di] = bgra[si + 2] * inv255;

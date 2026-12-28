@@ -60,8 +60,10 @@ public sealed partial class MainPage
         private readonly TextBlock _frameLabel = new() { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), Margin = new Thickness(12) };
         private readonly Border _frameVeil = new();
+        private readonly Border _frameBlendVeil = new() { IsHitTestVisible = false };
         private MainPage? _page;
         private double _railAspect = 187d / 820;
+        private double _bannerAspect = ThemeVisualAnalyzer.TypicalBannerAspect;
         private CropFraming? _bannerAuto, _railAuto;
         /// <summary>Runs the dialog's save pipeline and closes it (wired by EditAppearanceAsync).</summary>
         internal Func<Task>? Commit { get; set; }
@@ -115,6 +117,10 @@ public sealed partial class MainPage
             _page = page;
             var railSize = page.RailCropSize;
             _railAspect = railSize.Width / railSize.Height;
+            var bannerSize = page.BannerCropSize;
+            _bannerAspect = bannerSize.Width >= 1 && bannerSize.Height >= 1
+                ? bannerSize.Width / bannerSize.Height
+                : ThemeVisualAnalyzer.TypicalBannerAspect;
             _followedWallpaperKey = themes.Followed is not null && Current.Personal && Current.ArtworkId == themes.Followed.Id
                 ? themes.FollowedWallpaperKey : null;
             OverrideBaseline = Current;
@@ -164,18 +170,24 @@ public sealed partial class MainPage
             _framing.Background = ThemeService.Brush("SideBrush");
             _framing.Children.Add(_sample);
             _framing.Children.Add(_frameVeil);
+            _framing.Children.Add(_frameBlendVeil);
             _framing.Children.Add(_frameLabel);
             EnableFraming(_framing);
             void Target(bool rail)
             {
                 _rail = rail;
                 if (_targetStrip is not null) _targetStrip.SelectedIndex = rail ? 1 : 0;
-                _framing.Height = rail ? (narrow ? 190 : 236) : narrow ? 84 : 101;
+                double previewWidth = double.IsFinite(column.Width) && column.Width > 0 ? column.Width : (narrow ? 280 : 426);
+                double bannerHeight = Math.Clamp(
+                    previewWidth / Math.Clamp(_bannerAspect, 2.5, 11.0),
+                    44,
+                    narrow ? 92 : 112);
+                _framing.Height = rail ? (narrow ? 190 : 236) : bannerHeight;
                 // The sidebar artwork spans the whole rail now, so the preview keeps the live rail aspect.
                 _framing.Width = rail ? Math.Max(36, _framing.Height * _railAspect) : double.NaN;
                 _frameLabel.Text = rail ? UiText.Get("设置") : UiText.Get("壁纸库");
-                _frameLabel.FontSize = rail ? 11 : 18;
-                _frameLabel.Margin = new Thickness(rail ? 6 : 12);
+                _frameLabel.FontSize = rail ? 11 : Math.Clamp(bannerHeight * 0.24, 13, 18);
+                _frameLabel.Margin = rail ? new Thickness(6) : new Thickness(12, 0, 12, Math.Round(bannerHeight * 0.16));
                 _frameLabel.Foreground = rail ? ThemeService.Brush("TextPrimaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.White);
                 _frameLabel.VerticalAlignment = rail ? VerticalAlignment.Bottom : VerticalAlignment.Center;
                 var shade = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = rail ? new(0, 1) : new(.76, 0) };
@@ -195,6 +207,7 @@ public sealed partial class MainPage
                     shade.GradientStops.Add(new GradientStop { Color = Microsoft.UI.Colors.Transparent, Offset = 1 });
                 }
                 _frameVeil.Background = shade;
+                SyncBannerBlendPreview();
                 Preview(Current);
             }
             _targetStrip.SelectionChanged += index =>
@@ -376,6 +389,31 @@ public sealed partial class MainPage
             return bar;
         }
 
+        private void SyncBannerBlendPreview()
+        {
+            if (_rail || !themes.Translucent)
+            {
+                _frameBlendVeil.Background = null;
+                _frameBlendVeil.Visibility = Visibility.Collapsed;
+                return;
+            }
+            bool caption = App.Current.MainWindow.ExtendsContentIntoTitleBar;
+            var stops = caption ? BannerBlendCaptionStops : BannerBlendStandardStops;
+            var tint = themes.CanvasColor;
+            var blend = new LinearGradientBrush { StartPoint = new(0.5, 0), EndPoint = new(0.5, 1) };
+            for (int i = 0; i < stops.Length; i++)
+            {
+                byte veilAlpha = (byte)(255 - stops[i].Alpha);
+                blend.GradientStops.Add(new GradientStop
+                {
+                    Offset = stops[i].Position,
+                    Color = Windows.UI.Color.FromArgb(veilAlpha, tint.R, tint.G, tint.B)
+                });
+            }
+            _frameBlendVeil.Background = blend;
+            _frameBlendVeil.Visibility = Visibility.Visible;
+        }
+
         private void SyncPersonal()
         {
             if (_sample is null) return;
@@ -385,6 +423,7 @@ public sealed partial class MainPage
             {
                 var source = themes.Artwork(id);
                 _sample.Show(Current.Theme, Current.Texture, source, Frame);
+                SyncBannerBlendPreview();
                 if (_sourceInfo.Text.Length == 0)
                 {
                     void Label()

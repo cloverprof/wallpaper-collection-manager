@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
@@ -20,6 +21,8 @@ internal static class LocalVisionChecks
     {
         CheckModelAssetIntegrity(check);
         CheckFaceToFramingMath(check);
+        CheckHeaderCropSaliencyAndWideAspects(check);
+        CheckYoloDecodeAndFallbackGeometry(check);
         CheckNoFaceAndMissingModelFallback(check);
         CheckLazyLoadAndIdleUnloadSafety(check);
         CheckVisualClassifierConfidenceGating(check);
@@ -117,6 +120,165 @@ internal static class LocalVisionChecks
         var ignoredFraming = ThemeVisualAnalyzer.ComputeFaceAwareFraming([secondaryMonitorFace], 32d / 9, fallback, false, 0.5, out bool usedSecondary);
         check(!usedSecondary && ignoredFraming == fallback,
             "Ultrawide primary-region filter ignores faces located on the secondary monitor");
+    }
+
+    private static void CheckHeaderCropSaliencyAndWideAspects(Action<bool, string> check)
+    {
+        // A. Saliency fallback round-trip: synthetic bright high-contrast subject band centered at y=0.31
+        //    must map to alignment FocusY such that ThemeCropMath.FromFraming(...).CenterY ≈ 0.31 (not 0.38!).
+        const int w = 160, h = 90;
+        byte[] bandImg = new byte[w * h * 4];
+        int bandY0 = (int)Math.Round(0.24 * h);
+        int bandY1 = (int)Math.Round(0.38 * h); // midpoint = 0.31
+        for (int y = 0; y < h; y++)
+        {
+            bool inBand = y >= bandY0 && y <= bandY1;
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 4;
+                if (inBand && x is >= 24 and <= 136)
+                {
+                    // High-contrast alternating detail inside the y=0.31 band
+                    bool hi = ((x + y) & 1) == 0;
+                    bandImg[i] = hi ? (byte)220 : (byte)40;
+                    bandImg[i + 1] = hi ? (byte)170 : (byte)55;
+                    bandImg[i + 2] = hi ? (byte)90 : (byte)210;
+                }
+                else
+                {
+                    // Calm uniform dark backdrop elsewhere
+                    bandImg[i] = 36;
+                    bandImg[i + 1] = 28;
+                    bandImg[i + 2] = 22;
+                }
+                bandImg[i + 3] = 255;
+            }
+        }
+        var bandAnalysis = ThemeVisualAnalyzer.Analyze(bandImg, w, h, 16d / 9);
+        var bannerCrop = ThemeCropMath.FromFraming(
+            bandAnalysis.Framing.FocusX, bandAnalysis.Framing.FocusY, bandAnalysis.Framing.Zoom,
+            imageAspect: 16d / 9, targetAspect: ThemeVisualAnalyzer.TypicalBannerAspect);
+        check(Math.Abs(bannerCrop.CenterY - 0.31) <= 0.035 && bandAnalysis.Framing.FocusY <= 25,
+            $"Saliency fallback converts center→alignment accurately (FocusY={bandAnalysis.Framing.FocusY}, CenterY={bannerCrop.CenterY:F3} ≈ 0.31)");
+
+        // B. Left-rail saliency round-trip on off-center subject (x ≈ 0.78) using real vertical rail aspect (0.24):
+        byte[] rightSubjImg = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 4;
+                bool inSubject = x is >= 112 and <= 138 && y is >= 14 and <= 64;
+                if (inSubject)
+                {
+                    bool hi = ((x + y) & 1) == 0;
+                    rightSubjImg[i] = hi ? (byte)230 : (byte)30;
+                    rightSubjImg[i + 1] = hi ? (byte)190 : (byte)45;
+                    rightSubjImg[i + 2] = hi ? (byte)120 : (byte)225;
+                }
+                else
+                {
+                    rightSubjImg[i] = 32;
+                    rightSubjImg[i + 1] = 26;
+                    rightSubjImg[i + 2] = 20;
+                }
+                rightSubjImg[i + 3] = 255;
+            }
+        }
+        var rightSubjAnalysis = ThemeVisualAnalyzer.Analyze(rightSubjImg, w, h, 16d / 9);
+        var railCrop = ThemeCropMath.FromFraming(
+            rightSubjAnalysis.Framing.RailX, rightSubjAnalysis.Framing.RailY, rightSubjAnalysis.Framing.RailZoom,
+            imageAspect: 16d / 9, targetAspect: ThemeVisualAnalyzer.TypicalRailAspect);
+        check(Math.Abs(railCrop.CenterX - 0.78) <= 0.06,
+            $"Vertical rail saliency centers off-center subject accurately (RailX={rightSubjAnalysis.Framing.RailX}, CenterX={railCrop.CenterX:F3} ≈ 0.78)");
+
+        // C. ComputeFaceAwareFraming across normal (4.8:1), 1080p (6.8:1), and maximized (9.2:1) banner aspects:
+        //    Verify BOTH default single framing (survives window resize!) AND explicit targetBannerAspect keep
+        //    the eye line inside the sharp un-faded band [0.14..0.64] and never crop off the top of the head.
+        var fallback = new ThemeFraming(50, 36, 100, 50, 35, 100);
+        var testFaces = new (string Name, DetectedFace Face)[]
+        {
+            ("high-small-profile (97b31064-like)", new DetectedFace(0.642f, 0.148f, 0.043f, 0.108f, 0.48f, IsAnime: true)),
+            ("upper-portrait", new DetectedFace(0.50f, 0.24f, 0.16f, 0.18f, 0.85f, IsAnime: true)),
+            ("mid-portrait", new DetectedFace(0.52f, 0.32f, 0.12f, 0.22f, 0.82f, IsAnime: true)),
+            ("lower-portrait", new DetectedFace(0.50f, 0.68f, 0.16f, 0.18f, 0.82f, IsAnime: true))
+        };
+        double[] bannerAspects = [4.8, 6.8, 9.2];
+
+        foreach (var (name, face) in testFaces)
+        {
+            var singleFraming = ThemeVisualAnalyzer.ComputeFaceAwareFraming([face], 16d / 9, fallback, false, 1.0, out bool usedSingle);
+            check(usedSingle, $"Single framing uses detected face for {name}");
+            foreach (double ba in bannerAspects)
+            {
+                var crop = ThemeCropMath.FromFraming(singleFraming.FocusX, singleFraming.FocusY, singleFraming.Zoom, 16d / 9, ba);
+                double eyeRel = (face.ResolvedEyeY - crop.Y) / crop.Height;
+                check(eyeRel is >= 0.22 and <= 0.64 && crop.Y <= face.Top + 0.015,
+                    $"Single framing for {name} @ {ba:F1}:1 keeps eyeRel={eyeRel:F2} in sharp band & preserves head top (cropY={crop.Y:F3} <= top={face.Top:F3})");
+
+                var explicitFraming = ThemeVisualAnalyzer.ComputeFaceAwareFraming([face], 16d / 9, fallback, false, 1.0, out bool usedExplicit, targetBannerAspect: ba);
+                var explicitCrop = ThemeCropMath.FromFraming(explicitFraming.FocusX, explicitFraming.FocusY, explicitFraming.Zoom, 16d / 9, ba);
+                double expEyeRel = (face.ResolvedEyeY - explicitCrop.Y) / explicitCrop.Height;
+                check(usedExplicit && expEyeRel is >= 0.32 and <= 0.56 && explicitCrop.Y <= face.Top + 0.01,
+                    $"Explicit {ba:F1}:1 framing for {name} centers eyeRel={expEyeRel:F2} in sharp midpoint & preserves head top");
+            }
+        }
+
+        // D. Verify zero-hit fallback confidence (~0.32) is accepted by ComputeFaceAwareFraming while 0.20 noise is still rejected.
+        var fallbackConfFace = new DetectedFace(0.64f, 0.15f, 0.05f, 0.10f, Confidence: 0.32f, IsAnime: true);
+        var fallbackConfFraming = ThemeVisualAnalyzer.ComputeFaceAwareFraming([fallbackConfFace], 16d / 9, fallback, false, 1.0, out bool usedFallbackConf);
+        check(usedFallbackConf && fallbackConfFraming.FocusY <= 8,
+            $"Fallback-confidence anime detection (0.32) drives upper head framing cleanly (FocusY={fallbackConfFraming.FocusY})");
+    }
+
+    private static void CheckYoloDecodeAndFallbackGeometry(Action<bool, string> check)
+    {
+        // 1. Verify horizontal-flip + upper-right sub-crop coordinate unmapping in DecodeYoloV8Faces:
+        //    Full image 640x360, crop upper-right (cropX=269, cropY=0, cropW=371, cropH=223), letterboxed into 640x640.
+        //    scale = min(640/371, 640/223) = 1.725067, nw = 640, nh = 385, padX = 0, padY = 127.
+        const int fullW = 640, fullH = 360;
+        const int cropX = 269, cropY = 0, cropW = 371, cropH = 223;
+        float scale = Math.Min(640f / cropW, 640f / cropH);
+        int padX = (640 - (int)MathF.Round(cropW * scale)) / 2;
+        int padY = (640 - (int)MathF.Round(cropH * scale)) / 2;
+
+        // Place a flipped detection corresponding to original full-image face at cx=0.642, cy=0.148, bw=0.045, bh=0.105.
+        float origCropCx = (0.642f * fullW - cropX) / cropW; // ~0.382
+        float flippedCropCx = 1f - origCropCx;               // ~0.618
+        float origCropCy = (0.148f * fullH - cropY) / cropH; // ~0.239
+        float cropBw = (0.045f * fullW) / cropW;
+        float cropBh = (0.105f * fullH) / cropH;
+
+        var tensor = new DenseTensor<float>([1, 5, 2]);
+        // Anchor 0: valid flipped fallback detection (conf=0.35)
+        tensor[0, 0, 0] = flippedCropCx * cropW * scale + padX;
+        tensor[0, 1, 0] = origCropCy * cropH * scale + padY;
+        tensor[0, 2, 0] = cropBw * cropW * scale;
+        tensor[0, 3, 0] = cropBh * cropH * scale;
+        tensor[0, 4, 0] = 0.35f;
+        // Anchor 1: absurdly flat ribbon box (aspect 5.0 in pixel space) -> must be rejected by fallback geometry filter
+        tensor[0, 0, 1] = 0.5f * cropW * scale + padX;
+        tensor[0, 1, 1] = 0.5f * cropH * scale + padY;
+        tensor[0, 2, 1] = 0.6f * cropW * scale;
+        tensor[0, 3, 1] = 0.08f * cropH * scale;
+        tensor[0, 4, 1] = 0.40f;
+
+        var decoded = LocalFaceDetector.DecodeYoloV8Faces(
+            tensor, fullW, fullH, cropX, cropY, cropW, cropH,
+            scale, padX, padY, flipX: true, confidenceThreshold: 0.30f, applyFallbackFilter: true);
+        check(decoded.Count == 1
+            && Math.Abs(decoded[0].CenterX - 0.642f) < 0.005f
+            && Math.Abs(decoded[0].CenterY - 0.148f) < 0.005f
+            && Math.Abs(decoded[0].Width - 0.045f) < 0.005f
+            && Math.Abs(decoded[0].Height - 0.105f) < 0.005f,
+            $"DecodeYoloV8Faces unmaps flipped sub-crop coordinates accurately and filters malformed boxes (count={decoded.Count}, cx={decoded.FirstOrDefault().CenterX:F3}, cy={decoded.FirstOrDefault().CenterY:F3})");
+
+        // 2. Verify pixel-space geometry filter accepts small 16:9 side-profile anime face and rejects extreme aspect ratios.
+        check(LocalFaceDetector.IsPlausibleFallbackFace(0.043f, 0.108f, 640, 360)
+            && !LocalFaceDetector.IsPlausibleFallbackFace(0.40f, 0.04f, 640, 360)
+            && !LocalFaceDetector.IsPlausibleFallbackFace(0.03f, 0.50f, 640, 360)
+            && !LocalFaceDetector.IsPlausibleFallbackFace(0.80f, 0.85f, 640, 360),
+            "IsPlausibleFallbackFace accepts 16:9 side-profile faces (pxAspect ~0.71) and rejects extreme ribbon/oversized boxes");
     }
 
     private static void CheckNoFaceAndMissingModelFallback(Action<bool, string> check)

@@ -349,6 +349,30 @@ public sealed partial class MainPage
         }
     }
 
+    // Tight top fade (0..0.14) keeps upper-band faces crisp while melting smoothly into the titlebar;
+    // sharp full-clarity window spans ~0.14..0.62 before fading gently into the gallery below.
+    internal static readonly (float Position, byte Alpha)[] BannerBlendCaptionStops =
+    [
+        (0.00f, 110),
+        (0.06f, 196),
+        (0.14f, 250),
+        (0.42f, 255),
+        (0.62f, 240),
+        (0.78f, 125),
+        (0.94f, 9),
+        (1.00f, 0)
+    ];
+
+    internal static readonly (float Position, byte Alpha)[] BannerBlendStandardStops =
+    [
+        (0.00f, 255),
+        (0.42f, 255),
+        (0.62f, 240),
+        (0.78f, 125),
+        (0.94f, 9),
+        (1.00f, 0)
+    ];
+
     // Mask the composed scene, including its grain and refraction. The top and bottom
     // reveal the real window material instead of fading to an opaque background color.
     private void LayoutBanner()
@@ -389,15 +413,12 @@ public sealed partial class MainPage
             _bannerGradient = compositor.CreateLinearGradientBrush();
             _bannerGradient.StartPoint = new(.5f, 0);
             _bannerGradient.EndPoint = new(.5f, 1);
-            void Stop(float position, byte alpha) => _bannerGradient.ColorStops.Add(
-                compositor.CreateColorGradientStop(position, Color.FromArgb(alpha, 255, 255, 255)));
-            Stop(0, caption ? (byte)48 : (byte)255);
-            if (caption) { Stop(.10f, 100); Stop(.29f, 246); }
-            Stop(.45f, 255);
-            Stop(.61f, 239);
-            Stop(.77f, 125);
-            Stop(.94f, 9);
-            Stop(1, 0);
+            var stops = caption ? BannerBlendCaptionStops : BannerBlendStandardStops;
+            for (int i = 0; i < stops.Length; i++)
+            {
+                _bannerGradient.ColorStops.Add(
+                    compositor.CreateColorGradientStop(stops[i].Position, Color.FromArgb(stops[i].Alpha, 255, 255, 255)));
+            }
             _bannerSourceBrush = compositor.CreateSurfaceBrush(_bannerSurface);
             _bannerMask = compositor.CreateMaskBrush();
             _bannerMask.Source = _bannerSourceBrush;

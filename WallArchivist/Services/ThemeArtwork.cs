@@ -43,7 +43,7 @@ internal sealed record ThemeArtwork(
     private const uint MaxDisplayHeight = 1080;
     private const int SampleWidth = 128;
     private const int SampleHeight = 72;
-    private const int FaceAnalysisMaxEdge = 480;
+    private const int FaceAnalysisMaxEdge = 640;
     private static readonly int[] RetryDelaysMs = [90, 160, 260, 420, 650];
 
     // Stored strictly in a private non-record field so TakeRailBytes() releases the ONLY reference
@@ -571,7 +571,7 @@ internal sealed record ThemeArtwork(
         uint sw = Math.Max(1u, (uint)Math.Round(frame.PixelWidth * scale));
         uint sh = Math.Max(1u, (uint)Math.Round(frame.PixelHeight * scale));
         var sample = await frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-            new BitmapTransform { ScaledWidth = sw, ScaledHeight = sh, InterpolationMode = BitmapInterpolationMode.Linear },
+            new BitmapTransform { ScaledWidth = sw, ScaledHeight = sh, InterpolationMode = BitmapInterpolationMode.Fant },
             ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
         int outW = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sh : (int)sw;
         int outH = frame.OrientedPixelWidth != frame.PixelWidth ? (int)sw : (int)sh;
@@ -593,20 +593,36 @@ internal sealed record ThemeArtwork(
         var small = ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
+            // Area-averaged box downsample (matching WIC Fant) so 4K->640 downscales preserve
+            // fine anime eye/lineart features for LocalFaceDetector instead of aliasing away thin strokes.
             for (int y = 0; y < sh; y++)
             {
-                int sy = Math.Min(height - 1, (int)((y + 0.5) * height / sh));
-                int srcRow = sy * width;
+                int sy0 = y * height / sh;
+                int sy1 = Math.Max(sy0 + 1, Math.Min(height, (y + 1) * height / sh));
                 int dstRow = y * sw;
                 for (int x = 0; x < sw; x++)
                 {
-                    int sx = Math.Min(width - 1, (int)((x + 0.5) * width / sw));
-                    int src = (srcRow + sx) * 4;
+                    int sx0 = x * width / sw;
+                    int sx1 = Math.Max(sx0 + 1, Math.Min(width, (x + 1) * width / sw));
+                    int sumB = 0, sumG = 0, sumR = 0, sumA = 0, cnt = 0;
+                    for (int sy = sy0; sy < sy1; sy++)
+                    {
+                        int srcRow = sy * width;
+                        for (int sx = sx0; sx < sx1; sx++)
+                        {
+                            int src = (srcRow + sx) * 4;
+                            sumB += bgra[src];
+                            sumG += bgra[src + 1];
+                            sumR += bgra[src + 2];
+                            sumA += bgra[src + 3];
+                            cnt++;
+                        }
+                    }
                     int dst = (dstRow + x) * 4;
-                    small[dst] = bgra[src];
-                    small[dst + 1] = bgra[src + 1];
-                    small[dst + 2] = bgra[src + 2];
-                    small[dst + 3] = bgra[src + 3];
+                    small[dst] = (byte)(sumB / cnt);
+                    small[dst + 1] = (byte)(sumG / cnt);
+                    small[dst + 2] = (byte)(sumR / cnt);
+                    small[dst + 3] = (byte)(sumA / cnt);
                 }
             }
             return ThemeVisualAnalyzer.AnalyzeWithFaces(small.AsSpan(0, byteCount), sw, sh,
