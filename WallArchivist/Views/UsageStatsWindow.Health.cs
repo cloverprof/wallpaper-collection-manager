@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -238,52 +239,26 @@ internal sealed partial class UsageStatsWindow
         ApplyKpiGridLayout(_root.ActualWidth > 0 ? _root.ActualWidth : DefaultWidthDip);
         _contentHost.Children.Add(kpiGrid);
 
-        // 2. Type breakdown + Fluent 2 segmented section selector + rescan button
+        // 2. Type breakdown + Studio V2 SegmentedIconStrip section selector + rescan button
         var toolbarGrid = new Grid { ColumnSpacing = 10 };
         toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var segStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        (int Index, string Label)[] sections =
+        SegmentedOption[] sectionOptions =
         [
-            (0, UiText.Format($"体积排行 Top {report.LargestWallpapers.Length:N0}")),
-            (1, UiText.Format($"残缺目录 ({report.CorruptProjects.Length:N0})")),
-            (2, UiText.Format($"缺失预览 ({report.MissingPreviews.Length:N0})")),
-            (3, UiText.Format($"孤立配置 ({report.OrphanedRecords.Length:N0})"))
+            new(UiText.Format($"体积排行 Top {report.LargestWallpapers.Length:N0}")),
+            new(UiText.Format($"残缺目录 ({report.CorruptProjects.Length:N0})")),
+            new(UiText.Format($"缺失预览 ({report.MissingPreviews.Length:N0})")),
+            new(UiText.Format($"孤立配置 ({report.OrphanedRecords.Length:N0})"))
         ];
         int activeSec = Math.Clamp(_healthSectionIndex < 0 ? 0 : _healthSectionIndex, 0, 3);
-        foreach (var (secIdx, secLabel) in sections)
+        var sectionStrip = new SegmentedIconStrip(sectionOptions, activeSec, _glassBrushes, UiText.Get("体检分类"))
         {
-            bool active = secIdx == activeSec;
-            var segBtn = new Button
-            {
-                Content = secLabel,
-                Height = 28,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 0, 10, 0),
-                VerticalContentAlignment = VerticalAlignment.Center,
-                FontSize = 12,
-                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-                BorderThickness = new Thickness(1),
-                Background = active ? _accentSoftBrush : _transparentBrush,
-                BorderBrush = active ? _borderStrongBrush : _transparentBrush,
-                Foreground = active ? _textPrimaryBrush : _textSecondaryBrush
-            };
-            int captured = secIdx;
-            segBtn.Click += (_, _) => SelectHealthSection(captured);
-            segStack.Children.Add(segBtn);
-        }
-        var segTrack = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(2),
-            BorderThickness = new Thickness(1),
-            Background = _segmentTrackBrush,
-            BorderBrush = _borderBrush,
-            Child = segStack
+            MinWidth = 420
         };
-        toolbarGrid.Children.Add(segTrack);
+        sectionStrip.SelectionChanged += idx => SelectHealthSection(idx);
+        toolbarGrid.Children.Add(sectionStrip);
 
         if (report.SizeByType.Length > 0)
         {
@@ -295,17 +270,19 @@ internal sealed partial class UsageStatsWindow
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             Typography.SetNumeralAlignment(typeText, FontNumeralAlignment.Tabular);
             ToolTipService.SetToolTip(typeText, typeText.Text);
+            RegisterScrolledShadowTarget(typeText);
             Grid.SetColumn(typeText, 1);
             toolbarGrid.Children.Add(typeText);
         }
 
         var rescanBtn = new Button
         {
-            Height = 30,
+            Height = 32,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 0, 10, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
@@ -444,7 +421,7 @@ internal sealed partial class UsageStatsWindow
         var selectAllBtn = new Button
         {
             Content = UiText.Get("全选"),
-            Height = 30,
+            Height = 32,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(12, 0, 12, 0),
             Background = _cardSubtleBrush,
@@ -456,7 +433,7 @@ internal sealed partial class UsageStatsWindow
         var cleanBtn = new Button
         {
             Content = UiText.Get("安全清理已勾选的孤立配置"),
-            Height = 30,
+            Height = 32,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(14, 0, 14, 0),
             IsEnabled = false
@@ -551,7 +528,7 @@ internal sealed partial class UsageStatsWindow
             var openDir = new Button
             {
                 Content = UiText.Get("本地目录"),
-                Height = 28,
+                Height = 32,
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 0, 10, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,

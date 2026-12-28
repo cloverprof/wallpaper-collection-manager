@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -139,6 +140,14 @@ internal sealed partial class UsageStatsWindow
         lbHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         lbHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var lbTitleText = new TextBlock
+        {
+            Text = UiText.Get("常用壁纸排行"),
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush
+        };
+        RegisterScrolledShadowTarget(lbTitleText);
         var lbTitleStack = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -147,13 +156,7 @@ internal sealed partial class UsageStatsWindow
             Children =
             {
                 new FontIcon { Glyph = "\uE735", FontSize = 15, Foreground = _goldBrush },
-                new TextBlock
-                {
-                    Text = UiText.Get("常用壁纸排行"),
-                    FontSize = 15,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = _textPrimaryBrush
-                }
+                lbTitleText
             }
         };
         var lbTitlePlate = new Border
@@ -169,35 +172,34 @@ internal sealed partial class UsageStatsWindow
 
         if (hasMeaningfulRanking)
         {
-            var sortPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            foreach (UsageRankBy mode in new[] { UsageRankBy.Composite, UsageRankBy.ActiveScreen, UsageRankBy.CalendarSpan, UsageRankBy.Switches })
+            UsageRankBy[] rankModes = [UsageRankBy.Composite, UsageRankBy.ActiveScreen, UsageRankBy.CalendarSpan, UsageRankBy.Switches];
+            SegmentedOption[] rankOptions =
+            [
+                new(UsageStatsFormatters.FormatRankBy(UsageRankBy.Composite)),
+                new(UsageStatsFormatters.FormatRankBy(UsageRankBy.ActiveScreen)),
+                new(UsageStatsFormatters.FormatRankBy(UsageRankBy.CalendarSpan)),
+                new(UsageStatsFormatters.FormatRankBy(UsageRankBy.Switches))
+            ];
+            int activeRankIdx = Array.IndexOf(rankModes, _rankBy);
+            var sortStrip = new SegmentedIconStrip(
+                rankOptions,
+                activeRankIdx >= 0 ? activeRankIdx : 0,
+                _glassBrushes,
+                UiText.Get("排行榜排序"))
             {
-                bool active = mode == _rankBy;
-                var pill = new Button
-                {
-                    Content = UsageStatsFormatters.FormatRankBy(mode),
-                    FontSize = 12,
-                    Height = 28,
-                    Padding = new Thickness(10, 0, 10, 0),
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(1),
-                    Background = active ? _accentSoftBrush : _cardSubtleBrush,
-                    BorderBrush = active ? _borderStrongBrush : _borderBrush,
-                    Foreground = active ? _textPrimaryBrush : _textSecondaryBrush
-                };
-                var captured = mode;
-                pill.Click += (_, _) =>
-                {
-                    if (_rankBy == captured) return;
-                    UiSoundService.Shared.Play(UiSoundCue.Tap);
-                    _rankBy = captured;
-                    _insights = _options.BuildInsights(_rankBy);
-                    RenderActiveTab(keepScroll: true);
-                };
-                sortPills.Children.Add(pill);
-            }
-            Grid.SetColumn(sortPills, 1);
-            lbHeader.Children.Add(sortPills);
+                MinWidth = 312
+            };
+            sortStrip.SelectionChanged += idx =>
+            {
+                var chosen = rankModes[idx];
+                if (_rankBy == chosen) return;
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                _rankBy = chosen;
+                _insights = _options.BuildInsights(_rankBy);
+                RenderActiveTab(keepScroll: true);
+            };
+            Grid.SetColumn(sortStrip, 1);
+            lbHeader.Children.Add(sortStrip);
         }
         _contentHost.Children.Add(lbHeader);
 
@@ -674,12 +676,16 @@ internal sealed partial class UsageStatsWindow
             .GroupBy(r => r.WallpaperKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().Wallpaper!, StringComparer.OrdinalIgnoreCase);
 
-        _contentHost.Children.Add(new TextBlock
+        var timelineCountText = new TextBlock
         {
             Text = UiText.Format($"最近 {ins.RecentSessions.Count:N0} 段挂图记录（最多保留 {WallpaperUsageTracker.MaxRecentSessions:N0} 条）"),
             FontSize = 12,
-            Foreground = _textSecondaryBrush
-        });
+            Foreground = _textSecondaryBrush,
+            IsTextSelectionEnabled = true
+        };
+        Typography.SetNumeralAlignment(timelineCountText, FontNumeralAlignment.Tabular);
+        RegisterScrolledShadowTarget(timelineCountText);
+        _contentHost.Children.Add(timelineCountText);
 
         foreach (var session in ins.RecentSessions)
         {
@@ -727,7 +733,8 @@ internal sealed partial class UsageStatsWindow
                     + UiText.Format($"挂图 {UsageStatsFormatters.FormatDurationCompact(session.CalendarSpanSeconds)} · 亮屏 {UsageStatsFormatters.FormatDurationCompact(session.ActiveScreenSeconds)}"),
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             Typography.SetNumeralAlignment(timelineMeta, FontNumeralAlignment.Tabular);
             info.Children.Add(timelineMeta);
@@ -875,13 +882,16 @@ internal sealed partial class UsageStatsWindow
         _contentHost.Children.Add(grid);
         if (ins.NeverUsedWallpapers.Count > limit)
         {
-            _contentHost.Children.Add(new TextBlock
+            var unusedFoot = new TextBlock
             {
                 Text = UiText.Format($"已展示前 {limit} 张 / 共 {ins.NeverUsedWallpapers.Count:N0} 张从未挂过的壁纸"),
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
                 HorizontalAlignment = HorizontalAlignment.Center
-            });
+            };
+            Typography.SetNumeralAlignment(unusedFoot, FontNumeralAlignment.Tabular);
+            RegisterScrolledShadowTarget(unusedFoot);
+            _contentHost.Children.Add(unusedFoot);
         }
     }
 
@@ -918,7 +928,7 @@ internal sealed partial class UsageStatsWindow
             Margin = new Thickness(24, 36, 24, 36),
             Children =
             {
-                new FontIcon { Glyph = glyph, FontSize = 32, Foreground = _textSecondaryBrush, Opacity = 0.7, HorizontalAlignment = HorizontalAlignment.Center },
+                new FontIcon { Glyph = glyph, FontSize = 32, Foreground = _textSecondaryBrush, HorizontalAlignment = HorizontalAlignment.Center },
                 new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, LineHeight = 21, Foreground = _textPrimaryBrush, HorizontalAlignment = HorizontalAlignment.Center },
                 new TextBlock { Text = subtitle, FontSize = 12, LineHeight = 18, Foreground = _textSecondaryBrush, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 }
             }

@@ -4896,6 +4896,13 @@
     "四周": "Edges",
     "全屏": "Full",
     "水平": "Horizontal",
-    "垂直": "Vertical"
+    "垂直": "Vertical",
+    "切换到第 1–6 个标签页": "Switch directly to tab 1–6",
+    "循环切换标签页": "Cycle through tabs",
+    "延迟": "Delay",
+    "排行榜排序": "Leaderboard sort",
+    "体检分类": "Health category",
+    "导入方式": "Import mode",
+    "素材筛选": "Asset filter"
   }
 }

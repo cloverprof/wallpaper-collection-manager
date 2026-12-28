@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -118,25 +119,24 @@ internal sealed partial class UsageStatsWindow
         };
         header.Children.Add(titleStack);
 
-        var toggle = new ToggleSwitch
+        var autoBackupTile = new ToggleTileCard(
+            UiText.Get("自动备份"),
+            defaultValue: true,
+            initialValue: prefs.AutoBackupEnabled,
+            _glassBrushes)
         {
-            IsOn = prefs.AutoBackupEnabled,
-            OnContent = "",
-            OffContent = "",
-            MinWidth = 0,
-            Width = 46,
+            MinWidth = 172,
             VerticalAlignment = VerticalAlignment.Center,
             IsEnabled = !_isVaultBusy
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, UiText.Get("自动备份"));
-        toggle.Toggled += (_, _) =>
+        autoBackupTile.Toggled += isOn =>
         {
-            SaveVaultAppearancePatch(p => p with { AutoBackupEnabled = toggle.IsOn });
+            SaveVaultAppearancePatch(p => p with { AutoBackupEnabled = isOn });
             UiSoundService.Shared.Play(UiSoundCue.Tap);
             RenderActiveTab(keepScroll: true);
         };
-        Grid.SetColumn(toggle, 1);
-        header.Children.Add(toggle);
+        Grid.SetColumn(autoBackupTile, 1);
+        header.Children.Add(autoBackupTile);
         body.Children.Add(header);
 
         string latestInfo = latest is not null
@@ -148,9 +148,20 @@ internal sealed partial class UsageStatsWindow
             FontSize = 12,
             LineHeight = 18,
             Foreground = _textPrimaryBrush,
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
         };
         Typography.SetNumeralAlignment(latestInfoBlock, FontNumeralAlignment.Tabular);
+        var backupDirBlock = new TextBlock
+        {
+            Text = vault.AutoBackupDirectory,
+            FontSize = 12,
+            LineHeight = 18,
+            Foreground = _textSecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true
+        };
+        ToolTipService.SetToolTip(backupDirBlock, vault.AutoBackupDirectory);
         body.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8),
@@ -162,7 +173,7 @@ internal sealed partial class UsageStatsWindow
                 Children =
                 {
                     latestInfoBlock,
-                    new TextBlock { Text = vault.AutoBackupDirectory, FontSize = 12, Foreground = _textSecondaryBrush, TextTrimming = TextTrimming.CharacterEllipsis }
+                    backupDirBlock
                 }
             }
         });
@@ -251,7 +262,8 @@ internal sealed partial class UsageStatsWindow
             FontSize = 12,
             LineHeight = 18,
             Foreground = _textSecondaryBrush,
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
         };
         Typography.SetNumeralAlignment(headlineBlock, FontNumeralAlignment.Tabular);
         body.Children.Add(headlineBlock);
@@ -295,25 +307,38 @@ internal sealed partial class UsageStatsWindow
         }
         body.Children.Add(metricsGrid);
 
-        // Merge vs Replace mode selector
-        var mergeRadio = new RadioButton
+        // Merge vs Replace mode selector (Studio V2 SegmentedIconStrip)
+        var importModeStrip = new SegmentedIconStrip(
+            [
+                new SegmentedOption(UiText.Get("合并导入")),
+                new SegmentedOption(UiText.Get("完整覆盖"))
+            ],
+            _pendingImportMode == VaultImportMode.Merge ? 0 : 1,
+            _glassBrushes,
+            UiText.Get("导入方式"))
         {
-            Content = UiText.Get("合并导入（推荐）：保留本机数据，合并规则、标签、视图与统计"),
-            GroupName = "VaultImportModeGroup",
-            IsChecked = _pendingImportMode == VaultImportMode.Merge,
-            FontSize = 12
+            MaxWidth = 320,
+            HorizontalAlignment = HorizontalAlignment.Left
         };
-        var replaceRadio = new RadioButton
+        var importModeDesc = new TextBlock
         {
-            Content = UiText.Get("完整覆盖：以迁移包内容完全替换当前个人数据（适合新机还原或回滚）"),
-            GroupName = "VaultImportModeGroup",
-            IsChecked = _pendingImportMode == VaultImportMode.Replace,
-            FontSize = 12
+            Text = _pendingImportMode == VaultImportMode.Merge
+                ? UiText.Get("合并导入（推荐）：保留本机数据，合并规则、标签、视图与统计")
+                : UiText.Get("完整覆盖：以迁移包内容完全替换当前个人数据（适合新机还原或回滚）"),
+            FontSize = 12,
+            LineHeight = 18,
+            Foreground = _textSecondaryBrush,
+            TextWrapping = TextWrapping.Wrap
         };
-        mergeRadio.Checked += (_, _) => _pendingImportMode = VaultImportMode.Merge;
-        replaceRadio.Checked += (_, _) => _pendingImportMode = VaultImportMode.Replace;
-
-        body.Children.Add(new StackPanel { Spacing = 4, Children = { mergeRadio, replaceRadio } });
+        importModeStrip.SelectionChanged += idx =>
+        {
+            _pendingImportMode = idx == 0 ? VaultImportMode.Merge : VaultImportMode.Replace;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            importModeDesc.Text = _pendingImportMode == VaultImportMode.Merge
+                ? UiText.Get("合并导入（推荐）：保留本机数据，合并规则、标签、视图与统计")
+                : UiText.Get("完整覆盖：以迁移包内容完全替换当前个人数据（适合新机还原或回滚）");
+        };
+        body.Children.Add(new StackPanel { Spacing = 6, Children = { importModeStrip, importModeDesc } });
 
         body.Children.Add(new TextBlock
         {
@@ -371,18 +396,23 @@ internal sealed partial class UsageStatsWindow
             }
         });
 
+        var extPathBlock = new TextBlock
+        {
+            Text = hasFolder ? prefs.ExtraBackupFolder : UiText.Get("尚未设置外部同步目录"),
+            FontSize = 12,
+            LineHeight = 18,
+            Foreground = hasFolder ? _textPrimaryBrush : _textSecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = hasFolder
+        };
+        if (hasFolder)
+            ToolTipService.SetToolTip(extPathBlock, prefs.ExtraBackupFolder);
         body.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8),
             Background = _cardSubtleBrush,
             Padding = new Thickness(10, 7, 10, 7),
-            Child = new TextBlock
-            {
-                Text = hasFolder ? prefs.ExtraBackupFolder : UiText.Get("尚未设置外部同步目录"),
-                FontSize = 12,
-                Foreground = hasFolder ? _textPrimaryBrush : _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            }
+            Child = extPathBlock
         });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -419,13 +449,15 @@ internal sealed partial class UsageStatsWindow
         System.Collections.Generic.IReadOnlyList<AutoBackupSnapshotInfo> rollbacks)
     {
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new TextBlock
+        var rollbackTitle = new TextBlock
         {
             Text = UiText.Format($"导入前自动回滚快照（{rollbacks.Count} 份）"),
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush
-        });
+        };
+        Typography.SetNumeralAlignment(rollbackTitle, FontNumeralAlignment.Tabular);
+        body.Children.Add(rollbackTitle);
 
         foreach (var snap in rollbacks.Take(5))
         {
@@ -439,7 +471,8 @@ internal sealed partial class UsageStatsWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _textPrimaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             ToolTipService.SetToolTip(nameBlock, snap.FileName);
             var snapMeta = new TextBlock
@@ -447,7 +480,8 @@ internal sealed partial class UsageStatsWindow
                 Text = $"{snap.LastWriteUtc.ToLocalTime():yyyy-MM-dd HH:mm}  ·  {UsageStatsFormatters.FormatBytes(snap.SizeBytes)}",
                 FontSize = 12,
                 Foreground = _textSecondaryBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             Typography.SetNumeralAlignment(snapMeta, FontNumeralAlignment.Tabular);
             var infoStack = new StackPanel

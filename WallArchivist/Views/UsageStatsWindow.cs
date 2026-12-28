@@ -14,11 +14,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -61,11 +63,14 @@ internal sealed partial class UsageStatsWindow : Window
     private const int DefaultHeightDip = 680;
     private const int MinWidthDip = 700;
     private const int MinHeightDip = 520;
+    private const int MaxShadowTargets = 16;
 
     private readonly UsageStatsWindowOptions _options;
     private readonly nint _hwnd;
     private readonly OverlappedPresenter _presenter;
     private readonly Grid _root;
+    private readonly Border _headerScrimLayer;
+    private readonly Border _footerScrimLayer;
     private readonly Grid _titleDragRegion;
     private readonly TextBlock _titleText;
     private readonly Border _livePill;
@@ -92,6 +97,12 @@ internal sealed partial class UsageStatsWindow : Window
     private readonly SemaphoreSlim _gifDecodeGate = new(3, 3);
     private readonly DispatcherTimer _liveRefreshTimer;
     private readonly Random _random = new();
+    private readonly GlassControlBrushes _glassBrushes = new();
+    private readonly List<TextBlock> _fixedShadowTargets = [];
+    private readonly List<TextBlock> _scrolledShadowTargets = [];
+    private readonly List<Border> _rimCards = [];
+    private readonly double[] _tabScrollOffsets = new double[6];
+    private int _tabWheelAccum;
 
     private CancellationTokenSource? _decodeCts;
     private int _renderGeneration;
@@ -106,6 +117,12 @@ internal sealed partial class UsageStatsWindow : Window
     private bool _isVaultBusy;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private SecondaryGlassSurfacePalette _currentPalette;
+    private TextShadowHelper? _textShadowHelper;
+    private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _headerScrimBrush;
+    private LinearGradientBrush? _footerScrimBrush;
+    private Brush _activeRimBrush;
 
     private UsageStatsTab _activeTab = UsageStatsTab.Overview;
     private UsageRankBy _rankBy = UsageRankBy.Composite;
@@ -135,7 +152,6 @@ internal sealed partial class UsageStatsWindow : Window
     private SolidColorBrush _dangerBrush = new(Color.FromArgb(255, 248, 113, 113));
     private SolidColorBrush _dangerSoftBrush = new(Color.FromArgb(44, 248, 113, 113));
     private SolidColorBrush _trackBrush = new(Color.FromArgb(46, 255, 255, 255));
-    private SolidColorBrush _segmentTrackBrush = new(Color.FromArgb(44, 8, 13, 22));
     private readonly SolidColorBrush _sectionHeaderBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _statusBarGlazeBrush = new(Colors.Transparent);
     private SolidColorBrush _transparentBrush = new(Colors.Transparent);
@@ -165,12 +181,24 @@ internal sealed partial class UsageStatsWindow : Window
         WindowMaterialHelper.ApplySharedIcon(this, App.AppIconPath);
 
         ExtendsContentIntoTitleBar = true;
+        _activeRimBrush = _borderBrush;
 
         _root = new Grid();
+        Typography.SetNumeralAlignment(_root, FontNumeralAlignment.Tabular);
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title bar
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Tabs
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
+
+        // Adaptive translucent scrim behind title bar + tab strip
+        _headerScrimLayer = new Border
+        {
+            IsHitTestVisible = false,
+            Background = _transparentBrush
+        };
+        Grid.SetRow(_headerScrimLayer, 0);
+        Grid.SetRowSpan(_headerScrimLayer, 2);
+        _root.Children.Add(_headerScrimLayer);
 
         // Custom title bar row: left drag region + right non-drag actions (Refresh + Spotlight Tour)
         var titleBarRow = new Grid { Height = 44 };
@@ -239,8 +267,8 @@ internal sealed partial class UsageStatsWindow : Window
 
         _refreshButton = new Button
         {
-            Height = 30,
-            Padding = new Thickness(9, 0, 9, 0),
+            Height = 32,
+            Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(0),
             Background = _transparentBrush,
@@ -315,6 +343,7 @@ internal sealed partial class UsageStatsWindow : Window
             Margin = new Thickness(20, 2, 20, 10),
             Child = _tabStrip
         };
+        _tabSegmentTrack.PointerWheelChanged += OnTabStripPointerWheelChanged;
 
         var tabBar = new Border
         {
@@ -354,15 +383,16 @@ internal sealed partial class UsageStatsWindow : Window
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_quickFindCount, FontNumeralAlignment.Tabular);
         _quickFindCloseButton = new Button
         {
-            Width = 28,
-            Height = 28,
+            Width = 32,
+            Height = 32,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(0),
             Background = _transparentBrush,
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }
         };
         AutomationProperties.SetName(_quickFindCloseButton, UiText.Get("关闭查找栏"));
         _quickFindCloseButton.Click += (_, _) => CloseQuickFind();
@@ -407,13 +437,23 @@ internal sealed partial class UsageStatsWindow : Window
         Grid.SetRow(bodyStack, 2);
         _root.Children.Add(bodyStack);
 
-        // Footer status bar
+        // Footer status bar with adaptive edge scrim
+        _footerScrimLayer = new Border
+        {
+            IsHitTestVisible = false,
+            Background = _transparentBrush
+        };
+        Grid.SetRow(_footerScrimLayer, 3);
+        _root.Children.Add(_footerScrimLayer);
+
         _statusText = new TextBlock
         {
             FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            IsTextSelectionEnabled = true
         };
+        Typography.SetNumeralAlignment(_statusText, FontNumeralAlignment.Tabular);
         _statusBar = new Border
         {
             Padding = new Thickness(20, 9, 20, 10),
@@ -422,6 +462,10 @@ internal sealed partial class UsageStatsWindow : Window
         };
         Grid.SetRow(_statusBar, 3);
         _root.Children.Add(_statusBar);
+
+        _fixedShadowTargets.Add(_titleText);
+        _fixedShadowTargets.Add(_livePillText);
+        _fixedShadowTargets.Add(_statusText);
 
         Content = _root;
 
@@ -475,11 +519,18 @@ internal sealed partial class UsageStatsWindow : Window
         }
         if (_activeTab != tab)
         {
-            _activeTab = tab;
-            UpdateTabStyles();
-            RenderActiveTab(keepScroll: false);
+            SwitchToTab(tab, restoreTabScroll: false);
         }
         WindowMaterialHelper.BringToFront(this);
+    }
+
+    private void SwitchToTab(UsageStatsTab tab, bool restoreTabScroll = true)
+    {
+        if (_isClosed || _activeTab == tab) return;
+        _tabScrollOffsets[(int)_activeTab] = _contentScroll.VerticalOffset;
+        _activeTab = tab;
+        UpdateTabStyles();
+        RenderActiveTab(keepScroll: false, restoreTabScroll: restoreTabScroll);
     }
 
     private void HideForReuse()
@@ -491,6 +542,11 @@ internal sealed partial class UsageStatsWindow : Window
         CancelDecodes();
         ClearTrackedImages();
         CloseQuickFind();
+        _textShadowHelper?.Clear();
+        _scrolledShadowTargets.Clear();
+        _rimCards.Clear();
+        Array.Clear(_tabScrollOffsets);
+        _tabWheelAccum = 0;
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
@@ -516,9 +572,10 @@ internal sealed partial class UsageStatsWindow : Window
 
     private void AddTabButton(UsageStatsTab tab, string glyph, string label)
     {
+        int shortcutNumber = (int)tab + 1;
         var btn = new Button
         {
-            Height = 28,
+            Height = 32,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 0, 10, 0),
             BorderThickness = new Thickness(1),
@@ -533,16 +590,29 @@ internal sealed partial class UsageStatsWindow : Window
                 }
             }
         };
+        AutomationProperties.SetName(btn, label);
+        ToolTipService.SetToolTip(btn, UiText.Format($"{label}  Alt+{shortcutNumber}"));
         btn.Click += (_, _) =>
         {
             if (_activeTab == tab) return;
             UiSoundService.Shared.Play(UiSoundCue.Tap);
-            _activeTab = tab;
-            UpdateTabStyles();
-            RenderActiveTab(keepScroll: false);
+            SwitchToTab(tab);
         };
         _tabButtons[tab] = btn;
         _tabStrip.Children.Add(btn);
+    }
+
+    private void OnTabStripPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isClosed || _tourController.IsActive) return;
+        int delta = e.GetCurrentPoint(_tabSegmentTrack).Properties.MouseWheelDelta;
+        int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, (int)_activeTab, 6);
+        if (next != (int)_activeTab)
+        {
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            SwitchToTab((UsageStatsTab)next);
+        }
+        e.Handled = true;
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -587,9 +657,18 @@ internal sealed partial class UsageStatsWindow : Window
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(themes, this);
         _lastThemeSignature = signature;
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        _currentPalette = palette;
         _isLight = palette.IsLight;
         _lastHighContrast = themes.IsHighContrast;
         Color accent = GetThemeAccentColor(themes);
+
+        _glassBrushes.Update(
+            palette,
+            accent,
+            themes.IsHighContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
 
         WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
         WindowMaterialHelper.SetBrushColor(_cardSubtleBrush, palette.PanelSubtle);
@@ -665,15 +744,25 @@ internal sealed partial class UsageStatsWindow : Window
 
         WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, palette.PanelSubtle);
 
+        var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _glassRimBrush,
+            palette.IsTranslucent && !themes.IsHighContrast,
+            _isLight,
+            _borderBrush);
+        _activeRimBrush = chromeRim;
+
+        bool useScrim = palette.IsTranslucent && !themes.IsHighContrast;
+        _headerScrimLayer.Background = useScrim
+            ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _headerScrimBrush, palette, bottomToTop: false) ?? _transparentBrush
+            : _transparentBrush;
+        _footerScrimLayer.Background = useScrim
+            ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush
+            : _transparentBrush;
+
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;
-        _segmentTrackBrush.Color = themes.IsHighContrast
-            ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle)
-            : _isLight
-                ? Color.FromArgb(24, 15, 23, 42)
-                : (signature.Material.LiveGlassAttached ? Color.FromArgb(52, 8, 13, 22) : Color.FromArgb(40, 255, 255, 255));
-        _tabSegmentTrack.Background = _segmentTrackBrush;
-        _tabSegmentTrack.BorderBrush = _borderBrush;
+        _tabSegmentTrack.Background = _glassBrushes.Card;
+        _tabSegmentTrack.BorderBrush = _activeRimBrush;
         _tabBarBorder.BorderBrush = _borderBrush;
         _statusBar.Background = _statusBarGlazeBrush;
         _statusBar.BorderBrush = _borderBrush;
@@ -686,11 +775,40 @@ internal sealed partial class UsageStatsWindow : Window
         _refreshButton.BorderBrush = _transparentBrush;
         _refreshButton.Foreground = _textPrimaryBrush;
 
+        for (int i = 0; i < _rimCards.Count; i++)
+            _rimCards[i].BorderBrush = _activeRimBrush;
+
         WindowMaterialHelper.ApplyTitleBarColors(this, _textPrimaryBrush.Color);
         _tourChrome.UpdateTheme(_textPrimaryBrush.Color, _accentBrush);
 
         UpdateTabStyles();
+        RefreshReadabilityTextShadows(themes);
         return true;
+    }
+
+    private void RefreshReadabilityTextShadows(ThemeService? themes = null)
+    {
+        if (_isClosed || _isHidden || _root.XamlRoot is null) return;
+        themes ??= ThemeService.Active;
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(themes, _currentPalette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            _root,
+            "UsageStatsTextShadowHost",
+            readability,
+            _fixedShadowTargets,
+            _contentScroll,
+            _scrolledShadowTargets,
+            insertIndex: 0);
+        if (_root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "UsageStatsTextShadowHost") is { } host)
+            Grid.SetRowSpan(host, 4);
+    }
+
+    private void RegisterScrolledShadowTarget(TextBlock target)
+    {
+        if (_fixedShadowTargets.Count + _scrolledShadowTargets.Count >= MaxShadowTargets)
+            return;
+        _scrolledShadowTargets.Add(target);
     }
 
     private void OnRootLoaded(object sender, RoutedEventArgs e)
@@ -701,6 +819,7 @@ internal sealed partial class UsageStatsWindow : Window
         UpdateHeaderActionsRightMargin();
         _tourChrome.UpdateCompactMode(_root.ActualWidth < 820);
         _tourChrome.ScheduleFirstVisitHintIfUnseen();
+        RefreshReadabilityTextShadows();
     }
 
     private void UpdateHeaderActionsRightMargin()
@@ -771,9 +890,10 @@ internal sealed partial class UsageStatsWindow : Window
         foreach (var (tab, btn) in _tabButtons)
         {
             bool active = tab == _activeTab;
-            btn.Background = active ? _accentSoftBrush : _transparentBrush;
-            btn.BorderBrush = active ? _borderStrongBrush : _transparentBrush;
-            btn.Foreground = active ? _textPrimaryBrush : _textSecondaryBrush;
+            btn.Background = active ? _glassBrushes.CardOn : _transparentBrush;
+            btn.BorderBrush = active ? _glassBrushes.BorderHover : _transparentBrush;
+            btn.Foreground = active ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
 
@@ -811,15 +931,19 @@ internal sealed partial class UsageStatsWindow : Window
         }
     }
 
-    private void RenderActiveTab(bool keepScroll)
+    private void RenderActiveTab(bool keepScroll, bool restoreTabScroll = false)
     {
         if (_isClosed) return;
-        double savedOffset = keepScroll ? _contentScroll.VerticalOffset : 0;
+        double savedOffset = keepScroll
+            ? _contentScroll.VerticalOffset
+            : (restoreTabScroll ? _tabScrollOffsets[(int)_activeTab] : 0);
 
         if (_activeTab != UsageStatsTab.Health)
             CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
+        _scrolledShadowTargets.Clear();
+        _rimCards.Clear();
         _healthLoadingText = null;
         _kpiGrid = null;
         _kpiCards = null;
@@ -849,10 +973,11 @@ internal sealed partial class UsageStatsWindow : Window
         }
 
         UpdateFooterStatus();
+        RefreshReadabilityTextShadows();
 
-        if (!keepScroll)
+        if (savedOffset <= 0)
             _contentScroll.ChangeView(null, 0, null, disableAnimation: true);
-        else if (savedOffset > 0)
+        else
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (!_isClosed)
@@ -897,15 +1022,21 @@ internal sealed partial class UsageStatsWindow : Window
         }
     }
 
-    private Border CreateCard(UIElement child, Thickness? padding = null, bool subtle = false, SolidColorBrush? borderOverride = null) => new()
+    private Border CreateCard(UIElement child, Thickness? padding = null, bool subtle = false, SolidColorBrush? borderOverride = null)
     {
-        CornerRadius = new CornerRadius(12),
-        Background = subtle ? _cardSubtleBrush : _cardBrush,
-        BorderBrush = borderOverride ?? _borderBrush,
-        BorderThickness = new Thickness(1),
-        Padding = padding ?? new Thickness(14, 12, 14, 12),
-        Child = child
-    };
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Background = subtle ? _cardSubtleBrush : _cardBrush,
+            BorderBrush = borderOverride ?? _activeRimBrush,
+            BorderThickness = new Thickness(1),
+            Padding = padding ?? new Thickness(14, 12, 14, 12),
+            Child = child
+        };
+        if (borderOverride is null)
+            _rimCards.Add(card);
+        return card;
+    }
 
     private FrameworkElement BuildThumbnailBox(WallpaperInfo? wallpaper, double width, double height, int generation, CancellationToken token)
     {
@@ -914,7 +1045,6 @@ internal sealed partial class UsageStatsWindow : Window
             Glyph = "\uE91B",
             FontSize = Math.Max(14, height * 0.34),
             Foreground = _textSecondaryBrush,
-            Opacity = 0.55,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1199,11 +1329,16 @@ internal sealed partial class UsageStatsWindow : Window
         _root.Loaded -= OnRootLoaded;
         _root.SizeChanged -= OnRootSizeChanged;
         _root.PreviewKeyDown -= OnRootPreviewKeyDown;
+        _tabSegmentTrack.PointerWheelChanged -= OnTabStripPointerWheelChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed -= OnTrackerChanged;
         _tourController.Dispose();
         _tourChrome.Dispose();
+        _textShadowHelper?.Dispose();
+        _textShadowHelper = null;
+        _scrolledShadowTargets.Clear();
+        _rimCards.Clear();
         CancelHealthScan();
         CancelDecodes();
         ClearTrackedImages();
@@ -1225,6 +1360,8 @@ internal sealed partial class UsageStatsWindow : Window
             e.Handled = true;
             _ = ShortcutHelpDialog.ShowAsync(_root.XamlRoot, "使用统计与备份",
             [
+                ("Alt + 1..6", "切换到第 1–6 个标签页"),
+                ("Ctrl + Tab", "循环切换标签页"),
                 ("Ctrl + F", "打开并聚焦当前页查找栏"),
                 ("Enter", "在查找栏内跳转到下一处匹配"),
                 ("Esc", "关闭查找栏或关闭统计窗口"),
@@ -1233,6 +1370,41 @@ internal sealed partial class UsageStatsWindow : Window
             return;
         }
         bool ctrl = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & CoreVirtualKeyStates.Down) != 0;
+        bool alt = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & CoreVirtualKeyStates.Down) != 0;
+        bool shift = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+        if (alt && !ctrl && !_tourController.IsActive)
+        {
+            int targetIdx = e.Key switch
+            {
+                VirtualKey.Number1 or VirtualKey.NumberPad1 => 0,
+                VirtualKey.Number2 or VirtualKey.NumberPad2 => 1,
+                VirtualKey.Number3 or VirtualKey.NumberPad3 => 2,
+                VirtualKey.Number4 or VirtualKey.NumberPad4 => 3,
+                VirtualKey.Number5 or VirtualKey.NumberPad5 => 4,
+                VirtualKey.Number6 or VirtualKey.NumberPad6 => 5,
+                _ => -1
+            };
+            if (targetIdx >= 0)
+            {
+                if (_root.XamlRoot is { } xr && VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count > 0) return;
+                e.Handled = true;
+                if ((int)_activeTab != targetIdx)
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    SwitchToTab((UsageStatsTab)targetIdx);
+                }
+                return;
+            }
+        }
+        if (ctrl && !alt && e.Key == VirtualKey.Tab && !_tourController.IsActive)
+        {
+            if (_root.XamlRoot is { } xr && VisualTreeHelper.GetOpenPopupsForXamlRoot(xr).Count > 0) return;
+            e.Handled = true;
+            int nextIdx = ((int)_activeTab + (shift ? 5 : 1)) % 6;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            SwitchToTab((UsageStatsTab)nextIdx);
+            return;
+        }
         if (ctrl && e.Key == VirtualKey.F)
         {
             if (_tourController.IsActive) return;

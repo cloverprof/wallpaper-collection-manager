@@ -674,6 +674,7 @@ WallArchivist.ClassificationChecks.WaveM14TrayAndRelayChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14NowPlayingAndCopyChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14StudioV2UxChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14DialogsAndBiliUxChecks.Run(Check);
+WallArchivist.ClassificationChecks.V14StatsAndExportUxChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)
