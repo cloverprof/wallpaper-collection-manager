@@ -44,8 +44,10 @@ internal sealed class DesktopGlass
         && RuntimeInformation.ProcessArchitecture == Architecture.X64 && File.Exists(Path.Combine(AppContext.BaseDirectory, Module));
     private readonly DesktopGlassSessionState _state = new();
     private DispatcherTimer? _watch;
+    private bool _windowActive = true;
     internal event Action? Changed;
     internal bool Attached => _state.Attached;
+    internal bool WatchParked => _state.WatchParked;
     internal int Status => _state.ReportedStatus;
 
     internal bool Apply(
@@ -92,9 +94,23 @@ internal sealed class DesktopGlass
                     return false;
                 }
             }
-            if (!isNewWindow && !wasSuspended) return true;
             bool isForeground = GetForegroundWindow() == handle;
-            EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground));
+            _windowActive = isForeground;
+            if (!isNewWindow && !wasSuspended)
+            {
+                if (_watch is null && !ShouldParkCurrentWatch(handle, _state.Status, isForeground))
+                    EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground));
+                return true;
+            }
+            if (ShouldParkCurrentWatch(handle, _state.Status, isForeground))
+            {
+                StopWatch();
+                _state.ParkWatch();
+            }
+            else
+            {
+                EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground));
+            }
             return true;
         }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -103,6 +119,52 @@ internal sealed class DesktopGlass
             Stop(true);
             return false;
         }
+    }
+
+    internal void InvalidateAppliedCache() => _state.InvalidateAppliedCache();
+
+    /// <summary>
+    /// Parks steady-state polling when the window loses focus or is occluded, and wakes
+    /// immediately on reactivation with a read-only <c>wa_glass_status</c> check (zero GPU re-blur).
+    /// </summary>
+    internal void SetWindowActive(bool active)
+    {
+        _windowActive = active;
+        nint window = _state.Window;
+        if (window == 0 || _state.Failed || _state.Suspended) return;
+
+        if (!active)
+        {
+            if (ShouldParkCurrentWatch(window, _state.Status, isActive: false))
+            {
+                StopWatch();
+                _state.ParkWatch();
+            }
+            else if (_watch is not null)
+            {
+                SetWatchInterval(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: false));
+            }
+            return;
+        }
+
+        if (_state.WatchParked)
+        {
+            int state = wa_glass_status(window);
+            bool handled = _state.ResumeWatch(state, out bool statusChanged, out bool failedNow, out nint detachedWindow);
+            if (failedNow)
+            {
+                StopWatch();
+                TryDetachNative(detachedWindow);
+                Changed?.Invoke();
+                return;
+            }
+            EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
+            if (handled && statusChanged)
+                Changed?.Invoke();
+            return;
+        }
+
+        EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
     }
 
     private void EnsureWatchStarted(int intervalMs)
@@ -152,12 +214,60 @@ internal sealed class DesktopGlass
             Changed?.Invoke();
             return;
         }
-        SetWatchInterval(DesktopGlassWatchPolicy.ComputeIntervalMs(state, isForeground));
+        bool isActive = isForeground || _windowActive;
+        if (ShouldParkCurrentWatch(window, state, isActive))
+        {
+            StopWatch();
+            _state.ParkWatch();
+        }
+        else
+        {
+            SetWatchInterval(DesktopGlassWatchPolicy.ComputeIntervalMs(state, isForeground));
+        }
         if (handled && statusChanged)
             Changed?.Invoke();
     }
 
+    private static bool ShouldParkCurrentWatch(nint hwnd, int status, bool isActive)
+    {
+        bool minimizedOrHidden = hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd);
+        bool occluded = !isActive && !minimizedOrHidden && IsFullyOccludedByForeground(hwnd);
+        return DesktopGlassWatchPolicy.ShouldParkTimer(status, isActive, minimizedOrHidden, occluded);
+    }
+
+    private static bool IsFullyOccludedByForeground(nint hwnd)
+    {
+        nint fg = GetForegroundWindow();
+        if (fg == 0 || fg == hwnd || !IsWindowVisible(fg) || IsIconic(fg))
+            return false;
+        nint exStyle = GetWindowLongPtr(fg, GwlExStyle);
+        const long WsExTransparent = 0x00000020L;
+        const long WsExLayered = 0x00080000L;
+        if ((exStyle & (WsExTransparent | WsExLayered)) != 0)
+            return false;
+        if (!GetWindowRect(hwnd, out var targetRect) || !GetWindowRect(fg, out var fgRect))
+            return false;
+        return DesktopGlassOcclusionMath.IsFullyOccluded(
+            new WindowBoundsRect(targetRect.Left, targetRect.Top, targetRect.Right, targetRect.Bottom),
+            new WindowBoundsRect(fgRect.Left, fgRect.Top, fgRect.Right, fgRect.Bottom));
+    }
+
+    private const int GwlExStyle = -20;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(nint hWnd);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(nint hWnd);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hWnd, out NativeRect lpRect);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
 
     /// <summary>
     /// Stops status polling while preserving the native rf-glass DComp/DXGI target on hidden or

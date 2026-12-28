@@ -442,7 +442,8 @@ internal readonly record struct DesktopGlassStepDecision(
 
 /// <summary>
 /// Deterministic watch-timer polling cadence for <see cref="DesktopGlass"/>.
-/// Uses responsive foreground polling while backing off cleanly when a window is not in the foreground.
+/// Uses responsive foreground polling while backing off cleanly when a window is not in the foreground,
+/// and parks steady-state polling completely when unfocused, minimized/hidden, or fully occluded.
 /// </summary>
 internal static class DesktopGlassWatchPolicy
 {
@@ -454,12 +455,103 @@ internal static class DesktopGlassWatchPolicy
     internal static int ComputeIntervalMs(int status, bool isForeground) => status <= 0
         ? (isForeground ? StartingForegroundIntervalMs : StartingBackgroundIntervalMs)
         : (isForeground ? RunningForegroundIntervalMs : RunningBackgroundIntervalMs);
+
+    /// <summary>
+    /// Returns true when the <see cref="DesktopGlass"/> status watcher can safely stop ticking
+    /// without losing responsiveness (e.g. minimized/hidden, unfocused while already Running,
+    /// or unfocused and fully occluded while Starting). Wakes immediately on window reactivation.
+    /// </summary>
+    internal static bool ShouldParkTimer(int status, bool isActive, bool isMinimizedOrHidden, bool isOccluded) =>
+        isMinimizedOrHidden
+        || (!isActive && status > 0)
+        || (!isActive && isOccluded);
+}
+
+internal readonly record struct WindowBoundsRect(int Left, int Top, int Right, int Bottom)
+{
+    internal int Width => Right - Left;
+    internal int Height => Bottom - Top;
+    internal bool IsValid => Width > 0 && Height > 0;
+}
+
+internal static class DesktopGlassOcclusionMath
+{
+    internal static bool IsFullyOccluded(in WindowBoundsRect target, in WindowBoundsRect foreground) =>
+        target.IsValid
+        && foreground.IsValid
+        && foreground.Left <= target.Left
+        && foreground.Top <= target.Top
+        && foreground.Right >= target.Right
+        && foreground.Bottom >= target.Bottom;
+}
+
+/// <summary>
+/// Tracks visible vs focused secondary live-glass windows so MainWindow only yields while a
+/// secondary live-glass window is actually active in the foreground, and preserves process-wide
+/// freeze-when-behind whenever unfocused secondary windows remain visible side-by-side.
+/// </summary>
+internal sealed class SecondaryLiveGlassCoordinator
+{
+    private readonly HashSet<nint> _visible = [];
+    private nint _focused;
+
+    internal int VisibleCount => _visible.Count;
+    internal bool HasVisibleSecondary => _visible.Count > 0;
+    internal nint FocusedSecondary => _focused;
+    internal bool ShouldYieldMainWindow => _focused != 0 && _visible.Contains(_focused);
+
+    internal bool ContainsVisible(nint hwnd) => hwnd != 0 && _visible.Contains(hwnd);
+    internal bool Contains(nint hwnd) => ContainsVisible(hwnd);
+
+    internal bool RegisterVisible(nint hwnd, bool isFocused)
+    {
+        if (hwnd == 0) return false;
+        _visible.Add(hwnd);
+        if (isFocused)
+            _focused = hwnd;
+        return true;
+    }
+
+    internal void SetFocus(nint hwnd, bool isFocused)
+    {
+        if (hwnd == 0) return;
+        if (isFocused)
+        {
+            if (_visible.Contains(hwnd))
+                _focused = hwnd;
+        }
+        else if (_focused == hwnd)
+        {
+            _focused = 0;
+        }
+    }
+
+    internal bool Unregister(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        bool removed = _visible.Remove(hwnd);
+        if (_focused == hwnd)
+            _focused = 0;
+        return removed;
+    }
+
+    internal void Prune(Func<nint, bool> isAlive)
+    {
+        if (_visible.Count == 0)
+        {
+            _focused = 0;
+            return;
+        }
+        _visible.RemoveWhere(h => h == 0 || !isAlive(h));
+        if (_focused != 0 && !_visible.Contains(_focused))
+            _focused = 0;
+    }
 }
 
 /// <summary>
 /// Pure state machine behind DesktopGlass tracking dedup cache, attachment, capture status,
-/// non-destructive hide/yield suspension, foreground timeout counting, and failure latch for
-/// offline regression testing.
+/// non-destructive hide/yield suspension, focus-parked polling, foreground timeout counting,
+/// and failure latch for offline regression testing.
 /// </summary>
 internal sealed class DesktopGlassSessionState
 {
@@ -469,6 +561,7 @@ internal sealed class DesktopGlassSessionState
     internal int Status { get; private set; }
     internal bool Failed { get; private set; }
     internal bool Suspended { get; private set; }
+    internal bool WatchParked { get; private set; }
     internal int Checks { get; private set; }
     internal DesktopGlassApplyKey? LastApplied { get; private set; }
     internal bool Attached => Window != 0 && !Failed && Status > 0;
@@ -481,6 +574,7 @@ internal sealed class DesktopGlassSessionState
     {
         wasSuspended = Suspended;
         Suspended = false;
+        WatchParked = false;
         LastApplied = key;
         isNewWindow = Window != key.Hwnd;
         if (isNewWindow)
@@ -510,8 +604,55 @@ internal sealed class DesktopGlassSessionState
         }
         Status = nativeStatus;
         Checks = 0;
+        WatchParked = false;
         return true;
     }
+
+    /// <summary>
+    /// Stops steady-state polling while the window is unfocused or occluded without clearing
+    /// <see cref="LastApplied"/> or detaching native targets. Returning focus from an external app
+    /// wakes via read-only <see cref="ResumeWatch"/> with zero GPU blur invalidation.
+    /// </summary>
+    internal bool ParkWatch()
+    {
+        if (Window == 0 || Failed || Suspended) return false;
+        WatchParked = true;
+        Checks = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Resumes from <see cref="ParkWatch"/> using a read-only native <c>wa_glass_status</c> query
+    /// (zero <c>wa_glass_apply</c> / GPU blur churn).
+    /// </summary>
+    internal bool ResumeWatch(int nativeStatus, out bool statusChanged, out bool failedNow, out nint detachedWindow)
+    {
+        statusChanged = false;
+        failedNow = false;
+        detachedWindow = 0;
+        if (Window == 0 || Failed || Suspended) return false;
+        WatchParked = false;
+        Checks = 0;
+        if (nativeStatus < 0)
+        {
+            detachedWindow = Stop(failed: true);
+            failedNow = true;
+            return true;
+        }
+        if (Status != nativeStatus)
+        {
+            Status = nativeStatus;
+            statusChanged = true;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Invalidates the process-global LookParams dedup key without detaching or changing attachment state,
+    /// so the next Apply() re-synchronizes this window's optics once another window has modified rf-glass.
+    /// </summary>
+    internal void InvalidateAppliedCache() => LastApplied = null;
 
     /// <summary>
     /// Pauses status polling while keeping the attached HWND and native DComp/DXGI target warm.
@@ -521,6 +662,7 @@ internal sealed class DesktopGlassSessionState
     {
         if (Window == 0 || Failed) return false;
         Suspended = true;
+        WatchParked = false;
         Checks = 0;
         LastApplied = null;
         return true;
@@ -553,6 +695,7 @@ internal sealed class DesktopGlassSessionState
         Status = 0;
         Failed = failed;
         Suspended = false;
+        WatchParked = false;
         Checks = 0;
         LastApplied = null;
         return previousWindow;

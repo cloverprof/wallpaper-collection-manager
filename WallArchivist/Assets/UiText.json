@@ -1362,6 +1362,7 @@
     "名称或别名": "Name or alias",
     "名称最多 60 个字符。": "Use a name of 60 characters or fewer.",
     "后台冻结玻璃": "Freeze when inactive",
+    "仅主窗启用实时折射": "Live glass on main window only",
     "后台继续下载并关闭": "Continue in background & close",
     "后退或前进浏览历史": "Navigate back or forward in history",
     "后退（Alt+←）": "Back (Alt+←)",

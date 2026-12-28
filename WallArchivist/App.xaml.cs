@@ -515,6 +515,7 @@ namespace WallArchivist
                 foreach (var text in UiText.XamlResources()) Resources[text.Key] = text.Value;
                 window ??= new Window();
                 window.Closed += (_, _) => Cleanup();
+                window.Activated += MainWindow_Activated;
                 window.AppWindow.Closing += MainWindowClosing;
                 window.AppWindow.Changed += AppWindowChanged;
                 _instance.Activated += RedirectedActivation;
@@ -853,6 +854,12 @@ namespace WallArchivist
                 page.SetDesktopFollowActive(true);
                 _ = page.RefreshClassificationOnOpenAsync();
             }
+        }
+
+        private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+        {
+            if (_cleanedUp || _exiting) return;
+            ThemeService.Active.SetMainWindowActive(args.WindowActivationState != WindowActivationState.Deactivated);
         }
 
         private void AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)

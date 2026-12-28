@@ -27,18 +27,24 @@ internal static class WindowMaterialHelper
         public DesktopGlass? LiveGlass;
         public Action? LiveGlassChangedHandler;
         public Action? OnLiveGlassStateChanged;
+        public Action? MainLookAppliedHandler;
+        public Windows.Foundation.TypedEventHandler<object, WindowActivatedEventArgs>? ActivatedHandler;
+        public Windows.Foundation.TypedEventHandler<AppWindow, AppWindowChangedEventArgs>? AppWindowChangedHandler;
         public FrostedBackdrop? CachedFrosted;
         public GlassUnderlay? CachedUnderlay;
         public bool BorderDisabled;
         public bool IsDetached;
         public bool IsSuspended;
+        public bool IsActive = true;
+        public bool LiveGlassEnabled = true;
+        public bool LookInvalidatedByMain;
         public nint Hwnd;
     }
 
     private static readonly ConditionalWeakTable<Window, WindowMaterialCache> WindowCaches = new();
     private static readonly object SharedIconLock = new();
     private static readonly Dictionary<string, (nint Small, nint Big)> SharedIcons = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<nint> ActiveLiveGlassSecondaryWindows = [];
+    private static readonly SecondaryLiveGlassCoordinator ActiveLiveGlassSecondaryWindows = new();
 
     private const uint WmSetIcon = 0x0080;
     private const nuint IconSmall = 0;
@@ -106,27 +112,42 @@ internal static class WindowMaterialHelper
         catch (Exception ex) when (ex is System.IO.IOException or ArgumentException or COMException or InvalidOperationException) { }
     }
 
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
     private static void PruneDeadSecondaryGlassOwners()
     {
-        if (ActiveLiveGlassSecondaryWindows.Count == 0) return;
-        ActiveLiveGlassSecondaryWindows.RemoveWhere(h => h == 0 || !IsWindow(h));
+        ActiveLiveGlassSecondaryWindows.Prune(IsWindow);
     }
 
-    private static bool RegisterActiveLiveGlassSecondary(nint hwnd)
+    private static bool RegisterActiveLiveGlassSecondary(nint hwnd, bool isFocused)
     {
         if (hwnd == 0) return false;
+        if (isFocused)
+            ActiveLiveGlassSecondaryWindows.SetFocus(hwnd, true);
         if (ActiveLiveGlassSecondaryWindows.Contains(hwnd)) return true;
         PruneDeadSecondaryGlassOwners();
-        ActiveLiveGlassSecondaryWindows.Add(hwnd);
-        return true;
+        return ActiveLiveGlassSecondaryWindows.RegisterVisible(hwnd, isFocused);
+    }
+
+    private static void SyncMainWindowGlassYield(ThemeService? theme = null)
+    {
+        PruneDeadSecondaryGlassOwners();
+        try
+        {
+            (theme ?? ThemeService.Active).SetSecondaryLiveGlassYield(
+                ActiveLiveGlassSecondaryWindows.ShouldYieldMainWindow,
+                ActiveLiveGlassSecondaryWindows.HasVisibleSecondary);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
     }
 
     private static bool UnregisterActiveLiveGlassSecondary(nint hwnd)
     {
         if (hwnd == 0) return false;
-        bool removed = ActiveLiveGlassSecondaryWindows.Remove(hwnd);
+        bool removed = ActiveLiveGlassSecondaryWindows.Unregister(hwnd);
         PruneDeadSecondaryGlassOwners();
-        return removed && ActiveLiveGlassSecondaryWindows.Count == 0;
+        return removed;
     }
 
     /// <summary>
@@ -346,6 +367,7 @@ internal static class WindowMaterialHelper
         var cache = WindowCaches.GetOrCreateValue(window);
         cache.IsDetached = false;
         cache.IsSuspended = false;
+        cache.LiveGlassEnabled = enableLiveGlass;
         if (!cache.BorderDisabled)
         {
             WindowChrome.DisableBorder(window);
@@ -358,14 +380,23 @@ internal static class WindowMaterialHelper
         var finish = theme.Finish;
         nint hwnd = cache.Hwnd != 0 ? cache.Hwnd : WinRT.Interop.WindowNative.GetWindowHandle(window);
         cache.Hwnd = hwnd;
+        EnsureLifecycleHooks(window, root, cache);
+
+        bool isMinimizedOrHidden = IsMinimizedOrHidden(window, hwnd);
+        bool isForeground = hwnd != 0 && GetForegroundWindow() == hwnd;
+        if (isForeground)
+            cache.IsActive = true;
+
         bool wantsLiveGlass = enableLiveGlass
             && finish == WindowFinish.Glass
             && theme.Translucent
             && theme.Current.RealtimeGlass
+            && !theme.Current.MainWindowOnlyLiveGlass
             && DesktopGlass.Available;
 
         bool live = false;
-        if (wantsLiveGlass && RegisterActiveLiveGlassSecondary(hwnd))
+        DesktopGlass? glassToStopAfterBackdropSwap = null;
+        if (wantsLiveGlass && !isMinimizedOrHidden && RegisterActiveLiveGlassSecondary(hwnd, isFocused: cache.IsActive))
         {
             var glass = EnsureLiveGlass(window, root, cache);
             var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
@@ -381,25 +412,37 @@ internal static class WindowMaterialHelper
                 forceFreezeBehind: true);
             if (applied)
             {
-                theme.SetSecondaryLiveGlassYield(true);
+                cache.LookInvalidatedByMain = false;
+                if (!cache.IsActive)
+                    glass.SetWindowActive(false);
+                SyncMainWindowGlassYield(theme);
                 live = glass.Status > 0;
             }
             else
             {
-                if (UnregisterActiveLiveGlassSecondary(hwnd))
-                    theme.SetSecondaryLiveGlassYield(false);
+                UnregisterActiveLiveGlassSecondary(hwnd);
+                SyncMainWindowGlassYield(theme);
             }
+        }
+        else if (wantsLiveGlass && isMinimizedOrHidden)
+        {
+            cache.IsSuspended = true;
+            cache.LiveGlass?.Suspend();
+            UnregisterActiveLiveGlassSecondary(hwnd);
+            SyncMainWindowGlassYield(theme);
+            live = cache.LiveGlass is { Status: > 0 };
         }
         else
         {
             if (cache.LiveGlass is { } existingGlass)
-                existingGlass.Stop();
-            if (UnregisterActiveLiveGlassSecondary(hwnd))
-                theme.SetSecondaryLiveGlassYield(false);
+                glassToStopAfterBackdropSwap = existingGlass;
+            UnregisterActiveLiveGlassSecondary(hwnd);
+            SyncMainWindowGlassYield(theme);
         }
 
         var signature = CaptureMaterialSignature(theme, window);
         if (cache.LastSignature == signature
+            && glassToStopAfterBackdropSwap is null
             && ReferenceEquals(window.SystemBackdrop, backdrop)
             && root.RequestedTheme == theme.Mode
             && cache.OwnedRootBrush is not null
@@ -480,6 +523,10 @@ internal static class WindowMaterialHelper
             backdrop = next;
         }
 
+        // Swap to FrostedBackdrop / Solid BEFORE stopping native DComp glass so transitioning
+        // out of live glass (e.g. enabling MainWindowOnlyLiveGlass) never flashes a black frame.
+        glassToStopAfterBackdropSwap?.Stop();
+
         signature = signature with { LiveGlassAttached = live };
         var targetColor = ToWinUiColor(signature.ComputeRootBackgroundColor(finish, liveGlassAttached: live));
         if (cache.OwnedRootBrush is { } owned && ReferenceEquals(root.Background, owned))
@@ -530,9 +577,10 @@ internal static class WindowMaterialHelper
                 {
                     // Clear cached signature so both Sync and the window's theme handler observe the new live-glass state.
                     c.LastSignature = null;
-                    if (c.LiveGlass is { Attached: false, Status: < 0 } && UnregisterActiveLiveGlassSecondary(c.Hwnd))
+                    if (c.LiveGlass is { Attached: false, Status: < 0 })
                     {
-                        ThemeService.Active.SetSecondaryLiveGlassYield(false);
+                        UnregisterActiveLiveGlassSecondary(c.Hwnd);
+                        SyncMainWindowGlassYield();
                     }
                     if (c.OnLiveGlassStateChanged is { } callback)
                     {
@@ -551,7 +599,138 @@ internal static class WindowMaterialHelper
         glass.Changed += handler;
         cache.LiveGlass = glass;
         cache.LiveGlassChangedHandler = handler;
+
+        if (cache.MainLookAppliedHandler is null)
+        {
+            Action mainLookHandler = () =>
+            {
+                if (!weakCache.TryGetTarget(out var c) || c.IsDetached) return;
+                c.LookInvalidatedByMain = true;
+                c.LiveGlass?.InvalidateAppliedCache();
+            };
+            ThemeService.Active.MainGlassLookApplied += mainLookHandler;
+            cache.MainLookAppliedHandler = mainLookHandler;
+        }
+
         return glass;
+    }
+
+    private static bool IsMinimizedOrHidden(Window window, nint hwnd)
+    {
+        try
+        {
+            if (window.AppWindow is { } appWindow)
+            {
+                if (!appWindow.IsVisible)
+                    return true;
+                if (appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        return hwnd != 0 && IsIconic(hwnd);
+    }
+
+    private static void EnsureLifecycleHooks(Window window, Panel root, WindowMaterialCache cache)
+    {
+        var weakWindow = new WeakReference<Window>(window);
+        var weakRoot = new WeakReference<Panel>(root);
+        var weakCache = new WeakReference<WindowMaterialCache>(cache);
+
+        if (cache.ActivatedHandler is null)
+        {
+            Windows.Foundation.TypedEventHandler<object, WindowActivatedEventArgs> onActivated = (_, args) =>
+            {
+                if (!weakCache.TryGetTarget(out var c) || c.IsDetached
+                    || !weakWindow.TryGetTarget(out var w) || !weakRoot.TryGetTarget(out var r))
+                    return;
+
+                bool active = args.WindowActivationState != WindowActivationState.Deactivated;
+                c.IsActive = active;
+                nint hwnd = c.Hwnd;
+                if (hwnd == 0) return;
+
+                if (!active)
+                {
+                    c.LiveGlass?.SetWindowActive(false);
+                    ActiveLiveGlassSecondaryWindows.SetFocus(hwnd, isFocused: false);
+                    SyncMainWindowGlassYield();
+                    return;
+                }
+
+                if (c.IsSuspended || IsMinimizedOrHidden(w, hwnd))
+                    return;
+
+                var theme = ThemeService.Active;
+                bool wantsLive = c.LiveGlassEnabled
+                    && theme.Finish == WindowFinish.Glass
+                    && theme.Translucent
+                    && theme.Current.RealtimeGlass
+                    && !theme.Current.MainWindowOnlyLiveGlass
+                    && DesktopGlass.Available;
+                if (!wantsLive)
+                    return;
+
+                RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
+                if (c.LookInvalidatedByMain || c.LiveGlass is null || !c.LiveGlass.Attached)
+                {
+                    if (c.LiveGlass is { } g)
+                    {
+                        bool light = theme.Mode == ElementTheme.Light;
+                        var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
+                        if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true))
+                            c.LookInvalidatedByMain = false;
+                    }
+                }
+                else
+                {
+                    // Returning focus from an external app (e.g. browser): read-only status sync with zero GPU re-blur.
+                    c.LiveGlass.SetWindowActive(true);
+                }
+                SyncMainWindowGlassYield(theme);
+            };
+            window.Activated += onActivated;
+            cache.ActivatedHandler = onActivated;
+        }
+
+        if (cache.AppWindowChangedHandler is null)
+        {
+            try
+            {
+                if (window.AppWindow is { } appWindow)
+                {
+                    Windows.Foundation.TypedEventHandler<AppWindow, AppWindowChangedEventArgs> onChanged = (sender, args) =>
+                    {
+                        if (!args.DidVisibilityChange && !args.DidPresenterChange) return;
+                        if (!weakCache.TryGetTarget(out var c) || c.IsDetached
+                            || !weakWindow.TryGetTarget(out var w) || !weakRoot.TryGetTarget(out var r))
+                            return;
+
+                        bool minimizedOrHidden = !sender.IsVisible
+                            || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+                        if (minimizedOrHidden)
+                        {
+                            if (!c.IsSuspended)
+                                SuspendForHide(w);
+                        }
+                        else if (c.IsSuspended && c.LiveGlassEnabled)
+                        {
+                            c.IsSuspended = false;
+                            if (c.OnLiveGlassStateChanged is { } callback)
+                                callback();
+                            else
+                            {
+                                SystemBackdrop? current = w.SystemBackdrop;
+                                Sync(w, r, ref current, enableLiveGlass: c.LiveGlassEnabled);
+                            }
+                        }
+                    };
+                    appWindow.Changed += onChanged;
+                    cache.AppWindowChangedHandler = onChanged;
+                }
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        }
     }
 
     /// <summary>
@@ -568,6 +747,7 @@ internal static class WindowMaterialHelper
         {
             hwnd = cache.Hwnd;
             cache.IsSuspended = true;
+            cache.IsActive = false;
             cache.LiveGlass?.Suspend();
         }
 
@@ -576,11 +756,8 @@ internal static class WindowMaterialHelper
             try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        if (UnregisterActiveLiveGlassSecondary(hwnd))
-        {
-            try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
-        }
+        UnregisterActiveLiveGlassSecondary(hwnd);
+        SyncMainWindowGlassYield();
     }
 
     /// <summary>
@@ -600,7 +777,30 @@ internal static class WindowMaterialHelper
             hwnd = cache.Hwnd;
             cache.IsDetached = true;
             cache.IsSuspended = true;
+            cache.IsActive = false;
             cache.OnLiveGlassStateChanged = null;
+            if (cache.ActivatedHandler is { } actHandler)
+            {
+                try { window.Activated -= actHandler; }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                cache.ActivatedHandler = null;
+            }
+            if (cache.AppWindowChangedHandler is { } changedHandler)
+            {
+                try
+                {
+                    if (window.AppWindow is { } appWindow)
+                        appWindow.Changed -= changedHandler;
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                cache.AppWindowChangedHandler = null;
+            }
+            if (cache.MainLookAppliedHandler is { } mainLookHandler)
+            {
+                try { ThemeService.Active.MainGlassLookApplied -= mainLookHandler; }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
+                cache.MainLookAppliedHandler = null;
+            }
             if (cache.LiveGlass is { } glass)
             {
                 if (cache.LiveGlassChangedHandler is { } handler)
@@ -621,11 +821,8 @@ internal static class WindowMaterialHelper
             try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        if (UnregisterActiveLiveGlassSecondary(hwnd))
-        {
-            try { ThemeService.Active.SetSecondaryLiveGlassYield(false); }
-            catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
-        }
+        UnregisterActiveLiveGlassSecondary(hwnd);
+        SyncMainWindowGlassYield();
     }
 
     internal static SolidColorBrush CreateCardBrush(ThemeService theme, bool subtle = false)

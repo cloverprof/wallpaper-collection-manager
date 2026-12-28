@@ -82,22 +82,72 @@ public sealed partial class ThemeService : IThemeService
     private bool _hidden;
     private bool _ready;
     private bool _secondaryGlassYield;
+    private bool _hasVisibleSecondaryGlass;
+    private bool _mainWindowActive = true;
+    private bool _mainLookInvalidatedBySecondary;
     private (bool Extended, bool DarkCaptionInk, Color Bg, Color Fg)? _lastCaptionState;
 
     internal bool SecondaryLiveGlassYielded => _secondaryGlassYield;
+    internal event Action? MainGlassLookApplied;
 
     /// <summary>
     /// Temporarily yields MainWindow's live-glass priority to a foreground secondary window without
     /// detaching MainWindow's rf-glass SwapChain/DComp target or churning SystemBackdrop.
     /// rf-glass freezes behind/covered windows automatically; on resume, MainWindow restores its
-    /// full LookParams and FreezeBehind in-place.
+    /// full LookParams and FreezeBehind in-place once active in the foreground.
     /// </summary>
-    internal void SetSecondaryLiveGlassYield(bool yield)
+    internal void SetSecondaryLiveGlassYield(bool yield, bool hasVisibleSecondary = false)
     {
-        if (_disposed || _secondaryGlassYield == yield) return;
+        if (_disposed) return;
+        bool yieldChanged = _secondaryGlassYield != yield;
+        bool visibleChanged = _hasVisibleSecondaryGlass != hasVisibleSecondary;
         _secondaryGlassYield = yield;
+        _hasVisibleSecondaryGlass = hasVisibleSecondary;
+        if (yield)
+            _mainLookInvalidatedBySecondary = true;
+        if (!yieldChanged && !visibleChanged) return;
         if (_root is not null && _ready)
-            ApplyFinish(_accessibility.HighContrast, Mode == ElementTheme.Light, preserveProcessFreeze: !yield && Current.FreezeBehind);
+        {
+            if (!yield && !_mainWindowActive && Glass.Attached)
+            {
+                // Keep MainWindow's watch parked while unfocused (e.g. user switched to Chrome)
+                // instead of forcing a background wa_glass_apply + GPU blur.
+                Glass.InvalidateAppliedCache();
+                Glass.SetWindowActive(false);
+                return;
+            }
+            ApplyFinish(
+                _accessibility.HighContrast,
+                Mode == ElementTheme.Light,
+                preserveProcessFreeze: !yield && (Current.FreezeBehind || hasVisibleSecondary));
+        }
+    }
+
+    internal void SetMainWindowActive(bool active)
+    {
+        if (_disposed || _mainWindowActive == active) return;
+        _mainWindowActive = active;
+        if (!active)
+        {
+            Glass.SetWindowActive(false);
+            return;
+        }
+        if (_root is null || !_ready || _hidden || _secondaryGlassYield) return;
+        if (Finish == WindowFinish.Glass && Current.RealtimeGlass)
+        {
+            if (_mainLookInvalidatedBySecondary)
+            {
+                _mainLookInvalidatedBySecondary = false;
+                ApplyFinish(
+                    _accessibility.HighContrast,
+                    Mode == ElementTheme.Light,
+                    preserveProcessFreeze: Current.FreezeBehind || _hasVisibleSecondaryGlass);
+            }
+            else
+            {
+                Glass.SetWindowActive(true);
+            }
+        }
     }
 
     internal void StartBackdrop()
@@ -172,7 +222,17 @@ public sealed partial class ThemeService : IThemeService
             bool wantsLive = finish == WindowFinish.Glass && Current.RealtimeGlass && !_hidden && !_secondaryGlassYield;
             // Keep acrylic under the window until the first glass frame is presented.
             // In particular, an entirely covered window need not have a frame yet.
-            bool applySucceeded = wantsLive && Glass.Apply(window, Current, day, preserveProcessFreeze: preserveProcessFreeze);
+            bool applySucceeded = wantsLive && Glass.Apply(
+                window,
+                Current,
+                day,
+                preserveProcessFreeze: preserveProcessFreeze || _hasVisibleSecondaryGlass,
+                forceFreezeBehind: _hasVisibleSecondaryGlass);
+            if (applySucceeded)
+            {
+                _mainLookInvalidatedBySecondary = false;
+                MainGlassLookApplied?.Invoke();
+            }
             var glassStep = DesktopGlassStepDecision.Evaluate(
                 finish, Current.RealtimeGlass, _hidden, _secondaryGlassYield, applySucceeded, Glass.Status);
             bool live = glassStep.UseGlassUnderlay;

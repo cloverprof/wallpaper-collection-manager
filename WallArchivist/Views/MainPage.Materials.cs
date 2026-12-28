@@ -497,7 +497,8 @@ public sealed partial class MainPage
         private readonly List<(FrameworkElement Row, Slider Slider, Func<AppearanceSettings, int> Get)> _mixers = [];
         private readonly ToggleSwitch _live = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
         private readonly ToggleSwitch _freeze = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
-        private Grid _liveRow = null!, _freezeRow = null!;
+        private readonly ToggleSwitch _mainOnlyGlass = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
+        private Grid _liveRow = null!, _freezeRow = null!, _mainOnlyGlassRow = null!;
         private readonly TextBlock _finishHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         private Button _resetMaterials = null!;
         private ToggleButton _railFollowBtn = null!, _railCustomBtn = null!;
@@ -619,6 +620,9 @@ public sealed partial class MainPage
             AutomationProperties.SetName(_freeze, UiText.Get("后台冻结玻璃"));
             _freeze.Toggled += (_, _) => Preview(Current with { FreezeBehind = _freeze.IsOn });
             _materials.Children.Add(_freezeRow = Row(new TextBlock { Text = UiText.Get("后台冻结玻璃"), TextWrapping = TextWrapping.Wrap }, _freeze));
+            AutomationProperties.SetName(_mainOnlyGlass, UiText.Get("仅主窗启用实时折射"));
+            _mainOnlyGlass.Toggled += (_, _) => Preview(Current with { MainWindowOnlyLiveGlass = _mainOnlyGlass.IsOn });
+            _materials.Children.Add(_mainOnlyGlassRow = Row(new TextBlock { Text = UiText.Get("仅主窗启用实时折射"), TextWrapping = TextWrapping.Wrap }, _mainOnlyGlass));
             _resetMaterials = new Button { Content = UiText.Get("恢复材质参数"), HorizontalAlignment = HorizontalAlignment.Stretch };
             _resetMaterials.Click += (_, _) => Preview(Current with { Surface = 38, Tint = 45, Frost = 31, Refraction = 69, Saturation = 62 });
             _materials.Children.Add(_resetMaterials);
@@ -879,9 +883,12 @@ public sealed partial class MainPage
             _finishHint.Text = UiText.Get(hint);
             _live.IsOn = Current.RealtimeGlass;
             _freeze.IsOn = Current.FreezeBehind;
+            _mainOnlyGlass.IsOn = Current.MainWindowOnlyLiveGlass;
             _liveRow.Visibility = Current.Finish == WindowFinish.Glass ? Visibility.Visible : Visibility.Collapsed;
-            _freezeRow.Visibility = Current.Finish == WindowFinish.Glass && Current.RealtimeGlass && DesktopGlass.Available
+            var liveOptionsVisibility = Current.Finish == WindowFinish.Glass && Current.RealtimeGlass && DesktopGlass.Available
                 ? Visibility.Visible : Visibility.Collapsed;
+            _freezeRow.Visibility = liveOptionsVisibility;
+            _mainOnlyGlassRow.Visibility = liveOptionsVisibility;
             SyncGlassMessage();
             for (int i = 0; i < _mixers.Count; i++)
             {

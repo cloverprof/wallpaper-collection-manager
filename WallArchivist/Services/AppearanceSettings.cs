@@ -83,6 +83,7 @@ internal sealed record AppearanceSettings
     public bool RealtimeGlass { get; init; }
     public int Saturation { get; init; } = 62;
     public bool FreezeBehind { get; init; } = true;
+    public bool MainWindowOnlyLiveGlass { get; init; }
     public int Shade { get; init; } = 12;
     public int Pattern { get; init; } = 1;
     internal bool Personal => Scene == SceneTheme.CustomId;
