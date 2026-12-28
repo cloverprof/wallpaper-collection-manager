@@ -134,6 +134,16 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        // Behind-header adaptive edge scrim (rows 0-1)
+        _headerScrimLayer = new Border
+        {
+            IsHitTestVisible = false,
+            Background = TransparentBrush
+        };
+        SetRow(_headerScrimLayer, 0);
+        SetRowSpan(_headerScrimLayer, 2);
+        Children.Add(_headerScrimLayer);
+
         // 1. Header bar (Row 0: thumb + guaranteed >=120 DIP title + compact chrome; Row 1: dedicated status sub-row)
         _headerBar = new Grid
         {
@@ -168,6 +178,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             Text = UiText.Get("壁纸配置"),
             FontSize = 17,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _glassBrushes.TextPrimary,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
@@ -203,8 +214,8 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
             PeekChanged?.Invoke(_peekButton.IsChecked == true ? _headerBar : null);
         };
         headerActions.Children.Add(_peekButton);
-        _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 55, 100, 1, 78, x => $"{x:0}%");
-        ToolTipService.SetToolTip(_surfaceBar, UiText.Get("调节浮窗玻璃底板不透明度（55%–100%），在通透液态玻璃与清晰可读间自由平衡。"));
+        _surfaceBar = new StudioScrubberBar(UiText.Get("面板不透明度"), 0, 100, 1, 40, x => $"{x:0}%", brushes: _glassBrushes);
+        ToolTipService.SetToolTip(_surfaceBar, UiText.Get("调节浮窗玻璃底板浓度（0%–100%）：越低越通透，文字由阴影与卡片底保证可读。"));
         _surfaceBar.Edited += (value, _) =>
         {
             SyncHostSurfaceBackground();
@@ -258,7 +269,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _subtitleText = new TextBlock
         {
             FontSize = 12,
-            Foreground = _studioMutedFgBrush,
+            Foreground = _glassBrushes.TextSecondary,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -396,17 +407,22 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _studioScroll.Content = _sectionsHost;
         SetRow(_studioScroll, 2);
         Children.Add(_studioScroll);
-        SelectWorkspace(Workspace.Frame);
+        _filterBox.Visibility = Visibility.Collapsed;
+        SyncWorkspaceTabTheme();
 
         // 4. Footer bar
         var footerStack = new StackPanel { Spacing = 6 };
         _statusText = new TextBlock
         {
-            FontSize = 12, Foreground = _studioMutedFgBrush,
+            FontSize = 12, Foreground = _glassBrushes.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
             Visibility = Visibility.Collapsed
         };
         footerStack.Children.Add(_statusText);
+
+        _fixedShadowTargets.Add(_titleText);
+        _fixedShadowTargets.Add(_subtitleText);
+        _fixedShadowTargets.Add(_statusText);
 
         var actionGrid = new Grid { ColumnSpacing = 5 };
         actionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -493,16 +509,18 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         actionGrid.Children.Add(moreButton);
 
         footerStack.Children.Add(actionGrid);
-        var footerBorder = new Border
+        _footerBorder = new Border
         {
             BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = FooterBorderBrush,
+            Background = TransparentBrush,
             Padding = new Thickness(12, 8, 12, 10),
             Child = footerStack
         };
-        SetRow(footerBorder, 3);
-        Children.Add(footerBorder);
+        SetRow(_footerBorder, 3);
+        Children.Add(_footerBorder);
 
+        RegisterWorkspaceAccelerators();
         RefreshMonitors();
         SyncPreferencesToUi(_store.GetPreferences());
         ApplyStudioV2ThemeBrushes();
@@ -515,7 +533,9 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         };
         Loaded += (_, _) =>
         {
-            if (_disposed || _tourHintScheduled) return;
+            if (_disposed) return;
+            RefreshReadabilityTextShadows();
+            if (_tourHintScheduled) return;
             _tourHintScheduled = true;
             _tourChrome?.UpdateCompactMode(true);
             UpdateHeaderChromeResponsiveness();
@@ -608,6 +628,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         _tourController = null;
         _tourChrome?.Dispose();
         _tourChrome = null;
+        DetachWiredScrubSources();
+        _workspaceSelector.Clear();
+        _panelTextShadow?.Dispose();
+        _panelTextShadow = null;
+        _fixedShadowTargets.Clear();
+        _scrolledShadowTargets.Clear();
+        _toggleGrids.Clear();
         ResetStudioV2References();
         if (_debounceTimer is not null)
         {
@@ -632,6 +659,7 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (_disposed) return;
         _hidden = true;
         EndPeek();
+        _panelTextShadow?.Clear();
         _debounceTimer?.Stop();
         _loadCts?.Cancel();
         _loadCts?.Dispose();
@@ -652,6 +680,13 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
         if (_thumbImage.Source is null)
             LoadThumbnail(_wallpaper?.PreviewPath ?? _document?.PreviewPath);
         UpdateFxPausedNotice();
+    }
+
+    internal void NotifyHostMaterialChanged()
+    {
+        if (_disposed || _hidden) return;
+        ApplyStudioV2ThemeBrushes();
+        SyncHostSurfaceBackground();
     }
 
     public void SetHostContext(bool isFloatingMode, Func<Window?> hostWindowProvider)
@@ -683,9 +718,10 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
     {
         if (_isFloatingMode)
         {
-            PaintSurface();
+            PaintSurface(applyPanelBackground: true);
             return;
         }
+        PaintSurface(applyPanelBackground: false);
         // When docked inside MainPage's right sidebar, let WallpaperConfigSidebarHost own one continuous
         // theme/glass background from the caption bar (y=0) to bottom so there is no seam at y=44.
         Background = TransparentBrush;
@@ -1207,6 +1243,9 @@ internal sealed partial class WallpaperConfigPanel : Grid, IDisposable
                 || b.Definition.Key.Contains(filter, StringComparison.OrdinalIgnoreCase);
             b.Container.Visibility = condOk && filterOk ? Visibility.Visible : Visibility.Collapsed;
         }
+        for (int i = 0; i < _toggleGrids.Count; i++)
+            _toggleGrids[i].SyncVisibilityFromChildren();
+        UpdateWorkspaceActiveDots();
         if (fullPass || hasFilter) ShowWorkspacePages();
     }
 

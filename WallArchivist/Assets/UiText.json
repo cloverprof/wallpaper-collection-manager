@@ -4835,6 +4835,25 @@
     "B 站触发风控限流（code={0}），已中止剩余 {1} 项清理，请稍后重试。": "Bilibili rate-limit/risk control triggered (code={0}); aborted {1} remaining cleanup items. Please retry later.",
     "已取消执行": "Execution canceled",
     "🏆 {0:N0}": "🏆 {0:N0}",
-    "🏆 精选": "🏆 Approved"
+    "🏆 精选": "🏆 Approved",
+    "调节浮窗玻璃底板浓度（0%–100%）：越低越通透，文字由阴影与卡片底保证可读。": "Adjust floating panel glass tint (0%–100%): lower is clearer, with shadows and card surfaces keeping text legible.",
+    "色温与色调": "Temperature & Tint",
+    "色温 {0}，色调 {1}": "Temperature {0}, Tint {1}",
+    "{0}  Alt+{1}": "{0}  Alt+{1}",
+    "原始对齐参数": "Raw alignment parameters",
+    "X": "X",
+    "Y": "Y",
+    "速度": "Speed",
+    "尺度": "Scale",
+    "角度": "Angle",
+    "间距": "Spacing",
+    "闪烁": "Flicker",
+    "高度": "Height",
+    "底部": "Bottom",
+    "顶部": "Top",
+    "四周": "Edges",
+    "全屏": "Full",
+    "水平": "Horizontal",
+    "垂直": "Vertical"
   }
 }

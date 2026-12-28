@@ -1,124 +1,275 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
+using Windows.System;
 using Windows.UI;
 
 namespace WallArchivist.Views;
 
 internal sealed partial class WallpaperConfigPanel
 {
-    private enum Workspace { Frame, Color, Fx, Props }
+    private const int MaxShadowTargets = 16;
+
+    private enum Workspace { Frame = 0, Color = 1, Fx = 2, Props = 3 }
+
+    private readonly GlassControlBrushes _glassBrushes = new();
+    private SecondaryGlassSurfacePalette _panelPalette;
+    private TextShadowHelper? _panelTextShadow;
+    private LinearGradientBrush? _headerScrim;
+    private LinearGradientBrush? _footerScrim;
+    private Border? _headerScrimLayer;
+    private Border? _footerBorder;
+    private readonly List<TextBlock> _fixedShadowTargets = [];
+    private readonly List<TextBlock> _scrolledShadowTargets = [];
+
     private readonly Dictionary<Workspace, ToggleButton> _tabs = [];
+    private readonly Dictionary<Workspace, Border> _tabActiveDots = [];
     private readonly Dictionary<Workspace, FrameworkElement> _pages = [];
+    private readonly StudioWorkspaceSelector _workspaceSelector = new();
+    private readonly double[] _tabScrollOffsets = new double[4];
+    private int _tabWheelAccum;
+
     private readonly ScrollViewer _studioScroll = new();
     private readonly SolidColorBrush _surface = new();
     private readonly ToggleButton _peekButton;
     private readonly StudioScrubberBar _surfaceBar;
-    private Workspace _workspace;
+    private Workspace _workspace = Workspace.Frame;
     private FrameworkElement? _recipeShelf;
     private FrameworkElement? _fxTourTarget;
-    private StudioScrubberBar? _dragBar;
+    private IScrubSource? _dragSource;
+    private readonly List<(IScrubSource Source, Action<FrameworkElement, bool> Handler)> _wiredScrubSources = [];
+    private readonly List<ToggleTileGrid> _toggleGrids = [];
     private bool _hidden;
     private bool _nativeScrub;
 
     internal event Action<FrameworkElement?>? PeekChanged;
 
-    private void PaintSurface()
+    private void PaintSurface(bool applyPanelBackground = true)
     {
         var theme = ThemeService.Active;
-        var hostWin = _hostWindowProvider?.Invoke();
-        var sig = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, hostWin);
-        var palette = WindowMaterialHelper.ComputeSurfacePalette(sig);
-
-        if (!palette.IsTranslucent || theme.IsHighContrast)
+        var sig = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, _hostWindowProvider?.Invoke());
+        int localSurface = (int)Math.Clamp(Math.Round(_surfaceBar.Value), 0, 100);
+        var local = sig with
         {
-            _surface.Color = WindowMaterialHelper.ToWinUiColor(palette.Panel);
+            Material = sig.Material with
+            {
+                Surface = localSurface,
+                Translucent = !theme.IsHighContrast && sig.Material.Translucent
+            }
+        };
+        var palette = SecondaryGlassSurfacePalette.Compute(local);
+        _panelPalette = palette;
+
+        _surface.Color = WindowMaterialHelper.ToWinUiColor(palette.Panel);
+        if (applyPanelBackground)
             Background = _surface;
+
+        var accent = ResolveAccentColor(theme);
+        _glassBrushes.Update(
+            palette,
+            accent,
+            theme.IsHighContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
+
+        _colorTintPad?.SyncTheme(palette, theme.IsHighContrast);
+
+        bool useScrim = _isFloatingMode && palette.IsTranslucent && !theme.IsHighContrast;
+        if (_headerScrimLayer is not null)
+        {
+            _headerScrimLayer.Background = useScrim
+                ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _headerScrim, palette, bottomToTop: false) ?? TransparentBrush
+                : TransparentBrush;
+        }
+        if (_footerBorder is not null)
+        {
+            _footerBorder.Background = useScrim
+                ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrim, palette, bottomToTop: true) ?? TransparentBrush
+                : TransparentBrush;
+        }
+
+        RefreshReadabilityTextShadows(theme);
+    }
+
+    private static Color ResolveAccentColor(ThemeService theme)
+    {
+        var accent = theme.AccentColor;
+        if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
+            accent = primaryBrush.Color;
+        if (accent.A == 0)
+            accent = ThemeService.Brush("TextPrimaryBrush").Color;
+        return accent;
+    }
+
+    private void RefreshReadabilityTextShadows(ThemeService? theme = null)
+    {
+        if (_disposed || _hidden || XamlRoot is null) return;
+        theme ??= ThemeService.Active;
+        var decision = WindowMaterialHelper.ComputeSecondaryReadability(theme, _panelPalette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _panelTextShadow,
+            this,
+            "StudioTextShadowHost",
+            decision,
+            _fixedShadowTargets,
+            _studioScroll,
+            _scrolledShadowTargets,
+            insertIndex: 0);
+    }
+
+    private void RegisterScrolledShadowTarget(TextBlock target)
+    {
+        if (_fixedShadowTargets.Count + _scrolledShadowTargets.Count >= MaxShadowTargets)
             return;
-        }
-
-        double sliderPct = Math.Clamp(_surfaceBar.Value, 55, 100);
-        double sliderT = (sliderPct - 55.0) / 45.0;
-
-        if (palette.IsLight)
-        {
-            // Light frosted glass: keep clean white-mist readability across 55%..100%
-            byte alpha = (byte)Math.Clamp((int)Math.Round(168 + 87 * sliderT), 168, 255);
-            _surface.Color = Color.FromArgb(alpha, 246, 248, 252);
-        }
-        else if (sig.Material.LiveGlassAttached)
-        {
-            // Dark live liquid glass: harmonize with SecondaryGlassSurfacePalette's deep obsidian tint
-            // while honoring _surfaceBar (55%..100%) so controls and sliders stay razor-sharp over bright wallpapers.
-            byte alpha = (byte)Math.Clamp((int)Math.Round(132 + 123 * sliderT), 132, 255);
-            _surface.Color = Color.FromArgb(alpha, 10, 14, 22);
-        }
-        else
-        {
-            // Dark Acrylic / Blur / Mica translucent fallback
-            byte alpha = (byte)Math.Clamp((int)Math.Round(255 * sliderPct / 100.0), 140, 255);
-            _surface.Color = Color.FromArgb(alpha, 18, 23, 33);
-        }
-        Background = _surface;
+        _scrolledShadowTargets.Add(target);
     }
 
     private Border BuildWorkspaceTabs()
     {
         var strip = new Grid { ColumnSpacing = 2 };
-        void Tab(Workspace page, string name)
+        void Tab(Workspace page, string name, int shortcutNumber)
         {
             strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var labelText = new TextBlock
+            {
+                Text = name,
+                FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var dot = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = _glassBrushes.Accent,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 5, 6, 0),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            var contentGrid = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch
+            };
+            contentGrid.Children.Add(labelText);
+            contentGrid.Children.Add(dot);
+
             var button = new ToggleButton
             {
-                Content = name,
+                Content = contentGrid,
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(2, 0, 2, 0),
+                Padding = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
                 MinHeight = 28,
                 Height = 28,
                 BorderThickness = new Thickness(1),
                 Background = TransparentBrush,
                 BorderBrush = TransparentBrush
             };
-            button.Click += (_, _) => SelectWorkspace(page);
+            ToolTipService.SetToolTip(button, UiText.Format($"{name}  Alt+{shortcutNumber}"));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+            button.Click += (_, _) => SelectWorkspace(page, isManual: true);
             SetColumn(button, _tabs.Count);
             strip.Children.Add(button);
             _tabs.Add(page, button);
+            _tabActiveDots.Add(page, dot);
         }
-        Tab(Workspace.Frame, UiText.Get("构图"));
-        Tab(Workspace.Color, UiText.Get("调色"));
-        Tab(Workspace.Fx, UiText.Get("氛围"));
-        Tab(Workspace.Props, UiText.Get("属性"));
 
-        return new Border
+        Tab(Workspace.Frame, UiText.Get("构图"), 1);
+        Tab(Workspace.Color, UiText.Get("调色"), 2);
+        Tab(Workspace.Fx, UiText.Get("氛围"), 3);
+        Tab(Workspace.Props, UiText.Get("属性"), 4);
+
+        var track = new Border
         {
-            Background = _studioSegmentTrackBgBrush,
-            BorderBrush = _studioSegmentBorderBrush,
+            Height = 32,
+            Background = _glassBrushes.Card,
+            BorderBrush = _glassBrushes.Border,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(2),
             Margin = new Thickness(0, 2, 0, 0),
             Child = strip
         };
+        track.PointerWheelChanged += (_, e) =>
+        {
+            int delta = e.GetCurrentPoint(track).Properties.MouseWheelDelta;
+            int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, (int)_workspace, 4);
+            if (next != (int)_workspace)
+                SelectWorkspace((Workspace)next, isManual: true);
+            e.Handled = true;
+        };
+        return track;
+    }
+
+    private void RegisterWorkspaceAccelerators()
+    {
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+
+        void AddAccel(VirtualKey key, VirtualKeyModifiers modifiers, Action handler)
+        {
+            var acc = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            acc.Invoked += (_, args) =>
+            {
+                if (_disposed || _hidden) return;
+                handler();
+                args.Handled = true;
+            };
+            KeyboardAccelerators.Add(acc);
+        }
+
+        AddAccel(VirtualKey.Number1, VirtualKeyModifiers.Menu, () => SelectWorkspace(Workspace.Frame, isManual: true));
+        AddAccel(VirtualKey.Number2, VirtualKeyModifiers.Menu, () => SelectWorkspace(Workspace.Color, isManual: true));
+        AddAccel(VirtualKey.Number3, VirtualKeyModifiers.Menu, () => SelectWorkspace(Workspace.Fx, isManual: true));
+        AddAccel(VirtualKey.Number4, VirtualKeyModifiers.Menu, () => SelectWorkspace(Workspace.Props, isManual: true));
+        AddAccel(VirtualKey.Tab, VirtualKeyModifiers.Control, () =>
+            SelectWorkspace((Workspace)(((int)_workspace + 1) % 4), isManual: true));
+        AddAccel(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () =>
+            SelectWorkspace((Workspace)(((int)_workspace + 3) % 4), isManual: true));
+        AddAccel(VirtualKey.F, VirtualKeyModifiers.Control, () =>
+        {
+            if (_workspace != Workspace.Props)
+                SelectWorkspace(Workspace.Props, isManual: true);
+            _filterBox.Focus(FocusState.Keyboard);
+            _filterBox.SelectAll();
+        });
     }
 
     private void SyncWorkspaceTabTheme()
     {
-        var activeFg = ThemeService.Brush("TextPrimaryBrush");
         foreach (var (key, button) in _tabs)
         {
             bool active = key == _workspace;
             button.IsChecked = active;
-            button.Background = active ? _studioSegmentActiveBgBrush : TransparentBrush;
-            button.BorderBrush = active ? _studioAccentBorderBrush : TransparentBrush;
-            button.Foreground = active ? activeFg : _studioMutedFgBrush;
+            button.Background = active ? _glassBrushes.CardOn : TransparentBrush;
+            button.BorderBrush = active ? _glassBrushes.BorderHover : TransparentBrush;
+            button.Foreground = active ? _glassBrushes.TextPrimary : _glassBrushes.TextSecondary;
             button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
+    }
+
+    private void UpdateWorkspaceActiveDots()
+    {
+        var dots = StudioWorkspaceDots.Compute(_document?.Properties, _values, _defaultValues, _fxProfile);
+        foreach (var (key, dot) in _tabActiveDots)
+            dot.Visibility = dots.ForTab((StudioWorkspaceTab)(int)key) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AddPage(Workspace page, FrameworkElement element)
@@ -127,14 +278,31 @@ internal sealed partial class WallpaperConfigPanel
         _sectionsHost.Children.Add(element);
     }
 
-    private void SelectWorkspace(Workspace page)
+    private void SelectWorkspace(Workspace page, bool isManual = false, bool resetScroll = false)
     {
+        if (!resetScroll && page != _workspace)
+            _tabScrollOffsets[(int)_workspace] = _studioScroll.VerticalOffset;
+
         _workspace = page;
+        if (isManual && _document is not null)
+            _workspaceSelector.RecordManualSelection(_document.WallpaperFileKey, (StudioWorkspaceTab)(int)page);
+
         if (page != Workspace.Props && _filterBox.Text.Length > 0) _filterBox.Text = "";
         _filterBox.Visibility = page == Workspace.Props ? Visibility.Visible : Visibility.Collapsed;
         SyncWorkspaceTabTheme();
         ShowWorkspacePages();
-        _studioScroll.ChangeView(null, 0, null, true);
+
+        double targetOffset = resetScroll ? 0.0 : _tabScrollOffsets[(int)page];
+        _studioScroll.ChangeView(null, targetOffset, null, true);
+        if (targetOffset > 0.5 && DispatcherQueue is { } dq)
+        {
+            var capturedPage = page;
+            dq.TryEnqueue(() =>
+            {
+                if (!_disposed && !_hidden && _workspace == capturedPage)
+                    _studioScroll.ChangeView(null, _tabScrollOffsets[(int)capturedPage], null, true);
+            });
+        }
     }
 
     private void ShowWorkspacePages()
@@ -152,7 +320,14 @@ internal sealed partial class WallpaperConfigPanel
                     section.Visibility = !search || HasResults(section) ? Visibility.Visible : Visibility.Collapsed;
             }
             else if (search && key != Workspace.Fx && element is StackPanel section)
+            {
                 visible = HasResults(section);
+            }
+            else if (search && key == Workspace.Frame && element is Expander exp && exp.Content is StackPanel rawSection)
+            {
+                visible = HasResults(rawSection);
+                if (visible) exp.IsExpanded = true;
+            }
             element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
         if (_framingStudioRoot is not null)
@@ -163,23 +338,22 @@ internal sealed partial class WallpaperConfigPanel
             _recipeShelf.Visibility = _workspace is Workspace.Color or Workspace.Fx ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private StudioScrubberBar MakeScrubber(string label, double min, double max, double step, double reset,
-        Func<double, string> format, StudioRamp ramp = StudioRamp.Fill, string? hint = null, bool fx = false)
+    private void WireScrubSource(IScrubSource source, bool fx)
     {
-        var bar = new StudioScrubberBar(label, min, max, step, reset, format, ramp, hint);
-        bar.Scrubbing += (active, started) =>
+        Action<FrameworkElement, bool> handler = (activeElement, started) =>
         {
             if (started)
             {
-                _dragBar?.Cancel();
-                _dragBar = active;
+                if (!ReferenceEquals(_dragSource, source))
+                    _dragSource?.Cancel();
+                _dragSource = source;
                 _nativeScrub = !fx;
                 if (_isFloatingMode && !IsTourActive && (fx ? !App.Current.IsDesktopFxPaused : _isLoadedWallpaperActiveOnTarget))
-                    PeekChanged?.Invoke(active);
+                    PeekChanged?.Invoke(activeElement);
             }
-            else if (_dragBar == active)
+            else if (ReferenceEquals(_dragSource, source))
             {
-                _dragBar = null;
+                _dragSource = null;
                 _nativeScrub = false;
                 _peekButton.IsChecked = false;
                 PeekChanged?.Invoke(null);
@@ -192,12 +366,33 @@ internal sealed partial class WallpaperConfigPanel
                 }
             }
         };
+        source.Scrubbing += handler;
+        _wiredScrubSources.Add((source, handler));
+    }
+
+    private void DetachWiredScrubSources()
+    {
+        for (int i = 0; i < _wiredScrubSources.Count; i++)
+        {
+            var (source, handler) = _wiredScrubSources[i];
+            source.Scrubbing -= handler;
+        }
+        _wiredScrubSources.Clear();
+    }
+
+    private StudioScrubberBar MakeScrubber(string label, double min, double max, double step, double reset,
+        Func<double, string> format, StudioRamp ramp = StudioRamp.Fill, string? hint = null, bool fx = false)
+    {
+        var bar = new StudioScrubberBar(label, min, max, step, reset, format, ramp, hint, _glassBrushes);
+        WireScrubSource(bar, fx);
         return bar;
     }
 
     internal void EndPeek()
     {
-        _dragBar?.Cancel();
+        _dragSource?.Cancel();
+        _dragSource = null;
+        _nativeScrub = false;
         _peekButton.IsChecked = false;
         PeekChanged?.Invoke(null);
     }
