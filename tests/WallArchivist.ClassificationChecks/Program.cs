@@ -574,10 +574,10 @@ finally
             File.Delete(Path.Combine(testDirectory, "classification.rules.json" + suffix));
         Directory.Delete(testDirectory);
     }
-    File.Delete(activeProfile);
+    if (File.Exists(activeProfile)) File.Delete(activeProfile);
     string settingsFolder = Path.GetDirectoryName(activeProfile)!;
     if (Directory.Exists(settingsFolder)) Directory.Delete(settingsFolder);
-    tempProfile.Delete();
+    if (Directory.Exists(tempProfile.FullName)) tempProfile.Delete(recursive: true);
 }
 ClassificationReviewChecks.Run();
 WallArchivist.ClassificationChecks.WorkshopAliasChecks.Run(Check);
@@ -668,6 +668,7 @@ WallArchivist.ClassificationChecks.WaveM10IntegrityChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14PerfResponsivenessChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14PerfWave2Checks.Run(Check);
 WallArchivist.ClassificationChecks.V14StartupAndUxChecks.Run(Check);
+WallArchivist.ClassificationChecks.V14PerfRound3Checks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM12ResilienceChecks.Run(Check);
 WallArchivist.ClassificationChecks.WaveM14TrayAndRelayChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
