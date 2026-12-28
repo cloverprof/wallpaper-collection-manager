@@ -63,16 +63,19 @@ internal static class V14DialogsAndBiliUxChecks
             && !navCs.Contains("new NumberBox", StringComparison.Ordinal),
             "V14DialogsAndBili: BilibiliHarvestWindow FilterBar/Navigation use StudioScrubberBar, ToggleTileCard, and NumericScrubPill");
 
-        // Hit targets & selectable status/error text
-        check(xaml.Contains("x:Name=\"RestoreStatusText\" FontSize=\"12\" VerticalAlignment=\"Center\" IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
+        // Hit targets & selectable status/error text (never set IsTextSelectionEnabled on RestoreStatusText inside RestoreStatusButton)
+        check(xaml.Contains("x:Name=\"RestoreStatusText\" FontSize=\"12\" VerticalAlignment=\"Center\" />", StringComparison.Ordinal)
+            && !xaml.Contains("x:Name=\"RestoreStatusText\" FontSize=\"12\" VerticalAlignment=\"Center\" IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
+            && System.Text.RegularExpressions.Regex.IsMatch(xaml, @"x:Name=""ProgressStatusText""[^>]*IsTextSelectionEnabled=""True""")
             && xaml.Contains("x:Name=\"QrStatusText\" FontSize=\"13\" FontWeight=\"SemiBold\" LineHeight=\"20\" TextWrapping=\"Wrap\" IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
+            && xamlCs.Contains("if (FooterScrim.Visibility != footerVis) FooterScrim.Visibility = footerVis;", StringComparison.Ordinal)
             && !cmdCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !dlCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !restoreCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !System.Text.RegularExpressions.Regex.IsMatch(wsCs, @"\bHeight\s*=\s*24\b")
             && drawerCs.Contains("_drawerFooterSummary = new TextBlock", StringComparison.Ordinal)
             && drawerCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal),
-            "V14DialogsAndBili: BilibiliHarvestWindow enables status/QR/drawer text selection and raises hit targets to >=30 DIP");
+            "V14DialogsAndBili: BilibiliHarvestWindow keeps button labels non-selectable, syncs FooterScrim, enables status/QR/drawer text selection, and raises hit targets to >=30 DIP");
     }
 
     private static void CheckWorkshopSubscribeDialog(string viewsDir, Action<bool, string> check)

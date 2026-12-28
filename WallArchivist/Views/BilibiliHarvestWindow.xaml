@@ -70,7 +70,7 @@
                 <Button x:Name="RestoreStatusButton" Style="{StaticResource GlassGhostButtonStyle}" Grid.Column="2" Height="30" Padding="8,0"
                         Margin="0,0,6,0" CornerRadius="6"
                         VerticalAlignment="Center" VerticalContentAlignment="Center" Visibility="Collapsed">
-                    <TextBlock x:Name="RestoreStatusText" FontSize="12" VerticalAlignment="Center" IsTextSelectionEnabled="True" />
+                    <TextBlock x:Name="RestoreStatusText" FontSize="12" VerticalAlignment="Center" />
                 </Button>
 
                 <TextBlock x:Name="ProgressStatusText" Grid.Column="3" Margin="10,0"

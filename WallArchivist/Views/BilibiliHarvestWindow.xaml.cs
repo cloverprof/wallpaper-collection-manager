@@ -435,6 +435,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         if (LeftRailBorder.Visibility != railVis) LeftRailBorder.Visibility = railVis;
         if (WorkspaceBorder.Visibility != wsVis) WorkspaceBorder.Visibility = wsVis;
         if (FooterCard.Visibility != footerVis) FooterCard.Visibility = footerVis;
+        if (FooterScrim.Visibility != footerVis) FooterScrim.Visibility = footerVis;
         if (EmptyStatePanel.Visibility != emptyVis) EmptyStatePanel.Visibility = emptyVis;
         if (!show)
         {
