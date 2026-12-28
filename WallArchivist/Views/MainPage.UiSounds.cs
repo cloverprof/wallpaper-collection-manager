@@ -3,10 +3,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Input;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Storage.Pickers;
-using Windows.System;
 using WinRT.Interop;
 
 namespace WallArchivist.Views;
@@ -112,34 +111,29 @@ public sealed partial class MainPage
 
     private sealed partial class AppearanceEditor
     {
-        private readonly ToggleSwitch _uiSounds = new();
+        private ToggleTileCard _uiSounds = null!;
         private readonly ComboBox _soundPack = new();
         private readonly Button _soundPreviewBtn = new();
-        private readonly Slider _soundVolume = new() { Minimum = 0, Maximum = 100, StepFrequency = 5, SnapsTo = SliderSnapsTo.StepValues };
+        private StudioScrubberBar _soundVolume = null!;
         private readonly StackPanel _customSoundPanel = new() { Spacing = 6, Visibility = Visibility.Collapsed };
-        private readonly TextBlock _customSoundPathText = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _customSoundPathText = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         private readonly Button _pickSoundFolderBtn = new();
         private readonly Button _clearSoundFolderBtn = new();
-        private readonly TextBlock _soundHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        private bool _soundVolumeDirty;
+        private readonly TextBlock _soundHint = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap };
 
         private void BuildUiSounds()
         {
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
 
-            _uiSounds.OffContent = _uiSounds.OnContent = "";
-            _uiSounds.MinWidth = 0;
-            _uiSounds.Width = 54;
-            AutomationProperties.SetName(_uiSounds, UiText.Get("按钮提示音"));
-            _uiSounds.Toggled += (_, _) =>
+            _uiSounds = new ToggleTileCard(UiText.Get("按钮提示音"), defaultValue: false, initialValue: Current.UiSoundsEnabled, _glassBrushes, spanTwoColumns: true);
+            _uiSounds.Toggled += turningOn =>
             {
                 if (_syncing) return;
-                bool turningOn = _uiSounds.IsOn;
                 Preview(Current with { UiSoundsEnabled = turningOn });
                 if (turningOn && Current.CanPlayUiSounds)
                     UiSoundService.Shared.PlayPreviewCue(UiSoundCue.Tap);
             };
-            _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("按钮提示音"), TextWrapping = TextWrapping.Wrap }, _uiSounds));
+            _performance.Children.Add(BuildToggleGrid(_uiSounds));
 
             string[] packIds = UiSoundPackIds.All;
             _soundPack.ItemsSource = packIds.Select(UiSoundPackIds.DisplayName).ToArray();
@@ -166,23 +160,19 @@ public sealed partial class MainPage
             packControls.Children.Add(_soundPreviewBtn);
             _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("音效风格"), VerticalAlignment = VerticalAlignment.Center }, packControls));
 
-            AutomationProperties.SetName(_soundVolume, UiText.Get("提示音音量"));
-            _soundVolume.ValueChanged += (_, _) =>
+            _soundVolume = new StudioScrubberBar(
+                UiText.Get("提示音音量"),
+                0, 100, 5, 55,
+                v => $"{(int)Math.Round(v)}%",
+                StudioRamp.Fill,
+                brushes: _glassBrushes);
+            _soundVolume.Edited += (v, isCommit) =>
             {
                 if (_syncing) return;
-                int percent = (int)Math.Round(_soundVolume.Value);
-                _soundVolume.Header = UiText.Format($"提示音音量 · {percent}%");
-                _soundVolumeDirty = true;
+                int percent = (int)Math.Round(v);
                 Preview(Current with { UiSoundVolume = percent / 100.0 });
-            };
-            // Play a single preview cue on pointer release / value commit rather than spamming during drag.
-            _soundVolume.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => CommitVolumePreview()), handledEventsToo: true);
-            _soundVolume.PointerCaptureLost += (_, _) => CommitVolumePreview();
-            _soundVolume.KeyUp += (_, args) =>
-            {
-                if (args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down
-                    or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
-                    CommitVolumePreview();
+                if (isCommit && Current.CanPlayUiSounds)
+                    UiSoundService.Shared.PlayPreviewCue(UiSoundCue.Tap);
             };
             _performance.Children.Add(_soundVolume);
 
@@ -211,14 +201,6 @@ public sealed partial class MainPage
 
             _soundHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _performance.Children.Add(_soundHint);
-        }
-
-        private void CommitVolumePreview()
-        {
-            if (!_soundVolumeDirty) return;
-            _soundVolumeDirty = false;
-            if (Current.CanPlayUiSounds)
-                UiSoundService.Shared.PlayPreviewCue(UiSoundCue.Tap);
         }
 
         private async Task PickCustomSoundFolderAsync()
@@ -255,7 +237,6 @@ public sealed partial class MainPage
             _soundPack.IsEnabled = controlsActive;
             _soundPreviewBtn.IsEnabled = controlsActive && volumePercent > 0;
 
-            _soundVolume.Header = UiText.Format($"提示音音量 · {volumePercent}%");
             _soundVolume.Value = volumePercent;
             _soundVolume.IsEnabled = controlsActive;
 

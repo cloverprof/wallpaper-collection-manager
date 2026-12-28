@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 
 namespace WallArchivist.Views;
@@ -493,24 +494,20 @@ public sealed partial class MainPage
 
     private sealed partial class AppearanceEditor
     {
-        private readonly StackPanel _materials = new() { Spacing = 6, Margin = new Thickness(0, 0, 12, 0) };
+        private readonly StackPanel _materials = new() { Spacing = 8, Margin = new Thickness(0, 0, 12, 0) };
         private readonly List<(WindowFinish Finish, Button Button)> _finishes = [];
-        private readonly List<(FrameworkElement Row, Slider Slider, Func<AppearanceSettings, int> Get)> _mixers = [];
-        private readonly ToggleSwitch _live = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
-        private readonly ToggleSwitch _freeze = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
-        private readonly ToggleSwitch _mainOnlyGlass = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
-        private Grid _liveRow = null!, _freezeRow = null!, _mainOnlyGlassRow = null!;
-        private readonly TextBlock _finishHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private readonly List<(StudioScrubberBar Bar, Func<AppearanceSettings, int> Get)> _mixers = [];
+        private ToggleTileCard _live = null!, _freeze = null!, _mainOnlyGlass = null!;
+        private ToggleTileGrid _liveToggleGrid = null!, _liveOptionsToggleGrid = null!;
+        private readonly TextBlock _finishHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 17 };
         private Button _resetMaterials = null!;
-        private ToggleButton _railFollowBtn = null!, _railCustomBtn = null!;
+        private SegmentedIconStrip _railModeStrip = null!;
         private StackPanel _railCustomPanel = null!;
-        private readonly ToggleSwitch _railTranslucent = new() { OffContent = "", OnContent = "", MinWidth = 0, Width = 54 };
-        private FrameworkElement _railSurfaceRow = null!;
-        private Slider _railSurfaceSlider = null!, _railArtSlider = null!;
-        private NumberBox _railSurfaceBox = null!, _railArtBox = null!;
-        private readonly TextBlock _railHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
-        private ToggleButton _readabilityAutoBtn = null!, _readabilityShadowBtn = null!, _readabilityOffBtn = null!;
-        private readonly TextBlock _readabilityHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        private ToggleTileCard _railTranslucent = null!;
+        private StudioScrubberBar _railSurfaceBar = null!, _railArtBar = null!;
+        private readonly TextBlock _railHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 17 };
+        private SegmentedIconStrip _readabilityStrip = null!;
+        private readonly TextBlock _readabilityHint = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 17 };
 
         private void BuildMaterials()
         {
@@ -539,91 +536,42 @@ public sealed partial class MainPage
                 choices.Children.Add(tile);
             }
             _materials.Children.Add(choices);
-            AutomationProperties.SetName(_live, UiText.Get("实时桌面折射"));
+
+            _live = CreateToggleTile(UiText.Get("实时桌面折射"), defaultValue: false, initialValue: Current.RealtimeGlass,
+                value => Current with { RealtimeGlass = value }, spanTwoColumns: true);
             _live.IsEnabled = DesktopGlass.Available;
-            _live.Toggled += (_, _) => Preview(Current with { RealtimeGlass = _live.IsOn });
-            _materials.Children.Add(_liveRow = Row(new TextBlock { Text = UiText.Get("实时桌面折射"), TextWrapping = TextWrapping.Wrap }, _live));
+            _liveToggleGrid = BuildToggleGrid(_live);
+            _materials.Children.Add(_liveToggleGrid);
             themes.Glass.Changed += SyncGlassMessage;
             dialog.Closed += (_, _) => themes.Glass.Changed -= SyncGlassMessage;
             _finishHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _materials.Children.Add(_finishHint);
-            FrameworkElement BuildMixerRow(string label, Slider slider, NumberBox value)
-            {
-                bool stacked = column.Width < 360;
-                if (stacked)
-                {
-                    var stack = new StackPanel { Spacing = 4 };
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = UiText.Get(label),
-                        FontSize = 13,
-                        TextWrapping = TextWrapping.Wrap
-                    });
-                    var controls = new Grid { ColumnSpacing = 6 };
-                    controls.ColumnDefinitions.Add(new ColumnDefinition());
-                    controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    Grid.SetColumn(slider, 0);
-                    Grid.SetColumn(value, 1);
-                    controls.Children.Add(slider);
-                    controls.Children.Add(value);
-                    stack.Children.Add(controls);
-                    return stack;
-                }
 
-                var row = new Grid { ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiText.IsEnglish ? 144 : 112) });
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock
-                {
-                    Text = UiText.Get(label),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = 14,
-                    TextWrapping = TextWrapping.Wrap
-                });
-                Grid.SetColumn(slider, 1);
-                Grid.SetColumn(value, 2);
-                row.Children.Add(slider);
-                row.Children.Add(value);
-                return row;
-            }
-            void Mixer(string label, Func<AppearanceSettings, int> get, Func<int, AppearanceSettings> apply)
+            void Mixer(string label, int defaultValue, Func<AppearanceSettings, int> get, Func<int, AppearanceSettings> apply, StudioRamp ramp = StudioRamp.Fill)
             {
-                var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
-                AutomationProperties.SetName(slider, UiText.Get(label));
-                var value = new NumberBox
-                {
-                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = column.Width < 360 ? 54 : 62,
-                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden
-                };
-                AutomationProperties.SetName(value, UiText.Get(label));
-                slider.ValueChanged += (_, _) =>
-                {
-                    int n = (int)Math.Round(slider.Value);
-                    value.Value = n;
-                    Preview(apply(n));
-                };
-                value.ValueChanged += (_, args) =>
-                {
-                    int n = double.IsFinite(args.NewValue) ? (int)Math.Round(args.NewValue) : (int)slider.Value;
-                    slider.Value = n;
-                    if (value.Value != n) value.Value = n;
-                };
-                var row = BuildMixerRow(label, slider, value);
-                _mixers.Add((row, slider, get));
-                _materials.Children.Add(row);
+                var bar = new StudioScrubberBar(
+                    UiText.Get(label),
+                    0, 100, 1, defaultValue,
+                    v => $"{(int)Math.Round(v)}%",
+                    ramp,
+                    brushes: _glassBrushes);
+                bar.Edited += (v, _) => Preview(apply((int)Math.Round(v)));
+                _mixers.Add((bar, get));
+                _materials.Children.Add(bar);
             }
-            Mixer("表面不透明度", p => p.Surface, v => Current with { Surface = v });
-            Mixer("背景染色", p => p.Tint, v => Current with { Tint = v });
-            Mixer("磨砂强度", p => p.Frost, v => Current with { Frost = v });
-            Mixer("边缘折射", p => p.Refraction, v => Current with { Refraction = v });
-            Mixer("饱和度", p => p.Saturation, v => Current with { Saturation = v });
-            AutomationProperties.SetName(_freeze, UiText.Get("后台冻结玻璃"));
-            _freeze.Toggled += (_, _) => Preview(Current with { FreezeBehind = _freeze.IsOn });
-            _materials.Children.Add(_freezeRow = Row(new TextBlock { Text = UiText.Get("后台冻结玻璃"), TextWrapping = TextWrapping.Wrap }, _freeze));
-            AutomationProperties.SetName(_mainOnlyGlass, UiText.Get("仅主窗启用实时折射"));
-            _mainOnlyGlass.Toggled += (_, _) => Preview(Current with { MainWindowOnlyLiveGlass = _mainOnlyGlass.IsOn });
-            _materials.Children.Add(_mainOnlyGlassRow = Row(new TextBlock { Text = UiText.Get("仅主窗启用实时折射"), TextWrapping = TextWrapping.Wrap }, _mainOnlyGlass));
+            Mixer("表面不透明度", 38, p => p.Surface, v => Current with { Surface = v });
+            Mixer("背景染色", 45, p => p.Tint, v => Current with { Tint = v });
+            Mixer("磨砂强度", 31, p => p.Frost, v => Current with { Frost = v });
+            Mixer("边缘折射", 69, p => p.Refraction, v => Current with { Refraction = v });
+            Mixer("饱和度", 62, p => p.Saturation, v => Current with { Saturation = v }, StudioRamp.Saturation);
+
+            _freeze = CreateToggleTile(UiText.Get("后台冻结玻璃"), defaultValue: true, initialValue: Current.FreezeBehind,
+                value => Current with { FreezeBehind = value });
+            _mainOnlyGlass = CreateToggleTile(UiText.Get("仅主窗启用实时折射"), defaultValue: false, initialValue: Current.MainWindowOnlyLiveGlass,
+                value => Current with { MainWindowOnlyLiveGlass = value });
+            _liveOptionsToggleGrid = BuildToggleGrid(_freeze, _mainOnlyGlass);
+            _materials.Children.Add(_liveOptionsToggleGrid);
+
             _resetMaterials = new Button { Content = UiText.Get("恢复材质参数"), HorizontalAlignment = HorizontalAlignment.Stretch };
             _resetMaterials.Click += (_, _) => Preview(Current with { Surface = 38, Tint = 45, Frost = 31, Refraction = 69, Saturation = 62 });
             _materials.Children.Add(_resetMaterials);
@@ -632,138 +580,52 @@ public sealed partial class MainPage
 
         private void BuildRailMaterials()
         {
-            bool wrapSegmented = column.Width < 300;
-            bool stackedSliders = column.Width < 360;
-            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 10, 0, 2) });
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 8, 0, 2) });
             _materials.Children.Add(new TextBlock
             {
                 Text = UiText.Get("侧栏透明与配图"),
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
-            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segItemObj) ? segItemObj as Style : null;
-            _railFollowBtn = new ToggleButton
-            {
-                Content = UiText.Get("跟随整体窗口"),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                MinWidth = 0,
-                FontSize = narrow ? 12 : 13,
-                Padding = new Thickness(6, 5, 6, 5)
-            };
-            _railCustomBtn = new ToggleButton
-            {
-                Content = UiText.Get("单独调整侧栏"),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                MinWidth = 0,
-                FontSize = narrow ? 12 : 13,
-                Padding = new Thickness(6, 5, 6, 5)
-            };
-            if (segItemStyle is not null)
-            {
-                _railFollowBtn.Style = segItemStyle;
-                _railCustomBtn.Style = segItemStyle;
-            }
-            _railFollowBtn.Click += (_, _) =>
+
+            _railModeStrip = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("跟随整体窗口")),
+                    new(UiText.Get("单独调整侧栏"))
+                ],
+                Current.RailFollowWindowMaterial ? 0 : 1,
+                _glassBrushes,
+                UiText.Get("侧栏透明与配图"));
+            _railModeStrip.SelectionChanged += index =>
             {
                 UiSoundService.Shared.Play(UiSoundCue.Tap);
-                Preview(Current with { RailFollowWindowMaterial = true });
+                Preview(Current with { RailFollowWindowMaterial = index == 0 });
             };
-            _railCustomBtn.Click += (_, _) =>
-            {
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-                Preview(Current with { RailFollowWindowMaterial = false });
-            };
-            if (wrapSegmented)
-            {
-                var modeStack = new StackPanel { Spacing = 4 };
-                modeStack.Children.Add(_railFollowBtn);
-                modeStack.Children.Add(_railCustomBtn);
-                _materials.Children.Add(WrapSegmentedTrack(modeStack));
-            }
-            else
-            {
-                var modeRow = new Grid { ColumnSpacing = 2 };
-                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-                Grid.SetColumn(_railCustomBtn, 1);
-                modeRow.Children.Add(_railFollowBtn);
-                modeRow.Children.Add(_railCustomBtn);
-                _materials.Children.Add(WrapSegmentedTrack(modeRow));
-            }
+            _materials.Children.Add(_railModeStrip);
 
-            _railCustomPanel = new StackPanel { Spacing = 6 };
-            AutomationProperties.SetName(_railTranslucent, UiText.Get("侧栏透明效果"));
-            _railTranslucent.Toggled += (_, _) =>
-            {
-                if (!_syncing) UiSoundService.Shared.Play(UiSoundCue.Tap);
-                Preview(Current with { RailTranslucent = _railTranslucent.IsOn });
-            };
-            _railCustomPanel.Children.Add(Row(new TextBlock { Text = UiText.Get("侧栏透明效果"), TextWrapping = TextWrapping.Wrap }, _railTranslucent));
+            _railCustomPanel = new StackPanel { Spacing = 8 };
+            _railTranslucent = CreateToggleTile(UiText.Get("侧栏透明效果"), defaultValue: true, initialValue: Current.RailTranslucent,
+                value => Current with { RailTranslucent = value }, spanTwoColumns: true);
+            _railCustomPanel.Children.Add(BuildToggleGrid(_railTranslucent));
 
-            (FrameworkElement row, Slider slider, NumberBox box) RailMixer(string label, Func<int, AppearanceSettings> apply)
-            {
-                var slider = new Slider { Minimum = 0, Maximum = 100, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
-                AutomationProperties.SetName(slider, UiText.Get(label));
-                var value = new NumberBox
-                {
-                    Minimum = 0, Maximum = 100, Value = 0, MinWidth = 0, Width = stackedSliders ? 54 : 62,
-                    SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden
-                };
-                AutomationProperties.SetName(value, UiText.Get(label));
-                slider.ValueChanged += (_, _) =>
-                {
-                    int n = (int)Math.Round(slider.Value);
-                    value.Value = n;
-                    Preview(apply(n));
-                };
-                value.ValueChanged += (_, args) =>
-                {
-                    int n = double.IsFinite(args.NewValue) ? (int)Math.Round(args.NewValue) : (int)slider.Value;
-                    slider.Value = n;
-                    if (value.Value != n) value.Value = n;
-                };
-                if (stackedSliders)
-                {
-                    var stack = new StackPanel { Spacing = 4 };
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = UiText.Get(label),
-                        FontSize = 13,
-                        TextWrapping = TextWrapping.Wrap
-                    });
-                    var controls = new Grid { ColumnSpacing = 6 };
-                    controls.ColumnDefinitions.Add(new ColumnDefinition());
-                    controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    Grid.SetColumn(slider, 0);
-                    Grid.SetColumn(value, 1);
-                    controls.Children.Add(slider);
-                    controls.Children.Add(value);
-                    stack.Children.Add(controls);
-                    return (stack, slider, value);
-                }
+            _railSurfaceBar = new StudioScrubberBar(
+                UiText.Get("侧栏底板不透明度"),
+                0, 100, 1, 35,
+                v => $"{(int)Math.Round(v)}%",
+                StudioRamp.Fill,
+                brushes: _glassBrushes);
+            _railSurfaceBar.Edited += (v, _) => Preview(Current with { RailSurface = (int)Math.Round(v) });
 
-                var row = new Grid { ColumnSpacing = 10 };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(UiText.IsEnglish ? 144 : 112) });
-                row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new TextBlock
-                {
-                    Text = UiText.Get(label),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = 14,
-                    TextWrapping = TextWrapping.Wrap
-                });
-                Grid.SetColumn(slider, 1);
-                Grid.SetColumn(value, 2);
-                row.Children.Add(slider);
-                row.Children.Add(value);
-                return (row, slider, value);
-            }
+            _railArtBar = new StudioScrubberBar(
+                UiText.Get("侧栏图片不透明度"),
+                0, 100, 1, 45,
+                v => $"{(int)Math.Round(v)}%",
+                StudioRamp.Fill,
+                brushes: _glassBrushes);
+            _railArtBar.Edited += (v, _) => Preview(Current with { RailArtworkOpacity = (int)Math.Round(v) });
 
-            (_railSurfaceRow, _railSurfaceSlider, _railSurfaceBox) = RailMixer("侧栏底板不透明度", v => Current with { RailSurface = v });
-            (var artRow, _railArtSlider, _railArtBox) = RailMixer("侧栏图片不透明度", v => Current with { RailArtworkOpacity = v });
-            _railCustomPanel.Children.Add(_railSurfaceRow);
-            _railCustomPanel.Children.Add(artRow);
+            _railCustomPanel.Children.Add(_railSurfaceBar);
+            _railCustomPanel.Children.Add(_railArtBar);
             _materials.Children.Add(_railCustomPanel);
 
             _railHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
@@ -773,8 +635,7 @@ public sealed partial class MainPage
 
         private void BuildTextReadability()
         {
-            bool wrapSegmented = column.Width < 300;
-            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 10, 0, 2) });
+            _materials.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush"), Margin = new Thickness(0, 8, 0, 2) });
             _materials.Children.Add(new TextBlock
             {
                 Text = UiText.Get("文字可读性保护"),
@@ -782,52 +643,25 @@ public sealed partial class MainPage
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
 
-            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segItemObj) ? segItemObj as Style : null;
-            ToggleButton MakeReadabilityOption(string label, TextReadabilityMode mode)
+            TextReadabilityMode[] modes = [TextReadabilityMode.Auto, TextReadabilityMode.AlwaysShadow, TextReadabilityMode.Off];
+            _readabilityStrip = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("自动")),
+                    new(UiText.Get("始终加阴影")),
+                    new(UiText.IsEnglish ? "Off" : UiText.Get("关闭"))
+                ],
+                Array.IndexOf(modes, Current.TextReadability) is var idx and >= 0 ? idx : 0,
+                _glassBrushes,
+                UiText.Get("文字可读性保护"));
+            _readabilityStrip.SelectionChanged += index =>
             {
-                var btn = new ToggleButton
-                {
-                    Content = label,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    MinWidth = 0,
-                    FontSize = narrow ? 12 : 13,
-                    Padding = new Thickness(6, 5, 6, 5)
-                };
-                if (segItemStyle is not null) btn.Style = segItemStyle;
-                AutomationProperties.SetName(btn, $"{UiText.Get("文字可读性保护")} · {label}");
-                btn.Click += (_, _) =>
+                if (index >= 0 && index < modes.Length)
                 {
                     UiSoundService.Shared.Play(UiSoundCue.Tap);
-                    Preview(Current with { TextReadability = mode });
-                };
-                return btn;
-            }
-
-            _readabilityAutoBtn = MakeReadabilityOption(UiText.Get("自动"), TextReadabilityMode.Auto);
-            _readabilityShadowBtn = MakeReadabilityOption(UiText.Get("始终加阴影"), TextReadabilityMode.AlwaysShadow);
-            _readabilityOffBtn = MakeReadabilityOption(UiText.IsEnglish ? "Off" : UiText.Get("关闭"), TextReadabilityMode.Off);
-            if (wrapSegmented)
-            {
-                var modeStack = new StackPanel { Spacing = 4 };
-                modeStack.Children.Add(_readabilityAutoBtn);
-                modeStack.Children.Add(_readabilityShadowBtn);
-                modeStack.Children.Add(_readabilityOffBtn);
-                _materials.Children.Add(WrapSegmentedTrack(modeStack));
-            }
-            else
-            {
-                var modeRow = new Grid { ColumnSpacing = 2 };
-                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-                modeRow.ColumnDefinitions.Add(new ColumnDefinition());
-                Grid.SetColumn(_readabilityAutoBtn, 0);
-                Grid.SetColumn(_readabilityShadowBtn, 1);
-                Grid.SetColumn(_readabilityOffBtn, 2);
-                modeRow.Children.Add(_readabilityAutoBtn);
-                modeRow.Children.Add(_readabilityShadowBtn);
-                modeRow.Children.Add(_readabilityOffBtn);
-                _materials.Children.Add(WrapSegmentedTrack(modeRow));
-            }
+                    Preview(Current with { TextReadability = modes[index] });
+                }
+            };
+            _materials.Children.Add(_readabilityStrip);
 
             _readabilityHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _materials.Children.Add(_readabilityHint);
@@ -848,28 +682,14 @@ public sealed partial class MainPage
             _finishHint.Text = UiText.Get(text);
         }
 
-        private static Border WrapSegmentedTrack(UIElement child)
-        {
-            var border = new Border { Child = child };
-            if (Application.Current.Resources.TryGetValue("GlassSegmentedTrackStyle", out var st) && st is Style style)
-                border.Style = style;
-            return border;
-        }
-
         private void SyncMaterials()
         {
-            var activeBg = Application.Current.Resources.TryGetValue("GlassToolbarActiveBgBrush", out var ab) && ab is Brush activeBrush
-                ? activeBrush : ThemeService.Brush("SelectionBrush");
-            var idleBg = Application.Current.Resources.TryGetValue("GlassInputBgBrush", out var ib) && ib is Brush idleBrush
-                ? idleBrush : ThemeService.Brush("SurfaceBrush");
-            var idleBorder = Application.Current.Resources.TryGetValue("GlassInputBorderBrush", out var ibrd) && ibrd is Brush idleBorderBrush
-                ? idleBorderBrush : ThemeService.Brush("BorderBrush");
             foreach (var (style, button) in _finishes)
             {
                 bool selected = style == Current.Finish;
-                button.CornerRadius = new CornerRadius(6);
-                button.BorderBrush = selected ? ThemeService.Brush("PrimaryBrush") : idleBorder;
-                button.Background = selected ? activeBg : idleBg;
+                button.CornerRadius = new CornerRadius(8);
+                button.BorderBrush = selected ? _glassBrushes.BorderHover : _glassBrushes.Border;
+                button.Background = selected ? _glassBrushes.CardOn : _glassBrushes.Card;
                 AutomationProperties.SetItemStatus(button, selected ? UiText.Get("已选择") : "");
             }
             string hint = Current.Finish != WindowFinish.Solid && !themes.Translucent
@@ -885,18 +705,20 @@ public sealed partial class MainPage
             _live.IsOn = Current.RealtimeGlass;
             _freeze.IsOn = Current.FreezeBehind;
             _mainOnlyGlass.IsOn = Current.MainWindowOnlyLiveGlass;
-            _liveRow.Visibility = Current.Finish == WindowFinish.Glass ? Visibility.Visible : Visibility.Collapsed;
+            _live.Visibility = Current.Finish == WindowFinish.Glass ? Visibility.Visible : Visibility.Collapsed;
+            _liveToggleGrid.SyncVisibilityFromChildren();
             var liveOptionsVisibility = Current.Finish == WindowFinish.Glass && Current.RealtimeGlass && DesktopGlass.Available
                 ? Visibility.Visible : Visibility.Collapsed;
-            _freezeRow.Visibility = liveOptionsVisibility;
-            _mainOnlyGlassRow.Visibility = liveOptionsVisibility;
+            _freeze.Visibility = liveOptionsVisibility;
+            _mainOnlyGlass.Visibility = liveOptionsVisibility;
+            _liveOptionsToggleGrid.SyncVisibilityFromChildren();
             SyncGlassMessage();
             for (int i = 0; i < _mixers.Count; i++)
             {
-                var (row, slider, get) = _mixers[i];
-                row.Visibility = Current.Finish == WindowFinish.Solid || (i > 0 && Current.Finish == WindowFinish.Mica)
+                var (bar, get) = _mixers[i];
+                bar.Visibility = Current.Finish == WindowFinish.Solid || (i > 0 && Current.Finish == WindowFinish.Mica)
                     || (i >= 3 && Current.Finish != WindowFinish.Glass) || (i == 4 && (!Current.RealtimeGlass || !DesktopGlass.Available)) ? Visibility.Collapsed : Visibility.Visible;
-                slider.Value = get(Current);
+                bar.Value = get(Current);
             }
             _resetMaterials.Visibility = Current.Finish == WindowFinish.Solid ? Visibility.Collapsed : Visibility.Visible;
             SyncRailMaterials();
@@ -905,16 +727,12 @@ public sealed partial class MainPage
         private void SyncRailMaterials()
         {
             bool follow = Current.RailFollowWindowMaterial;
-            _railFollowBtn.IsChecked = follow;
-            _railCustomBtn.IsChecked = !follow;
+            _railModeStrip.SelectedIndex = follow ? 0 : 1;
             _railCustomPanel.Visibility = follow ? Visibility.Collapsed : Visibility.Visible;
             _railTranslucent.IsOn = Current.RailTranslucent;
-            _railSurfaceSlider.Value = Current.RailSurface;
-            _railSurfaceBox.Value = Current.RailSurface;
-            _railSurfaceRow.Opacity = Current.RailTranslucent ? 1.0 : 0.45;
-            _railSurfaceSlider.IsEnabled = _railSurfaceBox.IsEnabled = Current.RailTranslucent;
-            _railArtSlider.Value = Current.RailArtworkOpacity;
-            _railArtBox.Value = Current.RailArtworkOpacity;
+            _railSurfaceBar.Value = Current.RailSurface;
+            _railSurfaceBar.IsEnabled = Current.RailTranslucent;
+            _railArtBar.Value = Current.RailArtworkOpacity;
             string hint = follow
                 ? themes.Translucent
                     ? "侧栏透明效果跟随当前窗口设置。"
@@ -935,9 +753,12 @@ public sealed partial class MainPage
         private void SyncTextReadability()
         {
             var mode = Current.TextReadability;
-            _readabilityAutoBtn.IsChecked = mode == TextReadabilityMode.Auto;
-            _readabilityShadowBtn.IsChecked = mode == TextReadabilityMode.AlwaysShadow;
-            _readabilityOffBtn.IsChecked = mode == TextReadabilityMode.Off;
+            _readabilityStrip.SelectedIndex = mode switch
+            {
+                TextReadabilityMode.AlwaysShadow => 1,
+                TextReadabilityMode.Off => 2,
+                _ => 0
+            };
 
             string hint = themes.IsHighContrast
                 ? "高对比度模式下不创建文字阴影，保持系统对比字色。"

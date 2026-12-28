@@ -341,6 +341,15 @@ internal sealed class StudioScrubberBar : UserControl, IScrubSource
         _trackCanvas.SizeChanged += (_, _) => Paint();
         PointerEntered += (_, _) => { _hovered = true; UpdateVisualState(); };
         PointerExited += (_, _) => { _hovered = false; UpdateVisualState(); };
+        IsEnabledChanged += (_, _) =>
+        {
+            Opacity = IsEnabled ? 1.0 : 0.45;
+            if (!IsEnabled)
+            {
+                Cancel();
+                CloseInlineEdit(commit: false);
+            }
+        };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }

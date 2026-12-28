@@ -75,6 +75,7 @@ internal sealed class SegmentedIconStrip : UserControl
 
         _selectedIndex = _segments.Count > 0 ? Math.Clamp(initialIndex, 0, _segments.Count - 1) : -1;
         SyncSelectionVisuals();
+        IsEnabledChanged += (_, _) => Opacity = IsEnabled ? 1.0 : 0.45;
     }
 
     internal void SelectFromUser(int index, bool focusTarget = false)

@@ -1,9 +1,14 @@
 using System.IO;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Controls;
 using WallArchivist.Services;
+using Windows.System;
 using Windows.UI;
 
 namespace WallArchivist.Views;
@@ -74,7 +79,7 @@ public sealed partial class MainPage
                     System.Diagnostics.Debug.WriteLine($"Appearance dialog opened action failed: {ex.Message}");
                 }
             };
-            var error = new TextBlock { Foreground = ThemeService.Brush("ErrorBrush"), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            var error = new TextBlock { Foreground = ThemeService.Brush("ErrorBrush"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
             dialog.Content = form.Sections(Math.Max(146, XamlRoot.Size.Height - 282), error, showIcon);
             dialog.PrimaryButtonClick += async (_, args) =>
             {
@@ -262,22 +267,62 @@ public sealed partial class MainPage
             ActivateCachedWallpapersFilterInMainView();
     }
 
+    private static Color ResolveControlAccentColor(ThemeService theme)
+    {
+        var accent = theme.AccentColor;
+        if (accent.A == 0 && ThemeService.Brush("PrimaryBrush") is SolidColorBrush primaryBrush && primaryBrush.Color.A > 0)
+            accent = primaryBrush.Color;
+        if (accent.A == 0)
+            accent = ThemeService.Brush("TextPrimaryBrush").Color;
+        return accent;
+    }
+
+    private static void UpdateDialogControlBrushes(GlassControlBrushes brushes, ThemeService theme)
+    {
+        var sig = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var dialogSig = sig with
+        {
+            Material = sig.Material with
+            {
+                Finish = WindowFinish.Acrylic,
+                Translucent = !theme.IsHighContrast,
+                LiveGlassAttached = false,
+                Surface = 45,
+                Frost = 50
+            }
+        };
+        var palette = SecondaryGlassSurfacePalette.Compute(dialogSig);
+        brushes.Update(
+            palette,
+            ResolveControlAccentColor(theme),
+            theme.IsHighContrast,
+            ThemeService.Brush("BackgroundBrush").Color,
+            ThemeService.Brush("TextPrimaryBrush").Color,
+            ThemeService.Brush("PrimaryBrush").Color);
+    }
+
     private sealed partial class AppearanceEditor(StackPanel column, ContentDialog dialog, ThemeService themes, bool narrow)
     {
+        private readonly GlassControlBrushes _glassBrushes = new();
         private readonly StackPanel _performance = new() { Spacing = 10, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
         private readonly ScrollViewer _viewport = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        private readonly double[] _tabScrollOffsets = new double[4];
+        private int _activeTab;
+        private int _tabWheelAccum;
         private Action? _syncScrollFade;
 
         internal void DetachGlassSubscription() => themes.Glass.Changed -= SyncGlassMessage;
 
         internal FrameworkElement Sections(double height, TextBlock error, bool showIcon)
         {
-            var root = new StackPanel { Spacing = 11 };
-            var tabs = new Grid { ColumnSpacing = 5, Width = column.Width, HorizontalAlignment = HorizontalAlignment.Left };
+            var root = new StackPanel
+            {
+                Spacing = 11,
+                KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden
+            };
             var panels = new[] { column, _materials, _performance, _iconPage };
             var labels = narrow ? new[] { "外观", "材质", "性能", "图标" } : new[] { "主题与配色", "窗口材质", "轮播与性能", "应用图标" };
             var pages = new StackPanel { Padding = new Thickness(0, 0, 0, 8) };
-            var buttons = new List<ToggleButton>();
             var bottomFadeBrush = new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
@@ -310,38 +355,69 @@ public sealed partial class MainPage
                 bottomFade.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
             }
             _syncScrollFade = UpdateScrollFade;
-            void Select(int index)
-            {
-                for (int j = 0; j < panels.Length; j++)
-                {
-                    buttons[j].IsChecked = j == index;
-                    panels[j].Visibility = j == index ? Visibility.Visible : Visibility.Collapsed;
-                }
-                _performanceTabActive = index == 2;
-                UpdateRotationPreviewTimer(_performanceTabActive);
-                _viewport.ChangeView(null, 0, null, true);
-                if (index == 3) OpenIconPage();
-                _viewport.DispatcherQueue?.TryEnqueue(() => { if (_viewport.IsLoaded) UpdateScrollFade(); });
-            }
-            var segItemStyle = Application.Current.Resources.TryGetValue("GlassSegmentItemStyle", out var segObj) ? segObj as Style : null;
+            var tabOptions = new SegmentedOption[panels.Length];
             for (int i = 0; i < panels.Length; i++)
             {
-                int index = i;
-                tabs.ColumnDefinitions.Add(new ColumnDefinition());
-                var tab = new ToggleButton { Content = UiText.Get(labels[i]), FontSize = narrow ? 12 : 13, MinWidth = 0, Padding = new Thickness(4, 5, 4, 5),
-                    HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (segItemStyle is not null) tab.Style = segItemStyle;
-                tab.Click += (_, _) =>
-                {
-                    UiSoundService.Shared.Play(UiSoundCue.Tap);
-                    Select(index);
-                };
-                Grid.SetColumn(tab, index);
-                buttons.Add(tab);
-                tabs.Children.Add(tab);
+                string localizedLabel = UiText.Get(labels[i]);
+                tabOptions[i] = new SegmentedOption(localizedLabel, ToolTip: UiText.Format($"{localizedLabel}  Alt+{i + 1}"));
                 panels[i].Width = column.Width;
                 pages.Children.Add(panels[i]);
             }
+            var tabsStrip = new SegmentedIconStrip(tabOptions, showIcon ? 3 : 0, _glassBrushes, UiText.Get("外观与性能"))
+            {
+                Width = column.Width,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            void Select(int index, bool playSound = false, bool saveCurrentScroll = true)
+            {
+                int target = Math.Clamp(index, 0, panels.Length - 1);
+                if (saveCurrentScroll && target != _activeTab)
+                    _tabScrollOffsets[_activeTab] = _viewport.VerticalOffset;
+                if (playSound && target != _activeTab)
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                _activeTab = target;
+                tabsStrip.SelectedIndex = target;
+                for (int j = 0; j < panels.Length; j++)
+                    panels[j].Visibility = j == target ? Visibility.Visible : Visibility.Collapsed;
+                _performanceTabActive = target == 2;
+                UpdateRotationPreviewTimer(_performanceTabActive);
+                double targetOffset = _tabScrollOffsets[target];
+                _viewport.ChangeView(null, targetOffset, null, true);
+                if (target == 3) OpenIconPage();
+                _viewport.DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!_viewport.IsLoaded) return;
+                    if (targetOffset > 0.5 && _activeTab == target)
+                        _viewport.ChangeView(null, _tabScrollOffsets[target], null, true);
+                    UpdateScrollFade();
+                });
+            }
+            tabsStrip.SelectionChanged += index => Select(index, playSound: true);
+            tabsStrip.PointerWheelChanged += (_, e) =>
+            {
+                int delta = e.GetCurrentPoint(tabsStrip).Properties.MouseWheelDelta;
+                int next = StudioWorkspaceSelector.StepTabByWheel(ref _tabWheelAccum, delta, _activeTab, panels.Length);
+                if (next != _activeTab)
+                    Select(next, playSound: true);
+                e.Handled = true;
+            };
+            void AddTabAccel(VirtualKey key, VirtualKeyModifiers modifiers, Func<int> resolveTarget)
+            {
+                var acc = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+                acc.Invoked += (_, args) =>
+                {
+                    Select(resolveTarget(), playSound: true);
+                    args.Handled = true;
+                };
+                root.KeyboardAccelerators.Add(acc);
+            }
+            AddTabAccel(VirtualKey.Number1, VirtualKeyModifiers.Menu, () => 0);
+            AddTabAccel(VirtualKey.Number2, VirtualKeyModifiers.Menu, () => 1);
+            AddTabAccel(VirtualKey.Number3, VirtualKeyModifiers.Menu, () => 2);
+            AddTabAccel(VirtualKey.Number4, VirtualKeyModifiers.Menu, () => 3);
+            AddTabAccel(VirtualKey.Tab, VirtualKeyModifiers.Control, () => (_activeTab + 1) % panels.Length);
+            AddTabAccel(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => (_activeTab + panels.Length - 1) % panels.Length);
+
             pages.Children.Add(error);
             _viewport.Height = Math.Min(height, 555);
             _viewport.Content = pages;
@@ -351,25 +427,22 @@ public sealed partial class MainPage
             var viewportHost = new Grid();
             viewportHost.Children.Add(_viewport);
             viewportHost.Children.Add(bottomFade);
-            var tabsTrack = new Border { Child = tabs };
-            if (Application.Current.Resources.TryGetValue("GlassSegmentedTrackStyle", out var trackObj) && trackObj is Style trackStyle)
-                tabsTrack.Style = trackStyle;
-            root.Children.Add(tabsTrack);
+            root.Children.Add(tabsStrip);
             root.Children.Add(viewportHost);
-            Select(showIcon ? 3 : 0);
+            Select(showIcon ? 3 : 0, playSound: false, saveCurrentScroll: false);
             return root;
         }
 
         private readonly Border _accent = new(), _background = new();
-        private readonly ToggleSwitch _limited = new(), _rotate = new(), _compact = new();
-        private readonly ToggleSwitch _mature = new(), _unknown = new(), _showRail = new(), _smartFaceFraming = new();
-        private readonly ComboBox _mode = new(), _interval = new(), _rotationPattern = new(), _transitionMs = new(), _cacheLimit = new();
+        private ToggleTileCard _limited = null!, _rotate = null!, _compact = null!;
+        private ToggleTileCard _mature = null!, _unknown = null!, _showRail = null!, _smartFaceFraming = null!;
+        private SegmentedIconStrip _mode = null!, _cacheLimit = null!;
+        private readonly ComboBox _interval = new(), _rotationPattern = new(), _transitionMs = new();
         private readonly StackPanel _rotationSubControls = new() { Spacing = 8 };
         private readonly Border _rotationPreviewBox = new() { Width = 48, Height = 36, CornerRadius = new CornerRadius(5), Padding = new Thickness(4) };
         private readonly Border[] _rotationPreviewDots = new Border[12];
         private readonly SolidColorBrush _rotationPreviewAccent = new();
         private static readonly int[] PreviewGridIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-        private Grid? _rotationGroupHeader;
         private DispatcherTimer? _rotationPreviewTimer;
         private CoverRotationPattern? _rotationPreviewPattern;
         private int[] _rotationPreviewDotSteps = new int[12];
@@ -377,55 +450,62 @@ public sealed partial class MainPage
         private int _rotationPreviewTotalSteps = 15;
         private bool _performanceTabActive;
         private bool _previewReleased;
-        private readonly Slider _ink = new() { Minimum = 0, Maximum = 100, StepFrequency = 5 };
-        private readonly TextBlock _modeHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        private readonly TextBlock _cacheSummary = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private StudioScrubberBar _ink = null!;
+        private readonly TextBlock _modeHint = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _cacheSummary = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         private bool _syncing;
         private AppearanceSettings Current => themes.Current;
 
         internal void Build()
         {
+            UpdateDialogControlBrushes(_glassBrushes, themes);
             BuildMaterials();
             BuildPresetStrip();
-            _mode.ItemsSource = new[] { UiText.Get("跟随系统"), UiText.Get("浅色"), UiText.Get("深色") };
-            _mode.SelectionChanged += (_, _) =>
+            _mode = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("跟随系统")),
+                    new(UiText.Get("浅色")),
+                    new(UiText.Get("深色"))
+                ],
+                (int)Current.Mode,
+                _glassBrushes,
+                UiText.Get("颜色模式"));
+            _mode.SelectionChanged += index =>
             {
-                if (_mode.SelectedIndex >= 0) Preview(Current with { Mode = (ThemePreference)_mode.SelectedIndex, Background = null });
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { Mode = (ThemePreference)index, Background = null });
             };
-            var reset = new Button { Content = UiText.Get("恢复配色") };
+            var reset = new Button { Content = UiText.Get("恢复配色"), Height = 32, MinHeight = 32 };
             reset.Click += (_, _) =>
             {
                 ColorsResetClicked = true;
                 Preview(Current with { Accent = null, Background = null, Mode = ThemePreference.FollowSystem });
             };
-            AddRow(_mode, reset);
+            if (narrow)
+            {
+                column.Children.Add(_mode);
+                reset.HorizontalAlignment = HorizontalAlignment.Stretch;
+                column.Children.Add(reset);
+            }
+            else
+            {
+                AddRow(_mode, reset);
+            }
             var accent = ColorButton(UiText.Get("主题色"), _accent, true);
             var background = ColorButton(UiText.Get("背景色"), _background, false);
             AddRow(accent, background);
-            AddSwitch(_limited, UiText.Get("低占用模式"), value => Current with { LowMemory = value });
+
+            _limited = CreateToggleTile(UiText.Get("低占用模式"), defaultValue: false, initialValue: Current.LowMemory,
+                value => Current with { LowMemory = value }, spanTwoColumns: true);
+            _performance.Children.Add(BuildToggleGrid(_limited));
             _modeHint.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _modeHint.Text = UiText.Get("关闭场景、纹理、封面轮播和过渡动画，缩小缩略图缓存。退出后恢复原设置。");
             _performance.Children.Add(_modeHint);
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
-            _rotate.OffContent = _rotate.OnContent = "";
-            _rotate.MinWidth = 0;
-            _rotate.Width = 54;
-            string rotateTitle = UiText.Get("文件夹封面轮换");
-            AutomationProperties.SetName(_rotate, rotateTitle);
-            _rotate.Toggled += (_, _) =>
-            {
-                if (_syncing) return;
-                UiSoundService.Shared.Play(UiSoundCue.Tap);
-                Preview(Current with { RotateCovers = _rotate.IsOn });
-            };
-            _rotationGroupHeader = Row(new TextBlock
-            {
-                Text = rotateTitle,
-                FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap
-            }, _rotate);
-            _performance.Children.Add(_rotationGroupHeader);
+
+            _rotate = CreateToggleTile(UiText.Get("文件夹封面轮换"), defaultValue: true, initialValue: Current.RotateCovers,
+                value => Current with { RotateCovers = value }, spanTwoColumns: true);
+            _performance.Children.Add(BuildToggleGrid(_rotate));
 
             int[] seconds = [5, 8, 12, 20, 30, 60, 120, Current.IntervalSeconds];
             seconds = seconds.Distinct().Order().ToArray();
@@ -503,8 +583,11 @@ public sealed partial class MainPage
             _syncing = false;
             _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("过渡时长"), TextWrapping = TextWrapping.Wrap }, _transitionMs));
 
-            _rotationSubControls.Children.Add(SwitchRow(_mature, UiText.Get("封面轮换允许敏感分级（大尺度 / R-18）"), value => Current with { RotateMature = value }));
-            _rotationSubControls.Children.Add(SwitchRow(_unknown, UiText.Get("封面轮换允许分级未知"), value => Current with { RotateUnknown = value }));
+            _mature = CreateToggleTile(UiText.Get("封面轮换允许敏感分级（大尺度 / R-18）"), defaultValue: false, initialValue: Current.RotateMature,
+                value => Current with { RotateMature = value });
+            _unknown = CreateToggleTile(UiText.Get("封面轮换允许分级未知"), defaultValue: false, initialValue: Current.RotateUnknown,
+                value => Current with { RotateUnknown = value });
+            _rotationSubControls.Children.Add(BuildToggleGrid(_mature, _unknown));
             _rotationSubControls.Children.Add(new TextBlock
             {
                 Text = UiText.Get("仅轮换画廊文件夹封面缩略图，不影响桌面壁纸。固定封面不参与轮换。"),
@@ -519,9 +602,14 @@ public sealed partial class MainPage
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
             BuildCardCustomization();
             _performance.Children.Add(new Border { Height = 1, Background = ThemeService.Brush("BorderBrush") });
-            AddSwitch(_showRail, UiText.Get("显示左栏配图"), value => Current with { RailVisible = value });
-            AddSwitch(_compact, UiText.Get("紧凑页眉"), value => Current with { CompactHeader = value });
-            AddSwitch(_smartFaceFraming, UiText.Get("人脸自动取景（横幅与左栏）"), value => Current with { SmartFaceFraming = value });
+
+            _showRail = CreateToggleTile(UiText.Get("显示左栏配图"), defaultValue: true, initialValue: Current.RailVisible,
+                value => Current with { RailVisible = value });
+            _compact = CreateToggleTile(UiText.Get("紧凑页眉"), defaultValue: false, initialValue: Current.CompactHeader,
+                value => Current with { CompactHeader = value });
+            _smartFaceFraming = CreateToggleTile(UiText.Get("人脸自动取景（横幅与左栏）"), defaultValue: true, initialValue: Current.SmartFaceFraming,
+                value => Current with { SmartFaceFraming = value });
+            _performance.Children.Add(BuildToggleGrid(_showRail, _compact, _smartFaceFraming));
             _performance.Children.Add(new TextBlock
             {
                 Text = UiText.Get("首次生成主题缓存时用内置离线视觉模型定位动漫或真人面部，避免横幅与左栏切头；空闲自动释放内存。"),
@@ -535,9 +623,10 @@ public sealed partial class MainPage
             {
                 Text = UiText.Get("主题跟随缓存"),
                 FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                FontWeight = FontWeights.SemiBold
             });
             _cacheSummary.Foreground = ThemeService.Brush("TextSecondaryBrush");
+            Typography.SetNumeralAlignment(_cacheSummary, FontNumeralAlignment.Tabular);
             var cacheStore = (WallpaperThemeCacheStore)App.Current.Services.GetService(typeof(WallpaperThemeCacheStore))!;
             var overrideStore = (WallpaperThemeOverrideStore)App.Current.Services.GetService(typeof(WallpaperThemeOverrideStore))!;
             var cacheStats = cacheStore.GetStats();
@@ -546,17 +635,34 @@ public sealed partial class MainPage
             _performance.Children.Add(_cacheSummary);
 
             int[] cacheLimits = [100, 250, 500, 0];
-            _cacheLimit.ItemsSource = new[] { "100 MB", "250 MB", "500 MB", UiText.Get("不限") };
             int limitIdx = Array.IndexOf(cacheLimits, Current.ThemeCacheLimitMb);
-            _syncing = true;
-            _cacheLimit.SelectedIndex = limitIdx >= 0 ? limitIdx : 1;
-            _syncing = false;
-            _cacheLimit.SelectionChanged += (_, _) =>
+            _cacheLimit = new SegmentedIconStrip(
+                [
+                    new("100 MB"),
+                    new("250 MB"),
+                    new("500 MB"),
+                    new(UiText.Get("不限"))
+                ],
+                limitIdx >= 0 ? limitIdx : 1,
+                _glassBrushes,
+                UiText.Get("缓存容量上限"));
+            _cacheLimit.SelectionChanged += index =>
             {
-                if (_cacheLimit.SelectedIndex >= 0 && _cacheLimit.SelectedIndex < cacheLimits.Length)
-                    Preview(Current with { ThemeCacheLimitMb = cacheLimits[_cacheLimit.SelectedIndex] });
+                if (index >= 0 && index < cacheLimits.Length)
+                {
+                    UiSoundService.Shared.Play(UiSoundCue.Tap);
+                    Preview(Current with { ThemeCacheLimitMb = cacheLimits[index] });
+                }
             };
-            _performance.Children.Add(Row(new TextBlock { Text = UiText.Get("缓存容量上限"), VerticalAlignment = VerticalAlignment.Center }, _cacheLimit));
+            var cacheLimitBlock = new StackPanel { Spacing = 5 };
+            cacheLimitBlock.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("缓存容量上限"),
+                FontSize = 12,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            cacheLimitBlock.Children.Add(_cacheLimit);
+            _performance.Children.Add(cacheLimitBlock);
 
             var openCacheMgr = new Button { Content = UiText.Get("管理主题缓存…"), HorizontalAlignment = HorizontalAlignment.Stretch };
             openCacheMgr.Click += (_, _) =>
@@ -572,8 +678,13 @@ public sealed partial class MainPage
             };
             _performance.Children.Add(Row(openCacheMgr, viewCachedBtn));
 
-            _ink.Header = UiText.Get("网点与颗粒强度");
-            _ink.ValueChanged += (_, _) => Preview(Current with { Texture = (int)_ink.Value });
+            _ink = new StudioScrubberBar(
+                UiText.Get("网点与颗粒强度"),
+                0, 100, 5, 70,
+                v => $"{(int)Math.Round(v)}%",
+                StudioRamp.Fill,
+                brushes: _glassBrushes);
+            _ink.Edited += (v, _) => Preview(Current with { Texture = (int)Math.Round(v) });
             column.Children.Add(_ink);
             Preview(Current);
         }
@@ -702,6 +813,7 @@ public sealed partial class MainPage
                     themes.Apply(next);
                 }
                 dialog.RequestedTheme = themes.Mode;
+                UpdateDialogControlBrushes(_glassBrushes, themes);
                 SyncPresetStrip();
                 _mode.SelectedIndex = Current.Background is null ? (int)Current.Mode :
                     (int)(themes.Mode == ElementTheme.Light ? ThemePreference.Light : ThemePreference.Dark);
@@ -712,13 +824,12 @@ public sealed partial class MainPage
                 else _accent.Background = new SolidColorBrush(themes.AccentColor);
                 if (_background.Background is SolidColorBrush canvasBg) canvasBg.Color = themes.CanvasColor;
                 else _background.Background = new SolidColorBrush(themes.CanvasColor);
-                _follow.IsOn = Current.FollowWallpaper;
+                if (_follow is not null) _follow.IsOn = Current.FollowWallpaper;
                 _limited.IsOn = Current.LowMemory;
                 bool rotationEnvEnabled = !Current.LowMemory && themes.Animations;
                 bool rotationActive = Current.CanRotate && themes.Animations;
                 _rotate.IsOn = Current.RotateCovers;
                 _rotate.IsEnabled = rotationEnvEnabled;
-                if (_rotationGroupHeader is not null) _rotationGroupHeader.Opacity = rotationEnvEnabled ? 1.0 : 0.45;
                 _mature.IsOn = Current.RotateMature;
                 _unknown.IsOn = Current.RotateUnknown;
                 _unknown.IsEnabled = _mature.IsEnabled = _interval.IsEnabled = _rotationPattern.IsEnabled = _transitionMs.IsEnabled = rotationActive;
@@ -767,22 +878,30 @@ public sealed partial class MainPage
             return button;
         }
 
-        private Grid SwitchRow(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change)
+        private ToggleTileCard CreateToggleTile(
+            string label,
+            bool defaultValue,
+            bool initialValue,
+            Func<bool, AppearanceSettings> change,
+            bool? spanTwoColumns = null)
         {
-            toggle.OffContent = toggle.OnContent = "";
-            toggle.MinWidth = 0;
-            toggle.Width = 54;
-            AutomationProperties.SetName(toggle, label);
-            toggle.Toggled += (_, _) =>
+            var tile = new ToggleTileCard(label, defaultValue, initialValue, _glassBrushes, spanTwoColumns);
+            tile.Toggled += value =>
             {
-                if (!_syncing) UiSoundService.Shared.Play(UiSoundCue.Tap);
-                Preview(change(toggle.IsOn));
+                if (_syncing) return;
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(change(value));
             };
-            return Row(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, toggle);
+            return tile;
         }
 
-        private void AddSwitch(ToggleSwitch toggle, string label, Func<bool, AppearanceSettings> change) =>
-            _performance.Children.Add(SwitchRow(toggle, label, change));
+        private static ToggleTileGrid BuildToggleGrid(params ToggleTileCard[] tiles)
+        {
+            var grid = new ToggleTileGrid();
+            for (int i = 0; i < tiles.Length; i++)
+                grid.Children.Add(tiles[i]);
+            return grid;
+        }
 
         private void AddRow(FrameworkElement left, FrameworkElement right) => column.Children.Add(Row(left, right));
 

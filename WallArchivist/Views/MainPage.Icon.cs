@@ -22,13 +22,12 @@ public sealed partial class MainPage
     private sealed partial class AppearanceEditor
     {
         private readonly StackPanel _iconPage = new() { Spacing = 12, Margin = new Thickness(0, 0, 12, 0) };
-        private readonly StackPanel _iconTools = new() { Spacing = 6 };
+        private readonly StackPanel _iconTools = new() { Spacing = 8 };
         private readonly List<(Image Image, double Side)> _iconImages = [];
-        private readonly Slider _iconZoom = new() { Minimum = 100, Maximum = 400, StepFrequency = 1 };
-        private readonly TextBlock _iconMessage = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        private StudioScrubberBar? _iconZoom;
+        private readonly TextBlock _iconMessage = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         private AppIconArtwork? _image;
         private IconCrop? _crop;
-        private bool _settingZoom;
         internal bool Busy => _busy;
         internal bool IconChanged { get; private set; }
 
@@ -61,13 +60,12 @@ public sealed partial class MainPage
         {
             _crop = crop?.Clamp();
             if (changed) IconChanged = true;
-            _settingZoom = true;
-            _iconZoom.Value = _crop?.Zoom ?? 100;
-            _settingZoom = false;
+            double zoom = _crop?.Zoom ?? 100;
+            if (_iconZoom is not null) _iconZoom.Value = zoom;
             _iconTools.Visibility = _crop is null ? Visibility.Collapsed : Visibility.Visible;
             foreach (var (image, side) in _iconImages)
             {
-                image.Width = image.Height = side * _iconZoom.Value / 100;
+                image.Width = image.Height = side * zoom / 100;
                 Canvas.SetLeft(image, (side - image.Width) / 2 + side * (_crop?.X ?? 0) / 1000);
                 Canvas.SetTop(image, (side - image.Height) / 2 + side * (_crop?.Y ?? 0) / 1000);
             }
@@ -138,15 +136,20 @@ public sealed partial class MainPage
             frame.PointerWheelChanged += (_, e) =>
             {
                 if (_crop is null) return;
-                _iconZoom.Value = Math.Clamp(_crop.Zoom + 10 * Math.Sign(e.GetCurrentPoint(frame).Properties.MouseWheelDelta), 100, 400);
+                FrameIcon(_crop with { Zoom = Math.Clamp(_crop.Zoom + 10 * Math.Sign(e.GetCurrentPoint(frame).Properties.MouseWheelDelta), 100, 400) });
                 e.Handled = true;
             };
-            AutomationProperties.SetName(_iconZoom, UiText.Get("图标缩放"));
-            _iconZoom.ValueChanged += (_, _) =>
+            _iconZoom = new StudioScrubberBar(
+                UiText.Get("图标缩放"),
+                100, 400, 1, 100,
+                v => $"{(int)Math.Round(v)}%",
+                StudioRamp.Fill,
+                brushes: _glassBrushes);
+            _iconZoom.Edited += (v, _) =>
             {
-                if (!_settingZoom && _crop is not null) FrameIcon(_crop with { Zoom = (int)_iconZoom.Value });
+                if (_crop is not null) FrameIcon(_crop with { Zoom = (int)Math.Round(v) });
             };
-            var reset = new Button { Content = UiText.Get("重置取景") };
+            var reset = new Button { Content = UiText.Get("重置取景"), Height = 32, MinHeight = 32 };
             reset.Click += (_, _) => { if (_crop is not null) FrameIcon(new IconCrop(_crop.Id)); };
             _iconTools.Children.Add(Row(_iconZoom, reset));
             _iconTools.Children.Add(new TextBlock { Text = UiText.Get("滚轮缩放，拖动图标取景。透明留白会自动裁掉。"),

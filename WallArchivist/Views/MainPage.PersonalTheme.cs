@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -46,13 +48,14 @@ public sealed partial class MainPage
 
     private sealed partial class AppearanceEditor
     {
-        private readonly StackPanel _personal = new() { Spacing = 6 };
-        private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+        private readonly StackPanel _personal = new() { Spacing = 8 };
+        private readonly TextBlock _notice = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, LineHeight = 17, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         private readonly Button _recall = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-        private readonly ComboBox _pattern = new();
+        private SegmentedIconStrip? _targetStrip;
+        private SegmentedIconStrip? _patternStrip;
         private SceneBackdrop? _sample;
         private bool _rail;
-        private Grid? _shadeRow;
+        private StudioScrubberBar? _shadeBar;
         private readonly Grid _framing = new() { CornerRadius = new CornerRadius(8) };
         private readonly TextBlock _frameLabel = new() { FontSize = 18, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Microsoft.UI.Colors.White), Margin = new Thickness(12) };
@@ -73,10 +76,10 @@ public sealed partial class MainPage
             ? Current with { RailX = x, RailY = y, RailZoom = zoom, RailVisible = true }
             : Current with { FocusX = x, FocusY = y, Zoom = zoom };
 
-        private readonly List<(Slider Input, Func<AppearanceSettings, int> Read)> _controls = [];
+        private readonly List<(StudioScrubberBar Input, Func<AppearanceSettings, int> Read)> _controls = [];
         private bool _busy;
-        private readonly TextBlock _sourceInfo = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        private readonly TextBlock _overrideStatus = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        private readonly TextBlock _sourceInfo = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        private readonly TextBlock _overrideStatus = new() { FontSize = 12, LineHeight = 17, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
         private readonly Button _nextFrame = new() { Content = UiText.Get("换一帧"), Visibility = Visibility.Collapsed };
         private readonly Button _resetWallpaperOverride = new() { Content = UiText.Get("重置此壁纸手动取景/配色"), HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
         private WallpaperInfo? _chosen;
@@ -99,7 +102,7 @@ public sealed partial class MainPage
             : _chosen is not null ? WallpaperThemeKey.FromWallpaper(_chosen)
             : (themes.Draft is null && themes.Followed is { } f && Current.ArtworkId == f.Id ? _followedWallpaperKey : null);
 
-        private readonly ToggleSwitch _follow = new();
+        private ToggleTileCard? _follow;
         private static string Shortcut => UiText.Get("也可以在主界面右键单张壁纸，选「用作应用主题…」。");
 
         private static TextBlock Hint(string text) => new()
@@ -134,11 +137,12 @@ public sealed partial class MainPage
             Grid.SetColumn(file, 1);
             choices.Children.Add(library);
             choices.Children.Add(file);
-            var source = new StackPanel { Spacing = 5 };
-            var follow = SwitchRow(_follow, UiText.Get("主题跟随桌面壁纸"), value => Current with { FollowWallpaper = value });
+            var source = new StackPanel { Spacing = 6 };
+            _follow = CreateToggleTile(UiText.Get("主题跟随桌面壁纸"), defaultValue: true, initialValue: Current.FollowWallpaper,
+                value => Current with { FollowWallpaper = value }, spanTwoColumns: true);
             string how = UiText.Get("切换壁纸时更新横幅、左栏和配色。需在 WE 开启「覆盖壁纸图像」。");
             AutomationProperties.SetHelpText(_follow, how);
-            source.Children.Add(follow);
+            source.Children.Add(BuildToggleGrid(_follow));
             source.Children.Add(Hint(how));
             choices.Margin = new Thickness(0, 4, 0, 0);
             source.Children.Add(choices);
@@ -147,10 +151,15 @@ public sealed partial class MainPage
             column.Children.Insert(1, _notice);
             column.Children.Insert(2, _recall);
             column.Children.Insert(3, _personal);
-            var headerTarget = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = UiText.Get("顶部横幅"),
-                HorizontalAlignment = HorizontalAlignment.Stretch, IsChecked = true };
-            var railTarget = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = UiText.Get("左栏配图"),
-                HorizontalAlignment = HorizontalAlignment.Stretch };
+            Typography.SetNumeralAlignment(_sourceInfo, FontNumeralAlignment.Tabular);
+            _targetStrip = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("顶部横幅")),
+                    new(UiText.Get("左栏配图"))
+                ],
+                0,
+                _glassBrushes,
+                $"{UiText.Get("顶部横幅")} / {UiText.Get("左栏配图")}");
             _sample = new SceneBackdrop();
             _framing.Background = ThemeService.Brush("SideBrush");
             _framing.Children.Add(_sample);
@@ -160,8 +169,7 @@ public sealed partial class MainPage
             void Target(bool rail)
             {
                 _rail = rail;
-                railTarget.IsChecked = rail;
-                headerTarget.IsChecked = !rail;
+                if (_targetStrip is not null) _targetStrip.SelectedIndex = rail ? 1 : 0;
                 _framing.Height = rail ? (narrow ? 190 : 236) : narrow ? 84 : 101;
                 // The sidebar artwork spans the whole rail now, so the preview keeps the live rail aspect.
                 _framing.Width = rail ? Math.Max(36, _framing.Height * _railAspect) : double.NaN;
@@ -189,9 +197,12 @@ public sealed partial class MainPage
                 _frameVeil.Background = shade;
                 Preview(Current);
             }
-            headerTarget.Click += (_, _) => Target(false);
-            railTarget.Click += (_, _) => Target(true);
-            _personal.Children.Add(Row(headerTarget, railTarget));
+            _targetStrip.SelectionChanged += index =>
+            {
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Target(index == 1);
+            };
+            _personal.Children.Add(_targetStrip);
             _personal.Children.Add(_framing);
             var cropLabel = UiText.Get("调整取景 / 自定义裁剪…");
             var crop = new Button
@@ -218,17 +229,26 @@ public sealed partial class MainPage
             _personal.Children.Add(Row(_sourceInfo, _nextFrame));
             _nextFrame.Click += async (_, _) => { if (_chosen is { } item) await LoadImageAsync(item, true); };
             _personal.Children.Add(help);
-            _shadeRow = AddControl(UiText.Get("压暗背景"), 0, 80, p => p.Shade, v => Current with { Shade = v });
-            _pattern.ItemsSource = new[] { UiText.Get("原图"), UiText.Get("胶片颗粒"), UiText.Get("斜向网点"), UiText.Get("黑点与青雾") };
-            _pattern.SelectionChanged += (_, _) =>
+            _shadeBar = AddControl(UiText.Get("压暗背景"), 0, 80, 12, p => p.Shade, v => Current with { Shade = v }, StudioRamp.Dim);
+            _patternStrip = new SegmentedIconStrip(
+                [
+                    new(UiText.Get("原图")),
+                    new(UiText.Get("胶片颗粒")),
+                    new(UiText.Get("斜向网点")),
+                    new(UiText.Get("黑点与青雾"))
+                ],
+                Math.Clamp(Current.Pattern, 0, 3),
+                _glassBrushes,
+                UiText.Get("画面质感"));
+            _patternStrip.SelectionChanged += index =>
             {
-                if (_pattern.SelectedIndex >= 0) Preview(Current with { Pattern = _pattern.SelectedIndex });
+                UiSoundService.Shared.Play(UiSoundCue.Tap);
+                Preview(Current with { Pattern = index });
             };
-            _pattern.HorizontalAlignment = HorizontalAlignment.Stretch;
-            AutomationProperties.SetName(_pattern, UiText.Get("画面质感"));
-            var reset = new Button { Content = UiText.Get("重置取景") };
+            var reset = new Button { Content = UiText.Get("重置取景"), HorizontalAlignment = HorizontalAlignment.Stretch };
             reset.Click += (_, _) => Preview(_rail ? Framed(50, 50, 100) : Current with { Zoom = 100, FocusX = 50, FocusY = 50, Shade = 12, Pattern = 1 });
-            _personal.Children.Add(Row(_pattern, reset));
+            _personal.Children.Add(_patternStrip);
+            _personal.Children.Add(reset);
             _overrideStatus.Foreground = ThemeService.Brush("TextSecondaryBrush");
             _personal.Children.Add(_overrideStatus);
             _resetWallpaperOverride.Click += (_, _) =>
@@ -332,20 +352,28 @@ public sealed partial class MainPage
             };
         }
 
-        private Grid AddControl(string label, int min, int max, Func<AppearanceSettings, int> read, Func<int, AppearanceSettings> apply)
+        private StudioScrubberBar AddControl(
+            string label,
+            int min,
+            int max,
+            int defaultValue,
+            Func<AppearanceSettings, int> read,
+            Func<int, AppearanceSettings> apply,
+            StudioRamp ramp = StudioRamp.Fill)
         {
-            var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
-            AutomationProperties.SetName(slider, label);
-            slider.ValueChanged += (_, _) => Preview(apply((int)Math.Round(slider.Value)));
-            _controls.Add((slider, read));
-            var line = new Grid { ColumnSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(narrow ? 85 : 111) });
-            line.ColumnDefinitions.Add(new ColumnDefinition());
-            line.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            Grid.SetColumn(slider, 1);
-            line.Children.Add(slider);
-            _personal.Children.Add(line);
-            return line;
+            var bar = new StudioScrubberBar(
+                label,
+                min,
+                max,
+                1,
+                defaultValue,
+                v => $"{(int)Math.Round(v)}%",
+                ramp,
+                brushes: _glassBrushes);
+            bar.Edited += (v, _) => Preview(apply((int)Math.Round(v)));
+            _controls.Add((bar, read));
+            _personal.Children.Add(bar);
+            return bar;
         }
 
         private void SyncPersonal()
@@ -381,9 +409,12 @@ public sealed partial class MainPage
                     }
                 }
                 foreach (var (input, read) in _controls) input.Value = read(Frame);
-                if (_shadeRow is not null) _shadeRow.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
-                _pattern.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
-                _pattern.SelectedIndex = Current.Pattern;
+                if (_shadeBar is not null) _shadeBar.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
+                if (_patternStrip is not null)
+                {
+                    _patternStrip.Visibility = _rail ? Visibility.Collapsed : Visibility.Visible;
+                    _patternStrip.SelectedIndex = Current.Pattern;
+                }
                 string? activeKey = ActiveWallpaperKey;
                 bool hasUnsavedOverrideEdit = activeKey is not null &&
                     (Current.FocusX != OverrideBaseline.FocusX || Current.FocusY != OverrideBaseline.FocusY || Current.Zoom != OverrideBaseline.Zoom ||
@@ -539,6 +570,7 @@ public sealed partial class MainPage
                         ArtworkAspect = imported.Aspect
                     });
                 }
+                _tabScrollOffsets[0] = 0;
                 _viewport.ChangeView(null, 0, null, true);
             }
             catch (Exception error) when (error is not OutOfMemoryException)

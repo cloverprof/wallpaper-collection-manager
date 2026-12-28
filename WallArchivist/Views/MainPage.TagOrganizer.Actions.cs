@@ -39,13 +39,14 @@ public sealed partial class MainPage
                 var restoreBtn = new Button
                 {
                     Content = restoreVal.Label,
-                    Height = 28,
-                    Padding = new Thickness(9, 0, 9, 0),
+                    Height = 32,
+                    MinHeight = 32,
+                    Padding = new Thickness(10, 0, 10, 0),
                     CornerRadius = new CornerRadius(6),
                     BorderThickness = new Thickness(1),
-                    Background = _organizerRestoreBgBrush,
-                    BorderBrush = _organizerRestoreBorderBrush,
-                    Foreground = _organizerStatusFgBrush,
+                    Background = _organizerBrushes.Card,
+                    BorderBrush = _organizerBrushes.Border,
+                    Foreground = _organizerBrushes.TextSecondary,
                     FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -63,15 +64,15 @@ public sealed partial class MainPage
                 {
                     Style = TryGetOrganizerGlassStyle("GlassCompactTextBoxStyle"),
                     Width = 180,
-                    Height = 28,
-                    MinHeight = 28,
+                    Height = 32,
+                    MinHeight = 32,
                     FontSize = 12,
                     Padding = new Thickness(8, 0, 8, 0),
                     CornerRadius = new CornerRadius(6),
-                    Background = _organizerInputBgBrush,
-                    BorderBrush = _organizerChipBorderBrush,
-                    Foreground = _organizerPrimaryFgBrush,
-                    PlaceholderForeground = _organizerPlaceholderFgBrush,
+                    Background = _organizerBrushes.Card,
+                    BorderBrush = _organizerBrushes.Border,
+                    Foreground = _organizerBrushes.TextPrimary,
+                    PlaceholderForeground = _organizerBrushes.TextSecondary,
                     PlaceholderText = dim == TagOrganizerDimension.Style ? UiText.Get("筛选画风…") : UiText.Get("筛选景色…"),
                     Text = _organizerEnumQuery,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -156,17 +157,17 @@ public sealed partial class MainPage
 
     private void ApplyOrganizerGlassInputResources(FrameworkElement input)
     {
-        input.Resources["TextControlBackground"] = _organizerInputBgBrush;
-        input.Resources["TextControlBackgroundPointerOver"] = _organizerChipHoverBgBrush;
-        input.Resources["TextControlBackgroundFocused"] = _organizerInputBgBrush;
-        input.Resources["TextControlBorderBrush"] = _organizerChipBorderBrush;
-        input.Resources["TextControlBorderBrushPointerOver"] = _organizerChipHoverBorderBrush;
-        input.Resources["TextControlForeground"] = _organizerPrimaryFgBrush;
-        input.Resources["TextControlForegroundPointerOver"] = _organizerPrimaryFgBrush;
-        input.Resources["TextControlForegroundFocused"] = _organizerPrimaryFgBrush;
-        input.Resources["TextControlPlaceholderForeground"] = _organizerPlaceholderFgBrush;
-        input.Resources["TextControlPlaceholderForegroundPointerOver"] = _organizerPlaceholderFgBrush;
-        input.Resources["TextControlPlaceholderForegroundFocused"] = _organizerPlaceholderFgBrush;
+        input.Resources["TextControlBackground"] = _organizerBrushes.Card;
+        input.Resources["TextControlBackgroundPointerOver"] = _organizerBrushes.CardHover;
+        input.Resources["TextControlBackgroundFocused"] = _organizerBrushes.Card;
+        input.Resources["TextControlBorderBrush"] = _organizerBrushes.Border;
+        input.Resources["TextControlBorderBrushPointerOver"] = _organizerBrushes.BorderHover;
+        input.Resources["TextControlForeground"] = _organizerBrushes.TextPrimary;
+        input.Resources["TextControlForegroundPointerOver"] = _organizerBrushes.TextPrimary;
+        input.Resources["TextControlForegroundFocused"] = _organizerBrushes.TextPrimary;
+        input.Resources["TextControlPlaceholderForeground"] = _organizerBrushes.TextSecondary;
+        input.Resources["TextControlPlaceholderForegroundPointerOver"] = _organizerBrushes.TextSecondary;
+        input.Resources["TextControlPlaceholderForegroundFocused"] = _organizerBrushes.TextSecondary;
     }
 
     private static Style? TryGetOrganizerGlassStyle(string key) =>
@@ -178,13 +179,13 @@ public sealed partial class MainPage
         var box = new AutoSuggestBox
         {
             Width = width,
-            Height = compactStyle is not null ? 28 : 32,
-            MinHeight = compactStyle is not null ? 28 : 32,
+            Height = 32,
+            MinHeight = 32,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
-            Background = _organizerInputBgBrush,
-            BorderBrush = _organizerChipBorderBrush,
-            Foreground = _organizerPrimaryFgBrush,
+            Background = _organizerBrushes.Card,
+            BorderBrush = _organizerBrushes.Border,
+            Foreground = _organizerBrushes.TextPrimary,
             PlaceholderText = placeholder,
             VerticalAlignment = VerticalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
@@ -273,14 +274,15 @@ public sealed partial class MainPage
         var btn = new Button
         {
             Content = $"{shortcutDigit} {value.Label}",
-            Height = 28,
-            Padding = new Thickness(9, 0, 9, 0),
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             FontSize = 12,
-            Background = _organizerChipBgBrush,
-            BorderBrush = _organizerChipBorderBrush,
-            Foreground = _organizerPrimaryFgBrush,
+            Background = _organizerBrushes.Card,
+            BorderBrush = _organizerBrushes.Border,
+            Foreground = _organizerBrushes.TextPrimary,
             Tag = shortcutDigit,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -383,15 +385,15 @@ public sealed partial class MainPage
 
             if (isBrushActive || (hasSomeOrAll && val.Dimension != TagOrganizerDimension.Rating))
             {
-                btn.Background = ThemeService.Brush("SelectionBrush");
-                btn.BorderBrush = ThemeService.Brush("PrimaryBrush");
-                btn.Foreground = _organizerPrimaryFgBrush;
+                btn.Background = _organizerBrushes.CardOn;
+                btn.BorderBrush = _organizerBrushes.BorderHover;
+                btn.Foreground = _organizerBrushes.TextPrimary;
             }
             else
             {
-                btn.Background = _organizerChipBgBrush;
-                btn.BorderBrush = _organizerChipBorderBrush;
-                btn.Foreground = _organizerPrimaryFgBrush;
+                btn.Background = _organizerBrushes.Card;
+                btn.BorderBrush = _organizerBrushes.Border;
+                btn.Foreground = _organizerBrushes.TextPrimary;
             }
         }
         if (anyContentChanged)
