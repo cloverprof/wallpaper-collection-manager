@@ -284,6 +284,46 @@ internal static class WorkshopControllerChecks
         check(!sig.Contains("SECRET_API_KEY_DO_NOT_LEAK", StringComparison.Ordinal) && sig != sigChanged,
             "BuildQuerySignature distinguishes queries and never embeds UserApiKey");
 
+        // 3b. Stale alias-epoch mid-flight (typing in SearchInput during 280ms debounce while requestEpoch/CTS unchanged):
+        //     ExecuteMultiAliasPageAsync returns null and ExecuteBrowsePageAsync MUST report IsStale=true (never wipe grid to empty).
+        var staleAliasTcs = new TaskCompletionSource<WorkshopBrowsePage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mock.OnBrowse = (_, _) => staleAliasTcs.Task;
+        int aliasEpoch = 1;
+        var staleHistory = new WorkshopAliasPageHistory();
+        var staleCoord = new WorkshopMultiAliasSearchCoordinator(mock, () => false, () => false);
+        int capturedAliasEpoch = aliasEpoch;
+        var staleMultiTask = WorkshopBrowseSessionHelper.ExecuteBrowsePageAsync(
+            mock,
+            new WorkshopSearchQuery { SearchText = "芙莉莲", Page = 1 },
+            aliases,
+            () => staleCoord,
+            staleHistory,
+            cursorByPage,
+            isStale: () => false, // simulates unchanged _requestEpoch & uncanceled _searchCts during debounce window
+            getActiveRatingFilter: () => WallpaperRatingFilter.Everyone,
+            hasUserApiKey: false,
+            CancellationToken.None,
+            CancellationToken.None,
+            executeMultiAliasAsync: (q, terms, token) => WorkshopBrowseSessionHelper.ExecuteMultiAliasPageAsync(
+                staleCoord, staleHistory, q, terms, isStale: () => capturedAliasEpoch != aliasEpoch, token));
+
+        // User types a new character -> _aliasRequestEpoch increments before debounce fires
+        aliasEpoch++;
+        staleAliasTcs.SetResult(new WorkshopBrowsePage(
+            [MakeItem(777, "STALE-MULTI", WallpaperContentRating.Everyone)],
+            TotalMatching: 1,
+            Page: 1,
+            PageSize: 30,
+            NextCursor: "stale-cur-p2",
+            BackendSource: WorkshopSearchBackend.HttpSsr));
+        var staleMultiOutcome = await staleMultiTask;
+        check(staleMultiOutcome.IsStale
+            && staleMultiOutcome.Page is null
+            && staleMultiOutcome.MultiAliasPage is null
+            && staleMultiOutcome.RatingFilteredItems is null
+            && staleHistory.CursorsFor(2) is null,
+            "Stale alias-epoch completion via executeMultiAliasAsync returns IsStale=true without wiping results or mutating aliasHistory");
+
         // 4. AuthorPublished & CollectionChildren mode dispatch through ExecuteBrowsePageAsync.
         mock.OnAuthor = (authorId, q, _) => Task.FromResult(MakePage([MakeItem(500 + q.NormalizedPage, $"Author {authorId}", WallpaperContentRating.Everyone)], 10, q.NormalizedPage));
         mock.OnCollectionChildren = (colId, page, _, _) => Task.FromResult(MakePage([MakeItem(900 + page, $"Col {colId}", WallpaperContentRating.Everyone)], 10, page));

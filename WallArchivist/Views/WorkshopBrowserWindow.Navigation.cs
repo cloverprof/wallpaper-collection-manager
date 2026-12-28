@@ -383,6 +383,7 @@ public sealed partial class WorkshopBrowserWindow
             }
 
             _currentPageData = outcome.Page;
+            _lastMultiAliasPage = outcome.MultiAliasPage;
             _rawPageItems = outcome.RatingFilteredItems ?? [];
             RebuildVisibleItems();
             ApplyMultiAliasStatusSummary(_lastMultiAliasPage);

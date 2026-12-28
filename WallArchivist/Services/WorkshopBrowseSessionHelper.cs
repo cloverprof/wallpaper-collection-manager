@@ -276,7 +276,7 @@ internal static class WorkshopBrowseSessionHelper
         bool hasUserApiKey,
         CancellationToken requestToken,
         CancellationToken timeoutToken,
-        Func<WorkshopSearchQuery, IReadOnlyList<string>, CancellationToken, Task<WorkshopBrowsePage>>? executeMultiAliasAsync = null)
+        Func<WorkshopSearchQuery, IReadOnlyList<string>, CancellationToken, Task<WorkshopMultiAliasPage?>>? executeMultiAliasAsync = null)
     {
         try
         {
@@ -285,23 +285,19 @@ internal static class WorkshopBrowseSessionHelper
 
             if (effectiveQuery.Mode == WorkshopBrowseMode.Items && activeMultiAliasTerms is { Count: >= 2 })
             {
-                if (executeMultiAliasAsync is not null)
-                {
-                    page = await executeMultiAliasAsync(effectiveQuery, activeMultiAliasTerms, timeoutToken);
-                }
-                else
-                {
-                    multiAliasPage = await ExecuteMultiAliasPageAsync(
+                multiAliasPage = executeMultiAliasAsync is not null
+                    ? await executeMultiAliasAsync(effectiveQuery, activeMultiAliasTerms, timeoutToken)
+                    : await ExecuteMultiAliasPageAsync(
                         getMultiAliasCoordinator(),
                         aliasHistory,
                         effectiveQuery,
                         activeMultiAliasTerms,
                         isStale,
                         timeoutToken);
-                    if (multiAliasPage is null)
-                        return new WorkshopBrowseExecutionOutcome(true, null, null, null, null);
-                    page = multiAliasPage.Page;
-                }
+
+                if (multiAliasPage is null)
+                    return new WorkshopBrowseExecutionOutcome(true, null, null, null, null);
+                page = multiAliasPage.Page;
             }
             else
             {

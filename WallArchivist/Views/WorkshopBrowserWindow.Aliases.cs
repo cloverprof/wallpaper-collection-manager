@@ -713,24 +713,19 @@ public sealed partial class WorkshopBrowserWindow
         return terms.Count >= 2;
     }
 
-    private async Task<WorkshopBrowsePage> ExecuteMultiAliasBrowseAsync(
+    private Task<WorkshopMultiAliasPage?> ExecuteMultiAliasBrowseAsync(
         WorkshopSearchQuery effectiveQuery,
         IReadOnlyList<string> aliasTerms,
         CancellationToken ct)
     {
         int epoch = _aliasRequestEpoch;
-        var multiPage = await WorkshopBrowseSessionHelper.ExecuteMultiAliasPageAsync(
+        return WorkshopBrowseSessionHelper.ExecuteMultiAliasPageAsync(
             GetOrCreateMultiAliasCoordinator(),
             _aliasHistory,
             effectiveQuery,
             aliasTerms,
             isStale: () => epoch != _aliasRequestEpoch,
             ct);
-        if (multiPage is null)
-            return new WorkshopBrowsePage([], 0u, effectiveQuery.NormalizedPage, WorkshopPagination.HttpSsrPageSize);
-
-        _lastMultiAliasPage = multiPage;
-        return multiPage.Page;
     }
 
     private void ApplyMultiAliasStatusSummary(WorkshopMultiAliasPage? multiPage)
