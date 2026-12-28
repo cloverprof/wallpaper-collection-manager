@@ -250,6 +250,23 @@ internal static class V14NowPlayingAndCopyChecks
         check(relaxed == (WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Mature)
             && ClassificationHierarchyLocator.IsAllowedByActiveRatingFilter(w9, relaxed, generalSceneryOnly: false),
             "V14 Locate: RelaxRatingFilterFor adds only the required rating flag");
+
+        // 8. ResetGroupingsForStandardHierarchy clears stale Depth-2 custom grouping (e.g. ColorTone)
+        var folderPath = new ClassificationFolderPath();
+        folderPath.RestoreGroupings(new Dictionary<int, FacetKind>
+        {
+            [0] = FacetKind.Author,
+            [1] = FacetKind.Type,
+            [2] = FacetKind.ColorTone
+        });
+        folderPath.GoTo(0);
+        folderPath.ResetGroupingsForStandardHierarchy(planW1.Depth0Grouping, planW1.Depth1Grouping);
+        folderPath.RestoreFolders(planW1.TargetFolders.Select(f => new SavedGalleryFolder(f.Key, f.Name)));
+        check(folderPath.Depth == 2 && folderPath.Grouping is null
+            && folderPath.Groupings.TryGetValue(0, out var g0) && g0 == FacetKind.Work
+            && folderPath.Groupings.TryGetValue(1, out var g1) && g1 == FacetKind.Character
+            && !folderPath.Groupings.ContainsKey(2),
+            "V14 Locate: ResetGroupingsForStandardHierarchy clears stale Depth-2 custom grouping so leaf wallpaper is directly visible");
     }
 
     private static void CheckUiGuardrailsAndHitTesting(Action<bool, string> check)
@@ -272,10 +289,13 @@ internal static class V14NowPlayingAndCopyChecks
             && nowPlayingCs.Contains("NotifyNowPlayingDesktopSignature", StringComparison.Ordinal)
             && nowPlayingCs.Contains("StopNowPlayingCopyTimer()", StringComparison.Ordinal)
             && nowPlayingCs.Contains("StopLocateHighlightTimer", StringComparison.Ordinal)
+            && nowPlayingCs.Contains("ResetGroupingsForStandardHierarchy", StringComparison.Ordinal)
+            && nowPlayingCs.Contains("if (ViewModel.GeneralSceneryOnly)", StringComparison.Ordinal)
+            && nowPlayingCs.Contains("_nowPlayingLocatePlanCache", StringComparison.Ordinal)
             && nowPlayingCs.Contains("theme.Glass.Attached", StringComparison.Ordinal)
             && !nowPlayingCs.Contains("Color.FromArgb(23", StringComparison.Ordinal)
             && !nowPlayingCs.Contains("new System.Threading.Timer", StringComparison.Ordinal),
-            "V14 Guardrails: NowPlaying reuses live signals without polling timers, unsubscribes cleanly, and respects dark liveGlass");
+            "V14 Guardrails: NowPlaying reuses live signals without polling timers, resets Depth-2 grouping & GeneralSceneryOnly cleanly, memoizes locate plan, and respects dark liveGlass");
 
         // 3. Key display/detail views enable IsTextSelectionEnabled
         string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));

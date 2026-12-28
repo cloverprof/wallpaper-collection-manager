@@ -56,6 +56,15 @@ internal sealed class ClassificationFolderPath
         foreach (var (depth, kind) in groupings) _groupingByDepth[depth] = kind;
     }
 
+    public void ResetGroupingsForStandardHierarchy(FacetKind depth0, FacetKind? depth1 = null)
+    {
+        _groupingByDepth.Clear();
+        if (IsActiveFacetKind(depth0))
+            _groupingByDepth[0] = depth0;
+        if (depth1 is { } d1 && IsActiveFacetKind(d1))
+            _groupingByDepth[1] = d1;
+    }
+
     public bool TryOpen(FacetOption folder)
     {
         if (folder.Count < 2 || folder.Key.Kind != Grouping) return false;

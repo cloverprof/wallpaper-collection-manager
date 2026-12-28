@@ -43,6 +43,7 @@ public sealed partial class MainPage
     private SolidColorBrush? _nowPlayingThumbBgBrush;
     private bool _nowPlayingCompact;
     private Flyout? _nowPlayingInspectFlyout;
+    private (string ProjectPath, WallpaperRatingFilter AgeRatings, bool GeneralSceneryOnly, bool ShowTopicWorks, int LibraryCount, ClassificationIndex? Index, ClassificationLocatePlan Plan)? _nowPlayingLocatePlanCache;
 
     // NowPlayingBar child controls (built in code to keep MainPage.xaml lean < 1000 lines)
     private Button NowPlayingThumbButton = null!;
@@ -327,6 +328,7 @@ public sealed partial class MainPage
         StopLocateHighlightTimer(clearVisuals: false);
         _locateHighlightedProjectPath = null;
         _nowPlayingDisplayedThumbPath = null;
+        _nowPlayingLocatePlanCache = null;
         try { NowPlayingThumbImage.Source = null; }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         try { _nowPlayingInspectFlyout?.Hide(); }
@@ -492,7 +494,7 @@ public sealed partial class MainPage
         string? pathHint = null;
         if (item.Wallpaper is { } wp && !hidden)
         {
-            var plan = ResolveNowPlayingLocatePlan(wp);
+            var plan = ResolveNowPlayingLocatePlan(wp, allowCache: true);
             if (!string.IsNullOrWhiteSpace(plan.DisplayPath))
                 pathHint = plan.DisplayPath;
         }
@@ -926,7 +928,7 @@ public sealed partial class MainPage
             AddDetailRow(UiText.Get("作者"), item.Wallpaper!.ProjectAuthor!);
 
         string folderPathDisplay = item.Wallpaper is { } matchedWp
-            ? ResolveNowPlayingLocatePlan(matchedWp).DisplayPath
+            ? ResolveNowPlayingLocatePlan(matchedWp, allowCache: true).DisplayPath
             : UiText.Get("不在当前壁纸库中");
         AddDetailRow(UiText.Get("分类路径"), folderPathDisplay);
 
@@ -1105,19 +1107,41 @@ public sealed partial class MainPage
         NavigateToWallpaperClassificationFolder(wallpaper);
     }
 
-    private ClassificationLocatePlan ResolveNowPlayingLocatePlan(WallpaperInfo wallpaper)
+    private ClassificationLocatePlan ResolveNowPlayingLocatePlan(WallpaperInfo wallpaper, bool allowCache = false)
     {
+        string projectPath = wallpaper.ProjectJsonPath ?? "";
+        var ageRatings = ViewModel.AgeRatings;
+        bool generalScenery = ViewModel.GeneralSceneryOnly;
+        bool showTopics = ViewModel.ShowTopicWorksInWorkView;
+        int libraryCount = ViewModel.LibraryCount;
+        var index = ViewModel.CurrentClassificationIndex;
+
+        if (allowCache
+            && _nowPlayingLocatePlanCache is { } cached
+            && string.Equals(cached.ProjectPath, projectPath, StringComparison.OrdinalIgnoreCase)
+            && cached.AgeRatings == ageRatings
+            && cached.GeneralSceneryOnly == generalScenery
+            && cached.ShowTopicWorks == showTopics
+            && cached.LibraryCount == libraryCount
+            && ReferenceEquals(cached.Index, index))
+        {
+            return cached.Plan;
+        }
+
         var visibleScope = ViewModel.GetWallpapersSnapshot()
             .Where(wp => !string.IsNullOrWhiteSpace(wp.ProjectJsonPath) && IsWallpaperAllowedByCurrentRatingFilter(wp))
             .ToArray();
 
-        return ClassificationHierarchyLocator.ResolveStandardHierarchy(
+        var plan = ClassificationHierarchyLocator.ResolveStandardHierarchy(
             wallpaper,
             visibleScope,
             getOptions: (kind, path, scope) => ViewModel.ClassificationFolderOptions(kind, "", scope, folderPath: path),
             isInFolder: (wp, kind, keys) => ViewModel.IsInClassificationFolder(wp, kind, keys),
-            showTopicWorks: ViewModel.ShowTopicWorksInWorkView,
+            showTopicWorks: showTopics,
             rootLabel: UiText.Get("壁纸库"));
+
+        _nowPlayingLocatePlanCache = (projectPath, ageRatings, generalScenery, showTopics, libraryCount, index, plan);
+        return plan;
     }
 
     private void NavigateToWallpaperClassificationFolder(WallpaperInfo wallpaper)
@@ -1135,6 +1159,19 @@ public sealed partial class MainPage
                 SetBatchMode(false);
             if (_tagOrganizer.IsActive)
                 ExitTagOrganizer(refreshIfPending: true);
+
+            // GeneralSceneryOnly hides ClassificationPanel and ignores folder filters.
+            // If locating an allowed Safe+Scenery wallpaper from Scenery Mode, exit Scenery Mode cleanly
+            // while locking AgeRatings to Everyone so SFW privacy is strictly preserved.
+            if (ViewModel.GeneralSceneryOnly)
+            {
+                if (ViewModel.AgeRatings != WallpaperRatingFilter.Everyone)
+                {
+                    _ratingsBeforePublicMode = ViewModel.AgeRatings;
+                    ViewModel.AgeRatings = WallpaperRatingFilter.Everyone;
+                }
+                SetGeneralSceneryOnly(false);
+            }
 
             // Clear conflicting search / view filters cleanly (preserving user's rating filter)
             ClearAllSearchState(updateUi: false);
@@ -1156,11 +1193,12 @@ public sealed partial class MainPage
             RefreshFolderChromeWash(themes);
             ApplyFolderChromeReadability(themes);
 
-            var plan = ResolveNowPlayingLocatePlan(wallpaper);
+            var plan = ResolveNowPlayingLocatePlan(wallpaper, allowCache: false);
 
-            // Configure in-memory _folderPath to standard hierarchy (without overwriting saved user grouping preferences)
+            // Reset in-memory _folderPath groupings to standard hierarchy (clears any stale Depth-2+ custom
+            // grouping such as ColorTone without overwriting user's saved ClassificationDirectorySettings).
             _folderPath.GoTo(0);
-            _folderPath.TrySetGrouping(plan.Depth0Grouping);
+            _folderPath.ResetGroupingsForStandardHierarchy(plan.Depth0Grouping, plan.Depth1Grouping);
             if (plan.TargetFolders.Length > 0)
             {
                 var savedTargets = plan.TargetFolders
@@ -1168,8 +1206,6 @@ public sealed partial class MainPage
                     .ToArray();
                 _folderPath.RestoreFolders(savedTargets);
             }
-            if (plan.Depth1Grouping is { } depth1Kind && _folderPath.Depth == 1)
-                _folderPath.TrySetGrouping(depth1Kind);
 
             _showFolderWallpapers = false;
             ApplyClassificationFolder();
