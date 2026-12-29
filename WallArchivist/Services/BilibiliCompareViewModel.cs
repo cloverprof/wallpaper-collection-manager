@@ -243,6 +243,49 @@ internal static class BilibiliCompareViewModel
     }
 
     /// <summary>
+    /// Compares two Bilibili source selections (Watch Later flag + order-independent set of favorite folder IDs)
+    /// so stale scan/checkpoint counts are never attached to a different source selection.
+    /// </summary>
+    public static bool AreSameSourceScope(
+        BilibiliCheckpointSources? left,
+        BilibiliCheckpointSources? right)
+    {
+        if (left is null || right is null) return false;
+        if (left.IncludeWatchLater != right.IncludeWatchLater) return false;
+
+        long[] leftIds = left.FavoriteFolderIds ?? [];
+        long[] rightIds = right.FavoriteFolderIds ?? [];
+        if (leftIds.Length == 0 && rightIds.Length == 0) return true;
+
+        var leftSet = new HashSet<long>(leftIds);
+        var rightSet = new HashSet<long>(rightIds);
+        return leftSet.SetEquals(rightSet);
+    }
+
+    /// <summary>
+    /// Formats the top-left source pill text without leaking stale counts from a prior checkpoint or
+    /// different source selection. Only appends the item count when the active scanned/restored scope
+    /// matches the currently selected sources and <paramref name="scannedTotal"/> &gt; 0.
+    /// </summary>
+    public static (string PillText, string BaseSummary, string FullTooltip, bool CountMatchesSelection) FormatSourceSummaryPill(
+        BilibiliCheckpointSources selectedSources,
+        BilibiliCheckpointSources? activeScannedSources,
+        int scannedTotal)
+    {
+        ArgumentNullException.ThrowIfNull(selectedSources);
+        var raw = FormatSourceSummary(
+            selectedSources.IncludeWatchLater,
+            selectedSources.FavoriteFolderTitles ?? []);
+        bool matches = scannedTotal > 0 && AreSameSourceScope(selectedSources, activeScannedSources);
+        if (!matches)
+            return (raw.Summary, raw.Summary, raw.FullTooltip, false);
+
+        string formattedTotal = scannedTotal.ToString("N0", CultureInfo.CurrentCulture);
+        string pill = $"{raw.Summary} · {UiText.Format($"{formattedTotal} 条")}";
+        return (pill, raw.Summary, raw.FullTooltip, true);
+    }
+
+    /// <summary>
     /// Formats subscriber / favorite counts cleanly without fabricating 0 when a stat failed to load.
     /// </summary>
     public static string FormatCompactCount(ulong value, bool? hasCount = null, bool? englishOverride = null)

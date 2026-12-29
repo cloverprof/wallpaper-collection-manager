@@ -291,6 +291,7 @@ public sealed partial class BilibiliHarvestWindow
             if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
             slot.StateChanged?.Invoke(slot);
             UpdateFailedImageRetryButton();
+            NotifyWorkspaceSlotCommitted(slot);
             return;
         }
 
@@ -436,6 +437,15 @@ public sealed partial class BilibiliHarvestWindow
                 using var decoded = await DecodeSingleFlightAsync(cacheKey, exactBytes, target, ct);
                 if (decoded is { } px && Current())
                 {
+                    if (!isBiliCover && cacheWorkshopId is { } cachedWsId and > 0
+                        && exactBytes.Length <= WorkshopThumbnailDiskCache.MaxEntryBytes
+                        && !_coordinator.TryGetCachedPreviewBytes(cachedWsId, out _))
+                    {
+                        if (target.PixelWidth >= 512 || target.UsesFullResolutionAsset)
+                            _coordinator.CacheCardPreview(cachedWsId, exactBytes);
+                        else
+                            _coordinator.CachePreviewBytes(cachedWsId, exactBytes);
+                    }
                     var bmp = CreateBitmapOnUiThread(cacheKey, logicalKey, px.Bitmap, px.Width, px.Height, px.SourceWidth, px.SourceHeight);
                     CommitSlotBitmap(slot, bmp, targetTier, px.SourceWidth, px.SourceHeight);
                     return;
@@ -609,6 +619,28 @@ public sealed partial class BilibiliHarvestWindow
         if (slot.ErrorOverlay is not null) slot.ErrorOverlay.Visibility = Visibility.Collapsed;
         slot.StateChanged?.Invoke(slot);
         UpdateFailedImageRetryButton();
+        NotifyWorkspaceSlotCommitted(slot);
+    }
+
+    private void NotifyWorkspaceSlotCommitted(ImageSlot slot)
+    {
+        if (_isClosed || _isHidden || _suppressAutoScoreSchedule || CurrentItem is not { } cur)
+            return;
+        if (!BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(cur))
+            return;
+        if (ReferenceEquals(slot, _wsSourceCover))
+        {
+            ScheduleLoadedCoverAutoScore(cur);
+            return;
+        }
+        for (int i = 0; i < _activeCards.Count; i++)
+        {
+            if (ReferenceEquals(_activeCards[i].Cover, slot))
+            {
+                ScheduleLoadedCoverAutoScore(cur);
+                return;
+            }
+        }
     }
 
     private void MarkSlotFailed(ImageSlot slot)

@@ -11,6 +11,13 @@ public sealed partial class BilibiliHarvestWindow
     private CancellationTokenSource? _rescoreCts;
     private bool _isRescoring;
     private bool _rescoreBannerDismissed;
+    private CancellationTokenSource? _restoreBackfillCts;
+    private int _restoreBackfillEpoch;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _loadedCoverScoreTimer;
+    private CancellationTokenSource? _loadedCoverScoreCts;
+    private int _loadedCoverScoreEpoch;
+    private string? _pendingLoadedCoverScoreItemKey;
+    private bool _suppressAutoScoreSchedule;
     private int _itemsSinceLastCheckpointFlush;
     private long _lastCheckpointFlushTickMs;
     private int _checkpointFlushInFlight;
@@ -29,6 +36,210 @@ public sealed partial class BilibiliHarvestWindow
             _rescoreCts = null;
         }
         _isRescoring = false;
+    }
+
+    private void CancelRestoreBackfill()
+    {
+        Interlocked.Increment(ref _restoreBackfillEpoch);
+        var cts = Interlocked.Exchange(ref _restoreBackfillCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelLoadedCoverAutoScore()
+    {
+        Interlocked.Increment(ref _loadedCoverScoreEpoch);
+        _pendingLoadedCoverScoreItemKey = null;
+        _loadedCoverScoreTimer?.Stop();
+        var cts = Interlocked.Exchange(ref _loadedCoverScoreCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void DisposeLoadedCoverAutoScore()
+    {
+        CancelLoadedCoverAutoScore();
+        if (_loadedCoverScoreTimer is not null)
+        {
+            _loadedCoverScoreTimer.Stop();
+            _loadedCoverScoreTimer.Tick -= OnLoadedCoverScoreTimerTick;
+            _loadedCoverScoreTimer = null;
+        }
+    }
+
+    private void StartRestoreUncomparedBackfill()
+    {
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring)
+            return;
+        if (_coordinator.CountUncomparedNonDirectTargets() == 0)
+            return;
+
+        CancelRestoreBackfill();
+        int runId = Interlocked.Increment(ref _restoreBackfillEpoch);
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var prev = Interlocked.Exchange(ref _restoreBackfillCts, localCts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        string? currentKey = CurrentItem?.Key;
+        BilibiliTabKey activeTab = _activeTab;
+        var ct = localCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await _coordinator.BackfillUncomparedCoversAsync(
+                    prioritizedItemKey: currentKey,
+                    prioritizedTab: activeTab,
+                    onItemUpdated: updatedItem =>
+                    {
+                        if (_isClosed || _isHidden || ct.IsCancellationRequested || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                            return;
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (_isClosed || _isHidden || _isScanning || _isExecuting || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                                return;
+                            ApplyAutoScoredItemOnUiThread(updatedItem);
+                        });
+                    },
+                    ct);
+
+                if (res.RescoredItems > 0 && !_isClosed && !ct.IsCancellationRequested && runId == Volatile.Read(ref _restoreBackfillEpoch))
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_isClosed || _isScanning || _isExecuting || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                            return;
+                        ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
+                    });
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Restore cover backfill skipped: {ex.GetType().Name}");
+            }
+            finally
+            {
+                _ = Interlocked.CompareExchange(ref _restoreBackfillCts, null, localCts);
+                try { localCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        });
+    }
+
+    private void ScheduleLoadedCoverAutoScore(BilibiliHarvestItem item)
+    {
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _suppressAutoScoreSchedule)
+            return;
+        if (!BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
+            return;
+
+        _pendingLoadedCoverScoreItemKey = item.Key;
+        if (_loadedCoverScoreTimer is null)
+        {
+            _loadedCoverScoreTimer = DispatcherQueue.CreateTimer();
+            _loadedCoverScoreTimer.IsRepeating = false;
+            _loadedCoverScoreTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _loadedCoverScoreTimer.Tick += OnLoadedCoverScoreTimerTick;
+        }
+        _loadedCoverScoreTimer.Stop();
+        _loadedCoverScoreTimer.Start();
+    }
+
+    private void OnLoadedCoverScoreTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring)
+            return;
+        string? itemKey = _pendingLoadedCoverScoreItemKey;
+        _pendingLoadedCoverScoreItemKey = null;
+        if (string.IsNullOrWhiteSpace(itemKey))
+            return;
+        var item = CurrentItem;
+        if (item is null || !string.Equals(item.Key, itemKey, StringComparison.Ordinal))
+            return;
+        if (!BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
+            return;
+
+        int runId = Interlocked.Increment(ref _loadedCoverScoreEpoch);
+        var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
+        var prev = Interlocked.Exchange(ref _loadedCoverScoreCts, localCts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        var ct = localCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var res = await _coordinator.TryScoreUncomparedFromLoadedCoversAsync(item, ct);
+                if (res.NewlyScoredCount <= 0 || _isClosed || _isHidden || ct.IsCancellationRequested
+                    || runId != Volatile.Read(ref _loadedCoverScoreEpoch))
+                {
+                    return;
+                }
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || _isHidden || _isScanning || _isExecuting
+                        || runId != Volatile.Read(ref _loadedCoverScoreEpoch))
+                    {
+                        return;
+                    }
+                    ApplyAutoScoredItemOnUiThread(item);
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Loaded-cover auto-score skipped: {ex.GetType().Name}");
+            }
+            finally
+            {
+                _ = Interlocked.CompareExchange(ref _loadedCoverScoreCts, null, localCts);
+                try { localCts.Dispose(); } catch (ObjectDisposedException) { }
+            }
+        });
+    }
+
+    private void ApplyAutoScoredItemOnUiThread(BilibiliHarvestItem item)
+    {
+        if (_isClosed || _isHidden) return;
+        ApplyRowPolicy(item);
+        var summary = _coordinator.BuildSummary(isDryRunOverride: true);
+        _lastSummary = summary;
+        UpdateBucketCounts(summary);
+        UpdateExecutionBar();
+        RefreshVisibleWheelStates();
+        if (_isSpaceDrawerOpen) RefreshSpaceDrawerItems();
+
+        if (ReferenceEquals(CurrentItem, item))
+        {
+            bool prevSuppress = _suppressAutoScoreSchedule;
+            _suppressAutoScoreSchedule = true;
+            try
+            {
+                BindWorkspaceForItem(item);
+            }
+            finally
+            {
+                _suppressAutoScoreSchedule = prevSuppress;
+            }
+        }
+        else if (BilibiliHarvestSpaceStats.MapBucketToTab(item.Bucket) == _activeTab
+            && Array.IndexOf(_currentBucketItems, item) < 0)
+        {
+            RebuildCurrentBucketList(preserveSelection: true);
+        }
+
+        ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
     }
 
     private static int GetRemainingQueueCount(BilibiliHarvestCheckpoint cp)
@@ -239,6 +450,8 @@ public sealed partial class BilibiliHarvestWindow
         if (_isClosed || _isRescoring || _isScanning || _isExecuting || _coordinator.Items.Count == 0)
             return;
 
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         _isRescoring = true;
         _rescoreBannerDismissed = false;
         _rescoreCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
@@ -343,9 +556,12 @@ public sealed partial class BilibiliHarvestWindow
         };
         if (await TryShowDialogAsync(confirm) != ContentDialogResult.Primary || _isClosed) return;
         Interlocked.Increment(ref _checkpointWriteEpoch);
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         StopDownloadTracking();
         _checkpointStore.Delete();
         _activeRestoredCheckpoint = null;
+        _activeScannedSources = null;
         _scanCompletedCleanly = false;
         HideRestoreBanner();
         _coordinator.Clear();
@@ -370,6 +586,7 @@ public sealed partial class BilibiliHarvestWindow
         ApplyRestoredFilterStateToUi(cp.FilterState);
         _coordinator.RestoreFromCheckpoint(cp);
         _coordinator.ReconcileRestoredAutoItems();
+        _activeScannedSources = cp.Mode == BilibiliCheckpointMode.BuiltIn ? cp.SelectedSources : null;
         _rescoreBannerDismissed = false;
         _scanCompletedCleanly = cp.IsComplete;
         var summary = _coordinator.BuildSummary(isDryRunOverride: true);
@@ -377,13 +594,16 @@ public sealed partial class BilibiliHarvestWindow
         var counts = BilibiliTabCounts.FromSummary(summary, _cachedHistoryCount);
         _activeTab = counts.Get(cp.ActiveTab) > 0 ? cp.ActiveTab : PickBestInitialTab(summary);
         _sourcePanelExpanded = false;
-        UpdateSourcePanelVisibility();
         UpdateSourceSummaryHeader();
+        UpdateSourcePanelVisibility();
         UpdateBucketVisuals();
         RefreshAllViews(preserveSelection: false);
         ShowRestoreBanner(cp);
         if (!_isScanning && !_isExecuting)
+        {
             StartBackgroundCompilationQueue();
+            StartRestoreUncomparedBackfill();
+        }
     }
 
     private void CaptureCurrentFilterState()
@@ -429,7 +649,7 @@ public sealed partial class BilibiliHarvestWindow
             IsComplete: effectiveComplete,
             TotalQueuedVideos: totalQueued,
             CompletedVideoCount: analyzed.Length,
-            SelectedSources: _lastSelectedSources,
+            SelectedSources: _activeScannedSources ?? _lastSelectedSources,
             FilterState: _lastFilterState,
             ActiveTab: _activeTab,
             PendingVideoQueue: queueArr,

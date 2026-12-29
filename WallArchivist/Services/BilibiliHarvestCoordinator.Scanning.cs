@@ -16,6 +16,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         Action<IReadOnlyList<BilibiliVideoItem>>? onQueueFetched = null)
     {
         options ??= new BilibiliHarvestOptions();
+        ResetScanStateForNewScan();
         int limit = options.MaxVideosToScan <= 0 ? int.MaxValue : options.MaxVideosToScan;
         var collected = new List<BilibiliVideoItem>();
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -59,6 +60,7 @@ internal sealed partial class BilibiliHarvestCoordinator
 
         var queueSnapshot = collected.ToArray();
         lock (_itemsSync) _pendingVideoQueue = queueSnapshot;
+        _currentScanTotal = queueSnapshot.Length;
         onQueueFetched?.Invoke(queueSnapshot);
 
         return await AnalyzeVideosAsync(queueSnapshot, options, progress, onItemUpdated, ct);
@@ -707,21 +709,40 @@ internal sealed partial class BilibiliHarvestCoordinator
             allExactIds.Add(oldExact);
 
         var analysis = ScreenshotTitleCleaner.Analyze(q);
+        var creatorHints = BilibiliHarvestMatcher.ExtractCreatorHints(item.Video.Description, item.Video.PinnedComment);
+        var scoringPool = new List<WorkshopRemoteItem>(collected.Count + existingCandidates.Length);
+        var scoringSeen = new HashSet<ulong>();
+        foreach (var w in collected)
+        {
+            if (scoringSeen.Add(w.Id)) scoringPool.Add(w);
+        }
+        foreach (var old in existingCandidates)
+        {
+            if (!old.VisualScore.HasValue && scoringSeen.Add(old.Item.Id))
+                scoringPool.Add(old.Item);
+        }
         var toScore = SelectCandidatesForVisualScoring(
-            collected,
+            scoringPool,
             alreadyLoadedIds: new Dictionary<ulong, CoverFeatureProfile>(),
             primaryQuery: analysis.CleanedQuery,
             normalizedTitle: analysis.NormalizedText,
             activeQueryTerm: q,
             bilibiliOwnerName: item.Video.OwnerName,
-            creatorHints: null,
-            getCreatorName: null,
+            creatorHints: creatorHints,
+            getCreatorName: ResolveCreatorNameForRescore,
             maxVisualCandidates: MaxVisualCandidatesPerVideo,
             alreadyScoredCount: 0,
-            maxTotalVisualBudget: MaxVisualCandidatesPerVideo);
+            maxTotalVisualBudget: MaxTotalVisualDownloadsPerVideo);
         var candFeatures = await LoadCandidateFeaturesParallelAsync(coverFeature, toScore, ct);
         var evidence = ComputeCoverEvidence(coverFeature, candFeatures, item.Video.CoverUrl);
-        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(analysis, existingRawToMerge, evidence, allExactIds);
+        var ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
+            analysis,
+            existingRawToMerge,
+            evidence,
+            allExactIds,
+            bilibiliOwnerName: item.Video.OwnerName,
+            creatorHints: creatorHints,
+            getCreatorName: ResolveCreatorNameForRescore);
 
         var directResolved = allExactIds.Count > 0
             ? existingRawToMerge.Where(c => allExactIds.Contains(c.Id)).ToArray()

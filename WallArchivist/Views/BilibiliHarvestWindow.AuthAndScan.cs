@@ -146,7 +146,12 @@ public sealed partial class BilibiliHarvestWindow
             ? Visibility.Visible
             : Visibility.Collapsed;
         ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
-        bool hasResume = _activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0;
+        bool checkpointMatchesSources = _activeRestoredCheckpoint is not null
+            && (_mode == HarvestMode.AiBridge
+                || BilibiliCompareViewModel.AreSameSourceScope(_lastSelectedSources, _activeRestoredCheckpoint.SelectedSources));
+        bool hasResume = checkpointMatchesSources
+            && _activeRestoredCheckpoint is { IsComplete: false } cp
+            && GetRemainingQueueCount(cp) > 0;
         bool show = !_sourcePanelExpanded && !_isScanning && !_isExecuting
             && (_account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge || hasResume);
         CompactRescanButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -171,10 +176,13 @@ public sealed partial class BilibiliHarvestWindow
         else if (_account is not { IsLoggedIn: true }) summary = UiText.Get("未登录 B 站");
         else
         {
-            var raw = BilibiliCompareViewModel.FormatSourceSummary(includeWl, selected.Select(f => f.Title).ToArray());
-            int total = _coordinator.CurrentScanTotal;
+            var pill = BilibiliCompareViewModel.FormatSourceSummaryPill(
+                _lastSelectedSources,
+                _activeScannedSources,
+                _coordinator.CurrentScanTotal);
+            int total = pill.CountMatchesSelection ? _coordinator.CurrentScanTotal : 0;
             string formattedTotal = total.ToString("N0", CultureInfo.CurrentCulture);
-            summary = total > 0 ? $"{raw.Summary} · {UiText.Format($"{formattedTotal} 条")}" : raw.Summary;
+            summary = total > 0 ? $"{pill.BaseSummary} · {UiText.Format($"{formattedTotal} 条")}" : pill.BaseSummary;
         }
         SourceSummaryText.Text = summary;
         SourceStatusDot.Fill = _account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge ? _dotExactBrush : _dotPendingBrush;
@@ -496,13 +504,13 @@ public sealed partial class BilibiliHarvestWindow
         bool hasSaved = TryApplyRememberedSourcesToChecklist(out bool wl, out var fids);
 
         _watchLaterCheck = CreateSourceChecklistItem(UiText.Get("稍后再看"), UiText.Get("稍后再看"), hasSaved ? wl : true, tag: null);
-        _watchLaterCheck.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
+        _watchLaterCheck.Click += (_, _) => { UpdateSourceSummaryHeader(); UpdateSourcePanelVisibility(); PersistRememberedScanOptions(); };
 
         foreach (var f in _folders)
         {
             string label = $"{f.Title} ({f.MediaCount})";
             var cb = CreateSourceChecklistItem(label, label, hasSaved && fids.Contains(f.MediaId), tag: f);
-            cb.Click += (_, _) => { UpdateSourceSummaryHeader(); PersistRememberedScanOptions(); };
+            cb.Click += (_, _) => { UpdateSourceSummaryHeader(); UpdateSourcePanelVisibility(); PersistRememberedScanOptions(); };
             _folderCheckBoxes.Add(cb);
         }
 
@@ -566,9 +574,12 @@ public sealed partial class BilibiliHarvestWindow
     {
         if (_isScanning || _isExecuting) return;
         ClearCachedQr();
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         CancelScan();
         if (_checkpointStore.Load() is { Mode: BilibiliCheckpointMode.BuiltIn }) { Interlocked.Increment(ref _checkpointWriteEpoch); _checkpointStore.Delete(); }
         _activeRestoredCheckpoint = null;
+        _activeScannedSources = null;
         HideRestoreBanner();
         _coordinator.Clear();
         _apiClient.Logout();
@@ -578,6 +589,7 @@ public sealed partial class BilibiliHarvestWindow
         LoggedInSourcePanel.Visibility = Visibility.Collapsed;
         QrLoginCard.Visibility = Visibility.Visible;
         _sourcePanelExpanded = true;
+        UpdateSourceSummaryHeader();
         UpdateSourcePanelVisibility();
         RefreshAllViews(preserveSelection: false);
         _ = RefreshQrCodeAsync();
@@ -585,7 +597,11 @@ public sealed partial class BilibiliHarvestWindow
 
     private void CompactRescanButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeRestoredCheckpoint is { IsComplete: false } cp && GetRemainingQueueCount(cp) > 0) _ = ResumeFromCheckpointAsync(cp);
+        bool canResume = _activeRestoredCheckpoint is { IsComplete: false } cp
+            && GetRemainingQueueCount(cp) > 0
+            && (_mode == HarvestMode.AiBridge
+                || BilibiliCompareViewModel.AreSameSourceScope(_lastSelectedSources, cp.SelectedSources));
+        if (canResume && _activeRestoredCheckpoint is { } resumeCp) _ = ResumeFromCheckpointAsync(resumeCp);
         else if (_mode == HarvestMode.AiBridge) { _sourcePanelExpanded = true; UpdateSourcePanelVisibility(); }
         else StartScanButton_Click(sender, e);
     }
@@ -596,9 +612,15 @@ public sealed partial class BilibiliHarvestWindow
         bool wl = _watchLaterCheck?.IsChecked == true;
         var folders = _folderCheckBoxes.Where(cb => cb.IsChecked == true && cb.Tag is BilibiliFavoriteFolder).Select(cb => (BilibiliFavoriteFolder)cb.Tag).ToArray();
         if (!wl && folders.Length == 0) { _options.ShowToast(UiText.Get("请选择扫描来源"), UiText.Get("至少勾选「稍后再看」或一个收藏夹。")); return; }
+        UpdateSourceSummaryHeader();
         var scanOptions = BuildHarvestOptions();
         await RunScanCoreAsync((progress, ct) => _coordinator.ScanSelectedSourcesAsync(
-            wl, folders, scanOptions, progress, item => OnLiveScanItem(item), ct, _ => ScheduleBackgroundCheckpointFlush(false)),
+            wl, folders, scanOptions, progress, item => OnLiveScanItem(item), ct, _ =>
+            {
+                if (!_isClosed)
+                    DispatcherQueue.TryEnqueue(() => { if (!_isClosed && _isScanning) UpdateSourceSummaryHeader(); });
+                ScheduleBackgroundCheckpointFlush(false);
+            }),
             preserveExisting: false);
     }
 
@@ -614,6 +636,8 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task RunScanCoreAsync(Func<IProgress<string>, CancellationToken, Task<BilibiliHarvestAnalysisSummary>> run, bool preserveExisting)
     {
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         CancelScan();
         _scanCts = new CancellationTokenSource();
         int runId = Interlocked.Increment(ref _scanEpoch);
@@ -621,7 +645,17 @@ public sealed partial class BilibiliHarvestWindow
         _scanCompletedCleanly = false;
         _sourcePanelExpanded = false;
         if (!preserveExisting)
-            _coordinator.ClearUndoHistory();
+        {
+            _coordinator.ResetScanStateForNewScan();
+            _activeScannedSources = _mode == HarvestMode.BuiltIn ? _lastSelectedSources : null;
+            _activeRestoredCheckpoint = null;
+            HideRestoreBanner();
+        }
+        else
+        {
+            _activeScannedSources ??= _mode == HarvestMode.BuiltIn ? _activeRestoredCheckpoint?.SelectedSources : null;
+        }
+        UpdateSourceSummaryHeader();
         UpdateSourcePanelVisibility();
         ScanProgressBar.Visibility = Visibility.Visible;
         ScanProgressBar.IsIndeterminate = true;
@@ -667,6 +701,7 @@ public sealed partial class BilibiliHarvestWindow
 
                 UpdateBucketVisuals();
                 RefreshAllViews(preserveSelection: preserveExisting);
+                UpdateSourceSummaryHeader();
                 UpdateSourcePanelVisibility();
                 UpdateExecutionBar();
                 shouldStartCompQueue = true;
@@ -693,6 +728,7 @@ public sealed partial class BilibiliHarvestWindow
                     if (_activeRestoredCheckpoint is not null)
                         ShowRestoreBanner(_activeRestoredCheckpoint);
                     RefreshAllViews(true);
+                    UpdateSourceSummaryHeader();
                     UpdateSourcePanelVisibility();
                     UpdateExecutionBar();
                 }
@@ -713,6 +749,7 @@ public sealed partial class BilibiliHarvestWindow
                 }
                 else
                 {
+                    UpdateSourceSummaryHeader();
                     UpdateSourcePanelVisibility();
                     UpdateExecutionBar();
                     _options.ShowToast(UiText.Get("扫描出错"), ex.Message);

@@ -359,6 +359,9 @@ public sealed partial class BilibiliHarvestWindow
             RenderCompilationWorkspace(item, snap);
         else
             RenderCandidateGrid(item, snap);
+
+        if (!_suppressAutoScoreSchedule && !_isScanning && !_isExecuting && BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
+            ScheduleLoadedCoverAutoScore(item);
     }
 
     private void UpdateWorkspaceCleanupControls(WorkbenchWorkspaceSnapshot snap)

@@ -15,8 +15,9 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
     private const int MaxCachedSearchEntries = 512;
     private const int MaxShortTagProbesPerScan = 25;
     internal const int MaxRetainedCandidatesPerVideo = 10;
+    private const int MaxVisualCandidatesPerPass = 6;
     private const int MaxVisualCandidatesPerVideo = 10;
-    private const int MaxTotalVisualDownloadsPerVideo = 10;
+    internal const int MaxTotalVisualDownloadsPerVideo = 20;
     private const int MaxVoteHydrationIds = 50;
     private const int MaxUndoHistoryEntries = 32;
     internal const int MaxCompilationItemsPerVideo = 12;
@@ -255,6 +256,25 @@ internal sealed partial class BilibiliHarvestCoordinator : IDisposable
         _compilationAltCache.Clear();
         _previewGate.Dispose();
         _ocrGate.Dispose();
+    }
+
+    /// <summary>
+    /// Resets scan results, pending queue, undo history, and progress totals immediately when a fresh
+    /// scan starts, while preserving reusable search/cover caches so rescans stay fast.
+    /// </summary>
+    public void ResetScanStateForNewScan()
+    {
+        lock (_itemsSync)
+        {
+            _items.Clear();
+            _pendingVideoQueue = [];
+        }
+        lock (_undoSync) _undoStack.Clear();
+        _currentScanTotal = 0;
+        _currentScanCompleted = 0;
+        _currentWallpaperTotal = 0;
+        _currentWallpaperCompleted = 0;
+        _currentIgnoredCount = 0;
     }
 
     public void Clear()
