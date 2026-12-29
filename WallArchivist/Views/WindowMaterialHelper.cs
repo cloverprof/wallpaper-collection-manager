@@ -541,6 +541,7 @@ internal static class WindowMaterialHelper
                 cache.LookInvalidatedByMain = true;
                 glass.InvalidateAppliedCache();
                 glass.SetWindowActive(false, hasFocusedSibling: ActiveLiveGlassSecondaryWindows.HasFocusedSibling(hwnd));
+                glass.ReleaseRestoreGuardIfVisible(theme.Animations);
                 SyncMainWindowGlassYield(theme);
                 live = glass.Status > 0;
             }

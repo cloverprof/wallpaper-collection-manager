@@ -321,7 +321,13 @@ internal sealed class DesktopGlass
     internal void ArmRestoreExclusionGuard()
     {
         nint window = _state.Window;
-        if (!Available || _state.Failed || window == 0) return;
+        if (window == 0) return;
+        if (_restoreGuard.IsArmed)
+        {
+            StopRestoreGuardTimer();
+            _restoreGuard.OnSuspend();
+        }
+        if (!Available || _state.Failed) return;
         int liveStatus;
         try { liveStatus = wa_glass_status(window); }
         catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -333,6 +339,29 @@ internal sealed class DesktopGlass
             StopRestoreGuardTimer();
             TrySetDisplayAffinity(window, WdaExcludeFromCapture);
         }
+    }
+
+    /// <summary>
+    /// Ensures an armed restore-exclusion guard schedules its post-animation <c>WDA_NONE</c> release
+    /// when a window becomes visible without taking focus (e.g. Win+D restore or restore while
+    /// yielded to a foreground secondary window).
+    /// </summary>
+    internal void ReleaseRestoreGuardIfVisible(bool animationsEnabled)
+    {
+        _lastAnimationsEnabled = animationsEnabled;
+        if (!_restoreGuard.IsArmed || _restoreGuard.ReleasePending) return;
+        nint window = _state.Window != 0 ? _state.Window : _restoreGuard.ArmedHwnd;
+        if (window == 0 || !IsWindowVisible(window) || IsIconic(window)) return;
+        int liveStatus = -1;
+        if (Available && !_state.Failed)
+        {
+            try { liveStatus = wa_glass_status(window); }
+            catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                liveStatus = -1;
+            }
+        }
+        HandleRestoreGuardOnResume(window, liveStatus, animationsEnabled);
     }
 
     private void HandleRestoreGuardOnResume(nint handle, int nativeStatus, bool animationsEnabled)
@@ -413,12 +442,12 @@ internal sealed class DesktopGlass
     /// Stops status polling while preserving the native rf-glass DComp/DXGI target on hidden or
     /// yielded windows. rf-glass automatically skips hidden/minimized/frozen windows and trims
     /// idle blur pyramids + capture sessions without SwapChain teardown/recreate handle leaks.
+    /// Does not cancel an in-flight restore-guard release timer so non-hide secondary-window yields
+    /// still release temporary <c>WDA_EXCLUDEFROMCAPTURE</c> cleanly.
     /// </summary>
     internal void Suspend()
     {
         StopWatch();
-        StopRestoreGuardTimer();
-        _restoreGuard.OnSuspend();
         _state.Suspend();
     }
 

@@ -365,6 +365,7 @@ namespace WallArchivist
                     _dockIdleReleaseCts = idleCts;
                     var token = idleCts.Token;
                     int deepIdleDelayMs = ThemeService.Active.Current.LowMemory ? 5500 : 15500;
+                    var dispatcher = window?.DispatcherQueue;
                     _ = Task.Run(async () =>
                     {
                         try
@@ -377,7 +378,7 @@ namespace WallArchivist
                             await Task.Delay(deepIdleDelayMs, token).ConfigureAwait(false);
                             if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
 
-                            await EvictHiddenVisualCachesOnUiThreadAsync(token).ConfigureAwait(false);
+                            await EvictHiddenVisualCachesOnUiThreadAsync(dispatcher, token).ConfigureAwait(false);
                             if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
 
                             ReclaimMemory(
@@ -392,10 +393,11 @@ namespace WallArchivist
             _dockMemoryReleaseTimer.Start();
         }
 
-        private async Task EvictHiddenVisualCachesOnUiThreadAsync(CancellationToken token)
+        private async Task EvictHiddenVisualCachesOnUiThreadAsync(
+            Microsoft.UI.Dispatching.DispatcherQueue? dispatcher,
+            CancellationToken token)
         {
-            var win = window;
-            if (win is null || token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting
+            if (dispatcher is null || token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting
                 || MemoryTrimHelper.ActiveHeavyWindowCount > 0)
             {
                 return;
@@ -403,22 +405,30 @@ namespace WallArchivist
 
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var reg = token.Register(static state => ((TaskCompletionSource)state!).TrySetCanceled(), tcs);
-            bool enqueued = win.DispatcherQueue.TryEnqueue(() =>
+            bool enqueued;
+            try
             {
-                try
+                enqueued = dispatcher.TryEnqueue(() =>
                 {
-                    if (!token.IsCancellationRequested && _previewsPaused && !_cleanedUp && !_exiting
-                        && MemoryTrimHelper.ActiveHeavyWindowCount == 0
-                        && win.Content is Frame { Content: MainPage page })
+                    try
                     {
-                        page.EvictHiddenVisualCaches(includeBackdropArt: ThemeService.Active.Current.LowMemory);
+                        if (!token.IsCancellationRequested && _previewsPaused && !_cleanedUp && !_exiting
+                            && MemoryTrimHelper.ActiveHeavyWindowCount == 0
+                            && window?.Content is Frame { Content: MainPage page })
+                        {
+                            page.EvictHiddenVisualCaches(includeBackdropArt: ThemeService.Active.Current.LowMemory);
+                        }
                     }
-                }
-                finally
-                {
-                    tcs.TrySetResult();
-                }
-            });
+                    finally
+                    {
+                        tcs.TrySetResult();
+                    }
+                });
+            }
+            catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)
+            {
+                return;
+            }
             if (!enqueued) return;
             await tcs.Task.ConfigureAwait(false);
         }

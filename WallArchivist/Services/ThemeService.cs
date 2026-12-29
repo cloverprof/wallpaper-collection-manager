@@ -118,6 +118,7 @@ public sealed partial class ThemeService : IThemeService
                 _mainLookInvalidatedBySecondary = true;
                 Glass.InvalidateAppliedCache();
                 Glass.SetWindowActive(false);
+                if (!_hidden) Glass.ReleaseRestoreGuardIfVisible(Animations);
                 return;
             }
             ApplyFinish(
@@ -267,6 +268,7 @@ public sealed partial class ThemeService : IThemeService
             _backdrop = next;
             if (glassStep.StopGlass) Glass.Stop();
             else if (glassStep.SuspendGlass) Glass.Suspend();
+            if (!_hidden) Glass.ReleaseRestoreGuardIfVisible(Animations);
             Finish = finish;
             RailBackdropActive = railOnlyBackdrop;
         }

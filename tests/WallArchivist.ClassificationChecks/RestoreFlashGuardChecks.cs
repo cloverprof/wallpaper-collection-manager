@@ -111,24 +111,35 @@ internal static class RestoreFlashGuardChecks
         check(desktopGlassSrc.Contains("SetWindowDisplayAffinity", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("WdaExcludeFromCapture = 0x00000011", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("internal void ArmRestoreExclusionGuard()", StringComparison.Ordinal)
+            && desktopGlassSrc.Contains("internal void ReleaseRestoreGuardIfVisible(bool animationsEnabled)", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("OnReleaseTimerElapsed(liveStatus", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("ClearRestoreGuardNow();", StringComparison.Ordinal),
-            "DesktopGlass wires WDA_EXCLUDEFROMCAPTURE restore guard with live wa_glass_status verification and Stop cleanup");
+            "DesktopGlass wires WDA_EXCLUDEFROMCAPTURE restore guard with visible unfocused release, live wa_glass_status verification, and Stop cleanup");
+
+        int dgSuspendStart = desktopGlassSrc.IndexOf("internal void Suspend()", StringComparison.Ordinal);
+        int dgStopStart = desktopGlassSrc.IndexOf("internal void Stop(", StringComparison.Ordinal);
+        string dgSuspendBody = dgSuspendStart >= 0 && dgStopStart > dgSuspendStart ? desktopGlassSrc[dgSuspendStart..dgStopStart] : "";
+        check(dgSuspendBody.Length > 0
+            && !dgSuspendBody.Contains("StopRestoreGuardTimer()", StringComparison.Ordinal)
+            && !dgSuspendBody.Contains("_restoreGuard.OnSuspend()", StringComparison.Ordinal),
+            "DesktopGlass.Suspend does not cancel an in-flight restore release timer during non-hide secondary-window yields");
 
         int pauseStart = themeSrc.IndexOf("internal void PauseGlass(", StringComparison.Ordinal);
         int detachSysStart = themeSrc.IndexOf("private void DetachSystemBackdrop()", StringComparison.Ordinal);
         string pauseBody = pauseStart >= 0 && detachSysStart > pauseStart ? themeSrc[pauseStart..detachSysStart] : "";
         check(pauseBody.Contains("Glass.Suspend();", StringComparison.Ordinal)
             && pauseBody.Contains("Glass.ArmRestoreExclusionGuard();", StringComparison.Ordinal)
-            && themeSrc.Contains("animationsEnabled: Animations", StringComparison.Ordinal),
-            "ThemeService.PauseGlass arms restore exclusion guard on minimize/hide and forwards Animations state");
+            && themeSrc.Contains("animationsEnabled: Animations", StringComparison.Ordinal)
+            && themeSrc.Contains("if (!_hidden) Glass.ReleaseRestoreGuardIfVisible(Animations);", StringComparison.Ordinal),
+            "ThemeService.PauseGlass arms restore exclusion guard on minimize/hide and releases on unfocused/yielded visible restores");
 
         int suspendHideStart = materialHelperSrc.IndexOf("internal static void SuspendForHide(", StringComparison.Ordinal);
         int detachStart = materialHelperSrc.IndexOf("internal static void Detach(", StringComparison.Ordinal);
         string suspendHideBody = suspendHideStart >= 0 && detachStart > suspendHideStart ? materialHelperSrc[suspendHideStart..detachStart] : "";
         check(suspendHideBody.Contains("cache.LiveGlass?.Suspend();", StringComparison.Ordinal)
-            && suspendHideBody.Contains("cache.LiveGlass?.ArmRestoreExclusionGuard();", StringComparison.Ordinal),
-            "WindowMaterialHelper.SuspendForHide also arms restore exclusion guard for secondary live-glass windows");
+            && suspendHideBody.Contains("cache.LiveGlass?.ArmRestoreExclusionGuard();", StringComparison.Ordinal)
+            && materialHelperSrc.Contains("glass.ReleaseRestoreGuardIfVisible(theme.Animations);", StringComparison.Ordinal),
+            "WindowMaterialHelper arms restore exclusion guard on SuspendForHide and releases on unfocused secondary restore in Sync");
 
         int setPausedStart = mainPageSrc.IndexOf("internal void SetWallpaperPreviewsPaused(", StringComparison.Ordinal);
         int evictStart = mainPageSrc.IndexOf("internal void EvictHiddenVisualCaches(", StringComparison.Ordinal);
@@ -142,9 +153,17 @@ internal static class RestoreFlashGuardChecks
             && mainPageSrc.Contains("internal void EvictHiddenVisualCaches(bool includeBackdropArt)", StringComparison.Ordinal),
             "MainPage.SetWallpaperPreviewsPaused keeps banner, rail, and realized cards warm on minimize; deep-idle eviction lives in EvictHiddenVisualCaches");
 
-        check(appSrc.Contains("EvictHiddenVisualCachesOnUiThreadAsync(token)", StringComparison.Ordinal)
+        int evictHelperStart = appSrc.IndexOf("private async Task EvictHiddenVisualCachesOnUiThreadAsync(", StringComparison.Ordinal);
+        int evictHelperOpen = evictHelperStart >= 0 ? appSrc.IndexOf('{', evictHelperStart) : -1;
+        int evictHelperEnd = evictHelperOpen >= 0 ? appSrc.IndexOf("public void ToggleWindowMode()", evictHelperOpen, StringComparison.Ordinal) : -1;
+        string evictHelperBody = evictHelperOpen >= 0 && evictHelperEnd > evictHelperOpen ? appSrc[evictHelperOpen..evictHelperEnd] : "";
+        check(evictHelperBody.Length > 0
+            && appSrc.Contains("var dispatcher = window?.DispatcherQueue;", StringComparison.Ordinal)
+            && appSrc.Contains("EvictHiddenVisualCachesOnUiThreadAsync(dispatcher, token)", StringComparison.Ordinal)
+            && !evictHelperBody.Contains(".DispatcherQueue", StringComparison.Ordinal)
+            && evictHelperBody.Contains("catch (Exception ex) when (ex is COMException or ObjectDisposedException or InvalidOperationException)", StringComparison.Ordinal)
             && appSrc.Contains("page.EvictHiddenVisualCaches(includeBackdropArt: ThemeService.Active.Current.LowMemory)", StringComparison.Ordinal)
             && appSrc.Contains("SetDockPreviewsPaused(true, evictImmediately: true);", StringComparison.Ordinal),
-            "App stages hidden visual cache eviction to Stage 2 deep idle (preserving banner/rail in normal mode) while keeping cold --tray startup lean");
+            "App captures DispatcherQueue on UI thread before Task.Run, guards TryEnqueue COM/disposed exceptions, and stages hidden eviction to Stage 2 deep idle");
     }
 }
