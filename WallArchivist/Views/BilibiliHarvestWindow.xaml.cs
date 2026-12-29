@@ -516,6 +516,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                 UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
             UpdateBucketVisuals();
             RefreshAllViews(preserveSelection: true);
+            UpdateSourceSummaryHeader();
             UpdateSourcePanelVisibility();
             UpdateExecutionBar();
         }

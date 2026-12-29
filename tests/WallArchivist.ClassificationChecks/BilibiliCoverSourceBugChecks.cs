@@ -272,7 +272,19 @@ internal static class BilibiliCoverSourceBugChecks
         coord.CacheDisplayCoverBytes(restored.Video.CoverUrl, 640, bmpAstesia);
         coord.CacheCardPreview(wsExact.Id, bmpAstesia);
 
-        var first = await coord.TryScoreUncomparedFromLoadedCoversAsync(restored, CancellationToken.None);
+        // P1-1 regression: off-thread compute MUST NOT mutate item until UI-thread CommitComputedVisualEvidence!
+        var computed = await coord.ComputeUncomparedEvidenceFromLoadedCoversAsync(restored, CancellationToken.None);
+        bool untouchedBeforeCommit = computed is not null
+            && restored.Candidates[0].Item.Id == wsLow.Id
+            && !restored.Candidates.First(c => c.Item.Id == wsExact.Id).VisualScore.HasValue
+            && restored.Bucket == BilibiliHarvestBucket.NeedsReview
+            && restored.SelectedWorkshopIds.Count == 0;
+        check(untouchedBeforeCommit,
+            "P1-1: ComputeUncomparedEvidenceFromLoadedCoversAsync performs zero off-thread mutations before UI commit");
+
+        // Simulate user manually picking wsLow + ExplicitKeep BETWEEN off-thread compute and UI-thread commit.
+        var restoredCopyForManual = coord.FindItemByKey(item.Key)!;
+        var first = coord.CommitComputedVisualEvidence(computed!);
         var second = await coord.TryScoreUncomparedFromLoadedCoversAsync(restored, CancellationToken.None);
 
         var afterExact = restored.Candidates.FirstOrDefault(c => c.Item.Id == wsExact.Id);
@@ -288,6 +300,18 @@ internal static class BilibiliCoverSourceBugChecks
             && !afterUncached!.VisualScore.HasValue
             && restored.Bucket == BilibiliHarvestBucket.HighConfidence,
             $"Bug #2c: Already-loaded HD Bili cover + Steam card cover auto-scores with 0 network calls, promotes & reorders smoothly, and preserves existing scores (biliDl={bili.CoverDownloadCalls}, steamDl={gw.PreviewDownloadCalls}, scored={first.NewlyScoredCount}, top={restored.Candidates[0].Item.Id})");
+
+        // Also verify a concurrent manual pick made between off-thread compute & UI commit is 100% preserved.
+        coord.CacheCardPreview(wsUncached.Id, bmpAstesia);
+        var computed2 = await coord.ComputeUncomparedEvidenceFromLoadedCoversAsync(restoredCopyForManual, CancellationToken.None);
+        coord.TrySelectCandidate(restoredCopyForManual, wsLow.Id);
+        coord.SetCleanupChecked(restoredCopyForManual.Key, false);
+        var commitAfterManual = coord.CommitComputedVisualEvidence(computed2!);
+        check(commitAfterManual.NewlyScoredCount == 1
+            && restoredCopyForManual.SelectionIntent == CandidateSelectionIntent.ManualPick
+            && restoredCopyForManual.SelectedWorkshopIds.SequenceEqual([wsLow.Id])
+            && !restoredCopyForManual.ShouldCleanup,
+            "P1-1: CommitComputedVisualEvidence preserves manual pick & cleanup made between off-thread compute and UI commit");
     }
 
     private static async Task RunSourcePillScopeAndRescanChecksAsync(Action<bool, string> check)
@@ -388,21 +412,32 @@ internal static class BilibiliCoverSourceBugChecks
         string authSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
         string restoreSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Restore.cs"));
         string bindSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageBinding.cs"));
+        string execSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ExecutionBar.cs"));
+        string cmdSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Commands.cs"));
         string winSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml.cs"));
 
         check(authSrc.Contains("FormatSourceSummaryPill(", StringComparison.Ordinal)
+            && authSrc.Contains("summary = pill.PillText;", StringComparison.Ordinal)
             && authSrc.Contains("AreSameSourceScope(", StringComparison.Ordinal)
             && authSrc.Contains("ResetScanStateForNewScan()", StringComparison.Ordinal)
-            && restoreSrc.Contains("_activeScannedSources ?? _lastSelectedSources", StringComparison.Ordinal),
-            "Bug #3 static wiring: AuthAndScan & Restore scope source pill, resume gating, reset, and checkpoint save cleanly");
+            && restoreSrc.Contains("_activeScannedSources ?? _lastSelectedSources", StringComparison.Ordinal)
+            && winSrc.Contains("UpdateSourceSummaryHeader();", StringComparison.Ordinal),
+            "Bug #3 static wiring: AuthAndScan, Restore & ShowAndRefresh scope source pill, resume gating, reset, and checkpoint save cleanly");
 
         check(restoreSrc.Contains("StartRestoreUncomparedBackfill()", StringComparison.Ordinal)
             && restoreSrc.Contains("ScheduleLoadedCoverAutoScore(", StringComparison.Ordinal)
-            && restoreSrc.Contains("TryScoreUncomparedFromLoadedCoversAsync(", StringComparison.Ordinal)
+            && restoreSrc.Contains("ComputeBackfillUncomparedEvidenceAsync(", StringComparison.Ordinal)
+            && restoreSrc.Contains("ComputeUncomparedEvidenceFromLoadedCoversAsync(", StringComparison.Ordinal)
+            && restoreSrc.Contains("CommitComputedVisualEvidence(", StringComparison.Ordinal)
+            && restoreSrc.Contains("_isBatchLookupRunning", StringComparison.Ordinal)
+            && execSrc.Contains("CancelRestoreBackfill();", StringComparison.Ordinal)
+            && execSrc.Contains("CancelLoadedCoverAutoScore();", StringComparison.Ordinal)
+            && cmdSrc.Contains("CancelRestoreBackfill();", StringComparison.Ordinal)
+            && cmdSrc.Contains("CancelLoadedCoverAutoScore();", StringComparison.Ordinal)
             && bindSrc.Contains("NotifyWorkspaceSlotCommitted(", StringComparison.Ordinal)
             && winSrc.Contains("CancelRestoreBackfill()", StringComparison.Ordinal)
             && winSrc.Contains("DisposeLoadedCoverAutoScore()", StringComparison.Ordinal),
-            "Bug #2 static wiring: Restore backfill, loaded-cover auto-scoring, and full close/hide teardown are wired");
+            "Bug #2 static wiring: Off-thread compute -> UI-thread commit, Execute/BatchLookup/ReSearch cancellation, and full close/hide teardown are wired");
     }
 
     private static BilibiliHarvestCheckpoint MakeCheckpoint(

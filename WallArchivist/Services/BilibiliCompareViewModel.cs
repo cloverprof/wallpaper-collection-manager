@@ -267,7 +267,7 @@ internal static class BilibiliCompareViewModel
     /// different source selection. Only appends the item count when the active scanned/restored scope
     /// matches the currently selected sources and <paramref name="scannedTotal"/> &gt; 0.
     /// </summary>
-    public static (string PillText, string BaseSummary, string FullTooltip, bool CountMatchesSelection) FormatSourceSummaryPill(
+    public static (string PillText, string FullTooltip, bool CountMatchesSelection) FormatSourceSummaryPill(
         BilibiliCheckpointSources selectedSources,
         BilibiliCheckpointSources? activeScannedSources,
         int scannedTotal)
@@ -278,11 +278,11 @@ internal static class BilibiliCompareViewModel
             selectedSources.FavoriteFolderTitles ?? []);
         bool matches = scannedTotal > 0 && AreSameSourceScope(selectedSources, activeScannedSources);
         if (!matches)
-            return (raw.Summary, raw.Summary, raw.FullTooltip, false);
+            return (raw.Summary, raw.FullTooltip, false);
 
         string formattedTotal = scannedTotal.ToString("N0", CultureInfo.CurrentCulture);
         string pill = $"{raw.Summary} · {UiText.Format($"{formattedTotal} 条")}";
-        return (pill, raw.Summary, raw.FullTooltip, true);
+        return (pill, raw.FullTooltip, true);
     }
 
     /// <summary>

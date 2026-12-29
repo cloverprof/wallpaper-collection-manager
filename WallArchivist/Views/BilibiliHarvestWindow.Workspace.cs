@@ -360,7 +360,7 @@ public sealed partial class BilibiliHarvestWindow
         else
             RenderCandidateGrid(item, snap);
 
-        if (!_suppressAutoScoreSchedule && !_isScanning && !_isExecuting && BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
+        if (!_suppressAutoScoreSchedule && !_isScanning && !_isExecuting && !_isBatchLookupRunning && BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
             ScheduleLoadedCoverAutoScore(item);
     }
 

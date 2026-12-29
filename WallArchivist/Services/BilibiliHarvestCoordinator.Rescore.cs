@@ -8,6 +8,11 @@ internal readonly record struct LoadedCoverScoreResult(
     bool BucketChanged,
     ulong[] ScoredWorkshopIds);
 
+internal sealed record ComputedItemVisualEvidence(
+    string ItemKey,
+    BilibiliHarvestItem Item,
+    IReadOnlyDictionary<ulong, CoverMatchEvidence> Evidence);
+
 internal sealed partial class BilibiliHarvestCoordinator
 {
     internal static ulong[] CollectRoundRobinVoteHydrationIds(
@@ -265,23 +270,27 @@ internal sealed partial class BilibiliHarvestCoordinator
     }
 
     /// <summary>
-    /// Zero-network auto-scoring for an item whose Bilibili cover and one or more unscored candidate
-    /// covers are already loaded/cached in memory. Preserves existing visual scores and user decisions.
+    /// Pure read-only off-thread computation for an item whose Bilibili cover and one or more unscored
+    /// candidate covers are already loaded/cached in memory. Makes ZERO network calls and performs ZERO
+    /// mutations to <paramref name="item"/>; callers apply the result on the UI thread via
+    /// <see cref="CommitComputedVisualEvidence"/>.
     /// </summary>
-    public async Task<LoadedCoverScoreResult> TryScoreUncomparedFromLoadedCoversAsync(
+    public async Task<ComputedItemVisualEvidence?> ComputeUncomparedEvidenceFromLoadedCoversAsync(
         BilibiliHarvestItem item,
         CancellationToken ct,
         IReadOnlySet<ulong>? targetWorkshopIds = null)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (!IsEligibleRescoreTarget(item))
-            return new LoadedCoverScoreResult(0, false, false, []);
+            return null;
 
         ct.ThrowIfCancellationRequested();
 
         WorkshopRemoteItem[] missingItems;
+        string? coverUrl;
         lock (_itemsSync)
         {
+            coverUrl = item.Video.CoverUrl;
             missingItems = item.Candidates
                 .Where(c => !c.VisualScore.HasValue
                     && item.GetCandidateMatchOrigin(c) != CandidateMatchOrigin.TrustedDirectId
@@ -290,45 +299,53 @@ internal sealed partial class BilibiliHarvestCoordinator
                 .ToArray();
         }
         if (missingItems.Length == 0)
-            return new LoadedCoverScoreResult(0, false, false, []);
+            return null;
 
         var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, ct);
         if (sourceFeature is null)
-            return new LoadedCoverScoreResult(0, false, false, []);
+            return null;
 
         var candFeatures = await LoadCachedCandidateFeaturesAsync(sourceFeature, missingItems, ct);
         if (candFeatures.Count == 0)
-            return new LoadedCoverScoreResult(0, false, false, []);
+            return null;
 
-        var newEvidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
+        var newEvidence = ComputeCoverEvidence(sourceFeature, candFeatures, coverUrl);
         if (newEvidence.Count == 0)
-            return new LoadedCoverScoreResult(0, false, false, []);
+            return null;
 
-        var (rankingChanged, bucketChanged) = ApplyIncrementalVisualEvidence(
-            item,
-            newEvidence,
-            ResolveCreatorNameForRescore,
-            stampScorerVersions: !HasRemainingUncomparedAfter(item, newEvidence));
-
-        return new LoadedCoverScoreResult(
-            NewlyScoredCount: newEvidence.Count,
-            RankingChanged: rankingChanged,
-            BucketChanged: bucketChanged,
-            ScoredWorkshopIds: newEvidence.Keys.ToArray());
+        return new ComputedItemVisualEvidence(item.Key, item, newEvidence);
     }
 
     /// <summary>
-    /// Checkpoint-restore auto-backfill: quietly scores ONLY missing (VisualScore == null, non-direct)
-    /// candidates on restored items, prioritizing the active item and active tab first.
-    /// Preserves all existing visual scores, user selections/cleanups, and global migration version flags.
+    /// Zero-network auto-scoring convenience wrapper (computes and commits immediately).
+    /// UI callers MUST use <see cref="ComputeUncomparedEvidenceFromLoadedCoversAsync"/> off-thread and
+    /// <see cref="CommitComputedVisualEvidence"/> on the UI thread.
     /// </summary>
-    public async Task<WorkbenchRescoreResult> BackfillUncomparedCoversAsync(
+    public async Task<LoadedCoverScoreResult> TryScoreUncomparedFromLoadedCoversAsync(
+        BilibiliHarvestItem item,
+        CancellationToken ct,
+        IReadOnlySet<ulong>? targetWorkshopIds = null)
+    {
+        var computed = await ComputeUncomparedEvidenceFromLoadedCoversAsync(item, ct, targetWorkshopIds);
+        return computed is null
+            ? new LoadedCoverScoreResult(0, false, false, [])
+            : CommitComputedVisualEvidence(computed);
+    }
+
+    /// <summary>
+    /// Pure read-only off-thread checkpoint-restore backfill: downloads/extracts ONLY missing
+    /// (VisualScore == null, non-direct) candidate covers in priority order and reports immutable
+    /// <see cref="ComputedItemVisualEvidence"/> without mutating any <see cref="BilibiliHarvestItem"/>.
+    /// UI callers marshal each payload to the UI thread and call <see cref="CommitComputedVisualEvidence"/>.
+    /// </summary>
+    public async Task<int> ComputeBackfillUncomparedEvidenceAsync(
         string? prioritizedItemKey,
         BilibiliTabKey? prioritizedTab,
-        Action<BilibiliHarvestItem>? onItemUpdated,
+        Action<ComputedItemVisualEvidence> onEvidenceReady,
         CancellationToken ct,
         int maxItems = int.MaxValue)
     {
+        ArgumentNullException.ThrowIfNull(onEvidenceReady);
         BilibiliHarvestItem[] targets;
         lock (_itemsSync)
         {
@@ -343,30 +360,21 @@ internal sealed partial class BilibiliHarvestCoordinator
         }
 
         ct.ThrowIfCancellationRequested();
-        int total = targets.Length;
-        if (total == 0)
-            return new WorkbenchRescoreResult(0, 0, 0, 0, true, VisualScorerVersion, VisualCalibrationRevision);
+        if (targets.Length == 0)
+            return 0;
 
-        int rescoredItems = 0;
-        int updatedRankings = 0;
-        int failedItems = 0;
+        int computedCount = 0;
 
-        // Run prioritized first item eagerly before fanning out remaining items at low concurrency (2).
         async Task ProcessTargetAsync(BilibiliHarvestItem item, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            var (rescored, rankingChanged) = await BackfillSingleItemMissingCoversAsync(item, ResolveCreatorNameForRescore, token);
-            if (!rescored)
-            {
-                Interlocked.Increment(ref failedItems);
+            var computed = await ComputeSingleItemBackfillEvidenceAsync(item, token);
+            if (computed is null)
                 return;
-            }
-            Interlocked.Increment(ref rescoredItems);
-            if (rankingChanged)
-                Interlocked.Increment(ref updatedRankings);
 
+            Interlocked.Increment(ref computedCount);
             lock (_callbackSync)
-                onItemUpdated?.Invoke(item);
+                onEvidenceReady(computed);
         }
 
         await ProcessTargetAsync(targets[0], ct);
@@ -380,24 +388,117 @@ internal sealed partial class BilibiliHarvestCoordinator
             }, async (item, token) => await ProcessTargetAsync(item, token));
         }
 
+        return Volatile.Read(ref computedCount);
+    }
+
+    /// <summary>
+    /// Commits precomputed visual similarity evidence onto <see cref="ComputedItemVisualEvidence.Item"/>.
+    /// Must be called on the UI thread in interactive window sessions so <c>SelectedWorkshopIds</c>,
+    /// <c>Candidates</c>, and <c>Bucket</c> are never mutated concurrently with UI readers/writers.
+    /// </summary>
+    public LoadedCoverScoreResult CommitComputedVisualEvidence(ComputedItemVisualEvidence computed)
+    {
+        ArgumentNullException.ThrowIfNull(computed);
+        var item = computed.Item;
+        if (!IsEligibleRescoreTarget(item) || computed.Evidence.Count == 0)
+            return new LoadedCoverScoreResult(0, false, false, []);
+
+        Dictionary<ulong, CoverMatchEvidence> applicable;
+        lock (_itemsSync)
+        {
+            if (!_items.Contains(item))
+                return new LoadedCoverScoreResult(0, false, false, []);
+
+            applicable = new Dictionary<ulong, CoverMatchEvidence>(computed.Evidence.Count);
+            for (int i = 0; i < item.Candidates.Count; i++)
+            {
+                var c = item.Candidates[i];
+                if (!c.VisualScore.HasValue
+                    && item.GetCandidateMatchOrigin(c) != CandidateMatchOrigin.TrustedDirectId
+                    && computed.Evidence.TryGetValue(c.Item.Id, out var ev))
+                {
+                    applicable[c.Item.Id] = ev;
+                }
+            }
+        }
+
+        if (applicable.Count == 0)
+            return new LoadedCoverScoreResult(0, false, false, []);
+
+        var (rankingChanged, bucketChanged) = ApplyIncrementalVisualEvidence(
+            item,
+            applicable,
+            ResolveCreatorNameForRescore,
+            stampScorerVersions: !HasRemainingUncomparedAfter(item, applicable));
+
+        return new LoadedCoverScoreResult(
+            NewlyScoredCount: applicable.Count,
+            RankingChanged: rankingChanged,
+            BucketChanged: bucketChanged,
+            ScoredWorkshopIds: applicable.Keys.ToArray());
+    }
+
+    /// <summary>
+    /// Checkpoint-restore auto-backfill convenience wrapper (computes and commits sequentially/synchronously
+    /// in headless/test callers). Preserves all existing visual scores, user selections/cleanups,
+    /// and global migration version flags.
+    /// </summary>
+    public async Task<WorkbenchRescoreResult> BackfillUncomparedCoversAsync(
+        string? prioritizedItemKey,
+        BilibiliTabKey? prioritizedTab,
+        Action<BilibiliHarvestItem>? onItemUpdated,
+        CancellationToken ct,
+        int maxItems = int.MaxValue)
+    {
+        int totalTargets;
+        lock (_itemsSync)
+        {
+            totalTargets = Math.Min(Math.Max(0, maxItems), _items.Count(HasUncomparedNonDirectCandidate));
+        }
+        ct.ThrowIfCancellationRequested();
+        if (totalTargets == 0)
+            return new WorkbenchRescoreResult(0, 0, 0, 0, true, VisualScorerVersion, VisualCalibrationRevision);
+
+        int rescoredItems = 0;
+        int updatedRankings = 0;
+
+        await ComputeBackfillUncomparedEvidenceAsync(
+            prioritizedItemKey,
+            prioritizedTab,
+            onEvidenceReady: computed =>
+            {
+                var commitRes = CommitComputedVisualEvidence(computed);
+                if (commitRes.NewlyScoredCount <= 0)
+                    return;
+                Interlocked.Increment(ref rescoredItems);
+                if (commitRes.RankingChanged)
+                    Interlocked.Increment(ref updatedRankings);
+                onItemUpdated?.Invoke(computed.Item);
+            },
+            ct,
+            maxItems);
+
+        int doneRescored = Volatile.Read(ref rescoredItems);
+        int failedItems = Math.Max(0, totalTargets - doneRescored);
         return new WorkbenchRescoreResult(
-            TotalTargets: total,
-            RescoredItems: rescoredItems,
-            UpdatedRankings: updatedRankings,
+            TotalTargets: totalTargets,
+            RescoredItems: doneRescored,
+            UpdatedRankings: Volatile.Read(ref updatedRankings),
             FailedItems: failedItems,
             AllSucceeded: failedItems == 0,
             VisualScorerVersion: VisualScorerVersion,
             VisualCalibrationRevision: VisualCalibrationRevision);
     }
 
-    private async Task<(bool Rescored, bool RankingChanged)> BackfillSingleItemMissingCoversAsync(
+    private async Task<ComputedItemVisualEvidence?> ComputeSingleItemBackfillEvidenceAsync(
         BilibiliHarvestItem item,
-        Func<ulong, string?> resolveCreatorName,
         CancellationToken token)
     {
         WorkshopRemoteItem[] missingItems;
+        string? coverUrl;
         lock (_itemsSync)
         {
+            coverUrl = item.Video.CoverUrl;
             missingItems = item.Candidates
                 .Where(c => !c.VisualScore.HasValue
                     && item.GetCandidateMatchOrigin(c) != CandidateMatchOrigin.TrustedDirectId)
@@ -405,11 +506,11 @@ internal sealed partial class BilibiliHarvestCoordinator
                 .ToArray();
         }
         if (missingItems.Length == 0)
-            return (false, false);
+            return null;
 
         var sourceFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, token);
         if (sourceFeature is null)
-            return (false, false);
+            return null;
 
         var candFeatures = await LoadCandidateFeaturesParallelAsync(
             sourceFeature,
@@ -417,18 +518,13 @@ internal sealed partial class BilibiliHarvestCoordinator
             token,
             maxParallelism: 2);
         if (candFeatures.Count == 0)
-            return (false, false);
+            return null;
 
-        var newEvidence = ComputeCoverEvidence(sourceFeature, candFeatures, item.Video.CoverUrl);
+        var newEvidence = ComputeCoverEvidence(sourceFeature, candFeatures, coverUrl);
         if (newEvidence.Count == 0)
-            return (false, false);
+            return null;
 
-        var (rankingChanged, _) = ApplyIncrementalVisualEvidence(
-            item,
-            newEvidence,
-            resolveCreatorName,
-            stampScorerVersions: !HasRemainingUncomparedAfter(item, newEvidence));
-        return (true, rankingChanged);
+        return new ComputedItemVisualEvidence(item.Key, item, newEvidence);
     }
 
     private bool HasRemainingUncomparedAfter(

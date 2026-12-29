@@ -180,9 +180,7 @@ public sealed partial class BilibiliHarvestWindow
                 _lastSelectedSources,
                 _activeScannedSources,
                 _coordinator.CurrentScanTotal);
-            int total = pill.CountMatchesSelection ? _coordinator.CurrentScanTotal : 0;
-            string formattedTotal = total.ToString("N0", CultureInfo.CurrentCulture);
-            summary = total > 0 ? $"{pill.BaseSummary} · {UiText.Format($"{formattedTotal} 条")}" : pill.BaseSummary;
+            summary = pill.PillText;
         }
         SourceSummaryText.Text = summary;
         SourceStatusDot.Fill = _account is { IsLoggedIn: true } || _mode == HarvestMode.AiBridge ? _dotExactBrush : _dotPendingBrush;

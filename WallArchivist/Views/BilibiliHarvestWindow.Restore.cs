@@ -73,7 +73,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void StartRestoreUncomparedBackfill()
     {
-        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring)
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning)
             return;
         if (_coordinator.CountUncomparedNonDirectTargets() == 0)
             return;
@@ -95,28 +95,36 @@ public sealed partial class BilibiliHarvestWindow
         {
             try
             {
-                var res = await _coordinator.BackfillUncomparedCoversAsync(
+                int computedCount = await _coordinator.ComputeBackfillUncomparedEvidenceAsync(
                     prioritizedItemKey: currentKey,
                     prioritizedTab: activeTab,
-                    onItemUpdated: updatedItem =>
+                    onEvidenceReady: computed =>
                     {
                         if (_isClosed || _isHidden || ct.IsCancellationRequested || runId != Volatile.Read(ref _restoreBackfillEpoch))
                             return;
                         DispatcherQueue.TryEnqueue(() =>
                         {
-                            if (_isClosed || _isHidden || _isScanning || _isExecuting || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                            if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning
+                                || ct.IsCancellationRequested || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                            {
                                 return;
-                            ApplyAutoScoredItemOnUiThread(updatedItem);
+                            }
+                            var commitRes = _coordinator.CommitComputedVisualEvidence(computed);
+                            if (commitRes.NewlyScoredCount > 0)
+                                ApplyAutoScoredItemOnUiThread(computed.Item);
                         });
                     },
                     ct);
 
-                if (res.RescoredItems > 0 && !_isClosed && !ct.IsCancellationRequested && runId == Volatile.Read(ref _restoreBackfillEpoch))
+                if (computedCount > 0 && !_isClosed && !ct.IsCancellationRequested && runId == Volatile.Read(ref _restoreBackfillEpoch))
                 {
                     DispatcherQueue.TryEnqueue(() =>
                     {
-                        if (_isClosed || _isScanning || _isExecuting || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                        if (_isClosed || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning
+                            || runId != Volatile.Read(ref _restoreBackfillEpoch))
+                        {
                             return;
+                        }
                         ScheduleBackgroundCheckpointFlush(isComplete: _scanCompletedCleanly);
                     });
                 }
@@ -136,7 +144,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void ScheduleLoadedCoverAutoScore(BilibiliHarvestItem item)
     {
-        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _suppressAutoScoreSchedule)
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning || _suppressAutoScoreSchedule)
             return;
         if (!BilibiliHarvestCoordinator.HasUncomparedNonDirectCandidate(item))
             return;
@@ -155,7 +163,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private void OnLoadedCoverScoreTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
-        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring)
+        if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning)
             return;
         string? itemKey = _pendingLoadedCoverScoreItemKey;
         _pendingLoadedCoverScoreItemKey = null;
@@ -180,20 +188,22 @@ public sealed partial class BilibiliHarvestWindow
         {
             try
             {
-                var res = await _coordinator.TryScoreUncomparedFromLoadedCoversAsync(item, ct);
-                if (res.NewlyScoredCount <= 0 || _isClosed || _isHidden || ct.IsCancellationRequested
+                var computed = await _coordinator.ComputeUncomparedEvidenceFromLoadedCoversAsync(item, ct);
+                if (computed is null || _isClosed || _isHidden || ct.IsCancellationRequested
                     || runId != Volatile.Read(ref _loadedCoverScoreEpoch))
                 {
                     return;
                 }
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosed || _isHidden || _isScanning || _isExecuting
-                        || runId != Volatile.Read(ref _loadedCoverScoreEpoch))
+                    if (_isClosed || _isHidden || _isScanning || _isExecuting || _isRescoring || _isBatchLookupRunning
+                        || ct.IsCancellationRequested || runId != Volatile.Read(ref _loadedCoverScoreEpoch))
                     {
                         return;
                     }
-                    ApplyAutoScoredItemOnUiThread(item);
+                    var commitRes = _coordinator.CommitComputedVisualEvidence(computed);
+                    if (commitRes.NewlyScoredCount > 0)
+                        ApplyAutoScoredItemOnUiThread(computed.Item);
                 });
             }
             catch (OperationCanceledException) { }
