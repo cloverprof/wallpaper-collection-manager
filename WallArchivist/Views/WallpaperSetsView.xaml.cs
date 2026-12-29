@@ -107,6 +107,9 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         _isUnloaded = false;
         if (_isDisposed || App.Current.IsExiting) return;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
+        RatingLabels.ModeChanged += OnRatingModeChanged;
+        RefreshSetRatingControls();
         ApplyEmptyCardTheme();
         EnsureScrollViewersAttached();
         EnsureTourInitialized();
@@ -117,6 +120,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
     {
         _isUnloaded = true;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
         DetachTour();
@@ -127,6 +131,7 @@ public sealed partial class WallpaperSetsView : UserControl
         if (_isDisposed) return;
         _isDisposed = true;
         _isUnloaded = true;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
         DetachTour();
@@ -524,33 +529,61 @@ public sealed partial class WallpaperSetsView : UserControl
         }
     }
 
+    private void OnRatingModeChanged() => RefreshRatingLabels();
+
+    internal void RefreshRatingLabels()
+    {
+        if (_isDisposed || _isUnloaded || App.Current.IsExiting) return;
+        RefreshSetRatingControls();
+        if (_page == Page.Directory && _loaded)
+            RefreshDirectory();
+        else if (_page == Page.Pick && _loaded)
+            RefreshPicker();
+    }
+
     private void RefreshSetRatingControls()
     {
         _syncingRatingChecks = true;
         try
         {
             var ratings = _model.AgeRatings;
-            SetEveryoneRating.IsChecked = (ratings & WallpaperRatingFilter.Everyone) != 0;
-            SetGuidanceRating.IsChecked = (ratings & WallpaperRatingFilter.Questionable) != 0;
-            SetNsfwRating.IsChecked = (ratings & WallpaperRatingFilter.Nsfw) != 0;
-            SetMatureRating.IsChecked = (ratings & WallpaperRatingFilter.Mature) != 0;
-            SetUnknownRating.IsChecked = (ratings & WallpaperRatingFilter.Unknown) != 0;
+            var tiers = RatingLabels.Tiers;
+            SetNsfwRating.Visibility = RatingLabels.IsWeNative ? Visibility.Collapsed : Visibility.Visible;
+            for (int i = 0; i < tiers.Count; i++)
+            {
+                var tier = tiers[i];
+                var box = ResolveSetRatingCheckBox(tier.Flags);
+                box.Visibility = Visibility.Visible;
+                box.Content = tier.Label;
+                box.IsChecked = RatingLabels.IsTierChecked(ratings, tier);
+            }
             SetRatingButton.Content = ratings == WallpaperRatingFilter.All
                 ? UiText.Get("筛选")
-                : WallpaperContentRatings.FormatCompactFilterSummary(ratings);
+                : RatingLabels.FormatFilterSummary(ratings);
         }
         finally { _syncingRatingChecks = false; }
+    }
+
+    private CheckBox ResolveSetRatingCheckBox(WallpaperRatingFilter flags)
+    {
+        if (flags == WallpaperRatingFilter.Everyone) return SetEveryoneRating;
+        if (flags == WallpaperRatingFilter.Questionable) return SetGuidanceRating;
+        if (flags == WallpaperRatingFilter.Nsfw) return SetNsfwRating;
+        if ((flags & WallpaperRatingFilter.Mature) != 0) return SetMatureRating;
+        return SetUnknownRating;
     }
 
     private void SetRating_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingRatingChecks) return;
         var next = WallpaperRatingFilter.None;
-        if (SetEveryoneRating.IsChecked == true) next |= WallpaperRatingFilter.Everyone;
-        if (SetGuidanceRating.IsChecked == true) next |= WallpaperRatingFilter.Questionable;
-        if (SetNsfwRating.IsChecked == true) next |= WallpaperRatingFilter.Nsfw;
-        if (SetMatureRating.IsChecked == true) next |= WallpaperRatingFilter.Mature;
-        if (SetUnknownRating.IsChecked == true) next |= WallpaperRatingFilter.Unknown;
+        var tiers = RatingLabels.Tiers;
+        for (int i = 0; i < tiers.Count; i++)
+        {
+            var tier = tiers[i];
+            if (ResolveSetRatingCheckBox(tier.Flags).IsChecked == true)
+                next |= tier.Flags;
+        }
         _model.AgeRatings = next;
         RefreshSetRatingControls();
         RefreshDirectory();

@@ -140,6 +140,7 @@ namespace WallArchivist.Views
             ReleaseTagOrganizer();
 
             ThemeService.Active.ThemeChanged -= AppearanceChanged;
+            RatingLabels.ModeChanged -= OnRatingModeChanged;
             App.Current.WindowModeChanging -= RememberGalleryPosition;
             App.Current.WindowModeChanged -= UpdateAfterWindowModeChange;
             try
@@ -195,6 +196,29 @@ namespace WallArchivist.Views
             }
         }
 
+        private void OnRatingModeChanged()
+        {
+            if (!CanTouchUi) return;
+            ViewModel.RefreshRatingFacetLabels();
+            RefreshAgeRatingFilters();
+            RefreshQuickLookRatingLabel();
+            UpdateUI(resetScroll: false);
+            if (WallpaperList?.ItemsPanelRoot is { } panel)
+            {
+                foreach (var child in panel.Children)
+                {
+                    if (child is GridViewItem { ContentTemplateRoot: WallpaperItem item })
+                        item.RefreshRatingBadge();
+                }
+            }
+            if (_tagOrganizer.IsActive)
+            {
+                RefreshTagOrganizerBar();
+                RefreshRealizedOrganizerCards();
+            }
+            _wallpaperSetsView?.RefreshRatingLabels();
+        }
+
         private void BuildUI()
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditIconButton, UiText.Get("更换应用图标"));
@@ -210,6 +234,8 @@ namespace WallArchivist.Views
             WindowActions.SizeChanged += (_, _) => UpdateCaptionLayout();
             ConfigureCaption();
             ThemeService.Active.ThemeChanged += AppearanceChanged;
+            RatingLabels.ModeChanged -= OnRatingModeChanged;
+            RatingLabels.ModeChanged += OnRatingModeChanged;
             ConfigureCoverTimer();
             Masthead.DoubleTapped += (_, _) => App.Current.ToggleWindowMode();
             App.Current.WindowModeChanging += RememberGalleryPosition;

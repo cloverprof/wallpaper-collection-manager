@@ -27,7 +27,7 @@ public partial class MainViewModel
         switch (dimension)
         {
             case TagOrganizerDimension.Rating:
-                return [WallpaperContentRatings.DisplayName(wallpaper.EffectiveArchiveRating)];
+                return [RatingLabels.Name(wallpaper.EffectiveArchiveRating)];
 
             case TagOrganizerDimension.Style:
             {
@@ -116,6 +116,8 @@ public partial class MainViewModel
         switch (value.Dimension)
         {
             case TagOrganizerDimension.Rating:
+                if (value.RatingFlags is { } flags)
+                    return (flags & WallpaperContentRatings.ToFilterFlag(wallpaper.EffectiveArchiveRating)) != 0;
                 return value.Rating is { } rating && wallpaper.EffectiveArchiveRating == rating;
 
             case TagOrganizerDimension.Style:

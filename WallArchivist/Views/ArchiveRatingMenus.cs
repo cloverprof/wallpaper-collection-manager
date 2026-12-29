@@ -34,28 +34,23 @@ internal static class ArchiveRatingMenus
             IsEnabled = hasTargets
         };
 
-        ArchiveRating? uniformRating = null;
-        if (targets.Length > 0)
-        {
-            var first = targets[0].EffectiveArchiveRating;
-            uniformRating = targets.All(w => w.EffectiveArchiveRating == first) ? first : null;
-        }
-
+        var tiers = RatingLabels.AssignTiers;
         string groupName = isBatch ? "ArchiveRatingBatch" : "ArchiveRatingSingle";
-        foreach (var rating in WallpaperContentRatings.AllRefinedRatings)
+        for (int i = 0; i < tiers.Count; i++)
         {
-            var captured = rating;
+            var tier = tiers[i];
+            bool isChecked = targets.Length > 0 && targets.All(w => RatingLabels.MatchesTier(w.EffectiveArchiveRating, tier));
             var item = new RadioMenuFlyoutItem
             {
-                Text = WallpaperContentRatings.DisplayName(rating),
+                Text = tier.Label,
                 GroupName = groupName,
-                IsChecked = uniformRating == rating,
+                IsChecked = isChecked,
                 IsEnabled = hasTargets
             };
             item.Click += async (_, _) =>
             {
                 if (viewModel is null) return;
-                await ApplyManualRatingAsync(targets, captured, viewModel, root, onChanged, showToast, findHostPage);
+                await ApplyManualRatingTierAsync(targets, tier, viewModel, root, onChanged, showToast, findHostPage);
             };
             submenu.Items.Add(item);
         }
@@ -81,26 +76,49 @@ internal static class ArchiveRatingMenus
         return submenu;
     }
 
-    internal static async Task<int> ApplyManualRatingAsync(
+    internal static Task<int> ApplyManualRatingTierAsync(
+        WallpaperInfo[] targets,
+        RatingTier tier,
+        MainViewModel viewModel,
+        XamlRoot? root,
+        Action? onChanged = null,
+        Action<string, string, string?, Action?>? showToast = null,
+        Func<MainPage?>? findHostPage = null) =>
+        ApplyManualRatingCoreAsync(targets, tier, null, viewModel, root, onChanged, showToast, findHostPage);
+
+    internal static Task<int> ApplyManualRatingAsync(
         WallpaperInfo[] targets,
         ArchiveRating? targetRating,
         MainViewModel viewModel,
         XamlRoot? root,
         Action? onChanged = null,
         Action<string, string, string?, Action?>? showToast = null,
-        Func<MainPage?>? findHostPage = null)
+        Func<MainPage?>? findHostPage = null) =>
+        ApplyManualRatingCoreAsync(targets, null, targetRating, viewModel, root, onChanged, showToast, findHostPage);
+
+    private static async Task<int> ApplyManualRatingCoreAsync(
+        WallpaperInfo[] targets,
+        RatingTier? targetTier,
+        ArchiveRating? targetRating,
+        MainViewModel viewModel,
+        XamlRoot? root,
+        Action? onChanged,
+        Action<string, string, string?, Action?>? showToast,
+        Func<MainPage?>? findHostPage)
     {
         if (targets.Length == 0) return 0;
         try
         {
-            if (targetRating is { } rating && rating < ArchiveRating.Adult)
+            ArchiveRating? effectiveTarget = targetTier is { } t ? t.AssignAs : targetRating;
+            string? targetLabel = targetTier is { } tl ? tl.Label : (targetRating is { } r ? RatingLabels.Name(r) : null);
+            if (effectiveTarget is { } rating && rating < ArchiveRating.Adult && targetLabel is not null)
             {
                 int matureCount = targets.Count(w => w.RawWorkshopRating == WallpaperContentRating.Mature);
                 if (matureCount > 0 && root is not null)
                 {
                     string body = matureCount == 1
-                        ? UiText.Format($"将把 1 张创意工坊原标 Mature 的壁纸下调为「{WallpaperContentRatings.DisplayName(rating)}」，确定继续吗？")
-                        : UiText.Format($"本次操作涉及 {matureCount:N0} 张创意工坊原标 Mature 的壁纸，将下调为「{WallpaperContentRatings.DisplayName(rating)}」，确定继续吗？");
+                        ? UiText.Format($"将把 1 张创意工坊原标 Mature 的壁纸下调为「{targetLabel}」，确定继续吗？")
+                        : UiText.Format($"本次操作涉及 {matureCount:N0} 张创意工坊原标 Mature 的壁纸，将下调为「{targetLabel}」，确定继续吗？");
                     var confirm = new ContentDialog
                     {
                         Title = UiText.Get("将覆盖创意工坊的 Mature 标记"),
@@ -116,19 +134,21 @@ internal static class ArchiveRatingMenus
                 }
             }
 
-            int updated = viewModel.SetWallpapersArchiveRating(
-                targets,
-                targetRating,
-                targetRating is null ? null : RatingSource.Manual,
-                recordUndo: true);
+            int updated = targetTier is { } chosenTier
+                ? viewModel.SetWallpapersArchiveRatingTier(targets, chosenTier, RatingSource.Manual, recordUndo: true)
+                : viewModel.SetWallpapersArchiveRating(
+                    targets,
+                    targetRating,
+                    targetRating is null ? null : RatingSource.Manual,
+                    recordUndo: true);
             if (updated <= 0) return 0;
 
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
             onChanged?.Invoke();
 
             long? undoToken = viewModel.UndoManager.PeekToken;
-            string message = targetRating is { } next
-                ? UiText.Format($"已将 {updated:N0} 张壁纸设为「{WallpaperContentRatings.DisplayName(next)}」。")
+            string message = targetLabel is not null
+                ? UiText.Format($"已将 {updated:N0} 张壁纸设为「{targetLabel}」。")
                 : UiText.Format($"已恢复 {updated:N0} 张壁纸的工坊原分级。");
 
             var host = findHostPage?.Invoke();

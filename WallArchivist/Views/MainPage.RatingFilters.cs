@@ -11,7 +11,7 @@ namespace WallArchivist.Views;
 
 public sealed partial class MainPage
 {
-    private (CheckBox Box, WallpaperRatingFilter Rating, ArchiveRating Archive)[] _ageRatingOptions = [];
+    private (CheckBox Box, WallpaperRatingFilter Flags)[] _ageRatingOptions = [];
     private bool _refreshingRatingFilters;
     private WallpaperRatingFilter _ratingsBeforePublicMode = WallpaperRatingFilter.All;
     private string _searchBeforeSceneryMode = "";
@@ -22,15 +22,7 @@ public sealed partial class MainPage
 
     private void InitializeAgeRatingFilters()
     {
-        _ageRatingOptions =
-        [
-            (EveryoneRating, WallpaperRatingFilter.Everyone, ArchiveRating.Safe),
-            (GuidanceRating, WallpaperRatingFilter.Questionable, ArchiveRating.Mild),
-            (NsfwRating, WallpaperRatingFilter.Nsfw, ArchiveRating.Nsfw),
-            (MatureRating, WallpaperRatingFilter.Mature, ArchiveRating.Adult),
-            (UnknownRating, WallpaperRatingFilter.Unknown, ArchiveRating.Unknown)
-        ];
-        foreach (var (box, _, _) in _ageRatingOptions)
+        foreach (var box in new[] { EveryoneRating, GuidanceRating, NsfwRating, MatureRating, UnknownRating })
         {
             box.Checked += AgeRating_Changed;
             box.Unchecked += AgeRating_Changed;
@@ -48,20 +40,28 @@ public sealed partial class MainPage
             bool sceneryOnly = ViewModel.GeneralSceneryOnly;
             var displayedRatings = sceneryOnly ? WallpaperRatingFilter.Everyone : ViewModel.AgeRatings;
             var (safeCount, mildCount, nsfwCount, adultCount, unknownCount, refinedCount) = ViewModel.GetArchiveRatingCounts();
-            foreach (var (box, rating, archive) in _ageRatingOptions)
+            var tiers = RatingLabels.Tiers;
+            NsfwRating.Visibility = RatingLabels.IsWeNative ? Visibility.Collapsed : Visibility.Visible;
+
+            var activeOptions = new (CheckBox Box, WallpaperRatingFilter Flags)[tiers.Count];
+            for (int i = 0; i < tiers.Count; i++)
             {
-                int count = archive switch
-                {
-                    ArchiveRating.Safe => safeCount,
-                    ArchiveRating.Mild => mildCount,
-                    ArchiveRating.Nsfw => nsfwCount,
-                    ArchiveRating.Adult => adultCount,
-                    _ => unknownCount
-                };
-                box.Content = $"{WallpaperContentRatings.DisplayName(archive)} {count:N0}";
-                box.IsChecked = (displayedRatings & rating) != 0;
+                var tier = tiers[i];
+                var box = ResolveAgeRatingCheckBox(tier.Flags);
+                int count = 0;
+                if ((tier.Flags & WallpaperRatingFilter.Everyone) != 0) count += safeCount;
+                if ((tier.Flags & WallpaperRatingFilter.Questionable) != 0) count += mildCount;
+                if ((tier.Flags & WallpaperRatingFilter.Nsfw) != 0) count += nsfwCount;
+                if ((tier.Flags & WallpaperRatingFilter.Mature) != 0) count += adultCount;
+                if ((tier.Flags & WallpaperRatingFilter.Unknown) != 0) count += unknownCount;
+
+                box.Visibility = Visibility.Visible;
+                box.Content = $"{tier.Label} {count:N0}";
+                box.IsChecked = RatingLabels.IsTierChecked(displayedRatings, tier);
                 box.IsEnabled = !sceneryOnly;
+                activeOptions[i] = (box, tier.Flags);
             }
+            _ageRatingOptions = activeOptions;
             PublicModeToggle.IsChecked = !sceneryOnly && ViewModel.AgeRatings == WallpaperRatingFilter.Everyone;
             PublicModeToggle.IsEnabled = !sceneryOnly;
             SceneryModeToggle.IsChecked = sceneryOnly;
@@ -78,12 +78,21 @@ public sealed partial class MainPage
         finally { _refreshingRatingFilters = false; }
     }
 
+    private CheckBox ResolveAgeRatingCheckBox(WallpaperRatingFilter flags)
+    {
+        if (flags == WallpaperRatingFilter.Everyone) return EveryoneRating;
+        if (flags == WallpaperRatingFilter.Questionable) return GuidanceRating;
+        if (flags == WallpaperRatingFilter.Nsfw) return NsfwRating;
+        if ((flags & WallpaperRatingFilter.Mature) != 0) return MatureRating;
+        return UnknownRating;
+    }
+
     private void AgeRating_Changed(object sender, RoutedEventArgs e)
     {
         if (_refreshingRatingFilters || ViewModel.GeneralSceneryOnly) return;
         var ratings = WallpaperRatingFilter.None;
-        foreach (var (box, rating, _) in _ageRatingOptions)
-            if (box.IsChecked == true) ratings |= rating;
+        foreach (var (box, flags) in _ageRatingOptions)
+            if (box.IsChecked == true) ratings |= flags;
         ViewModel.AgeRatings = ratings;
         _refreshingRatingFilters = true;
         try { PublicModeToggle.IsChecked = ratings == WallpaperRatingFilter.Everyone; }

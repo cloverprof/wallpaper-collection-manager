@@ -262,7 +262,7 @@ internal sealed class WallpaperSearchQuery
                 return wpType.Contains(clause.RawValue, StringComparison.OrdinalIgnoreCase);
             }
             case SearchField.Rating:
-                return clause.Rating is { } wanted && wp.EffectiveArchiveRating == wanted;
+                return clause.Rating is { } wanted && MatchesRatingFilter(wp.EffectiveArchiveRating, wanted);
             case SearchField.WorkshopId:
             {
                 string id = wp.WorkshopId ?? "";
@@ -346,6 +346,11 @@ internal sealed class WallpaperSearchQuery
         return false;
     }
 
+    private static bool MatchesRatingFilter(ArchiveRating actual, ArchiveRating wanted) =>
+        RatingLabels.IsWeNative && wanted == ArchiveRating.Adult
+            ? actual is ArchiveRating.Nsfw or ArchiveRating.Adult
+            : actual == wanted;
+
     private static bool MatchState(string raw, in WallpaperSearchContext ctx)
     {
         return raw switch
@@ -362,15 +367,15 @@ internal sealed class WallpaperSearchQuery
                 ctx.HasManualOverride,
             "approved" or "trophy" or "精选" =>
                 ctx.IsApproved,
-            "r18" or "r-18" or "mature" or "adult" or "成人" or "限制级" =>
-                ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Adult,
+            "r18" or "r-18" or "mature" or "adult" or "成人" or "成人级" or "限制级" =>
+                MatchesRatingFilter(ctx.Wallpaper.EffectiveArchiveRating, ArchiveRating.Adult),
             "nsfw" or "大尺度" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Nsfw,
-            "mild" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "轻度" =>
+            "mild" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "家长指导" or "家长指导级" or "轻度" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Mild,
             "rating-edited" or "rating-refined" or "已修正分级" or "分级已修正" =>
                 ctx.Wallpaper.IsRatingRefined,
-            "g" or "everyone" or "safe" or "大众" or "全年龄" =>
+            "g" or "everyone" or "safe" or "大众" or "大众级" or "全年龄" =>
                 ctx.Wallpaper.EffectiveArchiveRating == ArchiveRating.Safe,
             "cached" or "themecache" or "已缓存" or "主题缓存" =>
                 ctx.HasThemeCache,
@@ -429,7 +434,8 @@ internal sealed class WallpaperSearchQuery
         if (negated)
         {
             string lower = work.ToLowerInvariant();
-            if (lower is "r18" or "r-18" or "mature" or "adult" or "nsfw" or "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "mild" or "safe" or "g" or "everyone")
+            if (WallpaperContentRatings.ParseArchiveRatingAlias(lower) is { } parsedRating
+                && parsedRating != ArchiveRating.Unknown)
             {
                 clause = new SearchClause(true, SearchField.Rating, lower, lower);
                 return true;

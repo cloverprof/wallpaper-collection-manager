@@ -521,9 +521,9 @@ internal sealed class ClassificationTagEditor
             if (_activeRatingSuggestion is { } rs)
             {
                 _ratingSuggestionText.Text = rs.IsManualConflict
-                    ? UiText.Format($"AI 分级建议：{rs.Reason}（当前手动：{WallpaperContentRatings.DisplayName(rs.WorkshopMappedRating)} → 建议：{WallpaperContentRatings.DisplayName(rs.ProposedRating)}）")
+                    ? UiText.Format($"AI 分级建议：{rs.Reason}（当前手动：{RatingLabels.Name(rs.WorkshopMappedRating)} → 建议：{RatingLabels.Name(rs.ProposedRating)}）")
                     : UiText.Format($"分级降级建议：{rs.Reason}");
-                _acceptRatingSuggestion.Content = UiText.Format($"采纳建议分级（{WallpaperContentRatings.DisplayName(rs.ProposedRating)}）");
+                _acceptRatingSuggestion.Content = UiText.Format($"采纳建议分级（{RatingLabels.Name(rs.ProposedRating)}）");
                 _acceptRatingSuggestion.IsChecked = false;
                 _ratingSuggestionBanner.Visibility = Visibility.Visible;
             }

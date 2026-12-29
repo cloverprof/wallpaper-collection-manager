@@ -637,6 +637,7 @@ WallArchivist.ClassificationChecks.BatchToolbarAndLinkageChecks.Run(Check);
 WallArchivist.ClassificationChecks.StatusBarUndoChecks.Run(Check);
 WallArchivist.ClassificationChecks.TopicWorkToggleChecks.Run(Check);
 WallArchivist.ClassificationChecks.ArchiveRatingChecks.Run(Check);
+WallArchivist.ClassificationChecks.GlobalWeRatingsChecks.Run(Check);
 WallArchivist.ClassificationChecks.TagOrganizerChecks.Run(Check);
 WallArchivist.ClassificationChecks.PreReleaseVaultShareChecks.Run(Check);
 WallArchivist.ClassificationChecks.ScopedPinChecks.Run(Check);

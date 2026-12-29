@@ -300,16 +300,11 @@ internal static class SimilarWallpaperCompareModel
         }
     }
 
-    internal static string FormatRatingShort(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => "G",
-        WallpaperContentRating.Questionable => "R15",
-        WallpaperContentRating.Mature => "R18",
-        _ => ""
-    };
+    internal static string FormatRatingShort(WallpaperContentRating rating) =>
+        RatingLabels.WorkshopBadge(rating);
 
     internal static string FormatArchiveRating(ArchiveRating rating) =>
-        rating == ArchiveRating.Unknown ? "" : WallpaperContentRatings.DisplayName(rating);
+        rating == ArchiveRating.Unknown ? "" : RatingLabels.Name(rating);
 
     internal static string BuildCategorySummary(
         IEnumerable<string>? classifiedNames,

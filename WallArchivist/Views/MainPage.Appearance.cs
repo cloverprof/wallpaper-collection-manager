@@ -583,7 +583,7 @@ public sealed partial class MainPage
             _syncing = false;
             _rotationSubControls.Children.Add(Row(new TextBlock { Text = UiText.Get("过渡时长"), TextWrapping = TextWrapping.Wrap }, _transitionMs));
 
-            _mature = CreateToggleTile(UiText.Get("封面轮换允许敏感分级（大尺度 / R-18）"), defaultValue: false, initialValue: Current.RotateMature,
+            _mature = CreateToggleTile(RatingLabels.FormatRotateMatureLabel(), defaultValue: false, initialValue: Current.RotateMature,
                 value => Current with { RotateMature = value });
             _unknown = CreateToggleTile(UiText.Get("封面轮换允许分级未知"), defaultValue: false, initialValue: Current.RotateUnknown,
                 value => Current with { RotateUnknown = value });

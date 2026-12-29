@@ -197,7 +197,9 @@ internal static class SimilarWallpaperChecks
         check(SimilarWallpaperCompareModel.FormatResolutionAndAspect(1920, 1080) == "1920×1080 (16:9)"
             && SimilarWallpaperCompareModel.FormatResolutionAndAspect(2560, 1080) == "2560×1080 (21:9)"
             && SimilarWallpaperCompareModel.FormatResolutionAndAspect(0, 1080) == ""
-            && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Everyone) == "G"
+            && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Everyone) == ""
+            && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Questionable) == "PG-13"
+            && SimilarWallpaperCompareModel.FormatRatingShort(WallpaperContentRating.Mature) == "R-18"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Safe) == "全年龄"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Mild) == "轻度"
             && SimilarWallpaperCompareModel.FormatArchiveRating(ArchiveRating.Nsfw) == "大尺度"
@@ -271,9 +273,10 @@ internal static class SimilarWallpaperChecks
             && !wsSub.Contains("家长指导级（PG-13）", StringComparison.Ordinal)
             && !wsSub.Contains("ColorHelper.FromArgb(0xB8,", StringComparison.Ordinal)
             && !settingsCs.Contains("Color.FromArgb(184,", StringComparison.Ordinal)
-            && facetCat.Contains("\"全年龄 (G)\"", StringComparison.Ordinal)
-            && facetCat.Contains("\"轻度 (PG-13)\"", StringComparison.Ordinal)
-            && appearanceCs.Contains("封面轮换允许敏感分级（大尺度 / R-18）", StringComparison.Ordinal),
+            && facetCat.Contains("\"大众级（G）\"", StringComparison.Ordinal)
+            && facetCat.Contains("\"家长指导级（PG-13）\"", StringComparison.Ordinal)
+            && facetCat.Contains("\"限制级/成人级（R-18）\"", StringComparison.Ordinal)
+            && appearanceCs.Contains("RatingLabels.FormatRotateMatureLabel()", StringComparison.Ordinal),
             "Secondary windows align with 4-tier ArchiveRating, contrast tokens, and current wording");
 
         check(cfgWin.Contains("FlushOpacitySave();", StringComparison.Ordinal)

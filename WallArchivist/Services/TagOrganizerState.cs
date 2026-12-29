@@ -40,6 +40,7 @@ internal sealed record TagOrganizerValue(
     FacetKey? ParentWorkKey = null,
     Guid? SetId = null,
     ArchiveRating? Rating = null,
+    WallpaperRatingFilter? RatingFlags = null,
     string? StyleId = null,
     string? Group = null,
     int Count = 0,
@@ -135,13 +136,22 @@ internal static class TagOrganizerTaxonomy
         return AllDimensions[idx];
     }
 
-    internal static TagOrganizerValue[] RatingValues() =>
-    [
-        new(TagOrganizerDimension.Rating, "safe", WallpaperContentRatings.DisplayName(ArchiveRating.Safe), Rating: ArchiveRating.Safe),
-        new(TagOrganizerDimension.Rating, "mild", WallpaperContentRatings.DisplayName(ArchiveRating.Mild), Rating: ArchiveRating.Mild),
-        new(TagOrganizerDimension.Rating, "nsfw", WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw), Rating: ArchiveRating.Nsfw),
-        new(TagOrganizerDimension.Rating, "adult", WallpaperContentRatings.DisplayName(ArchiveRating.Adult), Rating: ArchiveRating.Adult)
-    ];
+    internal static TagOrganizerValue[] RatingValues()
+    {
+        var tiers = RatingLabels.AssignTiers;
+        var result = new TagOrganizerValue[tiers.Count];
+        for (int i = 0; i < tiers.Count; i++)
+        {
+            var tier = tiers[i];
+            result[i] = new TagOrganizerValue(
+                TagOrganizerDimension.Rating,
+                WallpaperContentRatings.ToStableId(tier.AssignAs),
+                tier.Label,
+                Rating: tier.AssignAs,
+                RatingFlags: tier.Flags);
+        }
+        return result;
+    }
 
     internal static TagOrganizerValue RestoreRatingValue() =>
         new(TagOrganizerDimension.Rating, "restore", UiText.Get("恢复工坊原分级"), IsRestoreRating: true);

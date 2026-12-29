@@ -415,7 +415,7 @@ public sealed partial class MainPage
     }
 
     private static string FormatCompactRatings(WallpaperRatingFilter ratings) =>
-        WallpaperContentRatings.FormatCompactFilterSummary(ratings);
+        RatingLabels.FormatFilterSummary(ratings);
 
     internal static string ShortSortFieldName(GallerySortField field) => field switch
     {

@@ -146,58 +146,44 @@ public sealed partial class MainPage
             }));
 
         // 4. Launch at Windows startup (ToggleSwitch)
-        bool syncingStartup = true;
-        var startupSwitch = new ToggleSwitch
-        {
-            OffContent = "",
-            OnContent = "",
-            MinWidth = 0,
-            Width = 46,
-            IsOn = StartupRegistration.IsEnabled(),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        AutomationProperties.SetName(startupSwitch, UiText.Get("开机自动启动"));
-        startupSwitch.Toggled += (_, _) =>
-        {
-            if (syncingStartup) return;
-            bool target = startupSwitch.IsOn;
-            UiSoundService.Shared.Play(UiSoundCue.Tap);
-            if (!StartupRegistration.TrySetEnabled(target, out string? error))
+        root.Children.Add(BuildQuickSettingsToggleRow(
+            UiText.Get("开机自动启动"),
+            UiText.Get("静默启动到系统托盘"),
+            StartupRegistration.IsEnabled(),
+            secondaryBrush,
+            minHeight: 0,
+            onToggled: (target, revert) =>
             {
-                syncingStartup = true;
-                startupSwitch.IsOn = StartupRegistration.IsEnabled();
-                syncingStartup = false;
-                ShowToastNotification(UiText.Get("开机自启设置失败"), error ?? UiText.Get("无法更新开机自启设置。"));
-                return;
-            }
-            ShowToastNotification(
-                UiText.Get("开机自动启动"),
-                target ? UiText.Get("已开启开机静默启动到系统托盘。") : UiText.Get("已关闭开机自动启动。"));
-        };
-        syncingStartup = false;
+                if (!StartupRegistration.TrySetEnabled(target, out string? error))
+                {
+                    revert(StartupRegistration.IsEnabled());
+                    ShowToastNotification(UiText.Get("开机自启设置失败"), error ?? UiText.Get("无法更新开机自启设置。"));
+                    return;
+                }
+                ShowToastNotification(
+                    UiText.Get("开机自动启动"),
+                    target ? UiText.Get("已开启开机静默启动到系统托盘。") : UiText.Get("已关闭开机自动启动。"));
+            }));
 
-        var startupRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 1, 0, 1) };
-        startupRow.ColumnDefinitions.Add(new ColumnDefinition());
-        startupRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var startupText = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        startupText.Children.Add(new TextBlock
-        {
-            Text = UiText.Get("开机自动启动"),
-            FontSize = 13,
-            TextWrapping = TextWrapping.NoWrap,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        startupText.Children.Add(new TextBlock
-        {
-            Text = UiText.Get("静默启动到系统托盘"),
-            FontSize = 12,
-            Foreground = secondaryBrush,
-            TextWrapping = TextWrapping.Wrap
-        });
-        Grid.SetColumn(startupSwitch, 1);
-        startupRow.Children.Add(startupText);
-        startupRow.Children.Add(startupSwitch);
-        root.Children.Add(startupRow);
+        // 5. Use Wallpaper Engine native age ratings (ToggleSwitch)
+        root.Children.Add(BuildQuickSettingsToggleRow(
+            UiText.Get("使用 Wallpaper Engine 年龄分级"),
+            UiText.Get("显示为 G / PG-13 / R-18，切回后「大尺度」标记仍在"),
+            themes.Current.UseWeNativeRatings,
+            secondaryBrush,
+            minHeight: 40,
+            onToggled: (target, revert) =>
+            {
+                try
+                {
+                    ThemeService.Active.SetUseWeNativeRatings(target);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+                {
+                    revert(ThemeService.Active.Current.UseWeNativeRatings);
+                    ShowToastNotification(UiText.Get("保存设置失败"), ex.Message);
+                }
+            }));
 
         // Divider between inline toggles and entry rows
         root.Children.Add(new Border
@@ -386,6 +372,50 @@ public sealed partial class MainPage
             btn.Background = active ? selection : transparentBrush;
             btn.BorderBrush = active ? primary : transparentBrush;
         }
+    }
+
+    private static Grid BuildQuickSettingsToggleRow(
+        string title,
+        string subtitle,
+        bool initialValue,
+        Brush secondaryBrush,
+        double minHeight,
+        Action<bool, Action<bool>> onToggled)
+    {
+        bool syncing = true;
+        var toggle = new ToggleSwitch
+        {
+            OffContent = "", OnContent = "", MinWidth = 0, Width = 46,
+            IsOn = initialValue, VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(toggle, title);
+        void Revert(bool value) { syncing = true; toggle.IsOn = value; syncing = false; }
+        toggle.Toggled += (_, _) =>
+        {
+            if (syncing) return;
+            UiSoundService.Shared.Play(UiSoundCue.Tap);
+            onToggled(toggle.IsOn, Revert);
+        };
+        syncing = false;
+
+        var row = new Grid { ColumnSpacing = 8, MinHeight = minHeight, Margin = new Thickness(0, 1, 0, 1) };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 13, LineHeight = 18,
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = subtitle, FontSize = 12, LineHeight = 17,
+            Foreground = secondaryBrush, TextWrapping = TextWrapping.Wrap
+        });
+        Grid.SetColumn(toggle, 1);
+        row.Children.Add(text);
+        row.Children.Add(toggle);
+        return row;
     }
 
     private static Button BuildQuickSettingsEntryRow(

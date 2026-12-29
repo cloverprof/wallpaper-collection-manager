@@ -144,9 +144,9 @@ internal static class WallpaperContentRatings
 
     public static WallpaperContentRating Parse(string? value) => value?.Trim().ToUpperInvariant() switch
     {
-        "EVERYONE" or "所有人" or "大众级" or "全年龄" or "SAFE" => WallpaperContentRating.Everyone,
-        "QUESTIONABLE" or "R15" or "MILD" or "轻度" => WallpaperContentRating.Questionable,
-        "MATURE" or "R18" or "R-18" or "ADULT" or "NSFW" or "大尺度" => WallpaperContentRating.Mature,
+        "EVERYONE" or "G" or "所有人" or "大众级" or "大众级（G）" or "全年龄" or "SAFE" => WallpaperContentRating.Everyone,
+        "QUESTIONABLE" or "PG13" or "PG-13" or "R15" or "R-15" or "MILD" or "家长指导" or "家长指导级" or "家长指导级（PG-13）" or "轻度" => WallpaperContentRating.Questionable,
+        "MATURE" or "R18" or "R-18" or "ADULT" or "NSFW" or "限制级" or "成人级" or "限制级/成人级" or "限制级/成人级（R-18）" or "大尺度" => WallpaperContentRating.Mature,
         _ => WallpaperContentRating.Unknown
     };
 
@@ -190,38 +190,17 @@ internal static class WallpaperContentRatings
 
     public static ArchiveRating? ParseArchiveRatingAlias(string? value) => value?.Trim().ToLowerInvariant() switch
     {
-        "g" or "everyone" or "safe" or "大众" or "大众级" or "全年龄" => ArchiveRating.Safe,
-        "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "mild" or "家长指导" or "轻度" => ArchiveRating.Mild,
+        "g" or "everyone" or "safe" or "大众" or "大众级" or "大众级（g）" or "全年龄" => ArchiveRating.Safe,
+        "pg13" or "pg-13" or "r15" or "r-15" or "questionable" or "mild" or "家长指导" or "家长指导级" or "家长指导级（pg-13）" or "轻度" => ArchiveRating.Mild,
         "nsfw" or "大尺度" => ArchiveRating.Nsfw,
-        "r18" or "r-18" or "mature" or "adult" or "成人" or "限制级" => ArchiveRating.Adult,
+        "r18" or "r-18" or "mature" or "adult" or "成人" or "成人级" or "限制级" or "限制级/成人级" or "限制级/成人级（r-18）" or "限制级／成人级（r-18）" => ArchiveRating.Adult,
         "unknown" or "unrated" or "未知" or "未分级" => ArchiveRating.Unknown,
         _ => null
     };
 
-    public static string DisplayName(ArchiveRating rating) => rating switch
-    {
-        ArchiveRating.Safe => UiText.Get("全年龄"),
-        ArchiveRating.Mild => UiText.Get("轻度"),
-        ArchiveRating.Nsfw => UiText.Get("大尺度"),
-        ArchiveRating.Adult => "R-18",
-        _ => UiText.Get("未分级")
-    };
-
-    public static string ShortBadge(ArchiveRating rating) => rating switch
-    {
-        ArchiveRating.Mild => UiText.Get("轻度"),
-        ArchiveRating.Nsfw => UiText.Get("大尺度"),
-        ArchiveRating.Adult => "R-18",
-        _ => ""
-    };
-
-    public static string WorkshopDisplayName(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => UiText.Get("全年龄"),
-        WallpaperContentRating.Questionable => UiText.Get("轻度"),
-        WallpaperContentRating.Mature => "R-18",
-        _ => UiText.Get("未分级")
-    };
+    // Temporary 1-line bridge for WorkshopBrowserWindow.Media.cs:94 (owned by Track P0); remove after merge.
+    public static string WorkshopDisplayName(WallpaperContentRating rating) =>
+        RatingLabels.WorkshopName(rating);
 
     public static string WorkshopRawName(WallpaperContentRating rating) => rating switch
     {
@@ -264,18 +243,5 @@ internal static class WallpaperContentRatings
         foreach (var tag in tags)
             rating = Stricter(rating, Parse(tag));
         return rating;
-    }
-
-    public static string FormatCompactFilterSummary(WallpaperRatingFilter ratings)
-    {
-        if (ratings == WallpaperRatingFilter.None) return UiText.Get("未选");
-        if (ratings == WallpaperRatingFilter.Everyone) return UiText.Get("全年龄");
-        var parts = new List<string>(5);
-        if ((ratings & WallpaperRatingFilter.Everyone) != 0) parts.Add(UiText.Get("全年龄"));
-        if ((ratings & WallpaperRatingFilter.Questionable) != 0) parts.Add(UiText.Get("轻度"));
-        if ((ratings & WallpaperRatingFilter.Nsfw) != 0) parts.Add(UiText.Get("大尺度"));
-        if ((ratings & WallpaperRatingFilter.Mature) != 0) parts.Add("R-18");
-        if ((ratings & WallpaperRatingFilter.Unknown) != 0) parts.Add(UiText.Get("未分级"));
-        return string.Join(" / ", parts);
     }
 }

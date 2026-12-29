@@ -1520,7 +1520,7 @@ internal sealed partial class WorkshopSubscribeDialog
         if (typeName.Length > 0) metaParts.Add(typeName);
         if (item.FileSizeBytes > 0) metaParts.Add(WallpaperDiskSize.FormatCompact(item.FileSizeBytes));
         if (!string.IsNullOrEmpty(item.Resolution)) metaParts.Add(item.Resolution);
-        string ratingShort = RatingShortLabel(item.Rating);
+        string ratingShort = RatingLabels.WorkshopBadge(item.Rating);
         if (ratingShort.Length > 0) metaParts.Add(ratingShort);
         if (item.ApprovalPercent > 0)
         {

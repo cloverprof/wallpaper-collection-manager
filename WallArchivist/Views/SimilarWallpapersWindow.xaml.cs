@@ -131,6 +131,8 @@ public sealed partial class SimilarWallpapersWindow : Window
         Root.PreviewKeyDown += Root_PreviewKeyDown;
         CardsScrollViewer.SizeChanged += CardsScrollViewer_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
+        RatingLabels.ModeChanged += OnRatingModeChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
@@ -986,6 +988,7 @@ public sealed partial class SimilarWallpapersWindow : Window
         Root.PreviewKeyDown -= Root_PreviewKeyDown;
         CardsScrollViewer.SizeChanged -= CardsScrollViewer_SizeChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         Closed -= Window_Closed;
 
         // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)

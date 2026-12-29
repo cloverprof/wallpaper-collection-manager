@@ -128,6 +128,7 @@ internal sealed record AppearanceSettings
     public bool AutoBackupEnabled { get; set; } = true;
     public string ExtraBackupFolder { get; set; } = "";
     public bool AutoCheckUpdates { get; set; } = true;
+    public bool UseWeNativeRatings { get; set; }
     public CloseBehavior CloseBehavior { get; set; } = CloseBehavior.AskOnce;
     internal SceneTheme Theme => SceneTheme.Find(Scene);
     internal int CacheCapacity => LowMemory ? 36 : 80;
@@ -232,6 +233,13 @@ internal sealed record AppearanceSettings
     {
         var safeBehavior = Enum.IsDefined(behavior) ? behavior : CloseBehavior.AskOnce;
         var updated = (Read(directory) with { CloseBehavior = safeBehavior }).Normalize();
+        updated.Save(directory);
+        return updated;
+    }
+
+    internal static AppearanceSettings PersistUseWeNativeRatings(string directory, bool enabled)
+    {
+        var updated = (Read(directory) with { UseWeNativeRatings = enabled }).Normalize();
         updated.Save(directory);
         return updated;
     }

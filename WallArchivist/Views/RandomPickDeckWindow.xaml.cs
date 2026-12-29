@@ -124,6 +124,8 @@ public sealed partial class RandomPickDeckWindow : Window
         ApplyThemeResources();
 
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
+        RatingLabels.ModeChanged += OnRatingModeChanged;
         Root.Loaded += Root_Loaded;
         Root.SizeChanged += Root_SizeChanged;
         TitleBarTourHost.SizeChanged += TitleBarTourHost_SizeChanged;
@@ -300,6 +302,8 @@ public sealed partial class RandomPickDeckWindow : Window
         if (_isHidden)
         {
             _isHidden = false;
+            RatingLabels.ModeChanged -= OnRatingModeChanged;
+            RatingLabels.ModeChanged += OnRatingModeChanged;
             MemoryTrimHelper.RegisterWindowOpened();
             ApplyThemeResources();
             UpdatePool(mainFilterPool, scopeLabel, isFiltered, switchToPk);
@@ -315,6 +319,7 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         if (_isClosed || _isHidden) return;
         _isHidden = true;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         ReleaseActiveImages();
         DeckGridHost.Children.Clear();
         PkLeftCardHost.Child = null;
@@ -563,6 +568,13 @@ public sealed partial class RandomPickDeckWindow : Window
             if (_isPkMode) RenderPk();
             else RenderDeck();
         });
+    }
+
+    private void OnRatingModeChanged()
+    {
+        if (_isClosed || _isHidden || _currentPool.Count == 0) return;
+        if (_isPkMode) RenderPk();
+        else RenderDeck();
     }
 
     private void UpdateScopeBadge()
@@ -1508,7 +1520,11 @@ public sealed partial class RandomPickDeckWindow : Window
             strip.Children.Add(MakePill(typeLabel, _pillDarkBg, _pillWhiteFg));
 
         if (CardLayoutSpec.FormatRatingText(wp.EffectiveArchiveRating) is { Length: > 0 } ratingBadge)
-            strip.Children.Add(MakePill(ratingBadge, wp.EffectiveArchiveRating == ArchiveRating.Adult ? _pillR18Bg : _pillDarkBg, _pillWhiteFg));
+        {
+            bool isMatureBadge = wp.EffectiveArchiveRating == ArchiveRating.Adult
+                || (RatingLabels.IsWeNative && wp.EffectiveArchiveRating == ArchiveRating.Nsfw);
+            strip.Children.Add(MakePill(ratingBadge, isMatureBadge ? _pillR18Bg : _pillDarkBg, _pillWhiteFg));
+        }
 
         if (_options.FormatSizeBadge(wp) is { Length: > 0 } sizeBadge)
             strip.Children.Add(MakePill(sizeBadge, _pillDarkBg, _pillWhiteFg));
@@ -1916,6 +1932,7 @@ public sealed partial class RandomPickDeckWindow : Window
             _tourChrome = null;
         }
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         Root.Loaded -= Root_Loaded;
         Root.SizeChanged -= Root_SizeChanged;
         TitleBarTourHost.SizeChanged -= TitleBarTourHost_SizeChanged;

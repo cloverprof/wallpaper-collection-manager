@@ -543,10 +543,10 @@ internal static class CardLayoutSpec
     }
 
     internal static string FormatRatingText(ArchiveRating rating) =>
-        WallpaperContentRatings.ShortBadge(rating);
+        RatingLabels.Badge(rating);
 
     internal static string FormatRatingText(WallpaperContentRating rating) =>
-        FormatRatingText(WallpaperContentRatings.ToArchiveRating(rating));
+        RatingLabels.WorkshopBadge(rating);
 
     internal static string FormatSingleMetaLeft(
         bool showType,

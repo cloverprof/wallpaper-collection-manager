@@ -107,10 +107,10 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         ToolTipService.SetToolTip(_scopeBox, UiText.Get("选择要打包分享的壁纸来源：指定文件夹、当前筛选、整个壁纸库或已有壁纸集。"));
         ToolTipService.SetToolTip(_titleBox, UiText.Get("用作分享包标题、默认文件名以及对方导入壁纸集时的默认名称。"));
         ToolTipService.SetToolTip(_noteBox, UiText.Get("可选备注，对方打开分享包预览时会看到这段说明。"));
-        ToolTipService.SetToolTip(_rateG, WallpaperContentRatings.DisplayName(ArchiveRating.Safe));
-        ToolTipService.SetToolTip(_ratePg13, WallpaperContentRatings.DisplayName(ArchiveRating.Mild));
-        ToolTipService.SetToolTip(_rateNsfw, WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw));
-        ToolTipService.SetToolTip(_rateR18, WallpaperContentRatings.DisplayName(ArchiveRating.Adult));
+        ToolTipService.SetToolTip(_rateG, RatingLabels.Name(ArchiveRating.Safe));
+        ToolTipService.SetToolTip(_ratePg13, RatingLabels.Name(ArchiveRating.Mild));
+        ToolTipService.SetToolTip(_rateNsfw, RatingLabels.Name(ArchiveRating.Nsfw));
+        ToolTipService.SetToolTip(_rateR18, RatingLabels.Name(ArchiveRating.Adult));
         ToolTipService.SetToolTip(_rateUnknown, UiText.Get("导出未标明年龄分级的壁纸。"));
         ToolTipService.SetToolTip(_includeRulesCheck, UiText.Get("仅打包这批壁纸涉及的作品、角色、景色与自定义标签（含你的手动修正），不含未导出的其他壁纸规则。"));
         ToolTipService.SetToolTip(_includeSetCheck, UiText.Get("当导出范围为壁纸集时，原样保留其中的多级子文件夹结构。"));
@@ -208,8 +208,16 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         var filter = WallpaperRatingFilter.None;
         if (_rateG.IsChecked == true) filter |= WallpaperRatingFilter.Everyone;
         if (_ratePg13.IsChecked == true) filter |= WallpaperRatingFilter.Questionable;
-        if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
-        if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
+        if (RatingLabels.IsWeNative)
+        {
+            if (_rateR18.IsChecked == true)
+                filter |= WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature;
+        }
+        else
+        {
+            if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
+            if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
+        }
         if (_rateUnknown.IsChecked == true) filter |= WallpaperRatingFilter.Unknown;
         return filter;
     }
@@ -243,13 +251,15 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         int r18Count = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Adult);
         int unkCount = workshopItems.Count(w => w.EffectiveArchiveRating == ArchiveRating.Unknown);
 
-        _rateG.Content = UiText.Format($"全年龄（{gCount:N0}）");
-        _ratePg13.Content = UiText.Format($"轻度（{pgCount:N0}）");
-        _rateNsfw.Content = UiText.IsEnglish
-            ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"
-            : $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)}（{nsfwCount:N0}）";
-        _rateR18.Content = UiText.Format($"R-18（{r18Count:N0}）");
-        _rateUnknown.Content = UiText.Format($"未分级（{unkCount:N0}）");
+        static string FormatRatingCount(string label, int count) =>
+            UiText.IsEnglish ? $"{label} ({count:N0})" : $"{label}（{count:N0}）";
+        bool weNative = RatingLabels.IsWeNative;
+        _rateNsfw.Visibility = weNative ? Visibility.Collapsed : Visibility.Visible;
+        _rateG.Content = FormatRatingCount(RatingLabels.Name(ArchiveRating.Safe), gCount);
+        _ratePg13.Content = FormatRatingCount(RatingLabels.Name(ArchiveRating.Mild), pgCount);
+        _rateNsfw.Content = FormatRatingCount(RatingLabels.Name(ArchiveRating.Nsfw), nsfwCount);
+        _rateR18.Content = FormatRatingCount(RatingLabels.Name(ArchiveRating.Adult), weNative ? nsfwCount + r18Count : r18Count);
+        _rateUnknown.Content = FormatRatingCount(RatingLabels.Name(ArchiveRating.Unknown), unkCount);
 
         var filter = SelectedRatings();
         var eligible = workshopItems.Where(w => filter.Allows(w.EffectiveArchiveRating)).ToArray();
@@ -489,15 +499,16 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         int r18Count = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Adult);
         int unkCount = _pack.Items.Count(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Unknown);
 
-        SetupRatingCheck(_rateG, UiText.Format($"全年龄（{gCount:N0}）"), gCount, defaultChecked: gCount > 0, UiText.Get("包含分享包中的全年龄壁纸。"));
-        SetupRatingCheck(_ratePg13, UiText.Format($"轻度（{pgCount:N0}）"), pgCount, defaultChecked: pgCount > 0, UiText.Get("包含分享包中的轻度壁纸。"));
-        SetupRatingCheck(_rateNsfw,
-            UiText.IsEnglish
-                ? $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)} ({nsfwCount:N0})"
-                : $"{WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw)}（{nsfwCount:N0}）",
-            nsfwCount, defaultChecked: nsfwCount > 0, WallpaperContentRatings.DisplayName(ArchiveRating.Nsfw));
-        SetupRatingCheck(_rateR18, UiText.Format($"R-18（{r18Count:N0}）"), r18Count, defaultChecked: r18Count > 0, UiText.Get("包含分享包中的 R-18 壁纸；若不想下载可在此直接取消勾选。"));
-        SetupRatingCheck(_rateUnknown, UiText.Format($"未分级（{unkCount:N0}）"), unkCount, defaultChecked: unkCount > 0, UiText.Get("包含分享包中未标明分级的壁纸。"));
+        bool weNative = RatingLabels.IsWeNative;
+        static string FormatCount(string label, int count) =>
+            UiText.IsEnglish ? $"{label} ({count:N0})" : $"{label}（{count:N0}）";
+        int matureTotal = weNative ? nsfwCount + r18Count : r18Count;
+        _rateNsfw.Visibility = weNative ? Visibility.Collapsed : Visibility.Visible;
+        SetupRatingCheck(_rateG, FormatCount(RatingLabels.Name(ArchiveRating.Safe), gCount), gCount, defaultChecked: gCount > 0, RatingLabels.Name(ArchiveRating.Safe));
+        SetupRatingCheck(_ratePg13, FormatCount(RatingLabels.Name(ArchiveRating.Mild), pgCount), pgCount, defaultChecked: pgCount > 0, RatingLabels.Name(ArchiveRating.Mild));
+        SetupRatingCheck(_rateNsfw, FormatCount(RatingLabels.Name(ArchiveRating.Nsfw), nsfwCount), nsfwCount, defaultChecked: !weNative && nsfwCount > 0, RatingLabels.Name(ArchiveRating.Nsfw));
+        SetupRatingCheck(_rateR18, FormatCount(RatingLabels.Name(ArchiveRating.Adult), matureTotal), matureTotal, defaultChecked: matureTotal > 0, RatingLabels.Name(ArchiveRating.Adult));
+        SetupRatingCheck(_rateUnknown, FormatCount(RatingLabels.Name(ArchiveRating.Unknown), unkCount), unkCount, defaultChecked: unkCount > 0, RatingLabels.Name(ArchiveRating.Unknown));
 
         bool hasRules = _pack.Rules is not null
             || _pack.Items.Any(i => (i.WorkIds?.Length ?? 0) > 0 || (i.Characters?.Length ?? 0) > 0
@@ -692,8 +703,16 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         var filter = WallpaperRatingFilter.None;
         if (_rateG.IsChecked == true) filter |= WallpaperRatingFilter.Everyone;
         if (_ratePg13.IsChecked == true) filter |= WallpaperRatingFilter.Questionable;
-        if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
-        if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
+        if (RatingLabels.IsWeNative)
+        {
+            if (_rateR18.IsChecked == true)
+                filter |= WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature;
+        }
+        else
+        {
+            if (_rateNsfw.IsChecked == true) filter |= WallpaperRatingFilter.Nsfw;
+            if (_rateR18.IsChecked == true) filter |= WallpaperRatingFilter.Mature;
+        }
         if (_rateUnknown.IsChecked == true) filter |= WallpaperRatingFilter.Unknown;
         return filter;
     }

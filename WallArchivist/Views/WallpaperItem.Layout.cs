@@ -855,6 +855,8 @@ public sealed partial class WallpaperItem
         MetaRow.Visibility = singleLeft.Length > 0 || singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    internal void RefreshRatingBadge() => UpdateRatingBadge(Cover ?? Entry?.Wallpaper);
+
     private void UpdateRatingBadge(WallpaperInfo? info)
     {
         UpdateMetadataRow(info);

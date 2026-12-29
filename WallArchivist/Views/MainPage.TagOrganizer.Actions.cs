@@ -586,7 +586,14 @@ public sealed partial class MainPage
             {
                 TagOrganizerDimension.Rating => value.IsRestoreRating
                     ? ViewModel.SetWallpapersArchiveRating(targets, null, null, recordUndo: true)
-                    : ViewModel.SetWallpapersArchiveRating(targets, value.Rating, RatingSource.Manual, recordUndo: true),
+                    : ViewModel.SetWallpapersArchiveRatingTier(
+                        targets,
+                        new RatingTier(
+                            value.Label,
+                            value.RatingFlags ?? WallpaperContentRatings.ToFilterFlag(value.Rating!.Value),
+                            value.Rating!.Value),
+                        RatingSource.Manual,
+                        recordUndo: true),
                 TagOrganizerDimension.Style => ViewModel.ApplyOrganizerStyleScale(targets, value.StyleId!, add, recordUndo: true, refreshFilter: false),
                 TagOrganizerDimension.WallpaperSet => ViewModel.ApplyOrganizerWallpaperSetMutation(targets, value.SetId!.Value, value.Label, add, recordUndo: true),
                 _ => ViewModel.ApplyOrganizerTagMutation(targets, value, add, recordUndo: true, refreshFilter: false)
@@ -606,7 +613,7 @@ public sealed partial class MainPage
                 string id = MainViewModel.OrganizerIdentityOf(wp);
                 bool stillMatches = ViewModel.WallpaperMatchesCurrentOrganizerScope(wp);
                 string cardLabel = value.Dimension == TagOrganizerDimension.Rating
-                    ? WallpaperContentRatings.DisplayName(wp.EffectiveArchiveRating)
+                    ? RatingLabels.Name(wp.EffectiveArchiveRating)
                     : valueLabel;
                 _tagOrganizer.RecordModified(id, stillMatches, cardLabel, wasRemoved: !add, dimension: value.Dimension);
             }

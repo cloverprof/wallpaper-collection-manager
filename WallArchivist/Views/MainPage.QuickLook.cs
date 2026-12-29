@@ -776,8 +776,7 @@ public sealed partial class MainPage
 
         if (_quickLookTitleText is not null)
             _quickLookTitleText.Text = wallpaper.DisplayName;
-        if (_quickLookRatingText is not null)
-            _quickLookRatingText.Text = WallpaperContentRatings.DisplayName(wallpaper.EffectiveArchiveRating);
+        RefreshQuickLookRatingLabel();
         UpdateQuickLookFavoriteIcon(wallpaper);
         ResetQuickLookCopyButtons(wallpaper);
 
@@ -1098,5 +1097,11 @@ public sealed partial class MainPage
         _quickLookCopyFeedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
         _quickLookCopyFeedbackTimer.Tick += OnQuickLookCopyFeedbackTimerTick;
         _quickLookCopyFeedbackTimer.Start();
+    }
+
+    private void RefreshQuickLookRatingLabel()
+    {
+        if (_quickLookRatingText is not null && _quickLookWallpaper is { } wp)
+            _quickLookRatingText.Text = RatingLabels.Name(wp.EffectiveArchiveRating);
     }
 }

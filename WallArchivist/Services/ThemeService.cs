@@ -759,9 +759,18 @@ public sealed partial class ThemeService : IThemeService
         Current = Current with { AutoCheckUpdates = enabled };
     }
 
+    internal void SetUseWeNativeRatings(bool enabled)
+    {
+        var updated = AppearanceSettings.PersistUseWeNativeRatings(LocalDataPaths.ProfileDirectory, enabled);
+        Persisted = updated;
+        Current = Current with { UseWeNativeRatings = enabled };
+        RatingLabels.SetMode(enabled ? RatingLabelMode.WeNative : RatingLabelMode.Local4Tier);
+    }
+
     public ThemeService()
     {
         Persisted = Current = AppearanceSettings.Read(LocalDataPaths.ProfileDirectory);
+        RatingLabels.SetUseWeNativeRatings(Current.UseWeNativeRatings, notify: false);
         UiSoundService.Shared.Configure(Current);
         Glass.Changed += GlassChanged;
         _ui.ColorValuesChanged += ColorsChanged;
@@ -889,6 +898,7 @@ public sealed partial class ThemeService : IThemeService
     {
         if (_disposed || App.Current.IsExiting) return;
         Current = settings.Normalize();
+        RatingLabels.SetUseWeNativeRatings(Current.UseWeNativeRatings, notify: true);
         if (SuppressFollowArtwork && !Current.FollowWallpaper)
             SuppressFollowArtwork = false;
         bool suppressArt = SuppressFollowArtwork;

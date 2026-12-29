@@ -605,4 +605,10 @@ public sealed partial class SimilarWallpapersWindow
                 card.CoverWell.Height = targetHeight;
         }
     }
+
+    private void OnRatingModeChanged()
+    {
+        if (_isClosed) return;
+        RenderCurrentGroup();
+    }
 }

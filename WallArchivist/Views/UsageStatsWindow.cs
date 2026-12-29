@@ -481,6 +481,8 @@ internal sealed partial class UsageStatsWindow : Window
         _root.SizeChanged += OnRootSizeChanged;
         _root.PreviewKeyDown += OnRootPreviewKeyDown;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
+        RatingLabels.ModeChanged += OnRatingModeChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
 
@@ -506,6 +508,8 @@ internal sealed partial class UsageStatsWindow : Window
         {
             _isHidden = false;
             _activeTab = tab;
+            RatingLabels.ModeChanged -= OnRatingModeChanged;
+            RatingLabels.ModeChanged += OnRatingModeChanged;
             MemoryTrimHelper.RegisterWindowOpened();
             ApplyTheme(ThemeService.Active);
             _liveRefreshTimer.Start();
@@ -537,6 +541,7 @@ internal sealed partial class UsageStatsWindow : Window
     {
         if (_isClosed || _isHidden) return;
         _isHidden = true;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         _liveRefreshTimer.Stop();
         CancelHealthScan();
         CancelDecodes();
@@ -629,6 +634,13 @@ internal sealed partial class UsageStatsWindow : Window
             if (prevLight != _isLight || prevHc != _lastHighContrast)
                 RenderActiveTab(keepScroll: true);
         });
+    }
+
+    private void OnRatingModeChanged()
+    {
+        if (_isClosed || _isHidden) return;
+        if (_activeTab is not (UsageStatsTab.Vault or UsageStatsTab.Health))
+            RenderActiveTab(keepScroll: true);
     }
 
     private void OnTrackerChanged(object? sender, EventArgs e)
@@ -1331,6 +1343,7 @@ internal sealed partial class UsageStatsWindow : Window
         _root.PreviewKeyDown -= OnRootPreviewKeyDown;
         _tabSegmentTrack.PointerWheelChanged -= OnTabStripPointerWheelChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        RatingLabels.ModeChanged -= OnRatingModeChanged;
         if (_options.UsageTracker is not null)
             _options.UsageTracker.Changed -= OnTrackerChanged;
         _tourController.Dispose();

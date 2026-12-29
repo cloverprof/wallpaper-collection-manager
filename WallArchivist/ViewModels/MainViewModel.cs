@@ -1183,11 +1183,58 @@ namespace WallArchivist.ViewModels
             {
                 var captured = snapshot.ToArray();
                 string desc = normalizedRating is { } target
-                    ? UiText.Format($"设置分级为「{WallpaperContentRatings.DisplayName(target)}」（{captured.Length:N0} 张）")
+                    ? UiText.Format($"设置分级为「{RatingLabels.Name(target)}」（{captured.Length:N0} 张）")
                     : UiText.Format($"恢复工坊原分级（{captured.Length:N0} 张）");
                 UndoManager.Push(desc, () => RestoreArchiveRatingSnapshot(captured));
             }
             return changes.Count;
+        }
+
+        internal int SetWallpapersArchiveRatingTier(
+            IEnumerable<WallpaperInfo> wallpapers,
+            RatingTier tier,
+            RatingSource source = RatingSource.Manual,
+            bool recordUndo = true)
+        {
+            var snapshot = new List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)>();
+            var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>();
+            var resolvedTargets = new List<(WallpaperInfo Wallpaper, ArchiveRating? NextRating, RatingSource? NextSource)>();
+            foreach (var wallpaper in wallpapers)
+            {
+                if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
+                var resolved = RatingLabels.ResolveAssignment(wallpaper.EffectiveArchiveRating, tier);
+                ArchiveRating? nextRating = resolved != ArchiveRating.Unknown && Enum.IsDefined(resolved) ? resolved : null;
+                RatingSource? nextSource = nextRating is null ? null : source;
+                if (wallpaper.RefinedRating == nextRating && wallpaper.RatingSource == nextSource) continue;
+                snapshot.Add((wallpaper, wallpaper.RefinedRating, wallpaper.RatingSource));
+                changes.Add((wallpaper.ProjectJsonPath, nextRating, nextSource));
+                resolvedTargets.Add((wallpaper, nextRating, nextSource));
+            }
+            if (changes.Count == 0) return 0;
+
+            _favoritesService.SetRefinedRatingBatch(changes);
+            foreach (var (wp, nextRating, nextSource) in resolvedTargets)
+            {
+                wp.RefinedRating = nextRating;
+                wp.RatingSource = nextSource;
+                UpdateHistoryRating(wp);
+                if (wp.ProjectJsonPath is { } path)
+                    _classificationIndex?.UpdateRatingTag(path, wp.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wp));
+            }
+            FilterWallpapers(forceNotify: true);
+
+            if (recordUndo)
+            {
+                var captured = snapshot.ToArray();
+                string desc = UiText.Format($"设置分级为「{tier.Label}」（{captured.Length:N0} 张）");
+                UndoManager.Push(desc, () => RestoreArchiveRatingSnapshot(captured));
+            }
+            return changes.Count;
+        }
+
+        internal void RefreshRatingFacetLabels()
+        {
+            _classificationIndex?.RefreshRatingLabels();
         }
 
         private void RestoreArchiveRatingSnapshot(

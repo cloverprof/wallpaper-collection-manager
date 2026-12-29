@@ -95,7 +95,7 @@ internal static class ArchiveRatingPatchPlanner
                 }
                 else
                 {
-                    string reason = UiText.Format($"工坊原标 {WallpaperContentRatings.WorkshopRawName(target.RawWorkshopRating)} · 完整画面建议调整为 {WallpaperContentRatings.DisplayName(patch.Rating)}");
+                    string reason = UiText.Format($"工坊原标 {WallpaperContentRatings.WorkshopRawName(target.RawWorkshopRating)} · 完整画面建议调整为 {RatingLabels.Name(patch.Rating)}");
                     pendingDowngrades.Add(new PendingRatingChange(
                         target.WorkshopId,
                         target.Title,

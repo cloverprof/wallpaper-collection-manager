@@ -91,10 +91,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly CheckBox _batchNamesCheck = new() { Content = UiText.Get("多行批量搜名") };
     private readonly ComboBox _sortBox = new() { MinWidth = 128 };
     private readonly ComboBox _typeBox = new() { MinWidth = 108 };
-    private readonly CheckBox _ratingEveryone = new() { Content = UiText.Get("全年龄"), MinWidth = 0, IsChecked = true };
-    private readonly CheckBox _ratingQuestionable = new() { Content = UiText.Get("轻度"), MinWidth = 0, IsChecked = true };
-    private readonly CheckBox _ratingMature = new() { Content = UiText.Get("R-18"), MinWidth = 0, IsChecked = false };
-    private readonly CheckBox _ratingUnknown = new() { Content = UiText.Get("未分级"), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingEveryone = new() { Content = RatingLabels.WorkshopName(WallpaperContentRating.Everyone), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingQuestionable = new() { Content = RatingLabels.WorkshopName(WallpaperContentRating.Questionable), MinWidth = 0, IsChecked = true };
+    private readonly CheckBox _ratingMature = new() { Content = RatingLabels.WorkshopName(WallpaperContentRating.Mature), MinWidth = 0, IsChecked = false };
+    private readonly CheckBox _ratingUnknown = new() { Content = RatingLabels.WorkshopName(WallpaperContentRating.Unknown), MinWidth = 0, IsChecked = true };
     private readonly CheckBox _hideInstalledCheck = new() { Content = UiText.Get("隐藏已入库") };
 
     // Batch link controls
@@ -300,10 +300,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ToolTipService.SetToolTip(_typeAppCheck, UiText.Get("允许筛选与勾选应用类型壁纸。"));
         ToolTipService.SetToolTip(_autoPlayGifCheck, UiText.Get("提前播放工坊 GIF 动态预览封面，方便下单前确认动态效果。"));
 
-        ToolTipService.SetToolTip(_ratingEveryone, UiText.Get("允许在搜索结果中显示全年龄壁纸。"));
-        ToolTipService.SetToolTip(_ratingQuestionable, UiText.Get("允许在搜索结果中显示轻度壁纸（Steam 创意工坊官方 3 档分级之一）。"));
-        ToolTipService.SetToolTip(_ratingMature, UiText.Get("允许在搜索结果中显示 R-18 壁纸；默认不勾选，按需当场勾选。"));
-        ToolTipService.SetToolTip(_ratingUnknown, UiText.Get("允许在搜索结果中显示未分级壁纸。"));
+        ToolTipService.SetToolTip(_ratingEveryone, RatingLabels.WorkshopName(WallpaperContentRating.Everyone));
+        ToolTipService.SetToolTip(_ratingQuestionable, RatingLabels.WorkshopName(WallpaperContentRating.Questionable));
+        ToolTipService.SetToolTip(_ratingMature, RatingLabels.WorkshopName(WallpaperContentRating.Mature));
+        ToolTipService.SetToolTip(_ratingUnknown, RatingLabels.WorkshopName(WallpaperContentRating.Unknown));
 
         ToolTipService.SetToolTip(_hideInstalledCheck, UiText.Get("在候选列表中隐藏本地壁纸库里已经存在的项目。"));
 
@@ -438,7 +438,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         _searchPanel.Children.Add(filterWrap);
 
         var ratingLabel = new TextBlock { Text = UiText.Get("工坊分级："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        ToolTipService.SetToolTip(ratingLabel, UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」在远程搜索中按 R-18 映射。"));
         if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var rSec) && rSec is Brush rSecBrush)
             ratingLabel.Foreground = rSecBrush;
         _sharedRatingRow.Children.Add(ratingLabel);
@@ -1739,7 +1738,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         {
             rightOverlay.Children.Add(MakeOverlayPill("GIF", badgeBgBrush, badgeFgBrush, badgeRadius));
         }
-        string ratingShort = RatingShortLabel(item.Rating);
+        string ratingShort = RatingLabels.WorkshopBadge(item.Rating);
         if (ratingShort.Length > 0)
         {
             rightOverlay.Children.Add(MakeOverlayPill(ratingShort, badgeBgBrush, badgeFgBrush, badgeRadius));
@@ -1981,7 +1980,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         string typeName = LocalizedTypeName(item.WallpaperType);
         if (typeName.Length > 0) specParts.Add(typeName);
         if (!string.IsNullOrEmpty(item.Resolution)) specParts.Add(item.Resolution);
-        specParts.Add(LocalizedRatingName(item.Rating));
+        specParts.Add(RatingLabels.WorkshopName(item.Rating));
         string sizeStr = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : UiText.Get("大小未知");
         specParts.Add(sizeStr);
         lines.Add(string.Join(" · ", specParts));
@@ -2152,22 +2151,6 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             FontWeight = FontWeights.SemiBold,
             Foreground = foreground
         }
-    };
-
-    private static string RatingShortLabel(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => UiText.Get("全年龄"),
-        WallpaperContentRating.Questionable => UiText.Get("轻度"),
-        WallpaperContentRating.Mature => UiText.Get("R-18"),
-        _ => ""
-    };
-
-    private static string LocalizedRatingName(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => UiText.Get("全年龄"),
-        WallpaperContentRating.Questionable => UiText.Get("轻度"),
-        WallpaperContentRating.Mature => UiText.Get("R-18"),
-        _ => UiText.Get("未分级")
     };
 
     private static string LocalizedTypeName(string? type) => (type ?? "").ToLowerInvariant() switch

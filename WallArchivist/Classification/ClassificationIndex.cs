@@ -344,7 +344,7 @@ public sealed class ClassificationIndex
             Add(FacetKind.Type, type, TypeName(type), "壁纸项目");
             Add(FacetKind.Rating,
                 Services.WallpaperContentRatings.ToStableId(input.EffectiveRating),
-                Services.WallpaperContentRatings.DisplayName(input.EffectiveRating),
+                Services.RatingLabels.Name(input.EffectiveRating),
                 string.IsNullOrWhiteSpace(input.RatingEvidence) ? "有效分级" : input.RatingEvidence);
             foreach (var tag in input.WorkshopTags)
                 if (!string.IsNullOrWhiteSpace(tag))
@@ -394,13 +394,14 @@ public sealed class ClassificationIndex
         if (!_entries.TryGetValue(key, out var entry)) return;
         var nextTag = new ClassificationTag(
             new FacetKey(FacetKind.Rating, Services.WallpaperContentRatings.ToStableId(rating)),
-            Services.WallpaperContentRatings.DisplayName(rating),
+            Services.RatingLabels.Name(rating),
             string.IsNullOrWhiteSpace(evidence) ? "有效分级" : evidence);
 
         entry.AutomaticTags = ReplaceRatingTag(entry.AutomaticTags, nextTag);
         var updatedTags = ReplaceRatingTag(entry.Tags, nextTag);
         if (!ReferenceEquals(updatedTags, entry.Tags))
             entry.ActiveTags = BuildTagBundle(updatedTags);
+        _namedTags[nextTag.Key] = nextTag;
 
         static ClassificationTag[] ReplaceRatingTag(ClassificationTag[] tags, ClassificationTag replacement)
         {
@@ -419,6 +420,49 @@ public sealed class ClassificationIndex
             Array.Copy(tags, expanded, tags.Length);
             expanded[^1] = replacement;
             return expanded;
+        }
+    }
+
+    internal void RefreshRatingLabels()
+    {
+        static Services.ArchiveRating ParseStableId(string id) => id switch
+        {
+            "safe" => Services.ArchiveRating.Safe,
+            "mild" => Services.ArchiveRating.Mild,
+            "nsfw" => Services.ArchiveRating.Nsfw,
+            "adult" => Services.ArchiveRating.Adult,
+            _ => Services.ArchiveRating.Unknown
+        };
+
+        static ClassificationTag[] Relabel(ClassificationTag[] tags)
+        {
+            ClassificationTag[]? copy = null;
+            for (int i = 0; i < tags.Length; i++)
+            {
+                if (tags[i].Key.Kind != FacetKind.Rating) continue;
+                string nextName = Services.RatingLabels.Name(ParseStableId(tags[i].Key.Id));
+                if (string.Equals(tags[i].Name, nextName, StringComparison.Ordinal)) continue;
+                copy ??= (ClassificationTag[])tags.Clone();
+                copy[i] = tags[i] with { Name = nextName };
+            }
+            return copy ?? tags;
+        }
+
+        foreach (var entry in _entries.Values)
+        {
+            entry.AutomaticTags = Relabel(entry.AutomaticTags);
+            var updated = Relabel(entry.Tags);
+            if (!ReferenceEquals(updated, entry.Tags))
+                entry.ActiveTags = BuildTagBundle(updated);
+        }
+
+        foreach (var key in _namedTags.Keys.ToArray())
+        {
+            if (key.Kind != FacetKind.Rating) continue;
+            string nextName = Services.RatingLabels.Name(ParseStableId(key.Id));
+            var existing = _namedTags[key];
+            if (!string.Equals(existing.Name, nextName, StringComparison.Ordinal))
+                _namedTags[key] = existing with { Name = nextName };
         }
     }
 
