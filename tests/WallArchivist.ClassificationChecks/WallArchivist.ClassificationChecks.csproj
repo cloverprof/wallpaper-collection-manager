@@ -58,6 +58,7 @@
     <Compile Include="..\..\WallArchivist\Services\WicVisualFrameDecoder.cs" Link="WicVisualFrameDecoder.cs" />
     <Compile Include="..\..\WallArchivist\Services\VisualVibeScanner.cs" Link="VisualVibeScanner.cs" />
     <Compile Include="..\..\WallArchivist\Services\DesktopWallpaperResolver.cs" Link="DesktopWallpaperResolver.cs" />
+    <Compile Include="..\..\WallArchivist\Services\ScenePkgArtworkExtractor.cs" Link="ScenePkgArtworkExtractor.cs" />
     <Compile Include="..\..\WallArchivist\Services\StartupThemeFollowState.cs" Link="StartupThemeFollowState.cs" />
     <Compile Include="..\..\WallArchivist\Services\WallpaperThemeOverrides.cs" Link="WallpaperThemeOverrides.cs" />
     <Compile Include="..\..\WallArchivist\Services\ThemeCropMath.cs" Link="ThemeCropMath.cs" />

@@ -9,7 +9,8 @@ internal sealed record DesktopWallpaperSource(
     string? DirectImagePath,
     string? VideoPath,
     string? PreviewPath,
-    string? SchemeColorHex);
+    string? SchemeColorHex,
+    string? ScenePackagePath = null);
 
 internal readonly record struct DesktopFileStamp(string Path, long WriteTicks, long Length)
 {
@@ -138,6 +139,14 @@ internal static class DesktopWallpaperResolver
                 }
             }
 
+            string? scenePkgPath = null;
+            if (directImage is null && videoPath is null)
+            {
+                scenePkgPath = PkgTexUnpacker.FindPrimaryPackageInDirectory(folder);
+                if (scenePkgPath is not null && string.IsNullOrEmpty(type))
+                    type = "scene";
+            }
+
             string? previewPath = ResolveSafeChildPath(folder, previewRel);
             if (previewPath is null)
             {
@@ -148,10 +157,10 @@ internal static class DesktopWallpaperResolver
                 }
             }
 
-            if (directImage is null && videoPath is null && previewPath is null && schemeHex is null)
+            if (directImage is null && videoPath is null && scenePkgPath is null && previewPath is null && schemeHex is null)
                 return null;
 
-            return new DesktopWallpaperSource(folder, type, directImage, videoPath, previewPath, schemeHex);
+            return new DesktopWallpaperSource(folder, type, directImage, videoPath, previewPath, schemeHex, scenePkgPath);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or PathTooLongException)
         {

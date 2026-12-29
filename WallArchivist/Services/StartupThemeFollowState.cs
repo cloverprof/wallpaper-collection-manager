@@ -91,6 +91,9 @@ internal sealed record FollowedWallpaperSnapshot
     public long ImageLength { get; set; }
     public bool ImageIsOverride { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsProvisionalPreview { get; set; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? WallpaperType { get; set; }
 
@@ -159,7 +162,9 @@ internal sealed record StartupFollowDecision(
     int SourceWidth = 0,
     int SourceHeight = 0,
     string? SelectionSignature = null,
-    DesktopFileStamp MatchedOverride = default)
+    DesktopFileStamp MatchedOverride = default,
+    DesktopFileStamp StaleOverride = default,
+    bool NeedsOverrideUpgrade = false)
 {
     internal bool SuppressArtwork => Kind == StartupFollowKind.PendingSuppressArtwork;
 }
@@ -237,6 +242,7 @@ internal static class FollowedWallpaperSnapshotStore
                     ImageWriteTicks = stamp.WriteTicks,
                     ImageLength = stamp.Length,
                     ImageIsOverride = false,
+                    IsProvisionalPreview = false,
                     SourceWidth = width > 0 ? width : existing.SourceWidth,
                     SourceHeight = height > 0 ? height : existing.SourceHeight,
                     Aspect = double.IsFinite(aspect) && aspect > 0.01 ? aspect : existing.Aspect,
@@ -292,6 +298,22 @@ internal static class StartupThemeFollowResolver
 
         readStamp ??= DesktopWallpaperResolver.ReadFileStamp;
 
+        // Preserve any known prior override stamp so cold-start live follow never mistakes
+        // an untouched WallpaperEngineOverride.jpg from a previous wallpaper for a fresh frame.
+        DesktopFileStamp knownStaleOverride = default;
+        if (snapshot is not null && snapshot.OverrideWriteTicks > 0 && snapshot.OverrideLength > 0)
+        {
+            knownStaleOverride = new DesktopFileStamp(
+                snapshot.OverridePath ?? DesktopThemePaths.DefaultOverrideImagePath,
+                snapshot.OverrideWriteTicks,
+                snapshot.OverrideLength);
+        }
+        else if (manualAnchor.HasAnchor && manualAnchor.OverrideTicks > 0
+            && currentOverride.Exists && currentOverride.WriteTicks == manualAnchor.OverrideTicks)
+        {
+            knownStaleOverride = currentOverride;
+        }
+
         // 1. Honor an explicit manual theme ONLY when no newer follow snapshot exists AND
         //    the desktop wallpaper state has not moved since the manual choice was saved.
         if (snapshot is null && manualAnchor.HasAnchor && DoesManualAnchorMatch(manualAnchor, currentOverride, currentSelectionSignature))
@@ -300,6 +322,30 @@ internal static class StartupThemeFollowResolver
         // 2. Try instant cold-start hit against the last followed wallpaper snapshot.
         if (snapshot is not null && DoesSnapshotMatchDesktop(snapshot, currentOverride, currentSelectionSignature))
         {
+            // Provisional preview snapshots (low-res preview.gif/jpg waiting for HD artwork):
+            // - If WE wrote a brand-new override while closed, upgrade immediately via live follow.
+            // - For scene wallpapers, upgrade immediately via scene.pkg extraction without reusing stale override.
+            // - Otherwise preserve the provisional preview across restart (never revert to an old wallpaper)
+            //   while keeping NeedsOverrideUpgrade=true so a future fresh override upgrades seamlessly.
+            if (snapshot.IsProvisionalPreview)
+            {
+                bool overrideMoved = currentOverride.Exists
+                    && (currentOverride.WriteTicks != snapshot.OverrideWriteTicks || currentOverride.Length != snapshot.OverrideLength);
+                if (overrideMoved)
+                {
+                    return new StartupFollowDecision(
+                        StartupFollowKind.PendingSuppressArtwork,
+                        StaleOverride: knownStaleOverride);
+                }
+
+                if (string.Equals(snapshot.WallpaperType, "scene", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new StartupFollowDecision(
+                        StartupFollowKind.PendingSuppressArtwork,
+                        StaleOverride: currentOverride.Exists ? currentOverride : knownStaleOverride);
+                }
+            }
+
             var palette = snapshot.ToPalette();
             if (palette is not null)
             {
@@ -316,7 +362,8 @@ internal static class StartupThemeFollowResolver
                         SourceWidth: snapshot.SourceWidth,
                         SourceHeight: snapshot.SourceHeight,
                         SelectionSignature: snapshot.SelectionSignature,
-                        MatchedOverride: currentOverride);
+                        MatchedOverride: currentOverride,
+                        NeedsOverrideUpgrade: snapshot.IsProvisionalPreview);
                 }
 
                 // If the user changed the pinned video frame percentage since the snapshot was saved,
@@ -324,7 +371,7 @@ internal static class StartupThemeFollowResolver
                 bool isVideo = string.Equals(snapshot.WallpaperType, "video", StringComparison.OrdinalIgnoreCase);
                 int expectedVideoPct = manualOverride?.VideoFramePercent ?? 15;
                 if (isVideo && snapshot.VideoFramePercent.HasValue && snapshot.VideoFramePercent.Value != expectedVideoPct)
-                    return new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork);
+                    return new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork, StaleOverride: knownStaleOverride);
 
                 string? resolvedImagePath = ValidateSnapshotImagePath(snapshot, readStamp);
                 ThemePalette resolvedPalette = palette;
@@ -359,14 +406,15 @@ internal static class StartupThemeFollowResolver
                         SourceWidth: resolvedWidth,
                         SourceHeight: resolvedHeight,
                         SelectionSignature: snapshot.SelectionSignature,
-                        MatchedOverride: currentOverride);
+                        MatchedOverride: currentOverride,
+                        NeedsOverrideUpgrade: snapshot.IsProvisionalPreview);
                 }
             }
         }
 
         // 3. Desktop wallpaper changed while closed, snapshot missing/invalid, or unanchored first launch:
         //    suppress stale appearance.json banner & rail artwork until live follow resolves.
-        return new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork);
+        return new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork, StaleOverride: knownStaleOverride);
     }
 
     internal static bool DoesManualAnchorMatch(
@@ -426,4 +474,50 @@ internal static class StartupThemeFollowResolver
 
     private static bool IsRootedExisting(string path, Func<string, DesktopFileStamp> readStamp) =>
         Path.IsPathRooted(path) && readStamp(path).Exists;
+}
+
+/// <summary>
+/// Pure decision policy determining when Wallpaper Engine's WallpaperEngineOverride.jpg is genuinely
+/// fresh for the active wallpaper versus stale from an earlier wallpaper.
+/// </summary>
+internal static class DesktopFollowSourcePolicy
+{
+    internal static readonly long StaleOverrideToleranceTicks = TimeSpan.FromSeconds(15).Ticks;
+
+    internal static bool IsKnownStaleOverride(DesktopFileStamp candidate, DesktopFileStamp knownStale) =>
+        candidate.Exists && knownStale.Exists
+        && candidate.WriteTicks == knownStale.WriteTicks
+        && candidate.Length == knownStale.Length;
+
+    internal static bool ShouldUseOverrideImage(
+        string resolvedType,
+        bool hasDirectImage,
+        bool hasVideo,
+        bool hasScenePackage,
+        bool selectionChanged,
+        bool hintedSwitch,
+        bool overrideChanged,
+        bool forceDesktop,
+        DesktopFileStamp latestOverride,
+        DesktopFileStamp configStamp,
+        DesktopFileStamp knownStaleOverride)
+    {
+        if (!latestOverride.Exists) return false;
+        if (resolvedType == "image" && hasDirectImage) return false;
+        if (resolvedType == "video" && hasVideo) return false;
+        if (IsKnownStaleOverride(latestOverride, knownStaleOverride)) return false;
+        if ((selectionChanged || hintedSwitch) && !overrideChanged) return false;
+        if (overrideChanged) return true;
+        if (!forceDesktop) return false;
+
+        // On a cold forced sync without a prior snapshot, reject an override JPEG that predates
+        // config.json when we can extract crisp artwork directly from scene.pkg.
+        if (hasScenePackage && configStamp.Exists
+            && latestOverride.WriteTicks + StaleOverrideToleranceTicks < configStamp.WriteTicks)
+        {
+            return false;
+        }
+
+        return true;
+    }
 }

@@ -366,6 +366,68 @@ internal sealed record ThemeArtwork(
     internal static async Task<ThemeArtwork> ImportVideoFrameTransientAsync(string videoPath, int percent = 15, bool smartFaceFraming = true) =>
         (await ImportVideoFrameWithBytesAsync(videoPath, percent, smartFaceFraming)).Artwork;
 
+    // Decodes a pre-extracted BGRA frame (e.g. primary texture from scene.pkg) directly into a
+    // display-capped BitmapImage + compact JPEG bytes for RailBackdrop and Layer B cache,
+    // dropping the raw BGRA buffer immediately so zero LOH pixel arrays are retained.
+    internal static async Task<(ThemeArtwork Artwork, byte[] EncodedJpegBytes)> ImportTransientBgraAsync(
+        BgraFrame frame,
+        int monitorCount = 1,
+        bool smartFaceFraming = true)
+    {
+        if (frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length < checked(frame.Width * frame.Height * 4))
+            throw new InvalidDataException("Scene BGRA frame dimensions are invalid.");
+
+        int w = frame.Width;
+        int h = frame.Height;
+        double aspect = (double)w / h;
+        var (analysis, readability) = await Task.Run(() =>
+            (AnalyzeFullFrame(frame.Pixels, w, h, smartFaceFraming, monitorCount),
+             BuildReadabilitySample(frame.Pixels, w, h)));
+
+        var props = new BitmapPropertySet
+        {
+            ["ImageQuality"] = new BitmapTypedValue(WallpaperThemeCacheStore.CacheJpegQuality, Windows.Foundation.PropertyType.Single)
+        };
+        using var jpegStream = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, jpegStream, props);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, (uint)w, (uint)h, 96, 96, frame.Pixels);
+        await encoder.FlushAsync();
+
+        uint size = checked((uint)jpegStream.Size);
+        if (size == 0) throw new InvalidDataException("Encoded scene JPEG was empty.");
+        var jpegBytes = new byte[size];
+        using (var reader = new DataReader(jpegStream.GetInputStreamAt(0)))
+        {
+            await reader.LoadAsync(size);
+            reader.ReadBytes(jpegBytes);
+        }
+
+        jpegStream.Seek(0);
+        var image = new BitmapImage
+        {
+            AutoPlay = false,
+            DecodePixelWidth = (int)Math.Min(MaxDisplayWidth, (uint)w),
+            DecodePixelType = DecodePixelType.Physical
+        };
+        await image.SetSourceAsync(jpegStream);
+
+        var artwork = new ThemeArtwork(Guid.NewGuid().ToString("N"), analysis.Palette.TintHex, aspect, image, null,
+            FromEngine: false, SourcePath: null, Palette: analysis.Palette, Framing: analysis.Framing,
+            SourceWidth: w, SourceHeight: h)
+            .WithTransientRailBytes(jpegBytes)
+            .WithReadabilitySample(readability);
+        return (artwork, jpegBytes);
+    }
+
+    internal static ThemePalette ReadPaletteFromBgra(BgraFrame frame, int monitorCount = 1)
+    {
+        if (frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length < checked(frame.Width * frame.Height * 4))
+            throw new InvalidDataException("Scene BGRA frame dimensions are invalid.");
+        var sample = BuildReadabilitySample(frame.Pixels, frame.Width, frame.Height);
+        return ThemeVisualAnalyzer.AnalyzePaletteOnly(sample.Bgra, sample.Width, sample.Height,
+            (double)frame.Width / Math.Max(1, frame.Height), monitorCount);
+    }
+
     /// <summary>
     /// Encodes an uncropped full frame (preserving original aspect ratio, capped at 2560x1440,
     /// JPEG quality 88) directly to a staging file on disk without retaining a managed LOH JPEG buffer.
@@ -578,13 +640,13 @@ internal sealed record ThemeArtwork(
         return (outW, outH, sample.DetachPixelData());
     }
 
-    private static ThemeVisualAnalysis AnalyzeFullFrame(byte[] bgra, int width, int height, bool smartFaceFraming = true)
+    private static ThemeVisualAnalysis AnalyzeFullFrame(byte[] bgra, int width, int height, bool smartFaceFraming = true, int monitorCount = 1)
     {
         bool useFaces = smartFaceFraming && LocalFaceDetector.Shared.HasAnyModel;
         int targetW = useFaces ? FaceAnalysisMaxEdge : SampleWidth;
         int targetH = useFaces ? FaceAnalysisMaxEdge : SampleHeight;
         if (width <= targetW && height <= targetH)
-            return ThemeVisualAnalyzer.AnalyzeWithFaces(bgra, width, height, (double)width / Math.Max(1, height), enableFaceDetection: useFaces);
+            return ThemeVisualAnalyzer.AnalyzeWithFaces(bgra, width, height, (double)width / Math.Max(1, height), monitorCount, enableFaceDetection: useFaces);
 
         double scale = Math.Min((double)targetW / width, (double)targetH / height);
         int sw = Math.Max(1, (int)Math.Round(width * scale));
@@ -626,7 +688,7 @@ internal sealed record ThemeArtwork(
                 }
             }
             return ThemeVisualAnalyzer.AnalyzeWithFaces(small.AsSpan(0, byteCount), sw, sh,
-                (double)width / Math.Max(1, height), enableFaceDetection: useFaces);
+                (double)width / Math.Max(1, height), monitorCount, enableFaceDetection: useFaces);
         }
         finally
         {

@@ -1687,6 +1687,7 @@ public sealed partial class MainPage
         if (!allowRailShadow)
         {
             _railShadow?.Clear();
+            ApplyNowPlayingTheme(themes);
             return;
         }
 
@@ -1702,6 +1703,7 @@ public sealed partial class MainPage
             _railScrolledLabels,
             secondaryTargets: _railSecondaryShadowTargets,
             secondaryOpacityScale: GlassSecondaryShadowScale);
+        ApplyNowPlayingTheme(themes);
     }
 
     private void ApplyThemeResources()

@@ -29,6 +29,11 @@ public sealed partial class ThemeService
         var currentOverride = DesktopWallpaperResolver.ReadLatestOverrideStamp(
             DesktopThemePaths.ThemesDirectory, DesktopThemePaths.DefaultOverrideImagePath);
 
+        // Reconcile Layer B cache before validating snapshot paths so any self-healed
+        // duplicate stale-override cache files are purged prior to frame-1 hydration.
+        if (snapshot is not null)
+            cacheStore?.EnsureLoaded();
+
         string? configPath = snapshot?.ConfigPath;
         if (string.IsNullOrWhiteSpace(configPath) || !File.Exists(configPath))
         {
@@ -131,7 +136,9 @@ public sealed partial class ThemeService
                     else
                     {
                         StartupFollowState = StartupFollowKind.PendingSuppressArtwork;
-                        StartupFollowDecision = new StartupFollowDecision(StartupFollowKind.PendingSuppressArtwork);
+                        StartupFollowDecision = new StartupFollowDecision(
+                            StartupFollowKind.PendingSuppressArtwork,
+                            StaleOverride: decision.MatchedOverride.Exists ? decision.MatchedOverride : decision.StaleOverride);
                         SuppressFollowArtwork = true;
                         DesktopPalette = null;
                         FollowedWallpaperKey = null;

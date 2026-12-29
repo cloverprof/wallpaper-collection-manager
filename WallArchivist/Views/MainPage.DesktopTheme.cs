@@ -16,6 +16,7 @@ public sealed partial class MainPage
     private WallpaperEnginePlaylists? _engineSettings;
     private IWallpaperService? _engine;
     private DesktopFileStamp _seenOverride;
+    private DesktopFileStamp _knownStaleOverride;
     private DesktopFileStamp _seenConfig;
     private long _seenThemesDirTicks;
     private string? _seenSelection;
@@ -203,13 +204,19 @@ public sealed partial class MainPage
             if (hydratedFromSnapshot && themes.StartupFollowDecision is { } snap)
             {
                 _seenOverride = snap.MatchedOverride.Exists ? snap.MatchedOverride : currentOverride;
+                _knownStaleOverride = snap.NeedsOverrideUpgrade ? _seenOverride : default;
+                _pendingOverrideUpgrade = snap.NeedsOverrideUpgrade;
                 _seenSelection = snap.SelectionSignature;
                 _seenConfig = DesktopWallpaperResolver.ReadFileStamp(_engineSettings.ConfigPath);
             }
             else if (pendingSuppress)
             {
                 // Cold-start needs a live desktop wallpaper right away without flashing stale art.
-                _seenOverride = default;
+                // Preserve any known stale override stamp so we never mistake an old WallpaperEngineOverride.jpg
+                // from a previous wallpaper for a fresh frame of the current wallpaper.
+                var stale = themes.StartupFollowDecision?.StaleOverride ?? default;
+                _seenOverride = stale.Exists ? stale : default;
+                _knownStaleOverride = stale.Exists ? stale : default;
                 _seenSelection = null;
                 _forceDesktop = true;
             }
@@ -273,6 +280,7 @@ public sealed partial class MainPage
         _hintedProjectPath = null;
         _activeFiles = [];
         _seenConfig = default;
+        _knownStaleOverride = default;
         _seenThemesDirTicks = 0;
         _pendingOverrideUpgrade = false;
         _adoptInitialSelection = false;
@@ -525,15 +533,26 @@ public sealed partial class MainPage
                 return;
             }
 
-            bool switchedBeforeOverride = (selectionChanged || hintedSwitch) && !overrideChanged;
-            bool useOverride = latestOverride.Exists && (overrideChanged || (!switchedBeforeOverride && _forceDesktop));
+            bool useOverride = DesktopFollowSourcePolicy.ShouldUseOverrideImage(
+                resolvedType,
+                hasDirectImage: source?.DirectImagePath is not null,
+                hasVideo: source?.VideoPath is not null,
+                hasScenePackage: source?.ScenePackagePath is not null,
+                selectionChanged: selectionChanged,
+                hintedSwitch: hintedSwitch,
+                overrideChanged: overrideChanged,
+                forceDesktop: _forceDesktop,
+                latestOverride: latestOverride,
+                configStamp: configStamp,
+                knownStaleOverride: _knownStaleOverride);
 
             ThemeArtwork? artwork = null;
             ThemePalette? palette = null;
             string? resolvedSourceDir = source?.Directory;
             bool needsUpgrade = false;
+            bool allowOverrideUpgrade = false;
             bool cacheHit = false;
-            byte[]? videoBytesForCache = null;
+            byte[]? encodedBytesForCache = null;
 
             // 1. Check Layer B cache first whenever switching wallpaper or doing a forced sync,
             //    and even on non-upgrade override ticks if the user pinned a custom video frame percent.
@@ -593,7 +612,7 @@ public sealed partial class MainPage
                         try
                         {
                             var (vidArt, vidBytes) = await ThemeArtwork.ImportVideoFrameWithBytesAsync(videoPath, percent: videoPercent, smartFaceFraming: smartFaces);
-                            videoBytesForCache = vidBytes;
+                            encodedBytesForCache = vidBytes;
                             if (low)
                             {
                                 palette = vidArt.Palette;
@@ -609,23 +628,57 @@ public sealed partial class MainPage
                             System.Diagnostics.Debug.WriteLine($"Direct video frame fallback failed: {ex.Message}");
                         }
                     }
+                    else if (source?.ScenePackagePath is { } scenePkgPath)
+                    {
+                        try
+                        {
+                            var sceneFrame = await Task.Run(() =>
+                                ScenePkgArtworkExtractor.TryExtractPrimaryArtwork(scenePkgPath, maxEdge: 2048));
+                            if (!Valid()) return;
+                            if (sceneFrame is not null)
+                            {
+                                if (low)
+                                {
+                                    palette = ThemeArtwork.ReadPaletteFromBgra(sceneFrame, monitorCount: 1);
+                                }
+                                else
+                                {
+                                    var (sceneArt, sceneJpeg) = await ThemeArtwork.ImportTransientBgraAsync(
+                                        sceneFrame, monitorCount: 1, smartFaceFraming: smartFaces);
+                                    artwork = sceneArt;
+                                    encodedBytesForCache = sceneJpeg;
+                                }
+                                // Scene.pkg extraction is crisp HD artwork and persists cleanly across restarts;
+                                // still allow a genuinely NEWER WallpaperEngineOverride.jpg to upgrade it if WE exports one.
+                                allowOverrideUpgrade = true;
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"Direct scene.pkg artwork extraction skipped: {ex.Message}");
+                        }
+                    }
 
                     if (artwork is null && palette is null && source?.PreviewPath is { } previewPath)
                     {
                         if (low) palette = await ThemeArtwork.ReadPaletteAsync(previewPath, monitorCount: 1);
                         else artwork = await ThemeArtwork.ImportTransientAsync(previewPath, monitorCount: 1, smartFaceFraming: smartFaces);
-                        // Scene/web previews (especially 192px GIFs) upgrade seamlessly once WE exports full-res JPEG.
+                        // Scene/web previews (especially 200px GIFs) upgrade seamlessly once WE exports full-res JPEG.
                         needsUpgrade = true;
+                        allowOverrideUpgrade = true;
                     }
 
                     if (artwork is null && palette is null && source?.SchemeColorHex is { } schemeHex)
                     {
                         palette = new ThemePalette(schemeHex, null, IsNeutral: false);
                         needsUpgrade = true;
+                        allowOverrideUpgrade = true;
                     }
 
-                    // Final fallback: if source couldn't be resolved directly but an override image exists, use it.
-                    if (artwork is null && palette is null && latestOverride.Exists)
+                    // Final fallback: only use override image when it is NOT proven stale from an earlier wallpaper.
+                    bool overrideProvenStale = DesktopFollowSourcePolicy.IsKnownStaleOverride(latestOverride, _knownStaleOverride)
+                        || ((selectionChanged || hintedSwitch) && !overrideChanged);
+                    if (artwork is null && palette is null && latestOverride.Exists && !overrideProvenStale)
                     {
                         useOverride = true;
                         if (low) palette = await ThemeArtwork.ReadPaletteAsync(latestOverride.Path, state.MonitorCount);
@@ -685,8 +738,9 @@ public sealed partial class MainPage
             }
 
             // Persist lightweight snapshot metadata (zero extra pixel bytes) so the next cold start
-            // hydrates this exact wallpaper immediately on frame 1 without flashing any preset/stale art.
-            if (!needsUpgrade && resolvedPalette is not null)
+            // hydrates this exact wallpaper immediately on frame 1 without reverting to an old wallpaper
+            // or mistaking a stale WallpaperEngineOverride.jpg for a fresh frame.
+            if (resolvedPalette is not null)
             {
                 string? snapshotImgPath = artwork?.EffectiveSourcePath ?? artwork?.ResolveCachedImagePath();
                 bool imageIsOverride = useOverride && !cacheHit;
@@ -707,6 +761,7 @@ public sealed partial class MainPage
                     ImageWriteTicks = imgStamp.WriteTicks,
                     ImageLength = imgStamp.Length,
                     ImageIsOverride = imageIsOverride,
+                    IsProvisionalPreview = needsUpgrade,
                     WallpaperType = resolvedType,
                     VideoFramePercent = resolvedType == "video" ? videoPercent : null,
                     PaletteTintHex = resolvedPalette.TintHex,
@@ -738,11 +793,19 @@ public sealed partial class MainPage
                         artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
                         cacheLimitMb, displayTitle: displayTitle);
                 }
-                else if (resolvedType == "video" && videoBytesForCache is { Length: > 0 })
+                else if (resolvedType == "video" && encodedBytesForCache is { Length: > 0 })
                 {
-                    QueueThemeCacheWrite(wallpaperKey, "video", source?.VideoPath, null, videoBytesForCache,
+                    QueueThemeCacheWrite(wallpaperKey, "video", source?.VideoPath, null, encodedBytesForCache,
                         artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
                         cacheLimitMb, videoFramePercent: videoPercent, displayTitle: displayTitle, targetArtwork: artwork);
+                }
+                else if (encodedBytesForCache is { Length: > 0 })
+                {
+                    string? projectFile = source is not null ? Path.Combine(source.Directory, "project.json") : null;
+                    QueueThemeCacheWrite(wallpaperKey, resolvedType == "other" ? "scene" : resolvedType,
+                        projectFile, null, encodedBytesForCache,
+                        artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
+                        cacheLimitMb, displayTitle: displayTitle, targetArtwork: artwork);
                 }
                 else if (useOverride && latestOverride.Exists)
                 {
@@ -753,7 +816,7 @@ public sealed partial class MainPage
                         cacheLimitMb, videoFramePercent: resolvedType == "video" ? videoPercent : null, displayTitle: displayTitle, targetArtwork: artwork);
                 }
             }
-            videoBytesForCache = null;
+            encodedBytesForCache = null;
 
             _seenConfig = configStamp;
             if (ReferenceEquals(_hintedProjectPath, hintedProject))
@@ -762,14 +825,19 @@ public sealed partial class MainPage
             if (useOverride)
             {
                 _seenOverride = latestOverride;
+                _knownStaleOverride = default;
                 _pendingOverrideUpgrade = false;
                 _appliedSourceDir = null;
             }
             else
             {
-                if (cacheHit && latestOverride.Exists)
+                if (latestOverride.Exists)
+                {
                     _seenOverride = latestOverride;
-                _pendingOverrideUpgrade = needsUpgrade;
+                    if (selectionChanged || hintedSwitch || allowOverrideUpgrade || needsUpgrade)
+                        _knownStaleOverride = latestOverride;
+                }
+                _pendingOverrideUpgrade = allowOverrideUpgrade || needsUpgrade;
                 _appliedSourceDir = resolvedSourceDir;
             }
             if (state.Signature is not null) _seenSelection = state.Signature;

@@ -38,13 +38,18 @@ public sealed partial class MainPage
     private DispatcherTimer? _nowPlayingCopyTimer;
     private DispatcherTimer? _locateHighlightTimer;
     private string? _locateHighlightedProjectPath;
-    private SolidColorBrush? _nowPlayingBgBrush;
+    private SolidColorBrush? _nowPlayingPrimaryBrush;
+    private SolidColorBrush? _nowPlayingSecondaryBrush;
     private SolidColorBrush? _nowPlayingBorderBrush;
     private SolidColorBrush? _nowPlayingThumbBgBrush;
+    private TextShadowHelper? _nowPlayingShadow;
+    private TextBlock[]? _nowPlayingShadowTargets;
+    private HashSet<TextBlock>? _nowPlayingSecondaryShadowTargets;
     private Flyout? _nowPlayingInspectFlyout;
     private (string ProjectPath, WallpaperRatingFilter AgeRatings, bool GeneralSceneryOnly, bool ShowTopicWorks, int LibraryCount, ClassificationIndex? Index, ClassificationLocatePlan Plan)? _nowPlayingLocatePlanCache;
 
-    // NowPlayingBar child controls (compact fixed-width Left Sidebar card built in code to keep MainPage.xaml lean < 1000 lines)
+    // NowPlayingBar child controls (seamless de-capsuled Left Sidebar section built in code to keep MainPage.xaml lean < 1000 lines)
+    private Grid NowPlayingContentGrid = null!;
     private Button NowPlayingThumbButton = null!;
     private FontIcon NowPlayingThumbGlyph = null!;
     private Image NowPlayingThumbImage = null!;
@@ -71,11 +76,11 @@ public sealed partial class MainPage
         var primaryBrush = ThemeService.Brush("TextPrimaryBrush");
         var secondaryBrush = ThemeService.Brush("TextSecondaryBrush");
 
-        // Row 0: Compact eyebrow label + optional multi-monitor switcher
+        // Row 0: Compact eyebrow label + optional multi-monitor switcher (aligned with RailSection 12 DIP left edge)
         NowPlayingStatusLabel = new TextBlock
         {
-            FontSize = 11,
-            LineHeight = 14,
+            FontSize = 12,
+            LineHeight = 16,
             FontWeight = FontWeights.SemiBold,
             CharacterSpacing = 40,
             VerticalAlignment = VerticalAlignment.Center,
@@ -88,6 +93,7 @@ public sealed partial class MainPage
         NowPlayingMonitorLabel = new TextBlock
         {
             FontSize = 11,
+            LineHeight = 14,
             VerticalAlignment = VerticalAlignment.Center
         };
         Typography.SetNumeralAlignment(NowPlayingMonitorLabel, FontNumeralAlignment.Tabular);
@@ -95,10 +101,10 @@ public sealed partial class MainPage
         NowPlayingMonitorFlyout.Placement = FlyoutPlacementMode.RightEdgeAlignedBottom;
         NowPlayingMonitorButton = new DropDownButton
         {
-            Height = 20,
-            MinHeight = 20,
-            Padding = new Thickness(5, 0, 5, 0),
-            CornerRadius = new CornerRadius(5),
+            Height = 30,
+            MinHeight = 30,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(6),
             Visibility = Visibility.Collapsed,
             Content = NowPlayingMonitorLabel,
             Flyout = NowPlayingMonitorFlyout
@@ -106,7 +112,7 @@ public sealed partial class MainPage
         if (ghostDropStyle is not null) NowPlayingMonitorButton.Style = ghostDropStyle;
         AutomationProperties.SetName(NowPlayingMonitorButton, UiText.Get("切换显示器"));
 
-        var headerRow = new Grid { ColumnSpacing = 4 };
+        var headerRow = new Grid { ColumnSpacing = 4, Margin = new Thickness(8, 0, 4, 0) };
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerRow.Children.Add(NowPlayingStatusLabel);
@@ -180,7 +186,7 @@ public sealed partial class MainPage
             Children = { NowPlayingTitleText, NowPlayingWorkshopIdText }
         };
 
-        var heroRow = new Grid { ColumnSpacing = 8 };
+        var heroRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(8, 0, 4, 0) };
         heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         heroRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         heroRow.Children.Add(NowPlayingThumbButton);
@@ -192,6 +198,7 @@ public sealed partial class MainPage
         {
             FontSize = 11,
             LineHeight = 15,
+            Margin = new Thickness(8, 0, 4, 0),
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true,
@@ -199,25 +206,26 @@ public sealed partial class MainPage
             Visibility = Visibility.Collapsed
         };
 
-        // Row 3: Sleek compact action row (Copy | Locate | Inspect)
+        // Row 3: Sleek compact action row (Copy | Locate | Inspect) with >= 30 DIP hit targets
         NowPlayingCopyIcon = new FontIcon
         {
             Glyph = "\uE8C8",
-            FontSize = 11,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center
         };
         NowPlayingCopyLabel = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
+            LineHeight = 16,
             VerticalAlignment = VerticalAlignment.Center,
             Text = UiText.Get("复制")
         };
         NowPlayingCopyButton = new Button
         {
-            Height = 26,
-            MinHeight = 26,
+            Height = 30,
+            MinHeight = 30,
             MinWidth = 0,
-            Padding = new Thickness(5, 0, 5, 0),
+            Padding = new Thickness(4, 0, 4, 0),
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -237,16 +245,17 @@ public sealed partial class MainPage
 
         NowPlayingLocateLabel = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
+            LineHeight = 16,
             VerticalAlignment = VerticalAlignment.Center,
             Text = UiText.Get("定位")
         };
         NowPlayingLocateButton = new Button
         {
-            Height = 26,
-            MinHeight = 26,
+            Height = 30,
+            MinHeight = 30,
             MinWidth = 0,
-            Padding = new Thickness(5, 0, 5, 0),
+            Padding = new Thickness(4, 0, 4, 0),
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -257,7 +266,7 @@ public sealed partial class MainPage
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new FontIcon { Glyph = "\uE8B7", FontSize = 11, VerticalAlignment = VerticalAlignment.Center },
+                    new FontIcon { Glyph = "\uE8B7", FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
                     NowPlayingLocateLabel
                 }
             }
@@ -269,10 +278,10 @@ public sealed partial class MainPage
 
         NowPlayingInspectButton = new Button
         {
-            Width = 26,
-            Height = 26,
-            MinWidth = 26,
-            MinHeight = 26,
+            Width = 30,
+            Height = 30,
+            MinWidth = 30,
+            MinHeight = 30,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { Glyph = "\uE946", FontSize = 12 }
@@ -282,7 +291,7 @@ public sealed partial class MainPage
         AutomationProperties.SetName(NowPlayingInspectButton, UiText.Get("查看当前壁纸详情"));
         ToolTipService.SetToolTip(NowPlayingInspectButton, UiText.Get("点击查看完整壁纸名、工坊号、分类路径与复制选项"));
 
-        var actionsRow = new Grid { ColumnSpacing = 4 };
+        var actionsRow = new Grid { ColumnSpacing = 4, Margin = new Thickness(2, 1, 2, 0) };
         actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -292,11 +301,29 @@ public sealed partial class MainPage
         Grid.SetColumn(NowPlayingInspectButton, 2);
         actionsRow.Children.Add(NowPlayingInspectButton);
 
-        NowPlayingBar.Child = new StackPanel
+        NowPlayingContentGrid = new Grid();
+        NowPlayingContentGrid.Children.Add(new StackPanel
         {
             Spacing = 3,
             Children = { headerRow, heroRow, NowPlayingPathHintText, actionsRow }
-        };
+        });
+        NowPlayingBar.Child = NowPlayingContentGrid;
+        _nowPlayingShadowTargets =
+        [
+            NowPlayingStatusLabel,
+            NowPlayingTitleText,
+            NowPlayingWorkshopIdText,
+            NowPlayingPathHintText,
+            NowPlayingCopyLabel,
+            NowPlayingLocateLabel,
+            NowPlayingMonitorLabel
+        ];
+        _nowPlayingSecondaryShadowTargets =
+        [
+            NowPlayingStatusLabel,
+            NowPlayingWorkshopIdText,
+            NowPlayingPathHintText
+        ];
     }
 
     private void InitializeNowPlayingHooks()
@@ -345,6 +372,8 @@ public sealed partial class MainPage
         CancelNowPlayingThumbLoad();
         StopNowPlayingCopyTimer();
         StopLocateHighlightTimer(clearVisuals: false);
+        _nowPlayingShadow?.Dispose();
+        _nowPlayingShadow = null;
         _locateHighlightedProjectPath = null;
         _nowPlayingDisplayedThumbPath = null;
         _nowPlayingLocatePlanCache = null;
@@ -703,13 +732,12 @@ public sealed partial class MainPage
     {
         if (NowPlayingBar is null || NowPlayingThumbButton is null) return;
         bool hc = theme.IsHighContrast;
-        var primaryText = ThemeService.Brush("TextPrimaryBrush");
-        var secondaryText = ThemeService.Brush("TextSecondaryBrush");
-        NowPlayingTitleText.Foreground = primaryText;
-        NowPlayingStatusLabel.Foreground = secondaryText;
-        NowPlayingWorkshopIdText.Foreground = secondaryText;
-        NowPlayingPathHintText.Foreground = secondaryText;
-        NowPlayingThumbGlyph.Foreground = secondaryText;
+
+        // De-capsuled left-rail section: never draw an outer capsule/box border around NowPlayingBar.
+        NowPlayingBar.Background = null;
+        NowPlayingBar.BorderBrush = null;
+        NowPlayingBar.BorderThickness = new Thickness(0);
+
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, App.Current.MainWindow);
         if (theme.Glass.Attached)
             signature = signature with { Material = signature.Material with { LiveGlassAttached = true, LiveGlassRequested = true } };
@@ -717,26 +745,86 @@ public sealed partial class MainPage
 
         if (hc)
         {
-            NowPlayingBar.Background = ThemeService.Brush("BackgroundBrush");
-            NowPlayingBar.BorderBrush = ThemeService.Brush("TextPrimaryBrush");
+            var hcPrimary = ThemeService.Brush("TextPrimaryBrush");
+            var hcSecondary = ThemeService.Brush("TextSecondaryBrush");
+            NowPlayingTitleText.Foreground = hcPrimary;
+            NowPlayingStatusLabel.Foreground = hcSecondary;
+            NowPlayingWorkshopIdText.Foreground = hcSecondary;
+            NowPlayingPathHintText.Foreground = hcSecondary;
+            NowPlayingThumbGlyph.Foreground = hcSecondary;
+            NowPlayingCopyButton.Foreground = hcPrimary;
+            NowPlayingLocateButton.Foreground = hcPrimary;
+            NowPlayingInspectButton.Foreground = hcPrimary;
+            NowPlayingMonitorButton.Foreground = hcPrimary;
             NowPlayingThumbButton.Background = ThemeService.Brush("SurfaceBrush");
-            NowPlayingThumbButton.BorderBrush = ThemeService.Brush("TextPrimaryBrush");
+            NowPlayingThumbButton.BorderBrush = hcPrimary;
+            _nowPlayingShadow?.Clear();
             return;
         }
 
-        _nowPlayingBgBrush ??= new SolidColorBrush();
+        _nowPlayingPrimaryBrush ??= new SolidColorBrush();
+        _nowPlayingSecondaryBrush ??= new SolidColorBrush();
         _nowPlayingBorderBrush ??= new SolidColorBrush();
         _nowPlayingThumbBgBrush ??= new SolidColorBrush();
 
-        // Strictly respect ComputeSurfacePalette (0 opacity floor on dark liveGlass when surface == 0).
-        _nowPlayingBgBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle);
-        _nowPlayingBorderBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.BorderHairline);
-        _nowPlayingThumbBgBrush.Color = WindowMaterialHelper.ToWinUiColor(palette.Card);
+        var decision = theme.RailReadability;
+        bool themeLight = theme.Mode == ElementTheme.Light;
+        bool shouldOverridePrimaryInk = theme.ShowScene && !theme.SuppressFollowArtwork
+            && theme.Current.Personal && decision.UseDarkInk != themeLight;
 
-        NowPlayingBar.Background = _nowPlayingBgBrush;
-        NowPlayingBar.BorderBrush = _nowPlayingBorderBrush;
+        var primaryColor = shouldOverridePrimaryInk
+            ? ToWinColor(decision.UseDarkInk ? TextReadabilityMath.DarkInkHeading : TextReadabilityMath.LightInkHeading)
+            : WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
+        var secondaryColor = shouldOverridePrimaryInk
+            ? ToWinColor(decision.UseDarkInk ? TextReadabilityMath.DarkInkCaption : TextReadabilityMath.LightInkCaption)
+            : WindowMaterialHelper.ToWinUiColor(palette.TextSecondary);
+
+        WindowMaterialHelper.SetBrushColor(_nowPlayingPrimaryBrush, primaryColor);
+        WindowMaterialHelper.SetBrushColor(_nowPlayingSecondaryBrush, secondaryColor);
+        WindowMaterialHelper.SetBrushColor(_nowPlayingBorderBrush, WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
+        WindowMaterialHelper.SetBrushColor(_nowPlayingThumbBgBrush, WindowMaterialHelper.ToWinUiColor(palette.Card));
+
+        NowPlayingTitleText.Foreground = _nowPlayingPrimaryBrush;
+        NowPlayingStatusLabel.Foreground = _nowPlayingSecondaryBrush;
+        NowPlayingWorkshopIdText.Foreground = _nowPlayingSecondaryBrush;
+        NowPlayingPathHintText.Foreground = _nowPlayingSecondaryBrush;
+        NowPlayingThumbGlyph.Foreground = _nowPlayingSecondaryBrush;
+        NowPlayingCopyButton.Foreground = _nowPlayingPrimaryBrush;
+        NowPlayingLocateButton.Foreground = _nowPlayingPrimaryBrush;
+        NowPlayingInspectButton.Foreground = _nowPlayingPrimaryBrush;
+        NowPlayingMonitorButton.Foreground = _nowPlayingPrimaryBrush;
+
         NowPlayingThumbButton.Background = _nowPlayingThumbBgBrush;
         NowPlayingThumbButton.BorderBrush = _nowPlayingBorderBrush;
+
+        ApplyNowPlayingReadability(theme);
+    }
+
+    private void ApplyNowPlayingReadability(ThemeService theme)
+    {
+        if (NowPlayingContentGrid is null || _nowPlayingShadowTargets is null) return;
+        var decision = theme.RailReadability;
+        bool allowShadow = !theme.IsHighContrast && !theme.Current.LowMemory
+            && (theme.ShowScene || theme.Translucent || theme.RailTranslucent)
+            && decision.UseShadow
+            && NowPlayingContentGrid.XamlRoot is not null;
+
+        if (!allowShadow)
+        {
+            _nowPlayingShadow?.Clear();
+            return;
+        }
+
+        if (_nowPlayingShadow is null)
+        {
+            var host = TextShadowHelper.EnsureBehindHost(NowPlayingContentGrid, "NowPlayingTextShadowHost", insertIndex: 0);
+            _nowPlayingShadow = new TextShadowHelper(host);
+        }
+        _nowPlayingShadow.Apply(
+            decision,
+            _nowPlayingShadowTargets,
+            secondaryTargets: _nowPlayingSecondaryShadowTargets,
+            secondaryOpacityScale: GlassSecondaryShadowScale);
     }
 
     private void NowPlayingCopy_Click(object sender, RoutedEventArgs e) =>
@@ -957,6 +1045,8 @@ public sealed partial class MainPage
         var copyShareBtn = new Button
         {
             Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Content = new StackPanel
@@ -988,7 +1078,9 @@ public sealed partial class MainPage
 
             var copyTitleBtn = new Button
             {
-                Height = 28,
+                Height = 32,
+                MinHeight = 32,
+                Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(6),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -999,7 +1091,9 @@ public sealed partial class MainPage
 
             var copyIdBtn = new Button
             {
-                Height = 28,
+                Height = 32,
+                MinHeight = 32,
+                Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(6),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -1028,6 +1122,8 @@ public sealed partial class MainPage
         var locateBtn = new Button
         {
             Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsEnabled = item.IsInLibrary,

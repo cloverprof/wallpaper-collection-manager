@@ -313,8 +313,7 @@
                             </Border>
                         </Grid>
                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,2,0,4">
-                            <Border x:Name="NowPlayingBar" CornerRadius="10" BorderThickness="1" Padding="8,4" Margin="0,0,0,2" />
-                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="8,0,8,2" />
+                            <Border x:Name="NowPlayingBar" Background="Transparent" BorderThickness="0" Padding="4,2,4,0" Margin="0,6,0,4" />
                             <Button x:Name="OpenWallpaperEngineButton" Style="{StaticResource RailToolButton}" Click="OpenWallpaperEngineButton_Click"
                                     AutomationProperties.Name="{StaticResource Text_OpenWallpaperEngine}" ToolTipService.ToolTip="{StaticResource Text_OpenWallpaperEngine}">
                                 <Grid>
