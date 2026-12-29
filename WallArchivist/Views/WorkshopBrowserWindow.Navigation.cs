@@ -60,8 +60,19 @@ public sealed partial class WorkshopBrowserWindow
     private void SearchInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressUiEvents || IsClosingOrHidden) return;
-        UpdateSmartPasteDetection(SearchInput.Text);
-        ScheduleDebouncedAliasResolution(SearchInput.Text);
+        string raw = SearchInput.Text ?? "";
+        if (raw.StartsWith('@'))
+        {
+            string prefill = raw.Length > 1 ? raw[1..].TrimStart() : "";
+            _suppressUiEvents = true;
+            try { SearchInput.Text = ""; }
+            finally { _suppressUiEvents = false; }
+            CancelDebouncedSearch();
+            OpenCreatorPicker(prefill);
+            return;
+        }
+        UpdateSmartPasteDetection(raw);
+        ScheduleDebouncedAliasResolution(raw);
         ScheduleDebouncedSearch();
     }
 
@@ -107,6 +118,8 @@ public sealed partial class WorkshopBrowserWindow
         _lastDetectedPasteTarget = null;
         _lastDetectedPasteId = 0;
         _lastDetectedPasteIsCollection = false;
+        _lastDetectedProfilePaste = null;
+        PasteHintSecondaryActionButton.Visibility = Visibility.Collapsed;
 
         if (string.IsNullOrWhiteSpace(raw) || !MayContainWorkshopIdOrUrl(raw))
         {
@@ -115,6 +128,19 @@ public sealed partial class WorkshopBrowserWindow
                 PasteHintBanner.Visibility = Visibility.Collapsed;
                 UpdateBreadcrumbRowVisibility();
             }
+            return;
+        }
+
+        if (WorkshopCreatorInputParser.TryDetectProfileUrl(raw, out var profilePaste))
+        {
+            _lastDetectedProfilePaste = profilePaste;
+            _lastDetectedPasteTarget = "profile";
+            PasteHintText.Text = UiText.Get("识别到 Steam 作者主页");
+            PasteHintActionButton.Content = UiText.Get("加入作者筛选");
+            PasteHintSecondaryActionButton.Content = UiText.Get("进入作者页");
+            PasteHintSecondaryActionButton.Visibility = Visibility.Visible;
+            PasteHintBanner.Visibility = Visibility.Visible;
+            UpdateBreadcrumbRowVisibility();
             return;
         }
 
@@ -159,8 +185,46 @@ public sealed partial class WorkshopBrowserWindow
     private void PasteHintActionButton_Click(object sender, RoutedEventArgs e) =>
         _ = TryHandleDirectPasteAction();
 
+    private void PasteHintSecondaryActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastDetectedProfilePaste is { } prof)
+            _ = HandleProfilePasteAsync(prof, addToScopeOnly: false);
+    }
+
+    private async Task HandleProfilePasteAsync(WorkshopCreatorInput prof, bool addToScopeOnly)
+    {
+        ulong id = prof.SteamId64;
+        string? name = null;
+        if (id == 0 && !string.IsNullOrWhiteSpace(prof.Vanity))
+        {
+            var resolved = await SteamWorkshopCatalog.ResolveVanityAsync(prof.Vanity, _windowCts.Token);
+            if (IsClosingOrHidden) return;
+            id = resolved.SteamId64;
+            name = resolved.Persona ?? prof.Vanity;
+        }
+        if (id == 0)
+        {
+            _options.ShowToast?.Invoke(UiText.Get("按作者搜索"), UiText.Get("未找到"));
+            return;
+        }
+        _suppressUiEvents = true;
+        try { SearchInput.Text = ""; }
+        finally { _suppressUiEvents = false; }
+        PasteHintBanner.Visibility = Visibility.Collapsed;
+        UpdateBreadcrumbRowVisibility();
+        if (addToScopeOnly)
+            AddScopedCreator(id, name, executeImmediately: true);
+        else
+            OpenAuthorView(id, name);
+    }
+
     private bool TryHandleDirectPasteAction()
     {
+        if (_lastDetectedPasteTarget == "profile" && _lastDetectedProfilePaste is { } prof)
+        {
+            _ = HandleProfilePasteAsync(prof, addToScopeOnly: true);
+            return true;
+        }
         if (_lastDetectedPasteTarget == "batch")
         {
             BatchLinksInput.Text = SearchInput.Text;
@@ -184,34 +248,19 @@ public sealed partial class WorkshopBrowserWindow
         if (_suppressUiEvents || IsClosingOrHidden) return;
         if (SortCombo.SelectedItem is SortOption option)
         {
-            _currentSort = option.Sort;
+            bool inCreator = _scopedCreators.Count > 0 || _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.MultiAuthor;
+            if (inCreator && WorkshopCreatorQueryPlanner.IsTrendSort(option.Sort))
+            {
+                _currentSort = WorkshopBrowseSort.MostRecent;
+                SelectSortOptionInCombo(_currentSort);
+                _options.ShowToast?.Invoke(UiText.Get("排序方式"), UiText.Get("作者作品不支持趋势排序"));
+            }
+            else
+            {
+                _currentSort = option.Sort;
+            }
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
         }
-    }
-
-    private void HideInstalledToggle_Click(object sender, RoutedEventArgs e)
-    {
-        _hideLocallyInstalled = HideInstalledToggle.IsChecked == true;
-        RefreshWorkshopPresetBar();
-        RebuildVisibleItems();
-    }
-
-    private void PrivacyBlurToggle_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsClosingOrHidden) return;
-        _maskSensitive = PrivacyBlurToggle.IsChecked == true;
-        var affected = _rawPageItems.Where(i => i.Item.Rating != WallpaperContentRating.Everyone)
-            .Select(i => i.Id).ToHashSet();
-        if (_maskSensitive) DetachPreviewElements(affected);
-        foreach (var holder in _realizedCards)
-        {
-            if (!holder.Root.IsLoaded || holder.BoundItem is not { } item || !affected.Contains(item.Id)) continue;
-            ApplyCardStateVisuals(holder, item);
-            if (!_maskSensitive) StartCardPreview(holder, item);
-        }
-        if (_activeDetailItem is { } detail)
-            ShowDetailMedia(detail);
-        if (_maskSensitive) PurgePreviewEntries(affected);
     }
 
     private void OnSearchDebounceTimerTick(object? sender, object e)
@@ -253,6 +302,30 @@ public sealed partial class WorkshopBrowserWindow
         string raw = SearchInput.Text?.Trim() ?? "";
         var (searchTerms, excludedTerms) = ParseSearchAndExcludedTerms(raw);
 
+        ulong[] authorIds = _scopedCreators.Count > 0
+            ? _scopedCreators.Select(static c => c.SteamId64).ToArray()
+            : [];
+        var effectiveMode = _currentMode;
+        ulong singleAuthorId = _currentAuthorSteamId;
+
+        if (effectiveMode is not WorkshopBrowseMode.CollectionChildren and not WorkshopBrowseMode.Collections)
+        {
+            if (effectiveMode == WorkshopBrowseMode.AuthorPublished && singleAuthorId != 0)
+            {
+                // Preserve explicit single-author drill-in or OpenAuthorView(Y) target even if scope holds another author.
+            }
+            else if (authorIds.Length >= 2)
+            {
+                effectiveMode = WorkshopBrowseMode.MultiAuthor;
+                singleAuthorId = 0;
+            }
+            else if (authorIds.Length == 1)
+            {
+                effectiveMode = WorkshopBrowseMode.AuthorPublished;
+                singleAuthorId = authorIds[0];
+            }
+        }
+
         return new WorkshopSearchQuery
         {
             SearchText = searchTerms,
@@ -267,12 +340,13 @@ public sealed partial class WorkshopBrowserWindow
             TrendDays = _selectedTrendDays,
             CreatedRange = BuildCreatedDateRange(),
             UpdatedRange = null,
-            Mode = _currentMode,
-            AuthorSteamId = _currentAuthorSteamId,
+            Mode = effectiveMode,
+            AuthorSteamId = singleAuthorId,
+            AuthorSteamIds = effectiveMode == WorkshopBrowseMode.MultiAuthor ? authorIds : (singleAuthorId != 0 ? [singleAuthorId] : []),
             CollectionId = _currentCollectionId,
             Page = Math.Max(1u, page),
             HideLocallyInstalled = _hideLocallyInstalled,
-            IncludeChildren = _currentMode == WorkshopBrowseMode.CollectionChildren
+            IncludeChildren = effectiveMode == WorkshopBrowseMode.CollectionChildren
         };
     }
 
@@ -324,7 +398,8 @@ public sealed partial class WorkshopBrowserWindow
                 }
             }
 
-            if (query.Mode == WorkshopBrowseMode.Items && normalizedSearch.Length > 0)
+            if (query.Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.MultiAuthor
+                && normalizedSearch.Length > 0)
             {
                 if (_aliasResolvedForQuery != normalizedSearch)
                     OnSearchTextChangedForAliases(SearchInput.Text);
@@ -332,6 +407,15 @@ public sealed partial class WorkshopBrowserWindow
                 await _pendingLocalLookup.WaitAsync(timeoutCts.Token);
                 if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch || aliasEpoch != _aliasRequestEpoch) return;
             }
+
+            if (query.Mode == WorkshopBrowseMode.MultiAuthor && _scopedCreators.Count >= 2)
+            {
+                await ExecuteMultiCreatorBrowseAsync(query, epoch, hideEpoch, cts.Token, timeoutCts.Token, restoreScrollOffset);
+                return;
+            }
+
+            CreatorShelvesScroll.Visibility = Visibility.Collapsed;
+            AliasTrimmedBadge.Visibility = Visibility.Collapsed;
 
             string querySig = BuildQuerySignature(query);
             if (!string.Equals(_lastQuerySignature, querySig, StringComparison.Ordinal))
@@ -427,7 +511,10 @@ public sealed partial class WorkshopBrowserWindow
             _currentPageData = outcome.Page;
             _lastMultiAliasPage = outcome.MultiAliasPage;
             _rawPageItems = outcome.RatingFilteredItems ?? [];
-            RebuildVisibleItems();
+            // §1.1: Scroll to 0 BEFORE RebuildVisibleItems(forceReset: true) so scroll anchoring never pins stale cards.
+            if (restoreScrollOffset <= 0)
+                CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+            RebuildVisibleItems(forceReset: true);
             ApplyMultiAliasStatusSummary(_lastMultiAliasPage);
             if (query.Mode == WorkshopBrowseMode.CollectionChildren && _currentCollectionTitle is null)
                 _ = ResolveCollectionNameAsync(query.CollectionId, epoch, cts.Token);
@@ -446,10 +533,6 @@ public sealed partial class WorkshopBrowserWindow
                     });
                 }
                 catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
-            }
-            else
-            {
-                CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || IsClosingOrHidden || epoch != _requestEpoch) { }
@@ -507,9 +590,9 @@ public sealed partial class WorkshopBrowserWindow
             if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch) return;
             _currentPageData = page;
             _rawPageItems = page.Items.Where(i => _ratingFilter.Allows(i.Item.Rating)).ToList();
-            RebuildVisibleItems();
-            UpdateStatusAndPagination(page);
             CardsScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+            RebuildVisibleItems(forceReset: true);
+            UpdateStatusAndPagination(page);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || IsClosingOrHidden || epoch != _requestEpoch) { }
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) && (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch)) { }
@@ -545,13 +628,19 @@ public sealed partial class WorkshopBrowserWindow
 
     private void PushHistoryEntry(string label, WorkshopSearchQuery query)
     {
-        _history.Push(label, query, ContextName, CardsScrollViewer.VerticalOffset);
+        double offset = (_currentMode == WorkshopBrowseMode.MultiAuthor && _creatorViewMode == WorkshopCreatorViewMode.Folders)
+            ? CreatorShelvesScroll.VerticalOffset
+            : CardsScrollViewer.VerticalOffset;
+        _history.Push(label, query, ContextName, offset);
         UpdateNavButtons();
     }
 
     private void NavigateHistory(int delta)
     {
-        if (!_history.TryNavigate(delta, CardsScrollViewer.VerticalOffset, out var entry)) return;
+        double offset = (_currentMode == WorkshopBrowseMode.MultiAuthor && _creatorViewMode == WorkshopCreatorViewMode.Folders)
+            ? CreatorShelvesScroll.VerticalOffset
+            : CardsScrollViewer.VerticalOffset;
+        if (!_history.TryNavigate(delta, offset, out var entry)) return;
 
         ApplyQueryStateToUi(entry.Query, preserveStricterRating: true);
         _currentAuthorName = entry.Mode == WorkshopBrowseMode.AuthorPublished ? entry.ContextName : null;
@@ -597,6 +686,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private string BuildBreadcrumbLabel(WorkshopSearchQuery query) => query.Mode switch
     {
+        WorkshopBrowseMode.MultiAuthor => UiText.Format($"多作者（{Math.Max(_scopedCreators.Count, query.AuthorSteamIds.Count)}）"),
         WorkshopBrowseMode.AuthorPublished => ContextName is { } author
             ? UiText.Format($"作者：{author}") : UiText.Get("作者主页"),
         WorkshopBrowseMode.CollectionChildren => ContextName is { } title
@@ -607,10 +697,26 @@ public sealed partial class WorkshopBrowserWindow
 
     private void RenderContextHeader(WorkshopBrowsePage? page)
     {
+        bool multi = _currentMode == WorkshopBrowseMode.MultiAuthor && _scopedCreators.Count >= 2;
         bool author = _currentMode == WorkshopBrowseMode.AuthorPublished;
-        if (!author && _currentMode != WorkshopBrowseMode.CollectionChildren)
+        if (!multi && !author && _currentMode != WorkshopBrowseMode.CollectionChildren)
         {
             ContextHeader.Visibility = Visibility.Collapsed;
+            ContextCompareCreatorsButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (multi)
+        {
+            ContextIcon.Glyph = "\uE716";
+            ContextTitle.Text = string.Join("、", _scopedCreators.Select(static c => c.SafeDisplayName));
+            ContextCaption.Text = page is null
+                ? UiText.Format($"多作者（{_scopedCreators.Count}）")
+                : UiText.Format($"{_scopedCreators.Count} 位作者 · 共 {page.TotalMatching} 件");
+            ContextCompareCreatorsButton.Visibility = Visibility.Collapsed;
+            ContextBack.IsEnabled = NavBackButton.IsEnabled;
+            if (ContextHeader.Visibility != Visibility.Visible) SlideIn(ContextHeader, 0, -5);
+            ContextHeader.Visibility = Visibility.Visible;
             return;
         }
 
@@ -623,6 +729,7 @@ public sealed partial class WorkshopBrowserWindow
         ContextTitle.Text = name ?? kind;
         ContextCaption.Text = page is null ? UiText.Get("创意工坊浏览")
             : (name is null ? "" : kind + "   ·   ") + UiText.Format($"共 {page.TotalMatching:N0} 项");
+        ContextCompareCreatorsButton.Visibility = author && _currentAuthorSteamId != 0 ? Visibility.Visible : Visibility.Collapsed;
         ContextBack.IsEnabled = NavBackButton.IsEnabled;
         if (ContextHeader.Visibility != Visibility.Visible) SlideIn(ContextHeader, 0, -5);
         ContextHeader.Visibility = Visibility.Visible;
@@ -652,7 +759,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateBreadcrumbRowVisibility()
     {
-        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren;
+        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren or WorkshopBrowseMode.MultiAuthor;
         BreadcrumbTrailHost.Visibility = showTrail ? Visibility.Visible : Visibility.Collapsed;
         BreadcrumbRow.Visibility = showTrail || PasteHintBanner.Visibility == Visibility.Visible
             ? Visibility.Visible
@@ -663,7 +770,7 @@ public sealed partial class WorkshopBrowserWindow
 
     private void RenderBreadcrumbTrail()
     {
-        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren;
+        bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren or WorkshopBrowseMode.MultiAuthor;
         if (!showTrail)
         {
             if (_lastBreadcrumbSignature is not null || BreadcrumbTrailHost.Children.Count > 0)
@@ -676,7 +783,8 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         var childLabel = BuildBreadcrumbLabel(BuildCurrentQuery(page: 1));
-        string sig = $"{(int)_currentMode}|{_currentAuthorSteamId}|{_currentCollectionId}|{childLabel}";
+        bool drilledFromMulti = _currentMode == WorkshopBrowseMode.AuthorPublished && _scopedCreators.Count >= 2;
+        string sig = $"{(int)_currentMode}|{_currentAuthorSteamId}|{_currentCollectionId}|{drilledFromMulti}|{_scopedCreators.Count}|{childLabel}";
         if (string.Equals(_lastBreadcrumbSignature, sig, StringComparison.Ordinal) && BreadcrumbTrailHost.Children.Count > 0)
         {
             UpdateBreadcrumbRowVisibility();
@@ -685,11 +793,10 @@ public sealed partial class WorkshopBrowserWindow
         _lastBreadcrumbSignature = sig;
         BreadcrumbTrailHost.Children.Clear();
 
-        // Always render exactly one root crumb followed by the active author/collection crumb (never duplicate roots).
         var rootBtn = new Button
         {
             Content = new TextBlock { Text = UiText.Get("工坊探索"), MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis },
-            Height = 22,
+            Height = 24,
             Padding = new Thickness(7, 0, 7, 0),
             CornerRadius = new CornerRadius(5),
             FontSize = 12,
@@ -697,20 +804,7 @@ public sealed partial class WorkshopBrowserWindow
             Foreground = _textSecondaryBrush,
             BorderThickness = new Thickness(0)
         };
-        rootBtn.Click += (_, _) =>
-        {
-            if (_history.FindPreviousRootIndex() is { } rootIdx)
-            {
-                NavigateHistory(rootIdx - _history.CurrentIndex);
-                return;
-            }
-            _currentMode = WorkshopBrowseMode.Items;
-            _currentAuthorSteamId = 0;
-            _currentAuthorName = null;
-            _currentCollectionId = 0;
-            _currentCollectionTitle = null;
-            _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
-        };
+        rootBtn.Click += (_, _) => ClearCreatorScope(executeImmediately: true);
         BreadcrumbTrailHost.Children.Add(rootBtn);
         BreadcrumbTrailHost.Children.Add(new TextBlock
         {
@@ -719,9 +813,45 @@ public sealed partial class WorkshopBrowserWindow
             Foreground = _textSecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center
         });
+
+        if (drilledFromMulti)
+        {
+            var multiBtn = new Button
+            {
+                Content = new TextBlock
+                {
+                    Text = UiText.Format($"多作者（{_scopedCreators.Count}）"),
+                    MaxWidth = 140,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                },
+                Height = 24,
+                Padding = new Thickness(7, 0, 7, 0),
+                CornerRadius = new CornerRadius(5),
+                FontSize = 12,
+                Background = _transparentBrush,
+                Foreground = _textSecondaryBrush,
+                BorderThickness = new Thickness(0)
+            };
+            multiBtn.Click += (_, _) =>
+            {
+                _currentMode = WorkshopBrowseMode.MultiAuthor;
+                _currentAuthorSteamId = 0;
+                _currentAuthorName = null;
+                _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
+            };
+            BreadcrumbTrailHost.Children.Add(multiBtn);
+            BreadcrumbTrailHost.Children.Add(new TextBlock
+            {
+                Text = "›",
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+
         BreadcrumbTrailHost.Children.Add(new Border
         {
-            Height = 22,
+            Height = 24,
             Padding = new Thickness(7, 0, 7, 0),
             CornerRadius = new CornerRadius(5),
             Background = _tabActiveBgBrush,
@@ -742,11 +872,22 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (authorSteamId == 0) return;
         if (_detailDrawerOpen) CloseDetailDrawer();
+        string? resolvedName = DisplayName(authorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(authorSteamId));
         _currentMode = WorkshopBrowseMode.AuthorPublished;
         _currentAuthorSteamId = authorSteamId;
-        _currentAuthorName = DisplayName(authorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(authorSteamId));
+        _currentAuthorName = resolvedName;
         _currentCollectionId = 0;
         _currentCollectionTitle = null;
+
+        // If the creator scope currently holds a single different author X, replace X with Y so the token matches the page.
+        if (_scopedCreators.Count == 1 && _scopedCreators[0].SteamId64 != authorSteamId)
+        {
+            _scopedCreators[0] = new WorkshopCreatorRef(authorSteamId, ResolveBestCreatorName(authorSteamId, resolvedName), WorkshopCreatorSource.Resolved);
+            _knownAuthorMaxPages.Clear();
+            _knownAuthorTotals.Clear();
+            RefreshCreatorScopeSurfaces();
+        }
+
         SwitchTab(WorkshopBrowserTab.Explore);
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }

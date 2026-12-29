@@ -87,14 +87,17 @@ internal static class WorkshopControllerChecks
 
         check(CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueuePopoverButton") is not null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueFlyout") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "FloatingSelectionBar") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SelectionHeaderRow") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageEndFooter") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "FloatingSelectionBar") is null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar") is null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "DensityToggleButton") is not null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SearchBoxContainer") is not null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueDrawerPanel") is null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "BottomDockCard") is null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "StatusStripCard") is null,
-            "Wave W4.2: WorkshopBrowserWindow uses queue popover, status strip, and floating batch bar without retired full-width drawer");
+            "Wave W4.2/v15: WorkshopBrowserWindow uses queue popover + inline ResultsHeader/SelectionHeader + scrolling PageEndFooter with zero bottom bar");
 
         check(!wsQueue.Contains("_queueExpanded", StringComparison.Ordinal)
             && wsQueue.Contains("PulseElement(QueuePopoverButton)", StringComparison.Ordinal)

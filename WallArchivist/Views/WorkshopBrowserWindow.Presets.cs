@@ -72,7 +72,20 @@ public sealed partial class WorkshopBrowserWindow
                     _excludedTags.Add(tag.Trim());
 
             _hideLocallyInstalled = last.HideLocallyInstalled;
-            HideInstalledToggle.IsChecked = _hideLocallyInstalled;
+            if (_hideInstalledRailTile is not null) _hideInstalledRailTile.IsOn = _hideLocallyInstalled;
+
+            _creatorViewMode = Enum.IsDefined(last.CreatorView) ? last.CreatorView : WorkshopCreatorViewMode.Folders;
+            _scopedCreators.Clear();
+            if (last.AuthorSteamIds is { Length: > 0 })
+            {
+                for (int i = 0; i < last.AuthorSteamIds.Length && _scopedCreators.Count < WorkshopCreatorInputParser.MaxCreatorScope; i++)
+                {
+                    ulong id = last.AuthorSteamIds[i];
+                    if (id != 0)
+                        _scopedCreators.Add(new WorkshopCreatorRef(id, ResolveBestCreatorName(id, null)));
+                }
+                SyncBrowseModeFromCreatorScope();
+            }
         }
         finally
         {
@@ -90,7 +103,9 @@ public sealed partial class WorkshopBrowserWindow
                 _includedTags,
                 _excludedTags,
                 _hideLocallyInstalled,
-                _activeWorkshopPresetId);
+                _activeWorkshopPresetId,
+                _scopedCreators.Select(static c => c.SteamId64).ToArray(),
+                _creatorViewMode);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -117,9 +132,9 @@ public sealed partial class WorkshopBrowserWindow
             else
             {
                 var currentPersisted = WorkshopPersistedSearchQuery.FromSearchQuery(
-                    BuildCurrentQuery(page: 1), allowRememberQuestionable: false);
+                    BuildCurrentQuery(page: 1), allowRememberQuestionable: false, _creatorViewMode);
                 var presetPersisted = WorkshopPersistedSearchQuery.FromSearchQuery(
-                    active.Query, allowRememberQuestionable: false);
+                    active.Query, allowRememberQuestionable: false, active.CreatorView);
                 isDirty = !currentPersisted.EqualsValue(presetPersisted);
             }
         }
@@ -137,7 +152,8 @@ public sealed partial class WorkshopBrowserWindow
         _activeWorkshopPresetId = preset.Id;
         ApplyQueryStateToUi(
             preset.Query with { RatingFilter = preset.Query.RatingFilter & ~WallpaperRatingFilter.Mature },
-            preserveStricterRating: false);
+            preserveStricterRating: false,
+            restoredViewMode: preset.CreatorView);
         RefreshWorkshopPresetBar();
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }
@@ -153,7 +169,7 @@ public sealed partial class WorkshopBrowserWindow
 
         if (_presetsStore is not null)
         {
-            var created = _presetsStore.UpsertPreset(name, safeQuery);
+            var created = _presetsStore.UpsertPreset(name, safeQuery, creatorView: _creatorViewMode);
             _activeWorkshopPresetId = created.Id;
             SyncPresetsFromStore();
             RefreshWorkshopPresetBar();
@@ -162,7 +178,7 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         string id = Guid.NewGuid().ToString("N")[..8];
-        _savedPresets.Insert(0, new WorkshopBrowserPresetEntry(id, name, safeQuery));
+        _savedPresets.Insert(0, new WorkshopBrowserPresetEntry(id, name, safeQuery, _creatorViewMode));
         if (_savedPresets.Count > WorkshopFilterPresetsStore.MaxPresets)
             _savedPresets.RemoveRange(WorkshopFilterPresetsStore.MaxPresets, _savedPresets.Count - WorkshopFilterPresetsStore.MaxPresets);
         _activeWorkshopPresetId = id;
@@ -205,7 +221,7 @@ public sealed partial class WorkshopBrowserWindow
 
         if (_presetsStore is not null)
         {
-            var updated = _presetsStore.OverwritePreset(item.Id, safeQuery);
+            var updated = _presetsStore.OverwritePreset(item.Id, safeQuery, creatorView: _creatorViewMode);
             if (updated is null) return;
             _activeWorkshopPresetId = updated.Id;
             SyncPresetsFromStore();
@@ -216,7 +232,7 @@ public sealed partial class WorkshopBrowserWindow
 
         int idx = _savedPresets.FindIndex(p => string.Equals(p.Id, item.Id, StringComparison.OrdinalIgnoreCase));
         if (idx < 0) return;
-        _savedPresets[idx] = _savedPresets[idx] with { Query = safeQuery };
+        _savedPresets[idx] = _savedPresets[idx] with { Query = safeQuery, CreatorView = _creatorViewMode };
         _activeWorkshopPresetId = item.Id;
         _options.SavePresets?.Invoke(_savedPresets);
         RefreshWorkshopPresetBar();

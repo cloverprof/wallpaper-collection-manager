@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.System;
 
@@ -30,10 +31,7 @@ public sealed partial class WorkshopBrowserWindow
     private long? _maxSizeBytes;
     private List<WorkshopBrowserPresetEntry> _savedPresets = [];
 
-    private CheckBox? _railRatingEveryone;
-    private CheckBox? _railRatingQuestionable;
-    private CheckBox? _railRatingMature;
-    private CheckBox? _railRatingUnknown;
+    private ToggleTileCard? _hideInstalledRailTile;
     private readonly Dictionary<string, CheckBox> _typeChecks = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Button> _tagButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ToggleButton> _resChipButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -68,7 +66,11 @@ public sealed partial class WorkshopBrowserWindow
         {
             var doc = _presetsStore.Load();
             _savedPresets = doc.Presets
-                .Select(p => new WorkshopBrowserPresetEntry(p.Id, p.Name, p.Query.ToSearchQuery(doc.RememberQuestionable)))
+                .Select(p => new WorkshopBrowserPresetEntry(
+                    p.Id,
+                    p.Name,
+                    p.Query.ToSearchQuery(doc.RememberQuestionable),
+                    p.Query.CreatorView))
                 .ToList();
         }
         else
@@ -80,10 +82,10 @@ public sealed partial class WorkshopBrowserWindow
         host.Children.Clear();
 
         host.Children.Add(BuildPresetBarSection());
-        host.Children.Add(BuildRatingSection());
+        host.Children.Add(BuildCreatorScopeSection());
         host.Children.Add(BuildTypeSection());
         host.Children.Add(BuildResolutionSection());
-        host.Children.Add(BuildFileSizeSection());
+        host.Children.Add(BuildLocalFiltersSection());
         host.Children.Add(BuildTimeWindowSection());
         host.Children.Add(BuildTriStateTagsSection(UiText.Get("题材标签"), WorkshopFacetCatalog.Genres, defaultExpanded: false));
         host.Children.Add(BuildTriStateTagsSection(UiText.Get("特性标签"), WorkshopFacetCatalog.Traits, defaultExpanded: false));
@@ -111,7 +113,12 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private Border BuildFilterSection(string title, UIElement body, string? badge = null, bool defaultExpanded = true)
+    private Border BuildFilterSection(
+        string title,
+        UIElement body,
+        string? badge = null,
+        bool defaultExpanded = true,
+        FrameworkElement? trailingHeaderElement = null)
     {
         bool expanded = defaultExpanded;
         var chevron = new FontIcon
@@ -138,7 +145,12 @@ public sealed partial class WorkshopBrowserWindow
         };
         Grid.SetColumn(titleBlock, 1);
         headerGrid.Children.Add(titleBlock);
-        if (!string.IsNullOrEmpty(badge))
+        if (trailingHeaderElement is not null)
+        {
+            Grid.SetColumn(trailingHeaderElement, 2);
+            headerGrid.Children.Add(trailingHeaderElement);
+        }
+        else if (!string.IsNullOrEmpty(badge))
         {
             var badgeBorder = new Border
             {
@@ -194,29 +206,6 @@ public sealed partial class WorkshopBrowserWindow
             Padding = new Thickness(0, 4, 0, 6),
             Child = stack
         };
-    }
-
-    private Border BuildRatingSection()
-    {
-        var stack = new StackPanel { Spacing = 4 };
-        _railRatingEveryone = MakeRatingCheck(UiText.Get("全年龄"), WallpaperRatingFilter.Everyone, true);
-        _railRatingQuestionable = MakeRatingCheck(UiText.Get("轻度"), WallpaperRatingFilter.Questionable, false);
-        _railRatingMature = MakeRatingCheck("R-18", WallpaperRatingFilter.Mature, false);
-        _railRatingUnknown = MakeRatingCheck(UiText.Get("未分级"), WallpaperRatingFilter.Unknown, false);
-        stack.Children.Add(_railRatingEveryone);
-        stack.Children.Add(_railRatingQuestionable);
-        stack.Children.Add(_railRatingMature);
-        stack.Children.Add(_railRatingUnknown);
-        stack.Children.Add(new TextBlock { Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18），本地「大尺度」按 R-18 映射；取消勾选立刻移出视图。"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = _textSecondaryBrush });
-        return BuildFilterSection(UiText.Get("工坊分级（官方 3 档）"), stack);
-    }
-
-    private CheckBox MakeRatingCheck(string label, WallpaperRatingFilter flag, bool initial)
-    {
-        var cb = new CheckBox { Content = label, IsChecked = initial, MinWidth = 0, FontSize = 12 };
-        cb.Checked += (_, _) => OnRatingCheckChanged(cb, flag, true);
-        cb.Unchecked += (_, _) => OnRatingCheckChanged(cb, flag, false);
-        return cb;
     }
 
     private Border BuildTypeSection()
@@ -369,9 +358,19 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
-    private Border BuildFileSizeSection()
+    private Border BuildLocalFiltersSection()
     {
-        var stack = new StackPanel { Spacing = 6 };
+        var stack = new StackPanel { Spacing = 8 };
+
+        _hideInstalledRailTile = new ToggleTileCard(
+            UiText.Get("隐藏已在库中"),
+            defaultValue: false,
+            initialValue: _hideLocallyInstalled,
+            _glassControls,
+            spanTwoColumns: true);
+        _hideInstalledRailTile.Toggled += on => SetHideLocallyInstalled(on);
+        stack.Children.Add(_hideInstalledRailTile);
+
         _sizePresetCombo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -417,7 +416,7 @@ public sealed partial class WorkshopBrowserWindow
         rangeGrid.Children.Add(_customMaxMbBox);
         stack.Children.Add(rangeGrid);
 
-        return BuildFilterSection(UiText.Get("文件大小"), stack, UiText.Get("本地筛选"), defaultExpanded: false);
+        return BuildFilterSection(UiText.Get("本地筛选"), stack, defaultExpanded: true);
     }
 
     private void CustomSizeBox_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -635,7 +634,11 @@ public sealed partial class WorkshopBrowserWindow
         if (_presetsStore is null) return;
         var doc = _presetsStore.GetSnapshot();
         _savedPresets = doc.Presets
-            .Select(p => new WorkshopBrowserPresetEntry(p.Id, p.Name, p.Query.ToSearchQuery(doc.RememberQuestionable)))
+            .Select(p => new WorkshopBrowserPresetEntry(
+                p.Id,
+                p.Name,
+                p.Query.ToSearchQuery(doc.RememberQuestionable),
+                p.Query.CreatorView))
             .ToList();
     }
 
@@ -671,181 +674,7 @@ public sealed partial class WorkshopBrowserWindow
         return new WorkshopDateRange(after, before);
     }
 
-    private void OnRatingCheckChanged(CheckBox source, WallpaperRatingFilter flag, bool isChecked)
-    {
-        if (_suppressUiEvents || _isClosed) return;
-        var next = isChecked ? (_ratingFilter | flag) : (_ratingFilter & ~flag);
-        if (next == WallpaperRatingFilter.None)
-            next = WallpaperRatingFilter.Everyone;
-        SetRatingFilterImmediate(next);
-    }
-
-    internal void ResetToSafeEveryoneOnly()
-    {
-        _maskSensitive = true;
-        PrivacyBlurToggle.IsChecked = true;
-        if (_isHidden)
-        {
-            _suppressUiEvents = true;
-            try
-            {
-                _ratingFilter = WallpaperRatingFilter.Everyone;
-                SyncRatingCheckboxes();
-            }
-            finally { _suppressUiEvents = false; }
-            UpdateRatingSafetyPill();
-            return;
-        }
-        SetRatingFilterImmediate(WallpaperRatingFilter.Everyone);
-        _options.ShowToast?.Invoke(UiText.Get("公共场合模式（仅全年龄）"), UiText.Get("仅显示全年龄壁纸，已清除其他分级结果。"));
-    }
-
-    private void ResetSafeGButton_Click(object sender, RoutedEventArgs e)
-    {
-        RatingSafetyFlyout.Hide();
-        ResetToSafeEveryoneOnly();
-    }
-
-    private void SetRatingFilterImmediate(WallpaperRatingFilter next)
-    {
-        var rev = WorkshopBrowseSessionHelper.ApplyRatingRevocation(
-            _ratingFilter,
-            next,
-            _rawPageItems,
-            _selectedItems,
-            _activeDetailItem);
-
-        _ratingFilter = rev.EffectiveFilter;
-        SyncRatingCheckboxes();
-        UpdateRatingSafetyPill();
-
-        // Hard anti-NSFW-leak rule: immediately detach live images, remove items/selection/detail,
-        // rebuild visible list, and ONLY THEN dispose underlying GIF streams (prevents 0xc000027b).
-        if (rev.RemovedIds.Length > 0)
-            DetachPreviewElements(rev.RemovedIds);
-        if (rev.ShouldCloseDetail)
-            CloseDetailDrawer();
-
-        RebuildVisibleItems();
-        if (rev.RemovedIds.Length > 0)
-            PurgePreviewEntries(rev.RemovedIds);
-        UpdateSelectionSummary();
-
-        if (rev.Widened)
-            _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
-    }
-
-    private void SyncRatingCheckboxes()
-    {
-        _suppressUiEvents = true;
-        try
-        {
-            bool g = (_ratingFilter & WallpaperRatingFilter.Everyone) != 0;
-            bool pg = (_ratingFilter & WallpaperRatingFilter.Questionable) != 0;
-            bool r18 = (_ratingFilter & WallpaperRatingFilter.Mature) != 0;
-            bool unk = (_ratingFilter & WallpaperRatingFilter.Unknown) != 0;
-
-            FlyoutRatingEveryone.IsChecked = g;
-            FlyoutRatingQuestionable.IsChecked = pg;
-            FlyoutRatingMature.IsChecked = r18;
-            FlyoutRatingUnknown.IsChecked = unk;
-            if (_railRatingEveryone is not null) _railRatingEveryone.IsChecked = g;
-            if (_railRatingQuestionable is not null) _railRatingQuestionable.IsChecked = pg;
-            if (_railRatingMature is not null) _railRatingMature.IsChecked = r18;
-            if (_railRatingUnknown is not null) _railRatingUnknown.IsChecked = unk;
-        }
-        finally
-        {
-            _suppressUiEvents = false;
-        }
-    }
-
-    private void UpdateRatingSafetyPill()
-    {
-        bool hasG = (_ratingFilter & WallpaperRatingFilter.Everyone) != 0;
-        bool hasPg = (_ratingFilter & WallpaperRatingFilter.Questionable) != 0;
-        bool hasR18 = (_ratingFilter & WallpaperRatingFilter.Mature) != 0;
-        bool hasUnk = (_ratingFilter & WallpaperRatingFilter.Unknown) != 0;
-
-        RatingSafetyLabel.Text = (hasG && hasPg && hasR18 && hasUnk) ? UiText.Get("全分级")
-            : hasR18 ? UiText.Get("含 R-18")
-            : hasPg ? UiText.Get("含轻度")
-            : hasUnk ? UiText.Get("含未分级")
-            : UiText.Get("仅全年龄");
-        RatingSafetyPillButton.Background = _pillBgBrush;
-        RatingSafetyPillButton.Foreground = _textPrimaryBrush;
-        RatingSafetyPillButton.BorderBrush = _pillBorderBrush;
-    }
-
-    private string? _lastActiveFilterChipsSignature;
-
-    private void RenderActiveFilterChips()
-    {
-        string sig = _selectedTypes.Count == 0
-            && _includedTags.Count == 0
-            && _excludedTags.Count == 0
-            && _selectedResolutionTags.Count == 0
-            && _maxSizeBytes is not > 0
-            && _selectedDateWindowDays <= 0
-            ? ""
-            : string.Join("|",
-                string.Join(",", _selectedTypes),
-                string.Join(",", _includedTags),
-                string.Join(",", _excludedTags),
-                string.Join(",", _selectedResolutionTags),
-                _maxSizeBytes?.ToString(CultureInfo.InvariantCulture) ?? "",
-                _selectedDateWindowDays.ToString(CultureInfo.InvariantCulture));
-        if (string.Equals(_lastActiveFilterChipsSignature, sig, StringComparison.Ordinal))
-            return;
-        _lastActiveFilterChipsSignature = sig;
-
-        ActiveChipsHost.Children.Clear();
-        if (sig.Length == 0)
-        {
-            ActiveChipsScroll.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        void AddChip(string text, Action onRemove)
-        {
-            var btn = new Button
-            {
-                Style = (Style)Root.Resources["WsChipButtonStyle"],
-                Background = _panelSubtleBrush,
-                BorderBrush = _borderHairlineBrush,
-                Foreground = _textPrimaryBrush,
-                Content = $"{text}  ×"
-            };
-            btn.Click += (_, _) => onRemove();
-            ActiveChipsHost.Children.Add(btn);
-        }
-
-        foreach (string type in _selectedTypes.ToArray())
-            AddChip(LocalizedTypeName(type), () => { _selectedTypes.Remove(type); if (_typeChecks.TryGetValue(type, out var cb)) { _suppressUiEvents = true; cb.IsChecked = false; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
-        foreach (string tag in _includedTags.ToArray())
-            AddChip($"+ {WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish)}", () => { _includedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
-        foreach (string tag in _excludedTags.ToArray())
-            AddChip($"− {WorkshopFacetCatalog.GetDisplayName(tag, !UiText.IsEnglish)}", () => { _excludedTags.Remove(tag); UpdateTagButtonVisual(tag); _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
-        foreach (string res in _selectedResolutionTags.ToArray())
-            AddChip(WorkshopFacetCatalog.GetDisplayName(res, !UiText.IsEnglish), () =>
-            {
-                _selectedResolutionTags.Remove(res);
-                _suppressUiEvents = true;
-                if (_resChipButtons.TryGetValue(res, out var tb)) tb.IsChecked = false;
-                if (_primaryMonitorMatchBtn is not null && string.Equals(res, _primaryMonitorTag, StringComparison.OrdinalIgnoreCase))
-                    _primaryMonitorMatchBtn.IsChecked = false;
-                _suppressUiEvents = false;
-                _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
-            });
-        if (_maxSizeBytes is > 0)
-            AddChip($"≤ {Math.Round(_maxSizeBytes.Value / (1024.0 * 1024.0))} MB", () => { _maxSizeBytes = null; if (_sizePresetCombo is not null) { _suppressUiEvents = true; _sizePresetCombo.SelectedIndex = 0; _suppressUiEvents = false; } RebuildVisibleItems(); });
-        if (_selectedDateWindowDays > 0)
-            AddChip(UiText.Format($"近 {_selectedDateWindowDays} 天发布"), () => { _selectedDateWindowDays = 0; if (_dateWindowCombo is not null) { _suppressUiEvents = true; _dateWindowCombo.SelectedIndex = 0; _suppressUiEvents = false; } _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true); });
-
-        ActiveChipsScroll.Visibility = ActiveChipsHost.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void ApplyQueryStateToUi(WorkshopSearchQuery q, bool preserveStricterRating)
+    private void ApplyQueryStateToUi(WorkshopSearchQuery q, bool preserveStricterRating, WorkshopCreatorViewMode? restoredViewMode = null)
     {
         _suppressUiEvents = true;
         try
@@ -916,7 +745,7 @@ public sealed partial class WorkshopBrowserWindow
                 _customMaxMbBox.Text = _maxSizeBytes is > 0 ? Math.Round(_maxSizeBytes.Value / (1024.0 * 1024.0)).ToString(CultureInfo.InvariantCulture) : "";
 
             _hideLocallyInstalled = q.HideLocallyInstalled;
-            HideInstalledToggle.IsChecked = _hideLocallyInstalled;
+            if (_hideInstalledRailTile is not null) _hideInstalledRailTile.IsOn = _hideLocallyInstalled;
             SearchInput.Text = WorkshopSsrParser.BuildCombinedSearchText(q.SearchText, q.ExcludedTerms);
             _selectedTypes.Clear();
             foreach (string t in q.WallpaperTypes) _selectedTypes.Add(t);
@@ -930,8 +759,9 @@ public sealed partial class WorkshopBrowserWindow
 
             _ratingFilter = WorkshopBrowseSessionHelper.ClampRestoredRating(
                 _ratingFilter, q.RatingFilter, preserveStricterRating);
-            SyncRatingCheckboxes();
+            SyncRatingTiles();
             UpdateRatingSafetyPill();
+            ApplyCreatorScopeFromQuery(q, restoredViewMode);
         }
         finally
         {
@@ -949,6 +779,10 @@ public sealed partial class WorkshopBrowserWindow
             _currentAuthorName = null;
             _currentCollectionId = 0;
             _currentCollectionTitle = null;
+            _scopedCreators.Clear();
+            _knownAuthorMaxPages.Clear();
+            _workScopeEnabled = false;
+            _lastMultiCreatorPage = null;
             _selectedTypes.Clear();
             foreach (var cb in _typeChecks.Values) cb.IsChecked = false;
             _includedTags.Clear();
@@ -973,10 +807,11 @@ public sealed partial class WorkshopBrowserWindow
             if (_createdAfterPicker is not null) _createdAfterPicker.SelectedDate = null;
             if (_createdBeforePicker is not null) _createdBeforePicker.SelectedDate = null;
             _hideLocallyInstalled = false;
-            HideInstalledToggle.IsChecked = false;
+            if (_hideInstalledRailTile is not null) _hideInstalledRailTile.IsOn = false;
             _ratingFilter = WallpaperRatingFilter.Everyone;
-            SyncRatingCheckboxes();
+            SyncRatingTiles();
             UpdateRatingSafetyPill();
+            RefreshCreatorScopeSurfaces();
         }
         finally
         {

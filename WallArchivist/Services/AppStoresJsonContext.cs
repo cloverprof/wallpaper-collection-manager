@@ -29,6 +29,7 @@ namespace WallArchivist.Services;
 [JsonSerializable(typeof(PersonalDataVaultService.BilibiliHarvestHistoryPayload))]
 [JsonSerializable(typeof(PersonalDataVaultService.RandomDeckHistoryPayload))]
 [JsonSerializable(typeof(WorkshopFilterPresetsDocument))]
+[JsonSerializable(typeof(WorkshopCreatorBookDocument))]
 [JsonSerializable(typeof(WallpaperHdExportPreferences))]
 [JsonSerializable(typeof(WallpaperNamingPresetsDocument))]
 [JsonSerializable(typeof(WallpaperFxStore.PersistedFxDocument))]

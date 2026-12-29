@@ -49,6 +49,52 @@ public partial class MainViewModel
         return null;
     }
 
+    internal IReadOnlyList<(ulong Id, string Name, int LocalCount)> EnumerateWorkshopCreators()
+    {
+        var counts = new Dictionary<ulong, int>();
+        var names = new Dictionary<ulong, string>();
+
+        foreach (var kv in _workshopCache.Names)
+        {
+            if (ulong.TryParse(kv.Key, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) && id != 0)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Value))
+                    names[id] = kv.Value.Trim();
+            }
+        }
+
+        if (_classificationIndex is { } index)
+        {
+            var keys = _wallpapersSnapshot
+                .Select(static w => w.ProjectJsonPath)
+                .Where(static p => !string.IsNullOrEmpty(p))
+                .Cast<string>();
+            var options = index.Options(Classification.FacetKind.Author, keys, [], limit: int.MaxValue);
+            for (int i = 0; i < options.Count; i++)
+            {
+                var opt = options[i];
+                if (ulong.TryParse(opt.Key.Id, NumberStyles.None, CultureInfo.InvariantCulture, out ulong id) && id != 0)
+                {
+                    counts[id] = opt.Count;
+                    if (!names.ContainsKey(id) && !string.IsNullOrWhiteSpace(opt.Name))
+                        names[id] = opt.Name.Trim();
+                }
+            }
+        }
+
+        var list = new List<(ulong Id, string Name, int LocalCount)>(Math.Max(counts.Count, names.Count));
+        var allIds = new HashSet<ulong>(counts.Keys);
+        foreach (ulong id in names.Keys) allIds.Add(id);
+        foreach (ulong id in allIds)
+        {
+            counts.TryGetValue(id, out int count);
+            names.TryGetValue(id, out string? name);
+            if (count == 0 && string.IsNullOrWhiteSpace(name)) continue;
+            list.Add((id, name ?? "", count));
+        }
+        return list;
+    }
+
     internal void UnmarkRemovedWorkshopIds(IEnumerable<ulong> workshopIds)
     {
         if (_removedWorkshopProjects.Count == 0) return;

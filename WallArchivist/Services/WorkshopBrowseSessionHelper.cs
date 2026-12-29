@@ -49,6 +49,7 @@ internal sealed class WorkshopBrowseHistoryStack
             _entries[_index] = current with { ScrollOffset = currentScrollOffset };
             bool sameContext = current.Mode == query.Mode
                 && current.Query.AuthorSteamId == query.AuthorSteamId
+                && AuthorIdsEqual(current.Query.AuthorSteamIds, query.AuthorSteamIds)
                 && current.Query.CollectionId == query.CollectionId
                 && string.Equals(current.Query.SearchText, query.SearchText, StringComparison.Ordinal);
             if (sameContext)
@@ -102,6 +103,18 @@ internal sealed class WorkshopBrowseHistoryStack
         }
 
         _entries[_index] = entry with { ContextName = contextName, Label = updatedLabel };
+        return true;
+    }
+
+    private static bool AuthorIdsEqual(IReadOnlyList<ulong>? a, IReadOnlyList<ulong>? b)
+    {
+        int lenA = a?.Count ?? 0;
+        int lenB = b?.Count ?? 0;
+        if (lenA != lenB) return false;
+        for (int i = 0; i < lenA; i++)
+        {
+            if (a![i] != b![i]) return false;
+        }
         return true;
     }
 
@@ -229,6 +242,7 @@ internal static class WorkshopBrowseSessionHelper
         q.CreatedRange?.AfterUtc?.ToUnixTimeSeconds() ?? 0,
         q.CreatedRange?.BeforeUtc?.ToUnixTimeSeconds() ?? 0,
         q.AuthorSteamId,
+        string.Join(",", q.AuthorSteamIds ?? []),
         q.CollectionId);
 
     public static WorkshopSearchQuery ApplySavedApiKeyCursor(

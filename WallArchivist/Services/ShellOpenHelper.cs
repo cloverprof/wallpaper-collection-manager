@@ -39,4 +39,31 @@ internal static class ShellOpenHelper
             return false;
         }
     }
+
+    internal static bool TryOpenUrl(string? url, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return false;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri.AbsoluteUri,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            errorMessage = ex.Message;
+            Debug.WriteLine($"ShellOpenHelper.TryOpenUrl failed ({uri.AbsoluteUri}): {ex.Message}");
+            return false;
+        }
+    }
 }

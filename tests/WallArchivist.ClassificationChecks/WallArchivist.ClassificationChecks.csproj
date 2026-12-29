@@ -131,6 +131,10 @@
     <Compile Include="..\..\WallArchivist\Services\WorkshopOnlineAliasClient.cs" Link="WorkshopOnlineAliasClient.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopOnlineAliasClient.Parsers.cs" Link="WorkshopOnlineAliasClient.Parsers.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopMultiAliasSearchCoordinator.cs" Link="WorkshopMultiAliasSearchCoordinator.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopResultMerge.cs" Link="WorkshopResultMerge.cs" />
+    <Compile Include="..\..\WallArchivist\Services\SquareGridMath.cs" Link="SquareGridMath.cs" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopCreator*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="..\..\WallArchivist\Services\WorkshopMultiCreator*.cs" Link="%(Filename)%(Extension)" />
     <Content Include="..\..\WallArchivist\Assets\WorkshopAliasPack.json.gz" Link="Assets\WorkshopAliasPack.json.gz" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\..\WallArchivist\Services\PresetBarModel.cs" Link="PresetBarModel.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidatePresets.cs" Link="BilibiliCandidatePresets.cs" />

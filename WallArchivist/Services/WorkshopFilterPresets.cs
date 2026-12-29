@@ -28,6 +28,8 @@ internal sealed record WorkshopPersistedSearchQuery
     public WorkshopDateRange? UpdatedRange { get; set; }
     public WorkshopBrowseMode Mode { get; set; } = WorkshopBrowseMode.Items;
     public ulong AuthorSteamId { get; set; }
+    public ulong[] AuthorSteamIds { get; set; } = [];
+    public WorkshopCreatorViewMode CreatorView { get; set; } = WorkshopCreatorViewMode.Folders;
     public ulong CollectionId { get; set; }
     public bool HideLocallyInstalled { get; set; }
 
@@ -52,6 +54,7 @@ internal sealed record WorkshopPersistedSearchQuery
         UpdatedRange = UpdatedRange,
         Mode = Enum.IsDefined(Mode) ? Mode : WorkshopBrowseMode.Items,
         AuthorSteamId = AuthorSteamId,
+        AuthorSteamIds = NormalizeAuthorIds(AuthorSteamIds),
         CollectionId = CollectionId,
         Page = 1u,
         HideLocallyInstalled = HideLocallyInstalled,
@@ -60,7 +63,8 @@ internal sealed record WorkshopPersistedSearchQuery
 
     public static WorkshopPersistedSearchQuery FromSearchQuery(
         WorkshopSearchQuery query,
-        bool allowRememberQuestionable) => new()
+        bool allowRememberQuestionable,
+        WorkshopCreatorViewMode creatorView = WorkshopCreatorViewMode.Folders) => new()
     {
         SearchText = (query.SearchText ?? "").Trim(),
         ExcludedTerms = NormalizeStrings(query.ExcludedTerms),
@@ -81,9 +85,15 @@ internal sealed record WorkshopPersistedSearchQuery
         UpdatedRange = query.UpdatedRange is { IsRestricted: true } ur ? ur : null,
         Mode = Enum.IsDefined(query.Mode) ? query.Mode : WorkshopBrowseMode.Items,
         AuthorSteamId = query.AuthorSteamId,
+        AuthorSteamIds = NormalizeAuthorIds(query.AuthorSteamIds),
+        CreatorView = Enum.IsDefined(creatorView) ? creatorView : WorkshopCreatorViewMode.Folders,
         CollectionId = query.CollectionId,
         HideLocallyInstalled = query.HideLocallyInstalled
     };
+
+    internal static ulong[] NormalizeAuthorIds(IReadOnlyList<ulong>? ids) =>
+        ids is not { Count: > 0 } ? []
+        : ids.Where(static id => id != 0).Distinct().Take(WorkshopCreatorInputParser.MaxCreatorScope).ToArray();
 
     private static string[] NormalizeStrings(IReadOnlyList<string>? values)
     {
@@ -110,6 +120,8 @@ internal sealed record WorkshopPersistedSearchQuery
             && TrendDays == other.TrendDays
             && Mode == other.Mode
             && AuthorSteamId == other.AuthorSteamId
+            && AuthorIdsEqual(AuthorSteamIds, other.AuthorSteamIds)
+            && CreatorView == other.CreatorView
             && CollectionId == other.CollectionId
             && HideLocallyInstalled == other.HideLocallyInstalled
             && SetEq(ExcludedTerms, other.ExcludedTerms)
@@ -123,6 +135,9 @@ internal sealed record WorkshopPersistedSearchQuery
             && UpdatedRange == other.UpdatedRange
             && ResolutionEquals(Resolution, other.Resolution);
     }
+
+    private static bool AuthorIdsEqual(ulong[]? a, ulong[]? b) =>
+        NormalizeAuthorIds(a).AsSpan().SequenceEqual(NormalizeAuthorIds(b));
 
     private static bool TagGroupsEqual(string[][]? a, string[][]? b)
     {
@@ -188,7 +203,9 @@ internal sealed record WorkshopLastBrowseState(
     WorkshopBrowseSort Sort = WorkshopBrowseSort.TrendingWeek,
     string[]? RequiredTags = null,
     string[]? ExcludedTags = null,
-    bool HideLocallyInstalled = false)
+    bool HideLocallyInstalled = false,
+    ulong[]? AuthorSteamIds = null,
+    WorkshopCreatorViewMode CreatorView = WorkshopCreatorViewMode.Folders)
 {
     public WorkshopLastBrowseState Normalize()
     {
@@ -211,7 +228,9 @@ internal sealed record WorkshopLastBrowseState(
             Sort: Enum.IsDefined(Sort) ? Sort : WorkshopBrowseSort.TrendingWeek,
             RequiredTags: req,
             ExcludedTags: excl,
-            HideLocallyInstalled: HideLocallyInstalled);
+            HideLocallyInstalled: HideLocallyInstalled,
+            AuthorSteamIds: WorkshopPersistedSearchQuery.NormalizeAuthorIds(AuthorSteamIds),
+            CreatorView: Enum.IsDefined(CreatorView) ? CreatorView : WorkshopCreatorViewMode.Folders);
     }
 }
 
@@ -337,7 +356,8 @@ internal sealed class WorkshopFilterPresetsStore
     public WorkshopFilterPreset UpsertPreset(
         string name,
         WorkshopSearchQuery query,
-        bool? allowRememberQuestionable = null)
+        bool? allowRememberQuestionable = null,
+        WorkshopCreatorViewMode creatorView = WorkshopCreatorViewMode.Folders)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(query);
@@ -350,7 +370,7 @@ internal sealed class WorkshopFilterPresetsStore
         {
             // Fail closed: callers cannot override a disabled store-level RememberQuestionable setting.
             bool rememberQ = _document.RememberQuestionable && (allowRememberQuestionable ?? true);
-            var persisted = WorkshopPersistedSearchQuery.FromSearchQuery(query, rememberQ);
+            var persisted = WorkshopPersistedSearchQuery.FromSearchQuery(query, rememberQ, creatorView);
             var list = _document.Presets.ToList();
             int existingIdx = list.FindIndex(p => string.Equals(p.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
             string id = existingIdx >= 0 ? list[existingIdx].Id : Guid.NewGuid().ToString("N");
@@ -374,7 +394,8 @@ internal sealed class WorkshopFilterPresetsStore
     public WorkshopFilterPreset? OverwritePreset(
         string idOrName,
         WorkshopSearchQuery query,
-        bool? allowRememberQuestionable = null)
+        bool? allowRememberQuestionable = null,
+        WorkshopCreatorViewMode creatorView = WorkshopCreatorViewMode.Folders)
     {
         ArgumentNullException.ThrowIfNull(query);
         if (string.IsNullOrWhiteSpace(idOrName)) return null;
@@ -385,7 +406,7 @@ internal sealed class WorkshopFilterPresetsStore
         {
             // Fail closed: callers cannot override a disabled store-level RememberQuestionable setting.
             bool rememberQ = _document.RememberQuestionable && (allowRememberQuestionable ?? true);
-            var persisted = WorkshopPersistedSearchQuery.FromSearchQuery(query, rememberQ);
+            var persisted = WorkshopPersistedSearchQuery.FromSearchQuery(query, rememberQ, creatorView);
             var list = _document.Presets.ToList();
             int idx = list.FindIndex(p =>
                 string.Equals(p.Id, idOrName, StringComparison.OrdinalIgnoreCase)
@@ -435,13 +456,17 @@ internal sealed class WorkshopFilterPresetsStore
         IEnumerable<string>? requiredTags,
         IEnumerable<string>? excludedTags,
         bool hideLocallyInstalled,
-        string? activePresetId = null)
+        string? activePresetId = null,
+        IReadOnlyList<ulong>? authorSteamIds = null,
+        WorkshopCreatorViewMode creatorView = WorkshopCreatorViewMode.Folders)
     {
         var state = new WorkshopLastBrowseState(
             Sort: sort,
             RequiredTags: requiredTags?.ToArray() ?? [],
             ExcludedTags: excludedTags?.ToArray() ?? [],
-            HideLocallyInstalled: hideLocallyInstalled).Normalize();
+            HideLocallyInstalled: hideLocallyInstalled,
+            AuthorSteamIds: WorkshopPersistedSearchQuery.NormalizeAuthorIds(authorSteamIds),
+            CreatorView: creatorView).Normalize();
 
         lock (_gate)
         {

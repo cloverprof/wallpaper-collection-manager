@@ -15,7 +15,7 @@ internal sealed class WorkshopCache
     public Dictionary<string, string> Names { get; set; } = new(StringComparer.Ordinal);
 }
 
-internal static class SteamWorkshopCatalog
+internal static partial class SteamWorkshopCatalog
 {
     private static readonly Uri DetailsUrl = new("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/");
     private static readonly HttpClient SystemClient = CreateClient(useProxy: true);
@@ -50,6 +50,20 @@ internal static class SteamWorkshopCatalog
         }
         creatorName = null;
         return false;
+    }
+
+    public static (ulong Id, string Name)[] SnapshotSessionAuthors(int max = 8192)
+    {
+        if (max <= 0 || SessionAuthorNames.IsEmpty) return [];
+        int cap = Math.Min(max, SessionAuthorNames.Count);
+        var list = new List<(ulong Id, string Name)>(cap);
+        foreach (var kv in SessionAuthorNames)
+        {
+            if (kv.Key != 0 && !string.IsNullOrWhiteSpace(kv.Value))
+                list.Add((kv.Key, kv.Value));
+            if (list.Count >= max) break;
+        }
+        return list.ToArray();
     }
 
     public static async Task<string?> LookupAuthorNameAsync(ulong ownerSteamId, CancellationToken ct)

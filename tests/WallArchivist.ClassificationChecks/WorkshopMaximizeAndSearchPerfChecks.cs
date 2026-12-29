@@ -120,6 +120,7 @@ internal static class WorkshopMaximizeAndSearchPerfChecks
         string wsCoverCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CoverLoader.cs"));
         string wsModelsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CardModels.cs"));
         string wsFiltersCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
+        string wsHeaderCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.ResultsHeader.cs"));
         string mainWsCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.WorkshopSubscribe.cs"));
         string materialHelperCs = File.ReadAllText(Path.Combine(viewsDir, "WindowMaterialHelper.cs"));
         string desktopGlassCs = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));
@@ -133,12 +134,12 @@ internal static class WorkshopMaximizeAndSearchPerfChecks
             && wsCoverCs.Contains("private void PumpPendingStaticSurfaceBindsOnUiThread()", StringComparison.Ordinal),
             "WorkshopFreezeFix: CoverLoader replaces SoftwareBitmapSource with synchronous WriteableBitmap.CopyToBuffer (eliminates RO_E_CLOSED 0xC000027B)");
 
-        // 2. Coalesced resize layout + idempotent UniformGridLayout MinItemWidth/MaximumRowsOrColumns updates (zero layout cycle).
+        // 2. Coalesced resize layout + atomic deterministic FixedSquareGridLayout geometry updates (zero layout cycle).
         check(wsXamlCs.Contains("ScheduleLayoutSync();", StringComparison.Ordinal)
             && wsXamlCs.Contains("IsWindowMinimized()", StringComparison.Ordinal)
             && wsVisCs.Contains("ScheduleLayoutSync();", StringComparison.Ordinal)
-            && wsVisCs.Contains("CardsGridLayout.MinItemWidth = itemWidth;", StringComparison.Ordinal),
-            "WorkshopFreezeFix: Resize handlers coalesce via ScheduleLayoutSync(), skip when minimized, and keep UniformGridLayout MinItemWidth consistent");
+            && wsVisCs.Contains("_cardsLayout.SetGeometry(", StringComparison.Ordinal),
+            "WorkshopFreezeFix/v15: Resize handlers coalesce via ScheduleLayoutSync(), skip when minimized, and update FixedSquareGridLayout atomically");
 
         // 3. Independent taskbar identity + Maximize -> MainWindow auto-minimize / restore coordination.
         check(wsXamlCs.Contains("\"WallArchivist.WorkshopBrowser\"", StringComparison.Ordinal)
@@ -164,7 +165,7 @@ internal static class WorkshopMaximizeAndSearchPerfChecks
             && wsAliasesCs.Contains("WorkCharactersOverflowFlyout.Opening -= OnWorkCharactersOverflowFlyoutOpening;", StringComparison.Ordinal)
             && wsAliasesCs.Contains("_lastAliasStripRenderKey", StringComparison.Ordinal)
             && !wsAliasesCs.Contains("if (warmPackReady)", StringComparison.Ordinal)
-            && wsFiltersCs.Contains("_lastActiveFilterChipsSignature", StringComparison.Ordinal)
+            && wsHeaderCs.Contains("_lastActiveFilterChipsSignature", StringComparison.Ordinal)
             && wsCardsCs.Contains("holder.LastTitleTip", StringComparison.Ordinal)
             && wsCardsCs.Contains("holder.LastQuickActionName", StringComparison.Ordinal),
             "WorkshopSearchPerf: Typing alias debounce + always off-thread resolve + lazy overflow flyout + render dedup + off-thread disk/DPAPI + cached card tooltips wired");

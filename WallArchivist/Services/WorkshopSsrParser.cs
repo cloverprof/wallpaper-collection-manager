@@ -17,6 +17,7 @@ internal static class WorkshopSsrParser
 {
     public const uint AppId = 431960u;
     public const int WorkshopFileTypeCollection = 2;
+    public const string PrivateProfileEchoSentinel = "__private_profile__";
     public static readonly TimeSpan DefaultRateLimitBackoff = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan MaxRateLimitBackoff = TimeSpan.FromSeconds(300);
 
@@ -148,12 +149,21 @@ internal static class WorkshopSsrParser
         return BuildBrowseUrl(query, out _, out _);
     }
 
+    public static bool IsPrivateProfileHtml(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return false;
+        return html.Contains("profile_private_info", StringComparison.OrdinalIgnoreCase)
+            || html.Contains("This profile is private", StringComparison.OrdinalIgnoreCase)
+            || html.Contains("该个人资料是私密的", StringComparison.Ordinal);
+    }
+
     public static string BuildBrowseUrl(
         WorkshopSearchQuery query,
         out WorkshopDowngradeReason downgradeReasons,
         out string? downgradeNotice)
     {
         ArgumentNullException.ThrowIfNull(query);
+        Debug.Assert(query.Mode != WorkshopBrowseMode.MultiAuthor, "MultiAuthor mode must be fanned out by WorkshopMultiCreatorSearchCoordinator.");
         downgradeReasons = WorkshopDowngradeReason.None;
         var notes = new List<string>(3);
 
@@ -404,6 +414,17 @@ internal static class WorkshopSsrParser
 
         if (totalMatching == 0 && cards.Count > 0)
             totalMatching = (uint)cards.Count;
+
+        if (cards.Count == 0 && IsPrivateProfileHtml(html))
+        {
+            return new(
+                cards,
+                0,
+                HydratedItems: null,
+                IsRecognizedSteamPage: true,
+                IsChallengePage: false,
+                EchoedBrowseSort: PrivateProfileEchoSentinel);
+        }
 
         bool recognizedLegacy = cards.Count > 0
             || totalMatch.Success
@@ -722,6 +743,13 @@ internal static class WorkshopSsrParser
         ref WorkshopDowngradeReason reasons,
         ref string? notice)
     {
+        if (string.Equals(echoedBrowseSort, PrivateProfileEchoSentinel, StringComparison.Ordinal))
+        {
+            reasons |= WorkshopDowngradeReason.AuthorPrivateProfile;
+            notice = string.IsNullOrWhiteSpace(notice) ? "Profile is private." : $"{notice} Profile is private.";
+            return items;
+        }
+
         if (requestedSort != WorkshopBrowseSort.MostFavorited)
             return items;
 

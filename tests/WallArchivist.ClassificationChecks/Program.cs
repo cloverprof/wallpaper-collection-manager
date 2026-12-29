@@ -679,6 +679,7 @@ WallArchivist.ClassificationChecks.V14StatsAndExportUxChecks.Run(Check);
 WallArchivist.ClassificationChecks.V14AppearanceAndTagUxChecks.Run(Check);
 WallArchivist.ClassificationChecks.JsonSourceGenChecks.Run(Check);
 WallArchivist.ClassificationChecks.WorkshopMaximizeAndSearchPerfChecks.Run(Check);
+WallArchivist.ClassificationChecks.WorkshopMultiCreatorChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

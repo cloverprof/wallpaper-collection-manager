@@ -18,6 +18,7 @@ public sealed partial class WorkshopBrowserWindow
     private double? _detailHeroAspect;
     private TextBlock? _detailTitleText;
     private Button? _detailAuthorButton;
+    private Button? _detailAddCreatorButton;
     private Grid? _detailStatsHost;
     private Border? _detailErrorBadge;
     private TextBlock? _detailErrorCodeText;
@@ -145,6 +146,35 @@ public sealed partial class WorkshopBrowserWindow
                 OpenAuthorView(bi.OwnerSteamId, FriendlyAuthor(bi));
         };
 
+        _detailAddCreatorButton = new Button
+        {
+            Width = 32,
+            Height = 32,
+            MinWidth = 32,
+            MinHeight = 32,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            Background = _panelSubtleBrush,
+            BorderBrush = _borderHairlineBrush,
+            Foreground = _textPrimaryBrush,
+            Visibility = Visibility.Collapsed,
+            Content = new FontIcon { Glyph = "\uE710", FontSize = 12 }
+        };
+        NameAction(_detailAddCreatorButton, UiText.Get("加入作者筛选"));
+        _detailAddCreatorButton.Click += (_, _) =>
+        {
+            if (_activeDetailItem is { OwnerSteamId: > 0 } bi)
+                AddScopedCreator(bi.OwnerSteamId, FriendlyAuthor(bi), executeImmediately: true);
+        };
+
+        var authorRow = new Grid { ColumnSpacing = 6 };
+        authorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        authorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        authorRow.Children.Add(_detailAuthorButton);
+        Grid.SetColumn(_detailAddCreatorButton, 1);
+        authorRow.Children.Add(_detailAddCreatorButton);
+
         _detailStatsHost = TwoColumns();
 
         _detailErrorCodeText = new TextBlock
@@ -228,7 +258,7 @@ public sealed partial class WorkshopBrowserWindow
                 heroFrame,
                 extraScroll,
                 _detailTitleText,
-                _detailAuthorButton,
+                authorRow,
                 _detailStatsHost,
                 _detailErrorBadge,
                 _detailDescText,
@@ -268,9 +298,10 @@ public sealed partial class WorkshopBrowserWindow
             Height = 34,
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            Style = (Style)Root.Resources["WsSearchSubmitButtonStyle"],
             Content = UiText.Get("订阅并下载")
         };
+        ApplyPrimaryActionStyleBrushes(_detailPrimaryActionBtn);
         _detailPrimaryActionBtn.Click += (_, _) => OnDetailPrimaryAction();
 
         _detailSecondaryLocalBtn = new Button
@@ -356,6 +387,13 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_detailTitleText is not null) _detailTitleText.Foreground = _textPrimaryBrush;
         if (_detailAuthorButton is not null) _detailAuthorButton.Foreground = _accentBrush;
+        if (_detailAddCreatorButton is not null)
+        {
+            _detailAddCreatorButton.Background = _panelSubtleBrush;
+            _detailAddCreatorButton.BorderBrush = _borderHairlineBrush;
+            _detailAddCreatorButton.Foreground = _textPrimaryBrush;
+        }
+        ApplyPrimaryActionStyleBrushes(_detailPrimaryActionBtn);
         if (_detailDescText is not null) _detailDescText.Foreground = _textSecondaryBrush;
     }
 
@@ -525,6 +563,8 @@ public sealed partial class WorkshopBrowserWindow
             };
             _detailAuthorButton.IsEnabled = item.OwnerSteamId != 0;
             _detailAuthorButton.Visibility = author is not null || item.OwnerSteamId != 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_detailAddCreatorButton is not null)
+                _detailAddCreatorButton.Visibility = item.OwnerSteamId != 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         if (_detailStatsHost is not null)
@@ -648,6 +688,7 @@ public sealed partial class WorkshopBrowserWindow
         HideDetailError();
         if (_detailDescText is not null) _detailDescText.Text = "";
         if (_detailAuthorButton is not null) _detailAuthorButton.Visibility = Visibility.Collapsed;
+        if (_detailAddCreatorButton is not null) _detailAddCreatorButton.Visibility = Visibility.Collapsed;
         if (_detailChildrenSection is not null) _detailChildrenSection.Visibility = Visibility.Collapsed;
         if (_detailPrimaryActionBtn is not null) _detailPrimaryActionBtn.IsEnabled = false;
         if (_detailCopyShareBtn is not null) _detailCopyShareBtn.IsEnabled = false;
