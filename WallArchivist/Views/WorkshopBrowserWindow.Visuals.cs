@@ -126,21 +126,30 @@ public sealed partial class WorkshopBrowserWindow
     private void CardsRepeater_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         double width = e.NewSize.Width;
-        if (_isClosed || width < 1 || Math.Abs(width - e.PreviousSize.Width) < 0.5) return;
-        UpdateCardGridLayout(width);
+        if (IsClosingOrHidden || width < 1 || Math.Abs(width - e.PreviousSize.Width) < 0.5) return;
+        ScheduleLayoutSync();
     }
 
     private void UpdateCardGridLayout(double width)
     {
-        if (_isClosed || width < 1) return;
+        if (IsClosingOrHidden || width < 1) return;
         double targetWidth = _isCompactDensity ? CompactCardWidth : ComfortableCardWidth;
         double gap = _isCompactDensity ? 8 : 10;
-        CardsGridLayout.MinColumnSpacing = gap;
-        CardsGridLayout.MinRowSpacing = gap;
         int columns = Math.Max(1, (int)((width + gap) / (targetWidth + gap)));
         double cellWidth = (width + gap) / columns - gap;
-        CardsGridLayout.MaximumRowsOrColumns = columns;
-        CardsGridLayout.MinItemHeight = Math.Round(cellWidth - 2) + CardCaptionHeight + 2;
+        double itemWidth = Math.Max(120, Math.Floor(cellWidth));
+        double itemHeight = Math.Round(cellWidth - 2) + CardCaptionHeight + 2;
+
+        if (Math.Abs(CardsGridLayout.MinColumnSpacing - gap) >= 0.5)
+            CardsGridLayout.MinColumnSpacing = gap;
+        if (Math.Abs(CardsGridLayout.MinRowSpacing - gap) >= 0.5)
+            CardsGridLayout.MinRowSpacing = gap;
+        if (CardsGridLayout.MaximumRowsOrColumns != columns)
+            CardsGridLayout.MaximumRowsOrColumns = columns;
+        if (Math.Abs(CardsGridLayout.MinItemWidth - itemWidth) >= 0.5)
+            CardsGridLayout.MinItemWidth = itemWidth;
+        if (Math.Abs(CardsGridLayout.MinItemHeight - itemHeight) >= 0.5)
+            CardsGridLayout.MinItemHeight = itemHeight;
     }
 
     private void DensityToggleButton_Click(object sender, RoutedEventArgs e)

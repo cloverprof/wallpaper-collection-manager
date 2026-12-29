@@ -777,9 +777,35 @@ public sealed partial class WorkshopBrowserWindow
         RatingSafetyPillButton.BorderBrush = _pillBorderBrush;
     }
 
+    private string? _lastActiveFilterChipsSignature;
+
     private void RenderActiveFilterChips()
     {
+        string sig = _selectedTypes.Count == 0
+            && _includedTags.Count == 0
+            && _excludedTags.Count == 0
+            && _selectedResolutionTags.Count == 0
+            && _maxSizeBytes is not > 0
+            && _selectedDateWindowDays <= 0
+            ? ""
+            : string.Join("|",
+                string.Join(",", _selectedTypes),
+                string.Join(",", _includedTags),
+                string.Join(",", _excludedTags),
+                string.Join(",", _selectedResolutionTags),
+                _maxSizeBytes?.ToString(CultureInfo.InvariantCulture) ?? "",
+                _selectedDateWindowDays.ToString(CultureInfo.InvariantCulture));
+        if (string.Equals(_lastActiveFilterChipsSignature, sig, StringComparison.Ordinal))
+            return;
+        _lastActiveFilterChipsSignature = sig;
+
         ActiveChipsHost.Children.Clear();
+        if (sig.Length == 0)
+        {
+            ActiveChipsScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         void AddChip(string text, Action onRemove)
         {
             var btn = new Button

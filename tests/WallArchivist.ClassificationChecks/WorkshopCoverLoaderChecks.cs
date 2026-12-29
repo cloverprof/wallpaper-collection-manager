@@ -525,17 +525,19 @@ internal static class WorkshopCoverLoaderChecks
             && !coverLoaderSrc.Contains("DispatcherQueueTimer", StringComparison.Ordinal),
             "v1.3 MemoryGate §4B: Zero retry timers in WorkshopCoverRetryPolicy, Downloader, and CoverLoader");
 
-        // 3. Static cover pipeline uses off-thread BitmapDecoder + IsGifFrameNearlyBlankAsync -> SoftwareBitmapSource + PinPreview + CTS disposal.
+        // 3. Static cover pipeline uses off-thread BitmapDecoder + IsGifFrameNearlyBlankAsync -> WriteableBitmap.CopyToBuffer (zero SoftwareBitmapSource RO_E_CLOSED) + PinPreview + CTS disposal.
         check(coverLoaderSrc.Contains("BitmapDecoder.CreateAsync", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("IsGifFrameNearlyBlankAsync", StringComparison.Ordinal)
-            && coverLoaderSrc.Contains("new SoftwareBitmapSource()", StringComparison.Ordinal)
+            && coverLoaderSrc.Contains("new WriteableBitmap(", StringComparison.Ordinal)
+            && coverLoaderSrc.Contains("CopyToBuffer(bmp.PixelBuffer)", StringComparison.Ordinal)
+            && !coverLoaderSrc.Contains("SoftwareBitmapSource", StringComparison.Ordinal)
+            && !cardModelsSrc.Contains("SoftwareBitmapSource", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("PinPreview(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("UnpinPreview(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("SetCardCoverState(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("if (ReferenceEquals(holder.LoadCts, loadCts))", StringComparison.Ordinal)
-            && coverLoaderSrc.Contains("if (_isClosed || _isHidden || !holder.Root.IsLoaded", StringComparison.Ordinal)
-            && cardModelsSrc.Contains("SoftwareBitmapSource? _staticSurface", StringComparison.Ordinal),
-            "v1.3 CoverLoader: Off-thread BitmapDecoder + GIF blank-frame picker -> SoftwareBitmapSource + realized pinning + hidden/CTS disposal guards wired");
+            && coverLoaderSrc.Contains("if (_isClosed || _isHidden || !holder.Root.IsLoaded", StringComparison.Ordinal),
+            "v1.3 CoverLoader: Off-thread BitmapDecoder + GIF blank-frame picker -> WriteableBitmap.CopyToBuffer (zero SoftwareBitmapSource) + realized pinning + hidden/CTS disposal guards wired");
 
         // 3b. Stream downloader reuses a single stall CTS per fetch (zero per-chunk CTS churn) and pooled SOH chunks.
         check(!downloaderSrc.Contains("ReadChunkWithStallTimeoutAsync", StringComparison.Ordinal)

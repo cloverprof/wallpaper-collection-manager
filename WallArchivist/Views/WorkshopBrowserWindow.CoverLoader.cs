@@ -814,16 +814,31 @@ public sealed partial class WorkshopBrowserWindow
         bool isGif = false;
         bool fromDiskCache = false;
         string? resolvedUrl = null;
+        SoftwareBitmap? softBmp = null;
 
         if (_diskCache is { } diskCache)
         {
-            byte[]? cached = await Task.Run(
-                () => diskCache.TryGet(item.Id, item.UpdatedUnix, sizeTier, out byte[]? data) ? data : null,
-                ct).ConfigureAwait(false);
-            if (cached is { Length: > 0 })
+            // Single background hop: read disk cache AND decode static covers without a second Task.Run bounce.
+            bool allowAnimatedGif = !lowMem
+                && _motionMode == WorkshopPreviewMotionMode.All
+                && (_inFlightGifDecodes + (_previewCache?.GetSnapshot().ActiveGifCount ?? 0)) < WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams;
+
+            (byte[]? CachedBytes, bool CachedIsGif, SoftwareBitmap? Decoded) diskOutcome = await Task.Run(async () =>
             {
-                bytes = cached;
-                isGif = WorkshopPreviewFormatHelper.IsGifBytes(cached);
+                if (!diskCache.TryGet(item.Id, item.UpdatedUnix, sizeTier, out byte[]? data) || data is not { Length: > 0 })
+                    return ((byte[]?)null, false, (SoftwareBitmap?)null);
+                bool cachedGif = WorkshopPreviewFormatHelper.IsGifBytes(data);
+                if (cachedGif && allowAnimatedGif)
+                    return (data, true, (SoftwareBitmap?)null);
+                SoftwareBitmap? decoded = await DecodeStaticSoftwareBitmapCoreAsync(data, cachedGif, decodeHeight, ct).ConfigureAwait(false);
+                return (data, cachedGif, decoded);
+            }, ct).ConfigureAwait(false);
+
+            if (diskOutcome.CachedBytes is { Length: > 0 })
+            {
+                bytes = diskOutcome.CachedBytes;
+                isGif = diskOutcome.CachedIsGif;
+                softBmp = diskOutcome.Decoded;
                 fromDiskCache = true;
             }
         }
@@ -843,10 +858,11 @@ public sealed partial class WorkshopBrowserWindow
         if (bytes is null || bytes.Length == 0 || _isClosed || _isHidden
             || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
         {
+            softBmp?.Dispose();
             return null;
         }
 
-        // HoverOnly decodes static covers off-thread via BitmapDecoder + non-blank GIF frame picker -> SoftwareBitmapSource.
+        // HoverOnly decodes static covers off-thread via BitmapDecoder + non-blank GIF frame picker -> WriteableBitmap.
         // Only All mode eagerly retains animated GIF streams, strictly capped below MaxActiveGifStreams.
         bool wantAnimatedGif = isGif
             && !lowMem
@@ -854,10 +870,13 @@ public sealed partial class WorkshopBrowserWindow
             && (_inFlightGifDecodes + (_previewCache?.GetSnapshot().ActiveGifCount ?? 0)) < WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams;
 
         if (wantAnimatedGif)
+        {
+            softBmp?.Dispose();
             return await DecodeAnimatedGifEntryOnUiThreadAsync(item, bytes, decodeHeight, hideEpoch, fromDiskCache, ct).ConfigureAwait(false);
+        }
 
-        // 2. Static off-thread decode (zero black Frame-0 freeze, zero LOH pixel buffer, zero ras.Dispose() race).
-        SoftwareBitmap? softBmp = await DecodeStaticSoftwareBitmapAsync(bytes, isGif, decodeHeight, ct).ConfigureAwait(false);
+        // 2. Static off-thread decode (zero black Frame-0 freeze, zero LOH pixel buffer, zero closed-bitmap RO_E_CLOSED race).
+        softBmp ??= await DecodeStaticSoftwareBitmapAsync(bytes, isGif, decodeHeight, ct).ConfigureAwait(false);
 
         // If disk-cached bytes failed decode, invalidate and re-fetch once from Steam CDN.
         if (softBmp is null && fromDiskCache && !ct.IsCancellationRequested && !_isClosed && !_isHidden)
@@ -918,12 +937,32 @@ public sealed partial class WorkshopBrowserWindow
         int decodeHeight,
         CancellationToken ct)
     {
+        try
+        {
+            return await Task.Run(() => DecodeStaticSoftwareBitmapCoreAsync(bytes, isGif, decodeHeight, ct), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<SoftwareBitmap?> DecodeStaticSoftwareBitmapCoreAsync(
+        byte[] bytes,
+        bool isGif,
+        int decodeHeight,
+        CancellationToken ct)
+    {
         bool acquired = false;
         try
         {
             await _coverDecodeGate.WaitAsync(ct).ConfigureAwait(false);
             acquired = true;
-            return await Task.Run(() => DecodeStaticFrameCoreAsync(bytes, isGif, decodeHeight, ct), ct).ConfigureAwait(false);
+            return await DecodeStaticFrameCoreAsync(bytes, isGif, decodeHeight, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -1097,7 +1136,7 @@ public sealed partial class WorkshopBrowserWindow
         return await tcs.Task.ConfigureAwait(false);
     }
 
-    private async void PumpPendingStaticSurfaceBindsOnUiThread()
+    private void PumpPendingStaticSurfaceBindsOnUiThread()
     {
         try
         {
@@ -1135,7 +1174,6 @@ public sealed partial class WorkshopBrowserWindow
             for (int i = 0; i < batch.Length; i++)
             {
                 var req = batch[i];
-                SoftwareBitmapSource? surface = null;
                 try
                 {
                     if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != req.HideEpoch
@@ -1145,36 +1183,34 @@ public sealed partial class WorkshopBrowserWindow
                         continue;
                     }
 
-                    surface = new SoftwareBitmapSource();
-                    await surface.SetBitmapAsync(req.SoftBmp);
-
-                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != req.HideEpoch
-                        || req.Ct.IsCancellationRequested || !CanPreview(req.Item.Rating))
+                    int w = req.SoftBmp.PixelWidth;
+                    int h = req.SoftBmp.PixelHeight;
+                    if (w <= 0 || h <= 0)
                     {
-                        try { surface.Dispose(); } catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
-                        surface = null;
                         req.Tcs.TrySetResult(null);
                         continue;
                     }
 
-                    var entry = new BoundedPreviewEntry(stream: null, staticSurface: surface)
+                    // Copy decoded BGRA8 premultiplied pixels synchronously into an owned WriteableBitmap
+                    // buffer before disposing SoftwareBitmap so WinUI never retains a closed WinRT bitmap
+                    // across Maximize/Restore/Minimize surface evictions (eliminates RTMediaFrame.dll RO_E_CLOSED 0x80000013 -> 0xC000027B).
+                    var bmp = new WriteableBitmap(w, h);
+                    req.SoftBmp.CopyToBuffer(bmp.PixelBuffer);
+                    bmp.Invalidate();
+
+                    var entry = new BoundedPreviewEntry(stream: null)
                     {
-                        Source = surface,
+                        Source = bmp,
                         IsAnimatedGif = false,
                         SourceIsGif = req.IsGif,
                         AccountedBytes = req.AccountedBytes
                     };
-                    surface = null;
                     if (!req.Tcs.TrySetResult(new WorkshopPreviewLoadResult<BoundedPreviewEntry>(entry, req.AccountedBytes, false)))
                         entry.StopAndDispose();
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    if (surface is not null)
-                    {
-                        try { surface.Dispose(); } catch (Exception disposeEx) when (IsRoClosedOrWindowDestroyed(disposeEx)) { }
-                    }
-                    System.Diagnostics.Debug.WriteLine($"WorkshopBrowser SoftwareBitmapSource bind skipped ({req.Item.Id}): {ex.GetType().Name}");
+                    System.Diagnostics.Debug.WriteLine($"WorkshopBrowser WriteableBitmap bind skipped ({req.Item.Id}): {ex.GetType().Name}");
                     req.Tcs.TrySetResult(null);
                 }
                 finally

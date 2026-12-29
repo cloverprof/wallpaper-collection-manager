@@ -142,10 +142,11 @@ internal sealed class DesktopGlass
     internal void InvalidateAppliedCache() => _state.InvalidateAppliedCache();
 
     /// <summary>
-    /// Parks steady-state polling when the window loses focus or is occluded, and wakes
-    /// immediately on reactivation with a read-only <c>wa_glass_status</c> check (zero GPU re-blur).
+    /// Parks steady-state polling when the window loses focus, is occluded, or yields to a
+    /// focused sibling glass window, and wakes immediately on reactivation with a read-only
+    /// <c>wa_glass_status</c> check (zero GPU re-blur).
     /// </summary>
-    internal void SetWindowActive(bool active)
+    internal void SetWindowActive(bool active, bool hasFocusedSibling = false)
     {
         _windowActive = active;
         nint window = _state.Window;
@@ -153,7 +154,7 @@ internal sealed class DesktopGlass
 
         if (!active)
         {
-            if (ShouldParkCurrentWatch(window, _state.Status, isActive: false))
+            if (ShouldParkCurrentWatch(window, _state.Status, isActive: false, hasFocusedSibling))
             {
                 StopWatch();
                 _state.ParkWatch();
@@ -246,11 +247,11 @@ internal sealed class DesktopGlass
             Changed?.Invoke();
     }
 
-    private static bool ShouldParkCurrentWatch(nint hwnd, int status, bool isActive)
+    private static bool ShouldParkCurrentWatch(nint hwnd, int status, bool isActive, bool hasFocusedSibling = false)
     {
         bool minimizedOrHidden = hwnd == 0 || !IsWindowVisible(hwnd) || IsIconic(hwnd);
         bool occluded = !isActive && !minimizedOrHidden && IsFullyOccludedByForeground(hwnd);
-        return DesktopGlassWatchPolicy.ShouldParkTimer(status, isActive, minimizedOrHidden, occluded);
+        return DesktopGlassWatchPolicy.ShouldParkTimer(status, isActive, minimizedOrHidden, occluded, hasFocusedSibling);
     }
 
     private static bool IsFullyOccludedByForeground(nint hwnd)

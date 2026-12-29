@@ -38,6 +38,7 @@ internal static class WindowMaterialHelper
         public bool IsActive = true;
         public bool LiveGlassEnabled = true;
         public bool LookInvalidatedByMain;
+        public int VisibilitySyncQueued;
         public nint Hwnd;
     }
 
@@ -45,6 +46,95 @@ internal static class WindowMaterialHelper
     private static readonly object SharedIconLock = new();
     private static readonly Dictionary<string, (nint Small, nint Big)> SharedIcons = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SecondaryLiveGlassCoordinator ActiveLiveGlassSecondaryWindows = new();
+    private static readonly Dictionary<nint, WeakReference<Window>> TrackedSecondaryWindows = new();
+    private static readonly List<nint> DownclockScratchHwnds = [];
+
+    private const ushort VtEmpty = 0;
+    private const ushort VtLpWStr = 31;
+    private static readonly Guid IidPropertyStore = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    private static readonly PropertyKey AppUserModelIdKey = new()
+    {
+        FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
+        PropertyId = 5
+    };
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public uint PropertyId;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort Vt;
+        [FieldOffset(8)] public nint Ptr;
+    }
+
+    [ComImport]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PropertyKey pkey);
+        [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant pv);
+        [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant pv);
+        [PreserveSig] int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(
+        nint hwnd,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore propertyStore);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
+
+    /// <summary>
+    /// Assigns or clears an explicit taskbar AppUserModelID on a standalone secondary window so it
+    /// gets independent taskbar identity and never drags or collapses MainWindow via Win32 owner binding.
+    /// Pass <c>null</c> during permanent close to release the per-HWND shell property cleanly.
+    /// </summary>
+    internal static void ApplyWindowAppUserModelId(nint hwnd, string? appUserModelId)
+    {
+        if (hwnd == 0) return;
+        IPropertyStore? store = null;
+        PropVariant pv = default;
+        try
+        {
+            var iid = IidPropertyStore;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) < 0 || store is null)
+                return;
+
+            if (string.IsNullOrEmpty(appUserModelId))
+            {
+                pv.Vt = VtEmpty;
+            }
+            else
+            {
+                pv.Vt = VtLpWStr;
+                pv.Ptr = Marshal.StringToCoTaskMemUni(appUserModelId);
+            }
+
+            var key = AppUserModelIdKey;
+            if (store.SetValue(ref key, ref pv) >= 0)
+                _ = store.Commit();
+        }
+        catch (Exception ex) when (ex is COMException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Non-fatal fallback: window remains usable under the default process taskbar group.
+        }
+        finally
+        {
+            try { _ = PropVariantClear(ref pv); }
+            catch (Exception ex) when (ex is COMException or DllNotFoundException) { }
+            if (store is not null)
+                _ = Marshal.ReleaseComObject(store);
+        }
+    }
 
     private const uint WmSetIcon = 0x0080;
     private const nuint IconSmall = 0;
@@ -118,16 +208,57 @@ internal static class WindowMaterialHelper
     private static void PruneDeadSecondaryGlassOwners()
     {
         ActiveLiveGlassSecondaryWindows.Prune(IsWindow);
+        if (TrackedSecondaryWindows.Count == 0) return;
+        List<nint>? dead = null;
+        foreach (var (hwnd, weakWin) in TrackedSecondaryWindows)
+        {
+            if (hwnd == 0 || !IsWindow(hwnd) || !weakWin.TryGetTarget(out _))
+                (dead ??= []).Add(hwnd);
+        }
+        if (dead is not null)
+        {
+            for (int i = 0; i < dead.Count; i++)
+                TrackedSecondaryWindows.Remove(dead[i]);
+        }
     }
 
-    private static bool RegisterActiveLiveGlassSecondary(nint hwnd, bool isFocused)
+    private static void DownclockOtherSecondaryWindows(nint focusedHwnd)
+    {
+        if (focusedHwnd == 0) return;
+        if (ActiveLiveGlassSecondaryWindows.CopyOtherVisibleHwnds(focusedHwnd, DownclockScratchHwnds) == 0)
+            return;
+
+        for (int i = 0; i < DownclockScratchHwnds.Count; i++)
+        {
+            nint otherHwnd = DownclockScratchHwnds[i];
+            if (!TrackedSecondaryWindows.TryGetValue(otherHwnd, out var weakWin)
+                || !weakWin.TryGetTarget(out var otherWin)
+                || !WindowCaches.TryGetValue(otherWin, out var otherCache)
+                || otherCache.IsDetached)
+            {
+                continue;
+            }
+            otherCache.IsActive = false;
+            otherCache.LiveGlass?.SetWindowActive(false, hasFocusedSibling: true);
+        }
+        DownclockScratchHwnds.Clear();
+    }
+
+    private static bool RegisterActiveLiveGlassSecondary(nint hwnd, Window window, bool isFocused)
     {
         if (hwnd == 0) return false;
+        TrackedSecondaryWindows[hwnd] = new WeakReference<Window>(window);
         if (isFocused)
+        {
             ActiveLiveGlassSecondaryWindows.SetFocus(hwnd, true);
+            DownclockOtherSecondaryWindows(hwnd);
+        }
         if (ActiveLiveGlassSecondaryWindows.Contains(hwnd)) return true;
         PruneDeadSecondaryGlassOwners();
-        return ActiveLiveGlassSecondaryWindows.RegisterVisible(hwnd, isFocused);
+        bool registered = ActiveLiveGlassSecondaryWindows.RegisterVisible(hwnd, isFocused);
+        if (registered && isFocused)
+            DownclockOtherSecondaryWindows(hwnd);
+        return registered;
     }
 
     private static void SyncMainWindowGlassYield(ThemeService? theme = null)
@@ -142,9 +273,11 @@ internal static class WindowMaterialHelper
         catch (Exception ex) when (ex is COMException or InvalidOperationException or NullReferenceException) { }
     }
 
-    private static bool UnregisterActiveLiveGlassSecondary(nint hwnd)
+    private static bool UnregisterActiveLiveGlassSecondary(nint hwnd, bool removeTracking = false)
     {
         if (hwnd == 0) return false;
+        if (removeTracking)
+            TrackedSecondaryWindows.Remove(hwnd);
         bool removed = ActiveLiveGlassSecondaryWindows.Unregister(hwnd);
         PruneDeadSecondaryGlassOwners();
         return removed;
@@ -397,7 +530,7 @@ internal static class WindowMaterialHelper
 
         bool live = false;
         DesktopGlass? glassToStopAfterBackdropSwap = null;
-        if (wantsLiveGlass && !isMinimizedOrHidden && RegisterActiveLiveGlassSecondary(hwnd, isFocused: cache.IsActive))
+        if (wantsLiveGlass && !isMinimizedOrHidden && RegisterActiveLiveGlassSecondary(hwnd, window, isFocused: cache.IsActive))
         {
             var glass = EnsureLiveGlass(window, root, cache);
             if (!DesktopGlassWatchPolicy.ShouldApplySecondaryLookInSync(cache.IsActive, glass.Attached))
@@ -407,7 +540,7 @@ internal static class WindowMaterialHelper
                 // Defer secondary LookParams resync until Activated and keep its watcher parked.
                 cache.LookInvalidatedByMain = true;
                 glass.InvalidateAppliedCache();
-                glass.SetWindowActive(false);
+                glass.SetWindowActive(false, hasFocusedSibling: ActiveLiveGlassSecondaryWindows.HasFocusedSibling(hwnd));
                 SyncMainWindowGlassYield(theme);
                 live = glass.Status > 0;
             }
@@ -430,7 +563,7 @@ internal static class WindowMaterialHelper
                     if (!cache.IsActive)
                     {
                         theme.NotifySecondaryGlassLookApplied();
-                        glass.SetWindowActive(false);
+                        glass.SetWindowActive(false, hasFocusedSibling: ActiveLiveGlassSecondaryWindows.HasFocusedSibling(hwnd));
                     }
                     SyncMainWindowGlassYield(theme);
                     live = glass.Status > 0;
@@ -670,8 +803,8 @@ internal static class WindowMaterialHelper
 
                 if (!active)
                 {
-                    c.LiveGlass?.SetWindowActive(false);
                     ActiveLiveGlassSecondaryWindows.SetFocus(hwnd, isFocused: false);
+                    c.LiveGlass?.SetWindowActive(false, hasFocusedSibling: ActiveLiveGlassSecondaryWindows.HasFocusedSibling(hwnd));
                     SyncMainWindowGlassYield();
                     return;
                 }
@@ -697,7 +830,7 @@ internal static class WindowMaterialHelper
                     if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true))
                     {
                         c.LookInvalidatedByMain = false;
-                        RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
+                        RegisterActiveLiveGlassSecondary(hwnd, w, isFocused: true);
                     }
                     else
                     {
@@ -706,8 +839,8 @@ internal static class WindowMaterialHelper
                 }
                 else
                 {
-                    // Returning focus from an external app (e.g. browser): read-only status sync with zero GPU re-blur.
-                    RegisterActiveLiveGlassSecondary(hwnd, isFocused: true);
+                    // Returning focus from an external app or sibling window: read-only status sync with zero GPU re-blur.
+                    RegisterActiveLiveGlassSecondary(hwnd, w, isFocused: true);
                     c.LiveGlass.SetWindowActive(true);
                     if (!c.LiveGlass.Attached && c.LiveGlass.Status < 0)
                         UnregisterActiveLiveGlassSecondary(hwnd);
@@ -731,24 +864,59 @@ internal static class WindowMaterialHelper
                             || !weakWindow.TryGetTarget(out var w) || !weakRoot.TryGetTarget(out var r))
                             return;
 
-                        bool minimizedOrHidden = !sender.IsVisible
-                            || sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
-                        if (minimizedOrHidden)
+                        // Coalesce minimize/restore/hide transitions onto the UI dispatcher so rapid
+                        // Maximize <-> Restore <-> Minimize bursts never re-enter WinRT AppWindow.Changed
+                        // synchronously during WM_SIZE / SC_MINIMIZE / SC_RESTORE.
+                        if (Interlocked.Exchange(ref c.VisibilitySyncQueued, 1) != 0)
+                            return;
+
+                        bool enqueued = false;
+                        try
                         {
-                            if (!c.IsSuspended)
-                                SuspendForHide(w);
-                        }
-                        else if (c.IsSuspended && c.LiveGlassEnabled)
-                        {
-                            c.IsSuspended = false;
-                            if (c.OnLiveGlassStateChanged is { } callback)
-                                callback();
-                            else
+                            var dispatcher = r.DispatcherQueue;
+                            if (dispatcher is not null)
                             {
-                                SystemBackdrop? current = w.SystemBackdrop;
-                                Sync(w, r, ref current, enableLiveGlass: c.LiveGlassEnabled);
+                                enqueued = dispatcher.TryEnqueue(() =>
+                                {
+                                    Interlocked.Exchange(ref c.VisibilitySyncQueued, 0);
+                                    if (c.IsDetached
+                                        || !weakWindow.TryGetTarget(out var targetWin)
+                                        || !weakRoot.TryGetTarget(out var targetRoot))
+                                    {
+                                        return;
+                                    }
+
+                                    try
+                                    {
+                                        bool minimizedOrHidden = IsMinimizedOrHidden(targetWin, c.Hwnd);
+                                        if (minimizedOrHidden)
+                                        {
+                                            if (!c.IsSuspended)
+                                                SuspendForHide(targetWin);
+                                        }
+                                        else if (c.IsSuspended && c.LiveGlassEnabled)
+                                        {
+                                            bool wasLive = c.LiveGlass is { Attached: true };
+                                            c.IsSuspended = false;
+                                            c.LastSignature = null;
+                                            SystemBackdrop? current = targetWin.SystemBackdrop;
+                                            Sync(targetWin, targetRoot, ref current, enableLiveGlass: c.LiveGlassEnabled);
+                                            bool nowLive = c.LiveGlass is { Attached: true };
+                                            if (wasLive != nowLive && c.OnLiveGlassStateChanged is { } callback)
+                                                callback();
+                                        }
+                                    }
+                                    catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+                                });
                             }
                         }
+                        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
+                        {
+                            enqueued = false;
+                        }
+
+                        if (!enqueued)
+                            Interlocked.Exchange(ref c.VisibilitySyncQueued, 0);
                     };
                     appWindow.Changed += onChanged;
                     cache.AppWindowChangedHandler = onChanged;
@@ -846,7 +1014,7 @@ internal static class WindowMaterialHelper
             try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        UnregisterActiveLiveGlassSecondary(hwnd);
+        UnregisterActiveLiveGlassSecondary(hwnd, removeTracking: true);
         SyncMainWindowGlassYield();
     }
 
