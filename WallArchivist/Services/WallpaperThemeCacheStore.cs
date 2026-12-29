@@ -740,7 +740,96 @@ public sealed class WallpaperThemeCacheStore : IDisposable
                 ImageBytes = stamp.Length
             };
         }
+
+        if (PurgeDuplicateStaleOverrideEntries(reconciled))
+        {
+            try
+            {
+                Directory.CreateDirectory(_cacheDirectory);
+                var model = new ThemeCacheIndex { Version = 1, Entries = reconciled };
+                string json = JsonSerializer.Serialize(model, AppStoresJsonContext.WebIndented.ThemeCacheIndex);
+                ClassificationStore.WriteAtomic(_indexPath, json, keepBackup: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Debug.WriteLine($"ThemeCache stale-duplicate save skipped: {ex.Message}");
+            }
+        }
+
         return reconciled;
+    }
+
+    /// <summary>
+    /// Self-heals Layer B cache entries poisoned by a stale WallpaperEngineOverride.jpg that was
+    /// written under multiple different non-video wallpapers (exact byte size + identical SHA-256).
+    /// Layer A manual overrides are never modified.
+    /// </summary>
+    private bool PurgeDuplicateStaleOverrideEntries(Dictionary<string, ThemeCacheEntry> reconciled)
+    {
+        var bySize = new Dictionary<long, List<ThemeCacheEntry>>();
+        foreach (var entry in reconciled.Values)
+        {
+            if (!entry.HasImageFile || entry.ImageBytes <= 0 || entry.WallpaperType == "video")
+                continue;
+            if (!bySize.TryGetValue(entry.ImageBytes, out var bucket))
+            {
+                bucket = [];
+                bySize[entry.ImageBytes] = bucket;
+            }
+            bucket.Add(entry);
+        }
+
+        List<ThemeCacheEntry>? poisoned = null;
+        foreach (var bucket in bySize.Values)
+        {
+            if (bucket.Count < 2) continue;
+
+            var byHash = new Dictionary<string, List<ThemeCacheEntry>>(StringComparer.Ordinal);
+            foreach (var entry in bucket)
+            {
+                string? path = ResolveImagePath(entry);
+                if (path is null) continue;
+                string? hash = TryComputeFileSha256Hex(path);
+                if (hash is null) continue;
+                if (!byHash.TryGetValue(hash, out var sameHash))
+                {
+                    sameHash = [];
+                    byHash[hash] = sameHash;
+                }
+                sameHash.Add(entry);
+            }
+
+            foreach (var sameHash in byHash.Values)
+            {
+                if (sameHash.Count < 2) continue;
+                poisoned ??= [];
+                poisoned.AddRange(sameHash);
+            }
+        }
+
+        if (poisoned is null || poisoned.Count == 0)
+            return false;
+
+        foreach (var entry in poisoned)
+        {
+            if (reconciled.Remove(entry.Key) && ResolveImagePath(entry) is { } path)
+                TryDeleteFile(path);
+        }
+        return true;
+    }
+
+    private static string? TryComputeFileSha256Hex(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            byte[] hash = SHA256.HashData(fs);
+            return Convert.ToHexString(hash);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static Dictionary<string, ThemeCacheEntry>? TryReadIndex(string path)
