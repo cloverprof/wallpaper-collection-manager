@@ -22,6 +22,7 @@ public sealed partial class BilibiliHarvestWindow
     private Button _tbSortBtn = null!;
     private Button _tbFilterBtn = null!;
     private Button _tbFindMoreBtn = null!;
+    private Button _tbBatchLookupBtn = null!;
     private Button _tbRescoreItemBtn = null!;
     private Button _tbRetryFailedBtn = null!;
     private Button _tbLargeBtn = null!;
@@ -76,6 +77,7 @@ public sealed partial class BilibiliHarvestWindow
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _stdToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -116,6 +118,10 @@ public sealed partial class BilibiliHarvestWindow
         ToolTipService.SetToolTip(_tbFindMoreBtn, UiText.Get("仅针对当前视频重新搜索并合并更多工坊候选。"));
         _tbFindMoreBtn.Click += (_, _) => _ = RunFindMoreForCurrentItemAsync();
 
+        _tbBatchLookupBtn = CreateGlassGhostButton(UiText.Get("批量查找"));
+        ToolTipService.SetToolTip(_tbBatchLookupBtn, UiText.Get("批量查找"));
+        _tbBatchLookupBtn.Click += BatchLookupGroupButton_Click;
+
         _tbRescoreItemBtn = CreateGlassGhostButton(UiText.Get("重比封面"), padH: 12);
         _tbRescoreItemBtn.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(_tbRescoreItemBtn, UiText.Get("仅重新下载并比对当前视频的候选封面。"));
@@ -146,14 +152,16 @@ public sealed partial class BilibiliHarvestWindow
         Grid.SetColumn(_tbSortBtn, 1);
         Grid.SetColumn(_tbFilterBtn, 2);
         Grid.SetColumn(_tbFindMoreBtn, 3);
-        Grid.SetColumn(_tbRescoreItemBtn, 4);
-        Grid.SetColumn(_tbRetryFailedBtn, 5);
-        Grid.SetColumn(densityGroup, 7);
-        Grid.SetColumn(_tbCompareBtn, 8);
+        Grid.SetColumn(_tbBatchLookupBtn, 4);
+        Grid.SetColumn(_tbRescoreItemBtn, 5);
+        Grid.SetColumn(_tbRetryFailedBtn, 6);
+        Grid.SetColumn(densityGroup, 8);
+        Grid.SetColumn(_tbCompareBtn, 9);
         _stdToolbar.Children.Add(_tbResultCount);
         _stdToolbar.Children.Add(_tbSortBtn);
         _stdToolbar.Children.Add(_tbFilterBtn);
         _stdToolbar.Children.Add(_tbFindMoreBtn);
+        _stdToolbar.Children.Add(_tbBatchLookupBtn);
         _stdToolbar.Children.Add(_tbRescoreItemBtn);
         _stdToolbar.Children.Add(_tbRetryFailedBtn);
         _stdToolbar.Children.Add(densityGroup);
@@ -166,13 +174,14 @@ public sealed partial class BilibiliHarvestWindow
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compSummaryText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        Typography.SetNumeralAlignment(_compSummaryText, FontNumeralAlignment.Tabular);
         _compSelectAllBtn = CreateGlassGhostButton(padH: 12);
         ToolTipService.SetToolTip(_compSelectAllBtn, UiText.Get("为当前合集中尚未选定的条目自动选择推荐版本。"));
         _compSelectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) SelectAllCompilationEntries(c); };
         _compDeselectAllBtn = CreateGlassGhostButton(UiText.Get("全不选"), padH: 12);
         ToolTipService.SetToolTip(_compDeselectAllBtn, UiText.Get("清空当前合集内所有已选版本。"));
         _compDeselectAllBtn.Click += (_, _) => { if (CurrentItem is { } c) DeselectAllCompilationEntries(c); };
-        _compLookupAltsBtn = CreateGlassGhostButton(UiText.Get("找其他版本"), padH: 12);
+        _compLookupAltsBtn = CreateGlassGhostButton(UiText.Get("批量查找"), padH: 12);
         ToolTipService.SetToolTip(_compLookupAltsBtn, UiText.Get("为当前合集各条目批量查找更多工坊备选版本。"));
         _compLookupAltsBtn.Click += (_, _) => { if (CurrentItem is { } c) _ = LookupAllCompilationAlternativesAsync(c); };
         Grid.SetColumn(_compSelectAllBtn, 1);
@@ -238,7 +247,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             int total = snap.CompilationEntries.Length;
             int picked = snap.CompilationEntries.Count(e => e.SelectedWorkshopId is > 0);
-            _compSummaryText.Text = UiText.Format($"共{total}张，已选{picked}张");
+            _compSummaryText.Text = FormatCompilationSelectionSummary(total, picked);
             _compSelectAllBtn.Content = total == 0 ? UiText.Get("全选") : UiText.Format($"全选{total}张");
             _compSelectAllBtn.IsEnabled = interactive && total > 0;
             _compDeselectAllBtn.IsEnabled = interactive && picked > 0;
@@ -254,6 +263,8 @@ public sealed partial class BilibiliHarvestWindow
         _tbSortBtn.IsEnabled = interactive;
         _tbFilterBtn.IsEnabled = interactive;
         _tbFindMoreBtn.IsEnabled = interactive && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper;
+        _tbBatchLookupBtn.IsEnabled = interactive && !_isBatchLookupRunning && _currentBucketItems.Length > 0
+            && snap.Bucket != BilibiliHarvestBucket.IgnoredNonWallpaper;
         bool hasUncompared = snap.Bucket is not (BilibiliHarvestBucket.IgnoredNonWallpaper or BilibiliHarvestBucket.SuspectedCompilation)
             && snap.Candidates.Any(c => !c.VisualScore.HasValue);
         _tbRescoreItemBtn.Visibility = hasUncompared ? Visibility.Visible : Visibility.Collapsed;
@@ -425,8 +436,16 @@ public sealed partial class BilibiliHarvestWindow
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var preview = new TextBlock { FontSize = 12, Foreground = _textSecondaryBrush, VerticalAlignment = VerticalAlignment.Center };
-        var reset = new Button { Content = UiText.Get("清除筛选"), CornerRadius = new CornerRadius(6) };
-        var apply = new Button { Content = UiText.Get("应用"), CornerRadius = new CornerRadius(6), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var reset = new Button
+        {
+            Content = UiText.Get("清除筛选"),
+            Style = (Style)Application.Current.Resources["GlassCompactButtonStyle"]
+        };
+        var apply = new Button
+        {
+            Content = UiText.Get("应用"),
+            Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"]
+        };
         Grid.SetColumn(reset, 1); Grid.SetColumn(apply, 2);
         footer.Children.Add(preview); footer.Children.Add(reset); footer.Children.Add(apply);
         Grid.SetRow(footer, 1);

@@ -15,9 +15,13 @@ public sealed partial class BilibiliHarvestWindow
     private bool _candidateMetaShadowsActive;
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _topScrimBrush;
-    private LinearGradientBrush? _bottomScrimBrush;
     private TextShadowHelper? _chromeTextShadowHelper;
     private readonly GlassControlBrushes _glassControlBrushes = new();
+    private readonly AcrylicBrush _floatingPillAcrylicBrush = new()
+    {
+        TintLuminosityOpacity = 0.72,
+        TintOpacity = 0.65
+    };
 
     // Theme-resolved owned brushes mutated in-place (zero allocation / zero tree rebuild on theme switch).
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
@@ -54,12 +58,6 @@ public sealed partial class BilibiliHarvestWindow
             new GradientStop { Offset = 1, Color = Color.FromArgb(0x8E, 0x08, 0x0D, 0x16) }
         }
     };
-    private readonly SolidColorBrush _metricSubsBrush = new(Color.FromArgb(255, 141, 186, 255));
-    private readonly SolidColorBrush _metricSizeBrush = new(Color.FromArgb(255, 196, 172, 255));
-    private readonly SolidColorBrush _segSceneBrush = new(Color.FromArgb(255, 96, 165, 250));
-    private readonly SolidColorBrush _segVideoBrush = new(Color.FromArgb(255, 136, 189, 255));
-    private readonly SolidColorBrush _segWebBrush = new(Color.FromArgb(255, 178, 214, 255));
-    private readonly SolidColorBrush _segOtherBrush = new(Color.FromArgb(255, 148, 163, 184));
 
     private void OnLiveGlassChanged()
     {
@@ -194,14 +192,15 @@ public sealed partial class BilibiliHarvestWindow
             _metaScrimBrush.GradientStops[0].Color = Color.FromArgb(0x66, 0x08, 0x0D, 0x16);
             _metaScrimBrush.GradientStops[1].Color = Color.FromArgb(0x8E, 0x08, 0x0D, 0x16);
         }
-        WindowMaterialHelper.SetBrushColor(_metricSubsBrush, light ? Color.FromArgb(255, 21, 85, 160) : Color.FromArgb(255, 141, 186, 255));
-        WindowMaterialHelper.SetBrushColor(_metricSizeBrush, light ? Color.FromArgb(255, 104, 64, 168) : Color.FromArgb(255, 196, 172, 255));
 
-        // 3 DIP type-share segments derived from active accent luminance steps.
-        WindowMaterialHelper.SetBrushColor(_segSceneBrush, Color.FromArgb(255, accent.R, accent.G, accent.B));
-        WindowMaterialHelper.SetBrushColor(_segVideoBrush, ShiftColor(accent, light ? 36 : -38));
-        WindowMaterialHelper.SetBrushColor(_segWebBrush, ShiftColor(accent, light ? 78 : -78));
-        WindowMaterialHelper.SetBrushColor(_segOtherBrush, light ? Color.FromArgb(255, 100, 116, 139) : Color.FromArgb(255, 148, 163, 184));
+        _floatingPillAcrylicBrush.TintColor = light
+            ? Color.FromArgb(255, 244, 247, 252)
+            : Color.FromArgb(255, 18, 24, 34);
+        _floatingPillAcrylicBrush.FallbackColor = light
+            ? Color.FromArgb(238, 244, 247, 252)
+            : Color.FromArgb(232, 18, 24, 34);
+        _floatingPillAcrylicBrush.TintOpacity = light ? 0.78 : 0.65;
+        FloatingExecutionPill.Background = highContrast ? _panelBrush : _floatingPillAcrylicBrush;
 
         var chromeBorder = highContrast
             ? _borderHairlineBrush
@@ -211,10 +210,9 @@ public sealed partial class BilibiliHarvestWindow
         LeftRailBorder.BorderBrush = chromeBorder;
         WorkspaceBorder.BorderBrush = chromeBorder;
         InspectorOverlay.BorderBrush = chromeBorder;
-        FooterCard.BorderBrush = chromeBorder;
+        FloatingExecutionPill.BorderBrush = chromeBorder;
         SpaceDrawerPanel.BorderBrush = chromeBorder;
         TopTitleScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
-        FooterScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _bottomScrimBrush, palette, bottomToTop: true);
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(
@@ -229,13 +227,13 @@ public sealed partial class BilibiliHarvestWindow
                 ProgressStatusText,
                 EmptyStateTitle,
                 EmptyStateSubtitle,
+                RailEmptySelectionText,
                 FooterCountText,
                 FooterBreakdownText,
-                FooterSizeText,
-                FooterRemovalText
+                FooterSizeText
             ]);
         if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "BilibiliChromeTextShadowHost") is { } shadowHost)
-            Grid.SetRowSpan(shadowHost, 3);
+            Grid.SetRowSpan(shadowHost, 2);
 
         if (!_themeBindingsInitialized)
         {
@@ -247,7 +245,6 @@ public sealed partial class BilibiliHarvestWindow
             SourceFooterBar.BorderBrush = _borderHairlineBrush;
             LeftRailBorder.Background = _railBrush;
             WorkspaceBorder.Background = _workspaceBrush;
-            FooterCard.Background = _panelBrush;
             SpaceDrawerBackdrop.Background = _backdropDimBrush;
             SpaceDrawerPanel.Background = _drawerBrush;
             InspectorOverlay.Background = _inspectorBgBrush;
@@ -284,18 +281,15 @@ public sealed partial class BilibiliHarvestWindow
             WheelSelectionFrame.Background = _selectionFrameBgBrush;
             WheelSelectionFrame.BorderBrush = _tabAccentLineBrush;
             WheelSelectionAccentBar.Background = _tabAccentLineBrush;
-            RailBatchBar.BorderBrush = _borderHairlineBrush;
+            RailExecutionDock.BorderBrush = _borderHairlineBrush;
+            RailEmptySelectionText.Foreground = _textSecondaryBrush;
             RailJumpButton.Foreground = _textSecondaryBrush;
             FooterCountText.Foreground = _textPrimaryBrush;
             FooterBreakdownText.Foreground = _textSecondaryBrush;
             FooterSizeText.Foreground = _textPrimaryBrush;
             FooterChevronIcon.Foreground = _textSecondaryBrush;
-            FooterRemovalText.Foreground = _textSecondaryBrush;
-            FooterSegmentTrack.Background = _skeletonBrush;
-            FooterBarScene.Background = _segSceneBrush;
-            FooterBarVideo.Background = _segVideoBrush;
-            FooterBarWeb.Background = _segWebBrush;
-            FooterBarOther.Background = _segOtherBrush;
+            FloatingPillCountText.Foreground = _textPrimaryBrush;
+            FloatingPillSizeText.Foreground = _textSecondaryBrush;
             SourceStatusDot.Fill = _account is { IsLoggedIn: true } ? _dotExactBrush : _dotPendingBrush;
         }
 
@@ -372,10 +366,4 @@ public sealed partial class BilibiliHarvestWindow
             _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
         }
     }
-
-    private static Color ShiftColor(ArgbColor c, int delta) => Color.FromArgb(
-        255,
-        (byte)Math.Clamp(c.R + delta, 0, 255),
-        (byte)Math.Clamp(c.G + delta, 0, 255),
-        (byte)Math.Clamp(c.B + delta, 0, 255));
 }

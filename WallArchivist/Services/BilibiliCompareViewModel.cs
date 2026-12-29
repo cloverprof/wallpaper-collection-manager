@@ -344,6 +344,77 @@ internal static class BilibiliCompareViewModel
     }
 
     /// <summary>
+    /// Formats card Line 1 identity spec ("场景 4K") without middle dots or bare "—" fillers.
+    /// </summary>
+    public static string FormatIdentitySpec(string? rawType, string? rawResolution, string[]? tags = null)
+    {
+        string? normalizedType = BilibiliCandidateRanker.NormalizeWallpaperType(rawType, tags);
+        string typeText = LocalizeWallpaperType(normalizedType);
+        string resText = NormalizeResolution(rawResolution);
+
+        bool hasType = !string.IsNullOrWhiteSpace(typeText) && typeText != "—";
+        bool hasRes = !string.IsNullOrWhiteSpace(resText) && resText != "—";
+        if (hasType && hasRes) return $"{typeText} {resText}";
+        if (hasType) return typeText;
+        if (hasRes) return resText;
+        return "";
+    }
+
+    /// <summary>
+    /// Formats compilation count &amp; selection summary with breathable spacing ("共 12 张 · 已选 2 张").
+    /// Uses existing UiText.json key in English mode without requiring new localization keys.
+    /// </summary>
+    public static string FormatCompilationSelectionSummary(int total, int picked, bool? englishOverride = null)
+    {
+        bool en = englishOverride ?? UiText.IsEnglish;
+        if (en)
+        {
+            return englishOverride is null
+                ? UiText.Format($"共{total}张，已选{picked}张")
+                : $"{picked} of {total} selected";
+        }
+        return $"共 {total} 张 · 已选 {picked} 张";
+    }
+
+    /// <summary>
+    /// Formats the quiet compilation alternative-versions text link ("另有 N 个版本 ▾").
+    /// Returns empty when the entry is already owned or has &lt;= 1 candidate.
+    /// </summary>
+    public static string FormatAlternativeVersionsLink(int totalCandidates, bool isOwned, bool? englishOverride = null)
+    {
+        if (isOwned || totalCandidates <= 1)
+            return "";
+        int otherCount = totalCandidates - 1;
+        if (englishOverride is { } en)
+            return en ? $"{otherCount} other versions ▾" : $"另有 {otherCount} 个版本 ▾";
+        return UiText.Format($"另有 {otherCount} 个版本") + " ▾";
+    }
+
+    /// <summary>
+    /// Formats the rail-docked type breakdown without middle dots ("场景 2  视频 2  网页 5").
+    /// </summary>
+    public static string FormatRailTypeBreakdown(int sceneCount, int videoCount, int webCount, bool? englishOverride = null)
+    {
+        string scene = englishOverride is { } enS ? (enS ? "Scene" : "场景") : UiText.Get("场景");
+        string video = englishOverride is { } enV ? (enV ? "Video" : "视频") : UiText.Get("视频");
+        string web = englishOverride is { } enW ? (enW ? "Web" : "网页") : UiText.Get("网页");
+        return $"{scene} {sceneCount.ToString("N0", CultureInfo.InvariantCulture)}  {video} {videoCount.ToString("N0", CultureInfo.InvariantCulture)}  {web} {webCount.ToString("N0", CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>
+    /// Formats the rail-docked total pending size using the shared MetricFormat.Size grammar (1 decimal under 1 GB).
+    /// </summary>
+    public static string FormatRailTotalSize(BilibiliSpaceSummary sp)
+    {
+        if (sp.UniqueItemCount == 0)
+            return "";
+        var known = MetricFormat.Size(sp.KnownTotalBytes);
+        if (sp.HasUnknownSizes)
+            return known.HasValue ? $"{known.FullText}+" : UiText.Get("未知");
+        return known.HasValue ? known.FullText : "0.0 MB";
+    }
+
+    /// <summary>
     /// Resolves the V3 cleanup checkbox text mode without duplicating state-machine logic in Views.
     /// </summary>
     public static V3CleanupLabelMode ResolveV3CleanupLabelMode(BilibiliHarvestItem item)

@@ -388,14 +388,14 @@ internal static class BilibiliWave2OverhaulChecks
                 $"Wave 2 copy & safety redlines clean in {name}");
         }
 
-        // 6. Dark live-glass Surface=0 removes hardcoded 252/255/#66000000 floors in Theme & XAML.
+        // 6. Dark live-glass Surface=0 removes hardcoded 252/255/#66000000 floors in Theme & XAML
+        //    and syncs unified GlassControlBrushes (Opus H3-A single MetricBestInk + RatingAdult/MatureInk).
         check(!xaml.Contains("#66000000", StringComparison.Ordinal)
             && !theme.Contains("(byte)252", StringComparison.Ordinal)
             && theme.Contains("IsDarkLowSurfaceLiveGlass", StringComparison.Ordinal)
             && theme.Contains("_metricSimBrush", StringComparison.Ordinal)
-            && theme.Contains("_metricSubsBrush", StringComparison.Ordinal)
-            && theme.Contains("_metricSizeBrush", StringComparison.Ordinal),
-            "Wave 2 glass & palette: zero hardcoded dark overlay floors (#66000000 / 252 / 255) and distinct semantic metric colors");
+            && theme.Contains("_glassControlBrushes.Update(", StringComparison.Ordinal),
+            "Wave 2 glass & palette: zero hardcoded dark overlay floors (#66000000 / 252 / 255) and unified glass metric tokens");
 
         // 7. Bundled docs/AI-Classification.md covers all 3 gaps + Section 7 Bilibili checkpoint protocol, zero stray em-dash.
         check(doc.Contains("classification.workshop.json", StringComparison.Ordinal)

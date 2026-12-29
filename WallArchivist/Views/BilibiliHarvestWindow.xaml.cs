@@ -68,7 +68,19 @@ public sealed partial class BilibiliHarvestWindow : Window
     internal bool IsHidden => _isHidden;
     internal event Action? HiddenForReuse;
     private int _layoutSyncQueued;
+    private bool _narrowRailAutoCollapsed;
+    private bool _narrowRailUserPinnedOpen;
     private BilibiliV3WindowMetrics _currentMetrics = BilibiliComparisonLayout.ComputeV3WindowMetrics(1600, 900);
+
+    private bool IsRailCollapsedForNarrowWidth() => _narrowRailAutoCollapsed && !_narrowRailUserPinnedOpen;
+
+    private void NarrowRailToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_narrowRailAutoCollapsed) return;
+        UiSoundService.Shared.Play(UiSoundCue.Tap);
+        _narrowRailUserPinnedOpen = !_narrowRailUserPinnedOpen;
+        ApplyWindowMetrics(force: true);
+    }
 
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -298,18 +310,30 @@ public sealed partial class BilibiliHarvestWindow : Window
     {
         double w = Root.ActualWidth > 0 ? Root.ActualWidth : 1600;
         double h = Root.ActualHeight > 0 ? Root.ActualHeight : 900;
+        bool narrow = BilibiliComparisonLayout.ShouldCollapseRailAtWidth(w);
+        bool narrowChanged = narrow != _narrowRailAutoCollapsed;
+        _narrowRailAutoCollapsed = narrow;
+        if (!narrow) _narrowRailUserPinnedOpen = false;
+        bool railCollapsed = IsRailCollapsedForNarrowWidth();
+
         var next = BilibiliComparisonLayout.ComputeV3WindowMetrics(w, h);
-        bool railChanged = force || Math.Abs(next.RailWidth - _currentMetrics.RailWidth) >= 1.0;
+        bool railChanged = force || narrowChanged || Math.Abs(next.RailWidth - _currentMetrics.RailWidth) >= 1.0;
         bool sizeChanged = force
+            || narrowChanged
             || Math.Abs(next.WorkspaceWidth - _currentMetrics.WorkspaceWidth) >= 2.0
             || Math.Abs(next.AvailableHeight - _currentMetrics.AvailableHeight) >= 2.0;
         _currentMetrics = next;
 
         if (railChanged)
         {
-            RailColumn.Width = new GridLength(next.RailWidth);
+            RailColumn.Width = railCollapsed ? new GridLength(0) : new GridLength(next.RailWidth);
+            BodyGapColumn.Width = railCollapsed ? new GridLength(0) : new GridLength(BilibiliComparisonLayout.V3RailWorkspaceGap);
+            NarrowRailToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+            UpdateProgressiveChromeVisibility();
             UpdateBucketLabelDensity(next.RailWidth < 345);
             UpdateWheelSlotGeometry();
+            UpdateExecutionBar();
+            UpdateTitleBarPassthroughRects();
         }
         if (sizeChanged)
         {
@@ -328,13 +352,15 @@ public sealed partial class BilibiliHarvestWindow : Window
         try
         {
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-            var interactive = new List<FrameworkElement>(5)
+            var interactive = new List<FrameworkElement>(6)
             {
                 ToggleSourcePanelButton,
                 RestoreStatusButton,
                 CompactRescanButton,
                 CancelScanButton
             };
+            if (NarrowRailToggleButton.Visibility == Visibility.Visible)
+                interactive.Add(NarrowRailToggleButton);
             if (_tourChrome is not null)
                 interactive.Add(_tourChrome.Root);
             var rects = TourChromeHelper.ComputePassthroughRects(
@@ -353,7 +379,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             new("bili-source", UiText.Get("选择扫描来源"), UiText.Get("扫码后勾选稍后再看或收藏夹，扫描只读不删。"), () => ToggleSourcePanelButton),
             new("bili-wheel", UiText.Get("滚轮切换视频"), UiText.Get("用滚轮或上下方向键切换左侧视频，右侧始终只展示当前视频。"), () => LeftRailBorder.Visibility == Visibility.Visible ? WheelRoot : TopSummaryBar),
             new("bili-compare", UiText.Get("按空格放大对比"), UiText.Get("按空格快速放大比较原封面与工坊候选，再按空格或 Esc 返回。"), () => WorkspaceBorder.Visibility == Visibility.Visible ? WorkspaceToolbarHost : EmptyStatePanel),
-            new("bili-execute", UiText.Get("查看并执行"), UiText.Get("点击底部总体积可展开明细清单，确认后订阅并移出。"), () => FooterCard.Visibility == Visibility.Visible ? ExecuteActionsButton : TopPanelCard)
+            new("bili-execute", UiText.Get("查看并执行"), UiText.Get("点击底部总体积可展开明细清单，确认后订阅并移出。"), () => LeftRailBorder.Visibility == Visibility.Visible ? RailExecutionDock : TopPanelCard)
         };
         _tourController.Start(steps);
     }
@@ -396,25 +422,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         ImportAiClipboardLabel.Text = UiText.Get("从剪贴板导入");
         ToolTipService.SetToolTip(ImportAiFileButton, UiText.Get("从 JSON 文件导入…"));
         CancelScanLabel.Text = UiText.Get("取消");
-        FooterUndoLabel.Text = UiText.Get("撤销");
-        ExecuteActionsLabel.Text = UiText.Get("查看并执行");
+        RailEmptySelectionText.Text = UiText.Get("尚未选择");
+        ExecuteActionsLabel.Text = UiText.Get("开始订阅");
+        FloatingPillExecuteLabel.Text = UiText.Get("开始订阅");
         RailSearchBox.PlaceholderText = UiText.Get("搜索本组视频");
-        BatchSelectGroupLabel.Text = UiText.Get("全选本组");
-        BatchDeselectGroupLabel.Text = UiText.Get("全不选");
-        BatchLookupGroupLabel.Text = UiText.Get("批量查找");
-        ToolTipService.SetToolTip(BatchSelectGroupButton, BatchSelectGroupLabel.Text);
-        ToolTipService.SetToolTip(BatchDeselectGroupButton, BatchDeselectGroupLabel.Text);
-        ToolTipService.SetToolTip(BatchLookupGroupButton, BatchLookupGroupLabel.Text);
-        AutomationProperties.SetName(BatchSelectGroupButton, BatchSelectGroupLabel.Text);
-        AutomationProperties.SetName(BatchDeselectGroupButton, BatchDeselectGroupLabel.Text);
-        AutomationProperties.SetName(BatchLookupGroupButton, BatchLookupGroupLabel.Text);
-        ToolTipService.SetToolTip(FooterExportButton, UiText.Get("导出报告"));
         ToolTipService.SetToolTip(FooterUndoButton, UiText.Get("撤销上一步操作 (Ctrl+Z)"));
+        AutomationProperties.SetName(FooterUndoButton, UiText.Get("撤销"));
         ToolTipService.SetToolTip(ToggleSourcePanelButton, UiText.Get("展开或收起来源与扫描设置"));
         ToolTipService.SetToolTip(CloseSourceDrawerButton, UiText.Get("关闭来源设置"));
         ToolTipService.SetToolTip(BuiltInModeButton, UiText.Get("扫码登录 B 站并直接扫描稍后再看或收藏夹。"));
         ToolTipService.SetToolTip(AiBridgeModeButton, UiText.Get("免登录导出待分析清单，配合外部 AI 返回结果导入。"));
-        AutomationProperties.SetName(FooterExportButton, UiText.Get("导出报告"));
         AutomationProperties.SetName(BuiltInModeButton, BuiltInModeLabel.Text);
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);
         AutomationProperties.SetName(ImportAiFileButton, UiText.Get("从文件导入 JSON"));
@@ -429,17 +446,15 @@ public sealed partial class BilibiliHarvestWindow : Window
             || _activeRestoredCheckpoint is not null
             || _cachedHistoryCount > 0
             || _activeTab == BilibiliTabKey.History;
-        var railVis = show && !_isInspectorOpen ? Visibility.Visible : Visibility.Collapsed;
+        var railVis = show && !_isInspectorOpen && !IsRailCollapsedForNarrowWidth() ? Visibility.Visible : Visibility.Collapsed;
         var wsVis = show && !_isInspectorOpen ? Visibility.Visible : Visibility.Collapsed;
-        var footerVis = show ? Visibility.Visible : Visibility.Collapsed;
         var emptyVis = show ? Visibility.Collapsed : Visibility.Visible;
         if (LeftRailBorder.Visibility != railVis) LeftRailBorder.Visibility = railVis;
         if (WorkspaceBorder.Visibility != wsVis) WorkspaceBorder.Visibility = wsVis;
-        if (FooterCard.Visibility != footerVis) FooterCard.Visibility = footerVis;
-        if (FooterScrim.Visibility != footerVis) FooterScrim.Visibility = footerVis;
         if (EmptyStatePanel.Visibility != emptyVis) EmptyStatePanel.Visibility = emptyVis;
         if (!show)
         {
+            FloatingExecutionPill.Visibility = Visibility.Collapsed;
             EmptyStateTitle.Text = UiText.Get("暂无扫描结果");
             EmptyStateSubtitle.Text = UiText.Get("扫码登录后选择来源开始扫描，或切换到“JSON 导入”。");
             EmptyStateQrButton.Content = UiText.Get("扫码登录 / 选择来源");
