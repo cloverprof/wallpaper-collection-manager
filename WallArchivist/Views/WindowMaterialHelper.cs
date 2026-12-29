@@ -541,6 +541,7 @@ internal static class WindowMaterialHelper
                 cache.LookInvalidatedByMain = true;
                 glass.InvalidateAppliedCache();
                 glass.SetWindowActive(false, hasFocusedSibling: ActiveLiveGlassSecondaryWindows.HasFocusedSibling(hwnd));
+                glass.ReleaseRestoreGuardIfVisible(theme.Animations);
                 SyncMainWindowGlassYield(theme);
                 live = glass.Status > 0;
             }
@@ -556,7 +557,8 @@ internal static class WindowMaterialHelper
                     light,
                     preserveProcessFreeze: true,
                     lookOverride: secondaryLook,
-                    forceFreezeBehind: true);
+                    forceFreezeBehind: true,
+                    animationsEnabled: theme.Animations);
                 if (applied)
                 {
                     cache.LookInvalidatedByMain = false;
@@ -579,6 +581,7 @@ internal static class WindowMaterialHelper
         {
             cache.IsSuspended = true;
             cache.LiveGlass?.Suspend();
+            cache.LiveGlass?.ArmRestoreExclusionGuard();
             UnregisterActiveLiveGlassSecondary(hwnd);
             SyncMainWindowGlassYield(theme);
             live = cache.LiveGlass is { Status: > 0 };
@@ -827,7 +830,7 @@ internal static class WindowMaterialHelper
                     var g = EnsureLiveGlass(w, r, c);
                     bool light = theme.Mode == ElementTheme.Light;
                     var secondaryLook = SecondaryGlassLook.Compute(theme.Current, light);
-                    if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true))
+                    if (g.Apply(w, theme.Current, light, preserveProcessFreeze: true, lookOverride: secondaryLook, forceFreezeBehind: true, animationsEnabled: theme.Animations))
                     {
                         c.LookInvalidatedByMain = false;
                         RegisterActiveLiveGlassSecondary(hwnd, w, isFocused: true);
@@ -942,6 +945,7 @@ internal static class WindowMaterialHelper
             cache.IsSuspended = true;
             cache.IsActive = false;
             cache.LiveGlass?.Suspend();
+            cache.LiveGlass?.ArmRestoreExclusionGuard();
         }
 
         if (hwnd == 0)

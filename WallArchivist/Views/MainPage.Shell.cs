@@ -14,6 +14,8 @@ public sealed partial class MainPage
     private readonly DispatcherTimer _coverTimer = new();
     private string _folderSummary = "", _compactSummary = "", _collapsedSummary = "";
     private bool _previewsPaused;
+    private bool _visualCachesEvicted;
+    private bool _backdropArtEvicted;
     private (bool Active, bool Mature, bool Unknown) _rotationPolicy;
     private int _coverIndex;
     private string? _lastScene;

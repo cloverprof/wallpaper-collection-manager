@@ -118,6 +118,7 @@ public sealed partial class ThemeService : IThemeService
                 _mainLookInvalidatedBySecondary = true;
                 Glass.InvalidateAppliedCache();
                 Glass.SetWindowActive(false);
+                if (!_hidden) Glass.ReleaseRestoreGuardIfVisible(Animations);
                 return;
             }
             ApplyFinish(
@@ -184,7 +185,10 @@ public sealed partial class ThemeService : IThemeService
             // Non-destructive suspend: stop watch timer while keeping native DComp target &
             // SystemBackdrop attached. rf-glass skips hidden/minimized windows and trims idle
             // capture sessions/pyramids automatically without SwapChain recreate handle leaks.
+            // Arm temporary WDA_EXCLUDEFROMCAPTURE for CaptureMode::Session so DWM's restore
+            // animation clone cannot self-capture MainWindow's live glass SwapChain.
             Glass.Suspend();
+            Glass.ArmRestoreExclusionGuard();
         }
         else if (!_disposed && _root is not null && _ready)
         {
@@ -231,7 +235,8 @@ public sealed partial class ThemeService : IThemeService
                 Current,
                 day,
                 preserveProcessFreeze: preserveProcessFreeze || _hasVisibleSecondaryGlass,
-                forceFreezeBehind: _hasVisibleSecondaryGlass);
+                forceFreezeBehind: _hasVisibleSecondaryGlass,
+                animationsEnabled: Animations);
             if (applySucceeded)
             {
                 _mainLookInvalidatedBySecondary = false;
@@ -263,6 +268,7 @@ public sealed partial class ThemeService : IThemeService
             _backdrop = next;
             if (glassStep.StopGlass) Glass.Stop();
             else if (glassStep.SuspendGlass) Glass.Suspend();
+            if (!_hidden) Glass.ReleaseRestoreGuardIfVisible(Animations);
             Finish = finish;
             RailBackdropActive = railOnlyBackdrop;
         }

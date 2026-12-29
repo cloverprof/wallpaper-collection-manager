@@ -1271,26 +1271,53 @@ namespace WallArchivist.Views
 
         internal void SetWallpaperPreviewsPaused(bool paused)
         {
-            if (App.Current.Services.GetService(typeof(IImageCacheService)) is not IImageCacheService imageCache
-                || !imageCache.SetPaused(paused))
+            if (_previewsPaused == paused)
                 return;
 
             _previewsPaused = paused;
             UpdateCoverTimer();
             if (paused)
             {
+                // Keep banner, rail artwork, and realized cards warm across brief minimize/restore
+                // transitions so restoring under live glass never exposes transparent backdrop holes
+                // or triggers an immediate WIC decode storm; deep background idle handles eviction.
                 StopInertia();
+                return;
+            }
+
+            if (!_visualCachesEvicted)
+                return;
+
+            _visualCachesEvicted = false;
+            (App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService)?.SetPaused(false);
+            if (_backdropArtEvicted)
+            {
+                _backdropArtEvicted = false;
+                _scene.SetSuspended(false);
+                ApplyThemeResources();
+            }
+            RefreshRealizedCards();
+        }
+
+        internal void EvictHiddenVisualCaches(bool includeBackdropArt)
+        {
+            if (!_previewsPaused || !CanTouchUi)
+                return;
+
+            if (!_visualCachesEvicted)
+            {
+                _visualCachesEvicted = true;
+                (App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService)?.SetPaused(true);
+                RefreshRealizedCards(clearImages: true);
+            }
+
+            if (includeBackdropArt && !_backdropArtEvicted)
+            {
+                _backdropArtEvicted = true;
                 _scene.SetSuspended(true);
                 _railArt?.Release();
                 ReleaseBackdropComposition();
                 ThemeService.Active.ReleaseArtworkCache();
-                RefreshRealizedCards(clearImages: true);
-            }
-            else
-            {
-                _scene.SetSuspended(false);
-                ApplyThemeResources();
-                RefreshRealizedCards();
             }
         }
 
