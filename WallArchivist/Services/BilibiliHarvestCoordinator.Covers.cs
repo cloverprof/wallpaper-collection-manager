@@ -289,7 +289,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         string cacheKey = $"bili:{item.Video.CoverUrl}";
         if (_coverFeatureCache.TryGet(cacheKey, out var cachedFeature) && cachedFeature is not null) return cachedFeature;
         byte[]? bytes;
-        if (!_imageByteCache.TryGet(cacheKey, out bytes) || bytes is not { Length: > 0 })
+        if (!TryGetPreviewFallbackCoverBytes(item.Video.CoverUrl, out bytes) || bytes is not { Length: > 0 })
         {
             if (!allowNetworkFetch) return null;
             try
@@ -328,7 +328,7 @@ internal sealed partial class BilibiliHarvestCoordinator
         if (sourceFeature is null || candidateFeatures.Count == 0) return [];
         byte[]? srcBytes = null;
         if (!string.IsNullOrWhiteSpace(sourceCoverUrl) && BilibiliCoverSemanticVerifier.Enabled && BilibiliCoverSemanticVerifier.IsAvailable)
-            _imageByteCache.TryGet($"bili:{sourceCoverUrl}", out srcBytes);
+            TryGetPreviewFallbackCoverBytes(sourceCoverUrl, out srcBytes);
 
         var evidence = new Dictionary<ulong, CoverMatchEvidence>(candidateFeatures.Count);
         foreach (var (id, candFeature) in candidateFeatures)
@@ -358,6 +358,40 @@ internal sealed partial class BilibiliHarvestCoordinator
             if (_collectionChildrenCache.TryGetValue(eid, out var kids) && kids.Contains(candidateId)) return true;
         }
         return false;
+    }
+
+    private async Task<Dictionary<ulong, CoverFeatureProfile>> LoadCachedCandidateFeaturesAsync(
+        CoverFeatureProfile? sourceFeature,
+        IReadOnlyList<WorkshopRemoteItem> candidates,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<ulong, CoverFeatureProfile>();
+        if (sourceFeature is null || candidates.Count == 0) return result;
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var cand = candidates[i];
+            if (cand.Id == 0 || result.ContainsKey(cand.Id)) continue;
+
+            string featureKey = new CoverFeatureCacheKey(cand.Id, cand.UpdatedUnix).ToCacheString();
+            if (_coverFeatureCache.TryGet(featureKey, out var cached) && cached is not null)
+            {
+                result[cand.Id] = cached;
+                continue;
+            }
+
+            if (!TryGetCachedPreviewBytes(cand.Id, out var bytes) || bytes is not { Length: > 0 })
+                continue;
+
+            var prof = await ExtractFeatureProfileFromBytesAsync(bytes, ct);
+            if (prof is not null)
+            {
+                _coverFeatureCache.Set(featureKey, prof);
+                result[cand.Id] = prof;
+            }
+        }
+        return result;
     }
 
     private async Task<Dictionary<ulong, CoverFeatureProfile>> LoadCandidateFeaturesParallelAsync(

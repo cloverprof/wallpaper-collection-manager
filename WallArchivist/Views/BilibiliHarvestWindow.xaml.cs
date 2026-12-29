@@ -48,6 +48,7 @@ public sealed partial class BilibiliHarvestWindow : Window
     private BilibiliHarvestAnalysisSummary? _lastSummary;
     private BilibiliHarvestCheckpoint? _activeRestoredCheckpoint;
     private BilibiliCheckpointSources _lastSelectedSources = new(true, [], []);
+    private BilibiliCheckpointSources? _activeScannedSources;
     private BilibiliCheckpointFilterState _lastFilterState = new(null, null, 0, true);
     private HarvestMode _mode = HarvestMode.BuiltIn;
     private int _cachedHistoryCount;
@@ -515,6 +516,7 @@ public sealed partial class BilibiliHarvestWindow : Window
                 UpdateRestoreBannerVisuals(_activeRestoredCheckpoint);
             UpdateBucketVisuals();
             RefreshAllViews(preserveSelection: true);
+            UpdateSourceSummaryHeader();
             UpdateSourcePanelVisibility();
             UpdateExecutionBar();
         }
@@ -541,6 +543,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         CancelScan();
         StopDownloadTracking();
         _authors.CancelPending();
@@ -609,6 +613,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         CancelScan();
         StopDownloadTracking();
         _authors.CancelPending();
@@ -631,6 +637,8 @@ public sealed partial class BilibiliHarvestWindow : Window
         CancelBackgroundCompilationQueue();
         CancelBatchLookup();
         CancelRescore();
+        CancelRestoreBackfill();
+        DisposeLoadedCoverAutoScore();
         CancelScan();
         StopDownloadTracking();
         DisposePulseTimer();

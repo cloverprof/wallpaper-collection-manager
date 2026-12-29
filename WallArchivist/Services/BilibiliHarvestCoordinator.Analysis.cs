@@ -138,7 +138,8 @@ internal sealed partial class BilibiliHarvestCoordinator
         Func<ulong, string?>? getCreatorName,
         int maxVisualCandidates = MaxVisualCandidatesPerVideo,
         int alreadyScoredCount = 0,
-        int maxTotalVisualBudget = MaxTotalVisualDownloadsPerVideo)
+        int maxTotalVisualBudget = MaxTotalVisualDownloadsPerVideo,
+        IReadOnlySet<ulong>? skipIds = null)
     {
         if (collected.Count == 0 || maxVisualCandidates <= 0)
             return [];
@@ -150,6 +151,11 @@ internal sealed partial class BilibiliHarvestCoordinator
         for (int i = 0; i < collected.Count; i++)
         {
             var cand = collected[i];
+            if (alreadyLoadedIds.ContainsKey(cand.Id))
+                continue;
+            if (skipIds is not null && skipIds.Contains(cand.Id))
+                continue;
+
             float titleSim = ScreenshotVisualScorer.ComputeBestTitleSimilarity(
                 primaryQuery, normalizedTitle, activeQueryTerm, cand.Title);
             bool creatorMatched = (bilibiliOwnerName is not null || creatorHints is { Count: > 0 })
@@ -158,6 +164,9 @@ internal sealed partial class BilibiliHarvestCoordinator
             float score = titleSim + (creatorMatched ? 0.35f : 0f) + rankBonus;
             ranked.Add((cand, score, i));
         }
+
+        if (ranked.Count == 0)
+            return [];
 
         ranked.Sort((a, b) =>
         {
@@ -168,14 +177,10 @@ internal sealed partial class BilibiliHarvestCoordinator
             return a.Index.CompareTo(b.Index);
         });
 
-        int topWindow = Math.Min(maxVisualCandidates, ranked.Count);
-        var selected = new List<WorkshopRemoteItem>(Math.Min(topWindow, remainingBudget));
-        for (int i = 0; i < topWindow && selected.Count < remainingBudget; i++)
-        {
-            var cand = ranked[i].Item;
-            if (!alreadyLoadedIds.ContainsKey(cand.Id))
-                selected.Add(cand);
-        }
+        int pickLimit = Math.Min(Math.Min(maxVisualCandidates, remainingBudget), ranked.Count);
+        var selected = new List<WorkshopRemoteItem>(pickLimit);
+        for (int i = 0; i < pickLimit; i++)
+            selected.Add(ranked[i].Item);
         return selected;
     }
 
@@ -311,6 +316,7 @@ internal sealed partial class BilibiliHarvestCoordinator
 
             CandidateRankingOutcome ranking = new([], null, ScreenshotMatchConfidence.None, null);
             var candFeatures = new Dictionary<ulong, CoverFeatureProfile>();
+            var attemptedVisualIds = new HashSet<ulong>();
             var baseTitleAnalysis = ScreenshotTitleCleaner.Analyze(cleaned.CleanedQuery);
             int visualDownloadsUsed = 0;
 
@@ -320,7 +326,23 @@ internal sealed partial class BilibiliHarvestCoordinator
                     : (_workshopGateway.GetCachedAuthorName(ownerSteamId)
                        ?? (SteamWorkshopCatalog.TryGetCachedAuthorName(ownerSteamId, out var cached) ? cached : null));
 
-            async Task ReRankAsync(bool requireVisualScoring, string? activeQueryTerm = null)
+            void HydrateCachedCandidateFeatures(IReadOnlyList<WorkshopRemoteItem> pool)
+            {
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    var cand = pool[i];
+                    if (candFeatures.ContainsKey(cand.Id)) continue;
+                    string featureKey = new CoverFeatureCacheKey(cand.Id, cand.UpdatedUnix).ToCacheString();
+                    if (_coverFeatureCache.TryGet(featureKey, out var cachedProf) && cachedProf is not null)
+                        candFeatures[cand.Id] = cachedProf;
+                }
+            }
+
+            async Task ReRankAsync(
+                bool requireVisualScoring,
+                string? activeQueryTerm = null,
+                int maxCandidatesThisPass = MaxVisualCandidatesPerPass,
+                IReadOnlyList<WorkshopRemoteItem>? scoringPoolOverride = null)
             {
                 if (collected.Count == 0) return;
                 bool effectiveVisual = requireVisualScoring;
@@ -333,17 +355,29 @@ internal sealed partial class BilibiliHarvestCoordinator
 
                 if (effectiveVisual)
                 {
+                    var scoringPool = scoringPoolOverride ?? collected;
+                    HydrateCachedCandidateFeatures(collected);
+
                     var toScore = SelectCandidatesForVisualScoring(
-                        collected, candFeatures, cleaned.CleanedQuery, baseTitleAnalysis.NormalizedText,
+                        scoringPool, candFeatures, cleaned.CleanedQuery, baseTitleAnalysis.NormalizedText,
                         activeQueryTerm, enriched.OwnerName, creatorHints, ResolveCreatorName,
-                        MaxVisualCandidatesPerVideo, visualDownloadsUsed, MaxTotalVisualDownloadsPerVideo);
+                        maxCandidatesThisPass, visualDownloadsUsed, MaxTotalVisualDownloadsPerVideo,
+                        skipIds: attemptedVisualIds);
 
                     if (toScore.Count > 0 || coverFeature is null)
                     {
                         await EnsureCoverFeatureLoadedAsync();
                         if (coverFeature is not null && toScore.Count > 0)
                         {
-                            visualDownloadsUsed += toScore.Count;
+                            int networkCost = 0;
+                            for (int i = 0; i < toScore.Count; i++)
+                            {
+                                ulong cid = toScore[i].Id;
+                                attemptedVisualIds.Add(cid);
+                                if (!TryGetCachedPreviewBytes(cid, out var cachedBytes) || cachedBytes is not { Length: > 0 })
+                                    networkCost++;
+                            }
+                            visualDownloadsUsed += networkCost;
                             var loaded = await LoadCandidateFeaturesParallelAsync(coverFeature, toScore, ct, RecordStepTimeout);
                             foreach (var (id, prof) in loaded) candFeatures[id] = prof;
                         }
@@ -355,6 +389,40 @@ internal sealed partial class BilibiliHarvestCoordinator
                 ranking = ScreenshotVisualScorer.RankCandidatesWithEvidence(
                     baseTitleAnalysis, collected, evidence, explicitResolvedIds,
                     bilibiliOwnerName: enriched.OwnerName, creatorHints: creatorHints, getCreatorName: ResolveCreatorName);
+            }
+
+            async Task EnsureTopRetainedCandidatesScoredAsync()
+            {
+                if (directResolvedExplicitItems.Count > 0 || ranking.Candidates.Count == 0)
+                    return;
+                if (ShouldSkipVisualScoringForFakeShare(
+                        enriched, fakeAssessment, cleaned.CleanedQuery, baseTitleAnalysis.NormalizedText,
+                        null, collected, enriched.OwnerName, creatorHints, ResolveCreatorName))
+                {
+                    return;
+                }
+
+                int requestedCap = options.MaxCandidatesPerVideo <= 0
+                    ? MaxRetainedCandidatesPerVideo
+                    : Math.Clamp(options.MaxCandidatesPerVideo, 3, MaxRetainedCandidatesPerVideo);
+                int topCount = Math.Min(requestedCap, ranking.Candidates.Count);
+                List<WorkshopRemoteItem>? unscoredTop = null;
+                for (int i = 0; i < topCount; i++)
+                {
+                    var rc = ranking.Candidates[i];
+                    if (!rc.VisualScore.HasValue && !attemptedVisualIds.Contains(rc.Item.Id))
+                    {
+                        unscoredTop ??= new List<WorkshopRemoteItem>(topCount);
+                        unscoredTop.Add(rc.Item);
+                    }
+                }
+                if (unscoredTop is { Count: > 0 })
+                {
+                    await ReRankAsync(
+                        requireVisualScoring: true,
+                        maxCandidatesThisPass: Math.Max(MaxVisualCandidatesPerVideo, unscoredTop.Count),
+                        scoringPoolOverride: unscoredTop);
+                }
             }
 
             float BestVisual() => ranking.Candidates.Count > 0 ? (ranking.Candidates[0].VisualScore ?? 0f) : 0f;
@@ -444,10 +512,10 @@ internal sealed partial class BilibiliHarvestCoordinator
             {
                 await ReRankAsync(requireVisualScoring: false);
                 return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                    directResolvedExplicitItems.Count > 0
+                        ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                        : ranking.Candidates,
+                    options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
             }
 
             if (collected.Count > 0)
@@ -458,10 +526,10 @@ internal sealed partial class BilibiliHarvestCoordinator
                 {
                     await ReRankAsync(requireVisualScoring: false);
                     return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                        directResolvedExplicitItems.Count > 0
+                            ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                            : ranking.Candidates,
+                        options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
                 }
             }
 
@@ -510,10 +578,10 @@ internal sealed partial class BilibiliHarvestCoordinator
 
                 if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                     return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                        directResolvedExplicitItems.Count > 0
+                            ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                            : ranking.Candidates,
+                        options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
             }
 
             bool enrichedChanged = false;
@@ -614,10 +682,10 @@ internal sealed partial class BilibiliHarvestCoordinator
                         await ReRankAsync(requireVisualScoring: true);
                         if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                             return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                                directResolvedExplicitItems.Count > 0
+                                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                                    : ranking.Candidates,
+                                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
                     }
 
                     string hintQuery = !string.IsNullOrWhiteSpace(cleaned.CleanedQuery) ? $"{cleaned.CleanedQuery} {creatorHints[0]}" : creatorHints[0];
@@ -632,10 +700,10 @@ internal sealed partial class BilibiliHarvestCoordinator
                             if (item.MatchedTier == BilibiliMatchTier.None) item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
                             if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                                 return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                                    directResolvedExplicitItems.Count > 0
+                                        ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                                        : ranking.Candidates,
+                                    options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
                         }
                     }
                 }
@@ -654,10 +722,10 @@ internal sealed partial class BilibiliHarvestCoordinator
                             if (item.MatchedTier == BilibiliMatchTier.None) item.MatchedTier = BilibiliMatchTier.Tier2CleanedTitle;
                             if (BilibiliHarvestMatcher.IsVisualHighConfidence(ranking.Candidates, cleaned.CleanedQuery))
                                 return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
-                directResolvedExplicitItems.Count > 0
-                    ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
-                    : ranking.Candidates,
-                options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
+                                    directResolvedExplicitItems.Count > 0
+                                        ? PruneUncomparedNoiseWhenDirectFound(ranking.Candidates, trustedDirectIds, aiProvidedIds)
+                                        : ranking.Candidates,
+                                    options, ref timedOutSteps, trustedDirectIds, aiProvidedIds, contextualBarePromotedIds);
                         }
                     }
                 }
@@ -768,6 +836,8 @@ internal sealed partial class BilibiliHarvestCoordinator
                     }
                 }
             }
+
+            await EnsureTopRetainedCandidatesScoredAsync();
 
             return FinalizeHarvestItem(item, finalClass, directResolvedExplicitItems, fakeAssessment,
                 directResolvedExplicitItems.Count > 0

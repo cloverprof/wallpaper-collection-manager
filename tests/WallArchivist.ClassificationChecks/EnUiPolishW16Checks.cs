@@ -58,6 +58,7 @@ internal static class EnUiPolishW16Checks
             "UI-W16-4a: BilibiliHarvestWindow Open video link uses high-contrast _textPrimaryBrush with zero dark alpha floor");
 
         string authScanCs = File.ReadAllText(Path.Combine(appDir, "Views", "BilibiliHarvestWindow.AuthAndScan.cs"));
+        string compareVmCs = File.ReadAllText(Path.Combine(appDir, "Services", "BilibiliCompareViewModel.cs"));
         string execBarCs = File.ReadAllText(Path.Combine(appDir, "Views", "BilibiliHarvestWindow.ExecutionBar.cs"));
         string spaceDrawerCs = File.ReadAllText(Path.Combine(appDir, "Views", "BilibiliHarvestWindow.SpaceDrawer.cs"));
         string keepEn = en.GetProperty("保留 {0:N0} 条").GetString() ?? "";
@@ -66,7 +67,8 @@ internal static class EnUiPolishW16Checks
         check(string.Format(CultureInfo.InvariantCulture, keepEn, 2288) == "2,288 videos to keep"
             && string.Format(CultureInfo.InvariantCulture, removeEn, 1234) == "1,234 videos to remove"
             && string.Format(CultureInfo.InvariantCulture, subEn, 1024) == "1,024 pending subscriptions"
-            && authScanCs.Contains("total.ToString(\"N0\"", StringComparison.Ordinal)
+            && authScanCs.Contains("FormatSourceSummaryPill(", StringComparison.Ordinal)
+            && compareVmCs.Contains("ToString(\"N0\"", StringComparison.Ordinal)
             && execBarCs.Contains("exec.KeptVideoCount:N0", StringComparison.Ordinal)
             && spaceDrawerCs.Contains("exec.KeptVideoCount:N0", StringComparison.Ordinal),
             "UI-W16-4b: BilibiliHarvestWindow source total and execution counts format with :N0 thousands separators");

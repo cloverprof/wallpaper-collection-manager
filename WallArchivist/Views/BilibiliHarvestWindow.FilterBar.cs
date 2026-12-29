@@ -266,6 +266,8 @@ public sealed partial class BilibiliHarvestWindow
         if (_isClosed || _isScanning || _isExecuting || _isRescoring || CurrentItem is not { } item)
             return;
 
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         _isRescoring = true;
         _rescoreCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var ct = _rescoreCts.Token;

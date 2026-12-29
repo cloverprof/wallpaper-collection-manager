@@ -247,7 +247,7 @@ internal sealed partial class BilibiliHarvestCoordinator
 
                         if (newHits.Count > 0)
                         {
-                            var srcFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: false, token);
+                            var srcFeature = await LoadBiliCoverFeatureAsync(item, allowNetworkFetch: true, token);
                             var newOnly = newHits.Take(MaxRetainedCandidatesPerVideo).ToArray();
                             var candFeatures = srcFeature is not null && newOnly.Length > 0
                                 ? await LoadCandidateFeaturesParallelAsync(srcFeature, newOnly, token, maxParallelism: 2)

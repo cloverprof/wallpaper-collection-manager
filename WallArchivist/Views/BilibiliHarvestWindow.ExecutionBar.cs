@@ -97,6 +97,8 @@ public sealed partial class BilibiliHarvestWindow
         bool hasFakeClean = planSnapshot.HasFakeCloudCleanup;
         bool hasOwnedClean = planSnapshot.HasAlreadyOwnedCleanup;
 
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         _isExecuting = true;
         var localCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         var prevCts = Interlocked.Exchange(ref _executionCts, localCts);

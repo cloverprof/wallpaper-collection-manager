@@ -71,6 +71,8 @@ public sealed partial class BilibiliHarvestWindow
     private async Task RunBatchLookupAsync(WorkbenchScope scope)
     {
         if (_isClosed || _isHidden || _isScanning || _isExecuting || _isBatchLookupRunning) return;
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         _isBatchLookupRunning = true;
         _hasBatchLookupRetryBanner = false;
         int runId = Interlocked.Increment(ref _batchLookupEpoch);
@@ -237,6 +239,8 @@ public sealed partial class BilibiliHarvestWindow
 
     private async Task ExecuteManualReSearchAsync(BilibiliHarvestItem item, string query)
     {
+        CancelRestoreBackfill();
+        CancelLoadedCoverAutoScore();
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _wsSearchBtn.IsEnabled = false;
         _tbFindMoreBtn.IsEnabled = false;
