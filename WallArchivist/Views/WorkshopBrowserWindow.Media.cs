@@ -91,7 +91,7 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private static string RatingLabel(WallpaperContentRating rating) =>
-        WorkshopRatingDisplayName(rating);
+        RatingLabels.WorkshopName(rating);
 
     private void ReconcileRating(WorkshopBrowseItem detail)
     {

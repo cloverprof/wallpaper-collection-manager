@@ -198,10 +198,6 @@ internal static class WallpaperContentRatings
         _ => null
     };
 
-    // Temporary 1-line bridge for WorkshopBrowserWindow.Media.cs:94 (owned by Track P0); remove after merge.
-    public static string WorkshopDisplayName(WallpaperContentRating rating) =>
-        RatingLabels.WorkshopName(rating);
-
     public static string WorkshopRawName(WallpaperContentRating rating) => rating switch
     {
         WallpaperContentRating.Everyone => "Everyone",

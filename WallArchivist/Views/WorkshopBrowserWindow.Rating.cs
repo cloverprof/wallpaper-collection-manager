@@ -302,12 +302,4 @@ public sealed partial class WorkshopBrowserWindow
         if (_maskSensitive && affected.Count > 0)
             PurgePreviewEntries(affected);
     }
-
-    private static string WorkshopRatingDisplayName(WallpaperContentRating rating) => rating switch
-    {
-        WallpaperContentRating.Everyone => UiText.Get("大众级（G）"),
-        WallpaperContentRating.Questionable => UiText.Get("家长指导级（PG-13）"),
-        WallpaperContentRating.Mature => UiText.Get("限制级/成人级（R-18）"),
-        _ => UiText.Get("未分级")
-    };
 }
