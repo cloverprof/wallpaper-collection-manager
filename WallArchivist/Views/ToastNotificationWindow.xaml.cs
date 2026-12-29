@@ -159,7 +159,7 @@ public sealed partial class ToastNotificationWindow : Window
         RootCard.Loaded -= OnRootLoaded;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Closed -= OnClosed;
-        _textShadowHelper?.Clear();
+        _textShadowHelper?.Dispose();
         _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         if (_current == this) _current = null;

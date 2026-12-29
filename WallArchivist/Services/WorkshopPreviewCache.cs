@@ -143,6 +143,26 @@ internal sealed class WorkshopPreviewCachePolicy
     public static bool CanBindPreview(bool isDisposed, bool isAnimatedGif, WorkshopPreviewPlaybackMode playbackMode) =>
         !isDisposed && !(isAnimatedGif && playbackMode == WorkshopPreviewPlaybackMode.Off);
 
+    /// <summary>
+    /// Atomically reserves an in-flight animated GIF decode slot before hopping to the UI thread
+    /// so concurrent download completions cannot burst past <paramref name="maxActiveGifStreams"/>.
+    /// </summary>
+    public static bool TryReserveGifDecodeSlot(ref int inFlightCount, int activeGifCount, int maxActiveGifStreams)
+    {
+        if (maxActiveGifStreams <= 0 || activeGifCount >= maxActiveGifStreams)
+            return false;
+
+        while (true)
+        {
+            int current = Volatile.Read(ref inFlightCount);
+            if (current < 0) current = 0;
+            if (current + activeGifCount >= maxActiveGifStreams)
+                return false;
+            if (Interlocked.CompareExchange(ref inFlightCount, current + 1, current) == current)
+                return true;
+        }
+    }
+
     public bool ShouldPlayGif(bool isHovered, bool isInViewport) =>
         EffectivePlaybackMode switch
         {

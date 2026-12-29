@@ -1008,9 +1008,11 @@ internal static class WindowMaterialHelper
             cache.LiveGlassChangedHandler = null;
             cache.CachedFrosted = null;
             cache.CachedUnderlay = null;
+            cache.OwnedRootBrush = null;
             cache.LastSignature = null;
             cache.LastTitleBarForeground = null;
             cache.Hwnd = 0;
+            WindowCaches.Remove(window);
         }
 
         if (hwnd == 0)

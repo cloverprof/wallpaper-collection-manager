@@ -611,6 +611,12 @@ public sealed partial class WallpaperItem
         }
     }
 
+    private static readonly ConditionalWeakTable<Compositor, CompositionEasingFunction> HoverOpacityEasings = new();
+
+    private static CompositionEasingFunction GetHoverOpacityEasing(Compositor compositor) =>
+        HoverOpacityEasings.GetValue(compositor, static c =>
+            c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f)));
+
     private static void SetVisualOpacity(UIElement element, float target, bool active, bool animate)
     {
         var visual = ElementCompositionPreview.GetElementVisual(element);
@@ -622,7 +628,7 @@ public sealed partial class WallpaperItem
         }
 
         var compositor = visual.Compositor;
-        using var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+        var easing = GetHoverOpacityEasing(compositor);
         using var anim = compositor.CreateScalarKeyFrameAnimation();
         anim.InsertKeyFrame(1f, target, easing);
         anim.Duration = TimeSpan.FromMilliseconds(active ? 150 : 190);
@@ -630,7 +636,7 @@ public sealed partial class WallpaperItem
         visual.StartAnimation("Opacity", anim);
     }
 
-    private void ApplyCardLayoutAndBadges(AppearanceSettings prefs)
+    private void ApplyCardLayoutAndBadges(AppearanceSettings prefs, bool deferCoverBandToPreview = false)
     {
         WireBandClipHooks();
         var themes = ThemeService.Active;
@@ -729,7 +735,8 @@ public sealed partial class WallpaperItem
                 MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
             }
 
-            UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
+            if (!deferCoverBandToPreview)
+                UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
         }
         else if (isOverlay)
         {
@@ -762,7 +769,8 @@ public sealed partial class WallpaperItem
                 MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
             }
 
-            UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
+            if (!deferCoverBandToPreview)
+                UpdateCoverBandAndLuma(prefs, Cover?.PreviewPath, entry, applyBrushes: false);
         }
         else
         {
@@ -818,7 +826,7 @@ public sealed partial class WallpaperItem
         UpdateMetadataRow(Cover);
         UpdatePinBadge();
         SyncHoverAndFocusVisuals(applyOverlayBrushes: false);
-        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+        if (!deferCoverBandToPreview && CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
             ApplyOverlaySurfaceBrushes(prefs);
         if (CardLayoutSpec.UsesFrostedBand(_currentInfoLayout)) UpdateBandClip();
     }

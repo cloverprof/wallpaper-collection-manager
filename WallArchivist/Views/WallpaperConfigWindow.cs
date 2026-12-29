@@ -181,34 +181,8 @@ internal sealed class WallpaperConfigWindow : Window
 
         _root = new Grid();
         _root.Loaded += OnRootLoaded;
-        _root.KeyDown += (_, e) =>
-        {
-            if (e.Key == Windows.System.VirtualKey.F1)
-            {
-                e.Handled = true;
-                _ = ShortcutHelpDialog.ShowAsync(_root.XamlRoot, "壁纸配置",
-                [
-                    (UiText.Get("拖动滑块"), "实时调节壁纸滤镜、色彩与氛围"),
-                    (UiText.Get("Shift + 拖动"), "开启 0.1% 精细构图微调"),
-                    ("Esc", "结束原图对比预览"),
-                    ("F1", "打开本快捷键一览")
-                ]);
-                return;
-            }
-            if (_peeking && e.Key == Windows.System.VirtualKey.Escape)
-            {
-                _attachedPanel?.EndPeek();
-                e.Handled = true;
-            }
-        };
-        Activated += (_, e) =>
-        {
-            if (e.WindowActivationState == WindowActivationState.Deactivated)
-            {
-                EndDrag(null);
-                if (_peeking) _attachedPanel?.EndPeek();
-            }
-        };
+        _root.KeyDown += OnRootKeyDown;
+        Activated += OnWindowActivated;
         _root.Children.Add(_expandedFrame);
         _root.Children.Add(_collapsedBar);
         Content = _root;
@@ -311,6 +285,8 @@ internal sealed class WallpaperConfigWindow : Window
         ExpandIfCollapsed(showAfter: false);
         SaveBoundsToStore();
         _attachedPanel?.OnHostWindowHidden();
+        _shadowsSynced = false;
+        _textShadowHelper?.Clear();
         WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
         AppWindow.Hide();
@@ -380,6 +356,9 @@ internal sealed class WallpaperConfigWindow : Window
         }
         _expandButton.Click -= ExpandButton_Click;
         _root.Loaded -= OnRootLoaded;
+        _root.KeyDown -= OnRootKeyDown;
+        Activated -= OnWindowActivated;
+        HiddenByUser = null;
         _collapsedBar.PointerPressed -= CollapsedBar_PointerPressed;
         _collapsedBar.PointerMoved -= Drag_PointerMoved;
         _collapsedBar.PointerReleased -= Drag_PointerReleased;
@@ -393,7 +372,7 @@ internal sealed class WallpaperConfigWindow : Window
         DetachPanel();
         SetPeek(null);
         _shadowsSynced = false;
-        _textShadowHelper?.Clear();
+        _textShadowHelper?.Dispose();
         _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
@@ -401,6 +380,38 @@ internal sealed class WallpaperConfigWindow : Window
         {
             _isVisibleForTrim = false;
             MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+        }
+    }
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (_isCleanedUp) return;
+        if (e.Key == Windows.System.VirtualKey.F1)
+        {
+            e.Handled = true;
+            _ = ShortcutHelpDialog.ShowAsync(_root.XamlRoot, "壁纸配置",
+            [
+                (UiText.Get("拖动滑块"), "实时调节壁纸滤镜、色彩与氛围"),
+                (UiText.Get("Shift + 拖动"), "开启 0.1% 精细构图微调"),
+                ("Esc", "结束原图对比预览"),
+                ("F1", "打开本快捷键一览")
+            ]);
+            return;
+        }
+        if (_peeking && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            _attachedPanel?.EndPeek();
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs e)
+    {
+        if (_isCleanedUp) return;
+        if (e.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            EndDrag(null);
+            if (_peeking) _attachedPanel?.EndPeek();
         }
     }
 

@@ -13,6 +13,12 @@ if (args is ["--benchmark-cover-v21"])
     return;
 }
 
+if (args is ["--bench-h4"])
+{
+    WallArchivist.ClassificationChecks.H4PerfStabilityChecks.RunBenchmarks();
+    return;
+}
+
 if (args is ["--eval-similar", var evalJsonPath])
 {
     SimilarWallpaperChecks.EvalOfflineDataset(evalJsonPath);
@@ -687,6 +693,7 @@ WallArchivist.ClassificationChecks.RestoreFlashGuardChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3BiliMetricsRailChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3WorkshopDetailMetricsChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3AppWideCohesionChecks.Run(Check);
+WallArchivist.ClassificationChecks.H4PerfStabilityChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

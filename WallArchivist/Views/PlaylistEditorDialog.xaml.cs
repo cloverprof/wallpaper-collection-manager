@@ -381,11 +381,22 @@ namespace WallArchivist.Views
 
         private void ResetDeleteConfirmation()
         {
-            _deleteConfirmTimer?.Stop();
-            _deleteConfirmTimer = null;
+            if (_deleteConfirmTimer is not null)
+            {
+                _deleteConfirmTimer.Stop();
+                _deleteConfirmTimer.Tick -= OnDeleteConfirmTimerTick;
+                _deleteConfirmTimer = null;
+            }
             _pendingDeletePlaylist = null;
             DeletePlaylistButton.Content = UiText.Get("删除");
             ToolTipService.SetToolTip(DeletePlaylistButton, null);
+        }
+
+        private void OnDeleteConfirmTimerTick(object? sender, object e)
+        {
+            if (_closed) return;
+            ResetDeleteConfirmation();
+            UpdatePlaybackStatusDisplay();
         }
 
         private void PlaylistComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -515,13 +526,12 @@ namespace WallArchivist.Views
                 string confirmHint = UiText.Format($"确定要删除播放列表 '{selectedPlaylist}' 吗？");
                 ToolTipService.SetToolTip(DeletePlaylistButton, confirmHint);
                 PlaybackStatusText.Text = confirmHint;
-                _deleteConfirmTimer?.Stop();
-                _deleteConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-                _deleteConfirmTimer.Tick += (_, _) =>
+                if (_deleteConfirmTimer is null)
                 {
-                    ResetDeleteConfirmation();
-                    UpdatePlaybackStatusDisplay();
-                };
+                    _deleteConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                    _deleteConfirmTimer.Tick += OnDeleteConfirmTimerTick;
+                }
+                _deleteConfirmTimer.Stop();
                 _deleteConfirmTimer.Start();
                 return;
             }

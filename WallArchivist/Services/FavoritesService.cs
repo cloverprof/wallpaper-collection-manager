@@ -138,12 +138,20 @@ namespace WallArchivist.Services
 
         private const int MaxStoreBytes = 8 * 1024 * 1024;
 
-        private static string ReadBoundedText(string path)
+        private static T? ReadBoundedJson<T>(
+            string path,
+            System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+            where T : class
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete,
+                bufferSize: 1,
+                FileOptions.SequentialScan);
             if (stream.Length > MaxStoreBytes) throw new InvalidDataException("配置文件体积超出上限。");
-            using var reader = new StreamReader(stream);
-            return reader.ReadToEnd();
+            return JsonSerializer.Deserialize(stream, typeInfo);
         }
 
         private static bool IsReadFailure(Exception error) =>
@@ -159,8 +167,7 @@ namespace WallArchivist.Services
             if (!File.Exists(path)) return createDefault();
             try
             {
-                string json = ReadBoundedText(path);
-                return JsonSerializer.Deserialize(json, typeInfo) ?? throw new InvalidDataException($"JSON root null: {path}");
+                return ReadBoundedJson(path, typeInfo) ?? throw new InvalidDataException($"JSON root null: {path}");
             }
             catch (Exception error) when (IsReadFailure(error))
             {
@@ -169,8 +176,7 @@ namespace WallArchivist.Services
                 {
                     try
                     {
-                        string backupJson = ReadBoundedText(backup);
-                        if (JsonSerializer.Deserialize(backupJson, typeInfo) is { } recovered)
+                        if (ReadBoundedJson(backup, typeInfo) is { } recovered)
                         {
                             System.Diagnostics.Debug.WriteLine($"Recovered {Path.GetFileName(path)} from backup after error: {error.Message}");
                             return recovered;
@@ -196,10 +202,12 @@ namespace WallArchivist.Services
                     DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata,
                     () => new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase),
                     throwOnUnrecoverableCorruption: true);
-                if (metadata.Values.Any(item => item is null))
-                    throw new InvalidDataException("壁纸元数据格式有误。");
-                var normalized = new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (k, v) in metadata) normalized[k] = v.NormalizeLegacy();
+                var normalized = new Dictionary<string, WallpaperMetadata>(metadata.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var (k, v) in metadata)
+                {
+                    if (v is null) throw new InvalidDataException("壁纸元数据格式有误。");
+                    normalized[k] = v.NormalizeLegacy();
+                }
                 return normalized;
             }
             catch (FileNotFoundException) { return new Dictionary<string, WallpaperMetadata>(StringComparer.OrdinalIgnoreCase); }
@@ -532,7 +540,7 @@ namespace WallArchivist.Services
         public Dictionary<string, string> GetAllCategoryMap()
         {
             var raw = ReadJsonWithFallback(_categoriesFilePath, DefaultCompactJsonContext.Default.DictionaryStringString, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: false);
-            var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var normalized = new Dictionary<string, string>(raw.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (k, v) in raw) normalized[k] = v;
             return normalized;
         }
@@ -618,7 +626,7 @@ namespace WallArchivist.Services
             {
                 var raw = ReadJsonWithFallback(
                     _categoriesFilePath, DefaultCompactJsonContext.Default.DictionaryStringString, () => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), throwOnUnrecoverableCorruption: true);
-                var categoriesData = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var categoriesData = new Dictionary<string, string>(raw.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var (k, v) in raw) categoriesData[k] = v;
                 categoriesData[WorkshopWallpaperReference.ExistingKey(categoriesData, projectJsonPath)] = category;
                 if (SaveCategories(categoriesData))

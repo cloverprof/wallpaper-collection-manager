@@ -657,6 +657,7 @@ public sealed partial class BilibiliHarvestWindow
 
     private readonly KeyedLatestBatchQueue<string, ImageAssetReadyEvent> _pendingAssetReady = new(StringComparer.Ordinal);
     private readonly List<ImageAssetReadyEvent> _drainedAssetReady = [];
+    private readonly List<ImageSlot> _trackedSlotsScratch = [];
 
     private void OnImageAssetReady(ImageAssetReadyEvent evt)
     {
@@ -701,16 +702,25 @@ public sealed partial class BilibiliHarvestWindow
 
         if (_trackedImageSlots.Count > 0)
         {
-            var snapshot = _trackedImageSlots.ToArray();
-            for (int i = 0; i < snapshot.Length; i++)
+            _trackedSlotsScratch.Clear();
+            foreach (var tracked in _trackedImageSlots)
+                _trackedSlotsScratch.Add(tracked);
+            try
             {
-                var slot = snapshot[i];
-                if (slot.BoundLogicalKey is not { Length: > 0 } key) continue;
-                ImageAssetReadyEvent? evt = single is not null
-                    ? (string.Equals(key, single.AssetIdentity, StringComparison.Ordinal) ? single : null)
-                    : (lookup!.TryGetValue(key, out var found) ? found : null);
-                if (evt is not null && (slot.IsFailed || slot.Image.Source is null || slot.DisplayedQualityTier < evt.QualityTier))
-                    slot.UpgradeAction?.Invoke(evt);
+                for (int i = 0; i < _trackedSlotsScratch.Count; i++)
+                {
+                    var slot = _trackedSlotsScratch[i];
+                    if (slot.BoundLogicalKey is not { Length: > 0 } key) continue;
+                    ImageAssetReadyEvent? evt = single is not null
+                        ? (string.Equals(key, single.AssetIdentity, StringComparison.Ordinal) ? single : null)
+                        : (lookup!.TryGetValue(key, out var found) ? found : null);
+                    if (evt is not null && (slot.IsFailed || slot.Image.Source is null || slot.DisplayedQualityTier < evt.QualityTier))
+                        slot.UpgradeAction?.Invoke(evt);
+                }
+            }
+            finally
+            {
+                _trackedSlotsScratch.Clear();
             }
         }
         UpdateFailedImageRetryButton();

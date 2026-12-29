@@ -133,7 +133,7 @@ public sealed partial class WallpaperSetsView : UserControl
         if (_isDisposed) return;
         _isDisposed = true;
         _isUnloaded = true;
-        _setsTextShadowHelper?.Clear();
+        _setsTextShadowHelper?.Dispose();
         _setsTextShadowHelper = null;
         RatingLabels.ModeChanged -= OnRatingModeChanged;
         CancelPendingSessionScrollRestore();

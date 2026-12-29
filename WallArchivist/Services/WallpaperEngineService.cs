@@ -198,6 +198,73 @@ namespace WallArchivist.Services
             return wallpapers;
         }
 
+        internal static List<WallpaperInfo> DeduplicateWallpapers(IReadOnlyList<WallpaperInfo> allWallpapers)
+        {
+            if (allWallpapers.Count == 0)
+                return [];
+
+            var indexByKey = new Dictionary<string, int>(allWallpapers.Count, StringComparer.OrdinalIgnoreCase);
+            var deduped = new List<WallpaperInfo>(allWallpapers.Count);
+            List<WallpaperInfo>? withoutPath = null;
+
+            for (int i = 0; i < allWallpapers.Count; i++)
+            {
+                var candidate = allWallpapers[i];
+                string? rawPath = candidate.ProjectJsonPath;
+                if (string.IsNullOrEmpty(rawPath))
+                {
+                    (withoutPath ??= []).Add(candidate);
+                    continue;
+                }
+
+                string key = NormalizeDedupKey(rawPath);
+                if (indexByKey.TryGetValue(key, out int existingIndex))
+                {
+                    if (IsBetterDuplicateCandidate(candidate, deduped[existingIndex]))
+                        deduped[existingIndex] = candidate;
+                }
+                else
+                {
+                    indexByKey.Add(key, deduped.Count);
+                    deduped.Add(candidate);
+                }
+            }
+
+            if (withoutPath is not null)
+                deduped.AddRange(withoutPath);
+
+            return deduped;
+        }
+
+        private static string NormalizeDedupKey(string path)
+        {
+            // Fast path: canonical Windows drive paths from Directory.GetDirectories + Path.Combine need zero allocation.
+            if (path.Length >= 3
+                && path[1] == ':'
+                && path[2] == '\\'
+                && path[^1] != '\\'
+                && path.IndexOf('/') < 0
+                && path.IndexOf("\\\\", StringComparison.Ordinal) < 0
+                && path.IndexOf("\\.", StringComparison.Ordinal) < 0)
+            {
+                return path;
+            }
+            return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        private static bool IsBetterDuplicateCandidate(WallpaperInfo candidate, WallpaperInfo existing)
+        {
+            int cPreview = !string.IsNullOrEmpty(candidate.PreviewPath) ? 1 : 0;
+            int ePreview = !string.IsNullOrEmpty(existing.PreviewPath) ? 1 : 0;
+            if (cPreview != ePreview) return cPreview > ePreview;
+
+            int cColor = !string.IsNullOrEmpty(candidate.ThemeColor) ? 1 : 0;
+            int eColor = !string.IsNullOrEmpty(existing.ThemeColor) ? 1 : 0;
+            if (cColor != eColor) return cColor > eColor;
+
+            return (candidate.Title?.Length ?? 0) > (existing.Title?.Length ?? 0);
+        }
+
         private const int MaxProjectJsonBytes = 2 * 1024 * 1024;
         private static readonly string[] FallbackPreviewNames = ["preview.jpg", "preview.png", "preview.gif"];
 
