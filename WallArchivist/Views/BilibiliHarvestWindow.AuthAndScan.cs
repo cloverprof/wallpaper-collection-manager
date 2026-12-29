@@ -158,7 +158,7 @@ public sealed partial class BilibiliHarvestWindow
         if (show)
         {
             CompactRescanLabel.Text = hasResume ? UiText.Get("继续扫描") : UiText.Get("重新扫描");
-            CompactRescanButton.Style = (Style)Application.Current.Resources[hasResume ? "AccentButtonStyle" : "DefaultButtonStyle"];
+            CompactRescanButton.Style = (Style)Application.Current.Resources[hasResume ? "GlassPrimaryButtonStyle" : "GlassGhostButtonStyle"];
         }
         UpdateOverlayBodyVisibility();
         UpdateTitleBarPassthroughRects();
@@ -208,9 +208,10 @@ public sealed partial class BilibiliHarvestWindow
     {
         string? lockTip = scanningLocked ? UiText.Get("正在扫描，完成后可用（或点右上角取消）") : null;
         ToolTipService.SetToolTip(ExecuteActionsButton, lockTip);
-        ToolTipService.SetToolTip(BatchSelectGroupButton, lockTip ?? BatchSelectGroupLabel.Text);
-        ToolTipService.SetToolTip(BatchDeselectGroupButton, lockTip ?? BatchDeselectGroupLabel.Text);
-        ToolTipService.SetToolTip(BatchLookupGroupButton, lockTip ?? BatchLookupGroupLabel.Text);
+        if (_tbBatchLookupBtn is not null)
+            ToolTipService.SetToolTip(_tbBatchLookupBtn, lockTip ?? UiText.Get("批量查找"));
+        if (_compLookupAltsBtn is not null)
+            ToolTipService.SetToolTip(_compLookupAltsBtn, lockTip ?? UiText.Get("为当前合集各条目批量查找更多工坊备选版本。"));
         if (_wsCleanupCheck is not null)
             ToolTipService.SetToolTip(_wsCleanupCheck, lockTip);
         if (_wsSkipButton is not null)

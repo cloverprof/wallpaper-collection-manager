@@ -24,48 +24,81 @@ public sealed partial class BilibiliHarvestWindow
         var exec = _coordinator.GetExecutionSummary();
         var sp = exec.SpaceSummary;
 
-        FooterCountText.Text = UiText.Format($"待订阅 {exec.PendingSubscriptionCount:N0} 项");
-        FooterBreakdownText.Text = UiText.Format($"场景 {sp.SceneCount:N0} · 视频 {sp.VideoCount:N0} · 网页 {sp.WebCount:N0}");
+        bool hasSubs = exec.PendingSubscriptionCount > 0;
+        bool hasRemovals = exec.PendingRemovalVideoCount > 0;
+        bool hasPending = hasSubs || hasRemovals;
 
-        if (sp.UniqueItemCount == 0)
-            FooterSizeText.Text = UiText.Format($"共 {"0 MB"}");
-        else if (sp.HasUnknownSizes)
-            FooterSizeText.Text = UiText.Format($"至少 {FormatFileSize(sp.KnownTotalBytes)}") + " · " + UiText.Format($"{sp.UnknownSizeCount}项大小未知");
-        else
-            FooterSizeText.Text = UiText.Format($"共 {FormatFileSize(sp.KnownTotalBytes)}");
+        RailEmptySelectionText.Text = UiText.Get("尚未选择");
+        RailEmptySelectionText.Visibility = hasPending ? Visibility.Collapsed : Visibility.Visible;
+        RailExecutionActivePanel.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
 
-        // 3 DIP proportional segment bar driven strictly by known byte shares.
-        if (sp.KnownTotalBytes > 0)
+        string countText;
+        string sizeText;
+        string breakdownText;
+        string ctaLabel;
+        if (hasSubs)
         {
-            double s = Math.Max(0, sp.SceneShare);
-            double v = Math.Max(0, sp.VideoShare);
-            double w = Math.Max(0, sp.WebShare);
-            double o = Math.Max(0, sp.UnknownTypeShare);
-            double rest = Math.Max(0, 1.0 - s - v - w - o);
-            FooterColScene.Width = new GridLength(s, GridUnitType.Star);
-            FooterColVideo.Width = new GridLength(v, GridUnitType.Star);
-            FooterColWeb.Width = new GridLength(w, GridUnitType.Star);
-            FooterColOther.Width = new GridLength(o, GridUnitType.Star);
-            FooterColRest.Width = new GridLength(rest, GridUnitType.Star);
-            ToolTipService.SetToolTip(SpaceSummaryTrigger,
-                $"{UiText.Get("场景")} {sp.SceneCount} ({s:P0}) · {UiText.Get("视频")} {sp.VideoCount} ({v:P0}) · {UiText.Get("网页")} {sp.WebCount} ({w:P0})");
+            countText = UiText.Format($"待订阅 {exec.PendingSubscriptionCount:N0} 项");
+            sizeText = FormatRailTotalSize(sp);
+            breakdownText = FormatRailTypeBreakdown(sp.SceneCount, sp.VideoCount, sp.WebCount);
+            ctaLabel = UiText.Get("开始订阅");
+        }
+        else if (hasRemovals)
+        {
+            countText = UiText.Format($"待移出 {exec.PendingRemovalVideoCount:N0} 条");
+            sizeText = "";
+            breakdownText = UiText.Format($"保留 {exec.KeptVideoCount:N0} 条");
+            ctaLabel = UiText.Format($"移出{exec.PendingRemovalVideoCount}条视频");
         }
         else
         {
-            FooterColScene.Width = new GridLength(0, GridUnitType.Star);
-            FooterColVideo.Width = new GridLength(0, GridUnitType.Star);
-            FooterColWeb.Width = new GridLength(0, GridUnitType.Star);
-            FooterColOther.Width = new GridLength(0, GridUnitType.Star);
-            FooterColRest.Width = new GridLength(1, GridUnitType.Star);
-            ToolTipService.SetToolTip(SpaceSummaryTrigger, null);
+            countText = UiText.Get("尚未选择");
+            sizeText = "";
+            breakdownText = "";
+            ctaLabel = UiText.Get("开始订阅");
         }
 
-        FooterRemovalText.Text = UiText.Format($"待移出 {exec.PendingRemovalVideoCount:N0} 条") + " · " + UiText.Format($"保留 {exec.KeptVideoCount:N0} 条");
+        FooterCountText.Text = countText;
+        FooterSizeText.Text = sizeText;
+        FooterBreakdownText.Text = breakdownText;
+        ExecuteActionsLabel.Text = ctaLabel;
+
+        var tipParts = new List<string>(3);
+        if (hasSubs)
+        {
+            string fullSize = sp.HasUnknownSizes
+                ? UiText.Format($"至少 {FormatFileSize(sp.KnownTotalBytes)}") + " · " + UiText.Format($"{sp.UnknownSizeCount}项大小未知")
+                : FormatRailTotalSize(sp);
+            tipParts.Add($"{countText} ({fullSize})");
+        }
+        tipParts.Add(UiText.Format($"待移出 {exec.PendingRemovalVideoCount:N0} 条") + " · " + UiText.Format($"保留 {exec.KeptVideoCount:N0} 条"));
+        ToolTipService.SetToolTip(SpaceSummaryTrigger, string.Join("\n", tipParts));
+
         FooterUndoButton.Visibility = _coordinator.CanUndo ? Visibility.Visible : Visibility.Collapsed;
         FooterUndoButton.IsEnabled = _coordinator.CanUndo && !_isScanning && !_isExecuting;
-        FooterExportButton.IsEnabled = _coordinator.Items.Count > 0 && !_isScanning && !_isExecuting;
         ExecuteActionsButton.IsEnabled = exec.CanExecute && !_isScanning && !_isExecuting;
         FooterChevronIcon.Glyph = _isSpaceDrawerOpen ? "\uE70D" : "\uE70E";
+
+        // Floating pill fallback is allowed ONLY when the rail is collapsed at narrow width.
+        bool showFloatingPill = IsRailCollapsedForNarrowWidth()
+            && !_isInspectorOpen
+            && WorkspaceBorder.Visibility == Visibility.Visible
+            && hasPending;
+        FloatingExecutionPill.Visibility = showFloatingPill ? Visibility.Visible : Visibility.Collapsed;
+        if (showFloatingPill)
+        {
+            FloatingPillCountText.Text = countText;
+            FloatingPillSizeText.Text = sizeText;
+            FloatingPillSizeText.Visibility = string.IsNullOrEmpty(sizeText) ? Visibility.Collapsed : Visibility.Visible;
+            FloatingPillExecuteLabel.Text = ctaLabel;
+            FloatingPillExecuteButton.IsEnabled = exec.CanExecute && !_isScanning && !_isExecuting;
+            ToolTipService.SetToolTip(FloatingPillSummaryButton, string.Join("\n", tipParts));
+            CandidateScrollViewer.Padding = new Thickness(0, 4, 4, 64);
+        }
+        else
+        {
+            CandidateScrollViewer.Padding = new Thickness(0, 4, 4, 12);
+        }
     }
 
     private void SpaceSummaryTrigger_Click(object sender, RoutedEventArgs e)

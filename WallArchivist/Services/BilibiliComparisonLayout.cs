@@ -84,7 +84,8 @@ internal static class BilibiliComparisonLayout
     public const double V3RailWidthRatio = 0.23;
     public const double V3TitleBarHeight = 48.0;
     public const double V3ToolbarHeight = 44.0;
-    public const double V3FooterHeight = 68.0;
+    public const double V3FooterHeight = 0.0;
+    public const double V3NarrowRailCollapseWidth = 1040.0;
     public const double V3LargeGap = 16.0;
     public const double V3CompactGap = 12.0;
     public const double V3LargeCardChromeOverhead = 20.0;   // 8 padding + 2 border per side
@@ -98,6 +99,12 @@ internal static class BilibiliComparisonLayout
     public const double V3WheelMinOpacity = 0.72;
     public const int V3WheelPoolSlotCount = 9;
     public const int V3WheelVisibleSlotCount = 7;
+
+    /// <summary>
+    /// Narrow-width breakpoint below which the left rail collapses and the Acrylic floating pill fallback activates.
+    /// </summary>
+    public static bool ShouldCollapseRailAtWidth(double availableWidthDip) =>
+        availableWidthDip > 0 && availableWidthDip < V3NarrowRailCollapseWidth;
 
     /// <summary>
     /// Unbounded V3 rail width: Clamp(Round(availableWidth * 0.23), 320, 480).

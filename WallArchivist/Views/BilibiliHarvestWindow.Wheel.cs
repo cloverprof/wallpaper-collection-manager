@@ -93,7 +93,7 @@ public sealed partial class BilibiliHarvestWindow
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             FontWeight = FontWeights.Normal,
             Foreground = _textPrimaryBrush,
-            TextWrapping = TextWrapping.Wrap,
+            TextWrapping = TextWrapping.NoWrap,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
@@ -567,7 +567,7 @@ public sealed partial class BilibiliHarvestWindow
             if (slot.LastIsSelected != isSelected)
             {
                 slot.LastIsSelected = isSelected;
-                slot.Title.MaxLines = isSelected ? 2 : 1;
+                slot.Title.MaxLines = 1;
                 slot.Title.FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
@@ -576,7 +576,9 @@ public sealed partial class BilibiliHarvestWindow
             {
                 slot.BoundItemIndex = itemIdx;
                 slot.BoundItemKey = item.Key;
-                slot.Title.Text = string.IsNullOrWhiteSpace(item.Video.Title) ? item.Key : item.Video.Title;
+                string titleText = string.IsNullOrWhiteSpace(item.Video.Title) ? item.Key : item.Video.Title;
+                slot.Title.Text = titleText;
+                ToolTipService.SetToolTip(slot.Title, titleText);
                 ApplyWheelSubStatus(slot, item);
                 ApplyWheelStateGlyph(slot, item);
             }
@@ -666,7 +668,7 @@ public sealed partial class BilibiliHarvestWindow
             int picked = comp.Count(e => e.SelectedWorkshopId is > 0);
             slot.StateGlyph.Text = picked > 0 ? $"✓ {picked}/{comp.Count}" : "○";
             slot.StateGlyph.Foreground = picked > 0 ? (highContrast ? _textPrimaryBrush : _dotExactBrush) : _textSecondaryBrush;
-            AutomationProperties.SetName(slot.Root, $"{item.Video.Title}, {UiText.Format($"共{comp.Count}张，已选{picked}张")}");
+            AutomationProperties.SetName(slot.Root, $"{item.Video.Title}, {BilibiliCompareViewModel.FormatCompilationSelectionSummary(comp.Count, picked)}");
             return;
         }
 
@@ -740,7 +742,7 @@ public sealed partial class BilibiliHarvestWindow
         if (item.Bucket == BilibiliHarvestBucket.SuspectedCompilation && item.CompilationEntries is { Count: > 0 } comp)
         {
             int picked = comp.Count(e => e.SelectedWorkshopId is > 0);
-            return UiText.Format($"共{comp.Count}张，已选{picked}张");
+            return BilibiliCompareViewModel.FormatCompilationSelectionSummary(comp.Count, picked);
         }
         if (item.ShouldSubscribe && item.SelectedWorkshopIds.Count > 0)
         {

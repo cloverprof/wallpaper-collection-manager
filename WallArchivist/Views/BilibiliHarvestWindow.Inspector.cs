@@ -207,10 +207,7 @@ public sealed partial class BilibiliHarvestWindow
         _inspPickBtn = new Button
         {
             Content = UiText.Get("选择"),
-            Height = 34,
-            Padding = new Thickness(18, 0, 18, 0),
-            CornerRadius = new CornerRadius(6),
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"]
         };
         _inspPickBtn.Click += (_, _) => SelectInspectorActiveCandidate();
         Grid.SetColumn(_inspPickBtn, 1);
@@ -312,6 +309,7 @@ public sealed partial class BilibiliHarvestWindow
         // Full-width HD comparison: hide LeftRail + WorkspaceBorder so Inspector fills 100% of BodyGrid width!
         LeftRailBorder.Visibility = Visibility.Collapsed;
         WorkspaceBorder.Visibility = Visibility.Collapsed;
+        FloatingExecutionPill.Visibility = Visibility.Collapsed;
         InspectorOverlay.Visibility = Visibility.Visible;
         _inspectorZoom = 1.0;
         RenderInspectorContent(resetZoom: true);
@@ -348,6 +346,7 @@ public sealed partial class BilibiliHarvestWindow
         _isInspectorOpen = false;
         InspectorOverlay.Visibility = Visibility.Collapsed;
         UpdateProgressiveChromeVisibility();
+        UpdateExecutionBar();
         _inspectorCts?.Cancel();
         _inspectorCts?.Dispose();
         _inspectorCts = null;

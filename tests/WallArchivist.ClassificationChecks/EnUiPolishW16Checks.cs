@@ -22,11 +22,10 @@ internal static class EnUiPolishW16Checks
             $"UI-W16-1: '全选本组' EN label fits 368 DIP left rail without clipping ('{selectGroupEn}')");
 
         string biliXaml = File.ReadAllText(Path.Combine(appDir, "Views", "BilibiliHarvestWindow.xaml"));
-        check(biliXaml.Contains("BatchSelectGroupLabel", StringComparison.Ordinal)
-            && biliXaml.Contains("BatchDeselectGroupLabel", StringComparison.Ordinal)
-            && biliXaml.Contains("BatchLookupGroupLabel", StringComparison.Ordinal)
-            && biliXaml.Contains("Value=\"6,4\"", StringComparison.Ordinal),
-            "UI-W16-1: RailBatchBar buttons wrap labels in TextTrimming TextBlocks with compact 6,4 padding");
+        check(biliXaml.Contains("x:Name=\"RailExecutionDock\"", StringComparison.Ordinal)
+            && biliXaml.Contains("x:Name=\"FooterCountText\"", StringComparison.Ordinal)
+            && biliXaml.Contains("TextTrimming=\"CharacterEllipsis\"", StringComparison.Ordinal),
+            "UI-W16-1: RailExecutionDock wraps labels in TextTrimming TextBlocks in 368 DIP left rail");
 
         // UI-W16-2: UsageStatsWindow avoids initial keyboard focus rectangle on Refresh while preserving HighContrast
         string usageStatsCs = File.ReadAllText(Path.Combine(appDir, "Views", "UsageStatsWindow.cs"));

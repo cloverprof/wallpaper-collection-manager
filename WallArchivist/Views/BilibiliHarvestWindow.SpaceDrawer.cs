@@ -123,12 +123,10 @@ public sealed partial class BilibiliHarvestWindow
         _drawerCancelBtn.Click += (_, _) => CloseSpaceDrawer();
         _drawerExecuteBtn = new Button
         {
-            Height = 30,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
-            FontSize = 13,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"],
+            Height = 36,
+            MinHeight = 36,
+            Padding = new Thickness(16, 0, 16, 0)
         };
         _drawerExecuteBtn.Click += (_, _) => _ = ExecuteFromReviewDrawerAsync();
         Grid.SetColumn(_drawerCancelBtn, 1);

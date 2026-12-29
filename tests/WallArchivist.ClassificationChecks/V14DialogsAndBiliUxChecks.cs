@@ -34,17 +34,16 @@ internal static class V14DialogsAndBiliUxChecks
         string wsCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
         string drawerCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.SpaceDrawer.cs"));
 
-        // Glass chrome: Palette + Rim + Top/Bottom Scrims + TextShadowHelper + GlassControlBrushes + lifecycle cleanup
+        // Glass chrome: Palette + Rim + Top Scrim + RailExecutionDock + TextShadowHelper + GlassControlBrushes + lifecycle cleanup
         check(xaml.Contains("x:Name=\"TopTitleScrim\"", StringComparison.Ordinal)
-            && xaml.Contains("x:Name=\"FooterScrim\"", StringComparison.Ordinal)
+            && xaml.Contains("x:Name=\"RailExecutionDock\"", StringComparison.Ordinal)
             && themeCs.Contains("UpdateAdaptiveTextScrimBrush(ref _topScrimBrush", StringComparison.Ordinal)
-            && themeCs.Contains("UpdateAdaptiveTextScrimBrush(ref _bottomScrimBrush", StringComparison.Ordinal)
             && themeCs.Contains("ApplyReadabilityTextShadows(", StringComparison.Ordinal)
             && themeCs.Contains("UpdateGlassRimBrush(ref _glassRimBrush", StringComparison.Ordinal)
             && themeCs.Contains("GlassControlBrushes", StringComparison.Ordinal)
             && xamlCs.Contains("_chromeTextShadowHelper?.Clear();", StringComparison.Ordinal)
             && xamlCs.Contains("_chromeTextShadowHelper?.Dispose();", StringComparison.Ordinal),
-            "V14DialogsAndBili: BilibiliHarvestWindow wires scrims, rim, TextShadowHelper, GlassControlBrushes, and Clear/Dispose lifecycle");
+            "V14DialogsAndBili: BilibiliHarvestWindow wires scrim, rim, rail-docked footer, TextShadowHelper, GlassControlBrushes, and Clear/Dispose lifecycle");
 
         // No opaque fallback floors in dark branch of BilibiliHarvestWindow.Theme.cs
         check(!themeCs.Contains("Math.Max((int)palette.Panel.A, 212)", StringComparison.Ordinal)
@@ -68,14 +67,13 @@ internal static class V14DialogsAndBiliUxChecks
             && !xaml.Contains("x:Name=\"RestoreStatusText\" FontSize=\"12\" VerticalAlignment=\"Center\" IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
             && System.Text.RegularExpressions.Regex.IsMatch(xaml, @"x:Name=""ProgressStatusText""[^>]*IsTextSelectionEnabled=""True""")
             && xaml.Contains("x:Name=\"QrStatusText\" FontSize=\"13\" FontWeight=\"SemiBold\" LineHeight=\"20\" TextWrapping=\"Wrap\" IsTextSelectionEnabled=\"True\"", StringComparison.Ordinal)
-            && xamlCs.Contains("if (FooterScrim.Visibility != footerVis) FooterScrim.Visibility = footerVis;", StringComparison.Ordinal)
             && !cmdCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !dlCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !restoreCs.Contains("Width = 26,", StringComparison.Ordinal)
             && !System.Text.RegularExpressions.Regex.IsMatch(wsCs, @"\bHeight\s*=\s*24\b")
             && drawerCs.Contains("_drawerFooterSummary = new TextBlock", StringComparison.Ordinal)
             && drawerCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal),
-            "V14DialogsAndBili: BilibiliHarvestWindow keeps button labels non-selectable, syncs FooterScrim, enables status/QR/drawer text selection, and raises hit targets to >=30 DIP");
+            "V14DialogsAndBili: BilibiliHarvestWindow keeps button labels non-selectable, enables status/QR/drawer text selection, and raises hit targets to >=30 DIP");
     }
 
     private static void CheckWorkshopSubscribeDialog(string viewsDir, Action<bool, string> check)

@@ -311,6 +311,42 @@ public sealed partial class BilibiliHarvestWindow
             flyout.Items.Add(openWs);
         }
 
+        if (_activeTab != BilibiliTabKey.History && _activeTab != BilibiliTabKey.IgnoredNonWallpaper && _currentBucketItems.Length > 0)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            bool cleanupMode = IsCleanupBatchTab(_activeTab);
+            var batchSelect = new MenuFlyoutItem
+            {
+                Text = cleanupMode ? UiText.Get("全选移出") : UiText.Get("全选本组"),
+                Icon = new FontIcon { Glyph = "\uE762" },
+                IsEnabled = !_isScanning && !_isExecuting && !_isBatchLookupRunning
+            };
+            batchSelect.Click += (_, _) => BatchSelectGroupButton_Click(batchSelect, new RoutedEventArgs());
+            flyout.Items.Add(batchSelect);
+
+            var batchDeselect = new MenuFlyoutItem
+            {
+                Text = cleanupMode ? UiText.Get("全不移出") : UiText.Get("全不选"),
+                Icon = new FontIcon { Glyph = "\uE8E6" },
+                IsEnabled = !_isScanning && !_isExecuting && !_isBatchLookupRunning
+            };
+            batchDeselect.Click += (_, _) => BatchDeselectGroupButton_Click(batchDeselect, new RoutedEventArgs());
+            flyout.Items.Add(batchDeselect);
+        }
+
+        if (_coordinator.Items.Count > 0)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var exportReport = new MenuFlyoutItem
+            {
+                Text = UiText.Get("导出报告"),
+                Icon = new FontIcon { Glyph = "\uE9F9" },
+                IsEnabled = !_isScanning && !_isExecuting
+            };
+            exportReport.Click += (_, _) => ExportReportButton_Click(exportReport, new RoutedEventArgs());
+            flyout.Items.Add(exportReport);
+        }
+
         if (_activeTab is BilibiliTabKey.Unmatched or BilibiliTabKey.NeedsReview)
         {
             flyout.Items.Add(new MenuFlyoutSeparator());

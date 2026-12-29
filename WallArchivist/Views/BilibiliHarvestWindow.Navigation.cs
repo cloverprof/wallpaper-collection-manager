@@ -225,7 +225,6 @@ public sealed partial class BilibiliHarvestWindow
         bool isHistory = _activeTab == BilibiliTabKey.History;
         RailSearchBox.IsEnabled = !isHistory;
         RailJumpButton.IsEnabled = !isHistory && _currentBucketItems.Length > 0;
-        RailBatchBar.Visibility = isHistory ? Visibility.Collapsed : Visibility.Visible;
 
         if (isHistory)
         {
@@ -303,7 +302,7 @@ public sealed partial class BilibiliHarvestWindow
         var go = new Button
         {
             Content = UiText.Get("定位"),
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"],
             Height = 32,
             CornerRadius = new CornerRadius(6)
         };
@@ -330,37 +329,18 @@ public sealed partial class BilibiliHarvestWindow
     private void UpdateBatchButtonLabels()
     {
         if (_activeTab == BilibiliTabKey.History) return;
-        bool filtered = !string.IsNullOrWhiteSpace(_railSearchQuery);
         int count = _currentBucketItems.Length;
-        bool cleanupMode = IsCleanupBatchTab(_activeTab);
-        string selectLabel = cleanupMode
-            ? UiText.Get("全选移出")
-            : filtered
-                ? UiText.Format($"全选这{count}条")
-                : UiText.Get("全选本组");
-        string deselectLabel = cleanupMode
-            ? UiText.Get("全不移出")
-            : UiText.Get("全不选");
-        string lookupLabel = UiText.Get("批量查找");
-
-        BatchSelectGroupLabel.Text = selectLabel;
-        BatchDeselectGroupLabel.Text = deselectLabel;
-        BatchLookupGroupLabel.Text = lookupLabel;
-        AutomationProperties.SetName(BatchSelectGroupButton, selectLabel);
-        AutomationProperties.SetName(BatchDeselectGroupButton, deselectLabel);
-        AutomationProperties.SetName(BatchLookupGroupButton, lookupLabel);
-        if (!_isScanning)
-        {
-            ToolTipService.SetToolTip(BatchSelectGroupButton, selectLabel);
-            ToolTipService.SetToolTip(BatchDeselectGroupButton, deselectLabel);
-            ToolTipService.SetToolTip(BatchLookupGroupButton, lookupLabel);
-        }
-
         bool interactive = !_isScanning && !_isExecuting && !_isBatchLookupRunning && count > 0
             && _activeTab != BilibiliTabKey.IgnoredNonWallpaper;
-        BatchSelectGroupButton.IsEnabled = interactive;
-        BatchDeselectGroupButton.IsEnabled = interactive;
-        BatchLookupGroupButton.IsEnabled = interactive;
+        if (_tbBatchLookupBtn is not null)
+        {
+            string lookupLabel = UiText.Get("批量查找");
+            _tbBatchLookupBtn.Content = lookupLabel;
+            _tbBatchLookupBtn.IsEnabled = interactive;
+            AutomationProperties.SetName(_tbBatchLookupBtn, lookupLabel);
+            if (!_isScanning)
+                ToolTipService.SetToolTip(_tbBatchLookupBtn, lookupLabel);
+        }
     }
 
     private void JumpToNextUnhandled()

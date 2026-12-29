@@ -15,19 +15,11 @@
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
             </Style>
-            <Style x:Key="FlatActionBtnStyle" TargetType="Button">
-                <Setter Property="Padding" Value="6,4" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Background" Value="Transparent" />
-            </Style>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="68" />
         </Grid.RowDefinitions>
 
         <!-- Row 0: Unified 48 DIP Title / Source Dropdown Trigger / Status / Primary Scan Action Bar -->
@@ -49,6 +41,11 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Button x:Name="NarrowRailToggleButton" Style="{StaticResource GlassGhostButtonStyle}"
+                            Width="30" Height="30" Padding="0" Visibility="Collapsed"
+                            Click="NarrowRailToggleButton_Click">
+                        <FontIcon Glyph="&#xE700;" FontSize="13" />
+                    </Button>
                     <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="{StaticResource PrimaryBrush}" />
                     <TextBlock x:Name="WindowTitleText" FontSize="14" FontWeight="SemiBold"
                                VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"
@@ -98,8 +95,8 @@
                          Visibility="Collapsed" />
         </Grid>
 
-        <!-- Row 1: Full-Width Master-Detail Body + Full-Width HD Inspector Overlay (zero workspace height theft!) -->
-        <Grid x:Name="BodyGrid" Grid.Row="1" Margin="16,10,16,10">
+        <!-- Row 1: Edge-to-Edge Full-Width Master-Detail Body + Full-Width HD Inspector Overlay -->
+        <Grid x:Name="BodyGrid" Grid.Row="1" Margin="16,10,16,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="RailColumn" Width="368" />
                 <ColumnDefinition x:Name="BodyGapColumn" Width="16" />
@@ -122,15 +119,15 @@
                 </StackPanel>
             </StackPanel>
 
-            <!-- Left Rail: 2x4 Buckets + Search/Jump + Bounded Gentle-Arc Wheel + Bottom Batch Bar -->
+            <!-- Left Rail: 2x4 Buckets + Search/Jump + Bounded Gentle-Arc Wheel + Docked Execution Footer -->
             <Border x:Name="LeftRailBorder" Grid.Column="0" CornerRadius="12" BorderThickness="1"
-                    Visibility="Collapsed" Padding="8,8,8,6">
+                    Visibility="Collapsed" Padding="8,8,8,8">
                 <Grid RowSpacing="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="40" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <!-- 2x4 Human-Language Bucket Switcher (32 DIP rows) -->
@@ -174,32 +171,66 @@
                                    TextWrapping="Wrap" TextAlignment="Center" Margin="16" />
                     </Grid>
 
-                    <!-- Fixed 40 DIP Flat Batch Bar -->
-                    <Border x:Name="RailBatchBar" Grid.Row="3" BorderThickness="0,1,0,0" Padding="0,4,0,0">
-                        <Grid ColumnSpacing="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="BatchSelectGroupButton" Grid.Column="0" Style="{StaticResource FlatActionBtnStyle}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchSelectGroupButton_Click">
-                                <TextBlock x:Name="BatchSelectGroupLabel" TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Button>
-                            <Button x:Name="BatchDeselectGroupButton" Grid.Column="1" Style="{StaticResource FlatActionBtnStyle}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchDeselectGroupButton_Click">
-                                <TextBlock x:Name="BatchDeselectGroupLabel" TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Button>
-                            <Button x:Name="BatchLookupGroupButton" Grid.Column="2" Style="{StaticResource FlatActionBtnStyle}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    Click="BatchLookupGroupButton_Click">
-                                <TextBlock x:Name="BatchLookupGroupLabel" TextTrimming="CharacterEllipsis"
-                                           TextWrapping="NoWrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Button>
+                    <!-- Rail-Docked Execution Block (eliminates 68 DIP sticky FooterCard & duplicate batch row) -->
+                    <Border x:Name="RailExecutionDock" Grid.Row="3" BorderThickness="0,1,0,0" Padding="4,10,4,2">
+                        <Grid>
+                            <!-- Quiet single-line state when pending == 0 -->
+                            <TextBlock x:Name="RailEmptySelectionText" FontSize="12" LineHeight="17"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Padding="0,4" Visibility="Visible" />
+
+                            <!-- Active execution dock when pending > 0 -->
+                            <StackPanel x:Name="RailExecutionActivePanel" Spacing="8" Visibility="Collapsed">
+                                <Button x:Name="SpaceSummaryTrigger" Padding="6,4" CornerRadius="6"
+                                        Background="Transparent" BorderThickness="0"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Click="SpaceSummaryTrigger_Click">
+                                    <StackPanel Spacing="3">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FooterCountText" Grid.Column="0"
+                                                       FontSize="14" FontWeight="SemiBold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock x:Name="FooterSizeText"
+                                                           FontSize="13" FontWeight="SemiBold"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <FontIcon x:Name="FooterChevronIcon" Glyph="&#xE70E;" FontSize="10" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock x:Name="FooterBreakdownText"
+                                                   FontSize="12" LineHeight="17"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="ExecuteActionsButton" Grid.Column="0"
+                                            Style="{StaticResource GlassHeroPrimaryButtonStyle}"
+                                            HorizontalAlignment="Stretch" IsEnabled="False"
+                                            Click="ExecuteActionsButton_Click">
+                                        <TextBlock x:Name="ExecuteActionsLabel" FontSize="13" FontWeight="SemiBold" />
+                                    </Button>
+                                    <Button x:Name="FooterUndoButton" Grid.Column="1"
+                                            Style="{StaticResource GlassGhostButtonStyle}"
+                                            Height="36" Width="36" Padding="0"
+                                            Visibility="Collapsed" Click="FooterUndoButton_Click">
+                                        <FontIcon Glyph="&#xE7A7;" FontSize="13" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
                         </Grid>
                     </Border>
                 </Grid>
@@ -241,11 +272,36 @@
                         <ScrollViewer x:Name="CandidateScrollViewer" Grid.Row="5"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,4,4,8">
+                                      Padding="0,4,4,12">
                             <Grid x:Name="CandidateGridHost" HorizontalAlignment="Stretch" VerticalAlignment="Top" />
                         </ScrollViewer>
                     </Grid>
                 </Grid>
+            </Border>
+
+            <!-- Narrow-Width Floating Acrylic Pill Fallback (ONLY shown when rail is collapsed at narrow width) -->
+            <Border x:Name="FloatingExecutionPill" Grid.Column="0" Grid.ColumnSpan="3"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,12,12" Height="44" Padding="12,0,6,0"
+                    CornerRadius="10" BorderThickness="1" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button x:Name="FloatingPillSummaryButton" Padding="4,2" CornerRadius="6"
+                            Background="Transparent" BorderThickness="0"
+                            Click="SpaceSummaryTrigger_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock x:Name="FloatingPillCountText" FontSize="13" FontWeight="SemiBold"
+                                       Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FloatingPillSizeText" FontSize="12"
+                                       Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="FloatingPillExecuteButton"
+                            Style="{StaticResource GlassPrimaryButtonStyle}"
+                            Height="32" Padding="14,0" IsEnabled="False"
+                            Click="ExecuteActionsButton_Click">
+                        <TextBlock x:Name="FloatingPillExecuteLabel" FontSize="13" FontWeight="SemiBold" />
+                    </Button>
+                </StackPanel>
             </Border>
 
             <!-- Full-Width HD Comparison Inspector (hides left rail + workspace when open, spans full BodyGrid width) -->
@@ -254,78 +310,8 @@
                     Padding="24,16,24,16" />
         </Grid>
 
-        <!-- Row 2: Fixed 68 DIP Persistent Execution Bar -->
-        <Border x:Name="FooterScrim" Grid.Row="2" IsHitTestVisible="False" />
-        <Border x:Name="FooterCard" Grid.Row="2" Margin="16,0,16,10" Padding="14,0" CornerRadius="12"
-                BorderThickness="1" Visibility="Collapsed">
-            <Grid ColumnSpacing="14" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <!-- Clickable Space Summary Trigger + 3 DIP Type-Share Proportional Segment Bar -->
-                <Button x:Name="SpaceSummaryTrigger" Grid.Column="0" Padding="8,6" CornerRadius="8"
-                        Background="Transparent" BorderThickness="0" Click="SpaceSummaryTrigger_Click">
-                    <StackPanel Spacing="5">
-                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                            <TextBlock x:Name="FooterCountText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
-                                       Typography.NumeralAlignment="Tabular"
-                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="180" />
-                            <TextBlock x:Name="FooterBreakdownText" FontSize="13" VerticalAlignment="Center"
-                                       Typography.NumeralAlignment="Tabular"
-                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="280" />
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <TextBlock x:Name="FooterSizeText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"
-                                           Typography.NumeralAlignment="Tabular"
-                                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="260" />
-                                <FontIcon x:Name="FooterChevronIcon" Glyph="&#xE70E;" FontSize="11" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </StackPanel>
-                        <Grid x:Name="FooterSegmentTrack" Height="3" CornerRadius="1.5" HorizontalAlignment="Stretch">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="FooterColScene" Width="0*" />
-                                <ColumnDefinition x:Name="FooterColVideo" Width="0*" />
-                                <ColumnDefinition x:Name="FooterColWeb" Width="0*" />
-                                <ColumnDefinition x:Name="FooterColOther" Width="0*" />
-                                <ColumnDefinition x:Name="FooterColRest" Width="1*" />
-                            </Grid.ColumnDefinitions>
-                            <Border x:Name="FooterBarScene" Grid.Column="0" CornerRadius="1.5,0,0,1.5" />
-                            <Border x:Name="FooterBarVideo" Grid.Column="1" />
-                            <Border x:Name="FooterBarWeb" Grid.Column="2" />
-                            <Border x:Name="FooterBarOther" Grid.Column="3" CornerRadius="0,1.5,1.5,0" />
-                        </Grid>
-                    </StackPanel>
-                </Button>
-
-                <TextBlock x:Name="FooterRemovalText" Grid.Column="1" FontSize="13"
-                           Typography.NumeralAlignment="Tabular"
-                           VerticalAlignment="Center" HorizontalAlignment="Right"
-                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-
-                <Button x:Name="FooterUndoButton" Grid.Column="2" Height="34" Padding="12,0" CornerRadius="6"
-                        Visibility="Collapsed" Click="FooterUndoButton_Click">
-                    <TextBlock x:Name="FooterUndoLabel" FontSize="13" />
-                </Button>
-
-                <Button x:Name="FooterExportButton" Grid.Column="3" Height="34" Padding="10,0" CornerRadius="6"
-                        IsEnabled="False" Click="ExportReportButton_Click">
-                    <FontIcon Glyph="&#xE9F9;" FontSize="13" />
-                </Button>
-
-                <Button x:Name="ExecuteActionsButton" Grid.Column="4" Height="36" Padding="18,0" CornerRadius="6"
-                        Style="{StaticResource GlassPrimaryButtonStyle}" IsEnabled="False"
-                        Click="ExecuteActionsButton_Click">
-                    <TextBlock x:Name="ExecuteActionsLabel" FontSize="13" FontWeight="SemiBold" />
-                </Button>
-            </Grid>
-        </Border>
-
         <!-- Title-bar Dropdown Overlay: Source & Scan Settings (640-800 DIP floating popover, never steals workspace height) -->
-        <Grid x:Name="SourceDrawerHost" Grid.RowSpan="3" Canvas.ZIndex="35" Visibility="Collapsed">
+        <Grid x:Name="SourceDrawerHost" Grid.RowSpan="2" Canvas.ZIndex="35" Visibility="Collapsed">
             <Border x:Name="SourceDrawerBackdrop" Background="Transparent" Tapped="SourceDrawerBackdrop_Tapped" />
             <Border x:Name="TopPanelCard" CornerRadius="12" BorderThickness="1"
                     HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -534,12 +520,12 @@
             </Border>
         </Grid>
 
-        <!-- Upward Space Breakdown Drawer Overlay (anchored above FooterCard) -->
-        <Grid x:Name="SpaceDrawerHost" Grid.RowSpan="3" Canvas.ZIndex="40" Visibility="Collapsed">
+        <!-- Upward Space Breakdown Drawer Overlay (anchored above rail-docked footer) -->
+        <Grid x:Name="SpaceDrawerHost" Grid.RowSpan="2" Canvas.ZIndex="40" Visibility="Collapsed">
             <Border x:Name="SpaceDrawerBackdrop" Background="Transparent" Tapped="SpaceDrawerBackdrop_Tapped" />
             <Border x:Name="SpaceDrawerPanel" CornerRadius="12" BorderThickness="1"
                     HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                    Margin="16,0,16,84" Padding="16,14,16,12" />
+                    Margin="16,0,16,16" Padding="16,14,16,12" />
         </Grid>
     </Grid>
 </Window>

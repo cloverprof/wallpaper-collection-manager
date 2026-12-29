@@ -200,15 +200,14 @@ internal static class BilibiliCompareUiChecks
 
         string biliWinSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Commands.cs"));
         string wsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Workspace.cs"));
-        string navSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Navigation.cs"));
-        check(navSrc.Contains("BatchSelectGroupButton", StringComparison.Ordinal)
-            && navSrc.Contains("BatchDeselectGroupButton", StringComparison.Ordinal)
-            && navSrc.Contains("BatchLookupGroupButton", StringComparison.Ordinal)
+        string filterSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.FilterBar.cs"));
+        check(filterSrc.Contains("_tbBatchLookupBtn", StringComparison.Ordinal)
+            && filterSrc.Contains("_compLookupAltsBtn", StringComparison.Ordinal)
             && wsSrc.Contains("SetCleanupChecked", StringComparison.Ordinal)
             && biliWinSrc.Contains("_coordinator.SelectRecommended(", StringComparison.Ordinal)
             && biliWinSrc.Contains("_coordinator.DeselectAll(", StringComparison.Ordinal)
             && biliWinSrc.Contains("_coordinator.LookupCandidatesAsync(", StringComparison.Ordinal),
-            "BilibiliHarvestWindow V3 exposes flat left-rail batch controls and Track A cleanup/selection contracts");
+            "BilibiliHarvestWindow V3 exposes content-header batch lookup and Track A cleanup/selection contracts");
 
         // Verify UiText.json carries exact paired EN translations for new Settings & cleanup-bar labels
         using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
@@ -243,13 +242,12 @@ internal static class BilibiliCompareUiChecks
             && xamlSrc.Contains("x:Name=\"SpaceDrawerHost\"", StringComparison.Ordinal),
             "V3 XAML uses full-width Master-Detail with pooled wheel root, responsive scroll viewer, and space drawer");
 
-        // 2. V3 Compilation version switcher & on-demand alternative lookup
+        // 2. V3 Compilation version switcher & on-demand alternative lookup (Opus H3-A quiet alt link)
         string compUiSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Compilation.cs"));
         check(compUiSrc.Contains("LookupAlternativesAsync", StringComparison.Ordinal)
             && compUiSrc.Contains("SelectCompilationVersion", StringComparison.Ordinal)
             && compUiSrc.Contains("OpenCompilationVersionFlyout", StringComparison.Ordinal)
-            && compUiSrc.Contains("UiText.Get(\"找其他版本\")", StringComparison.Ordinal)
-            && compUiSrc.Contains("其他版本 {altCount}", StringComparison.Ordinal)
+            && compUiSrc.Contains("FormatAlternativeVersionsLink", StringComparison.Ordinal)
             && compUiSrc.Contains("UiText.Get(\"没找到其他版本\")", StringComparison.Ordinal),
             "V3 Compilation.cs renders 4x2-first entry grid with on-demand alternative lookup and version-switcher popover");
 
