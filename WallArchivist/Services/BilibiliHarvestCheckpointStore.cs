@@ -118,13 +118,6 @@ internal sealed class BilibiliHarvestCheckpointStore
         @"^\d{3,5}\s*[xX×]\s*\d{3,5}$",
         RegexOptions.Compiled);
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = false,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     private readonly object _ioLock = new();
 
     public string CheckpointFilePath { get; }
@@ -150,11 +143,11 @@ internal sealed class BilibiliHarvestCheckpointStore
             return new BilibiliCheckpointSaveResult(false, 0, "Write cancelled by caller guard.");
 
         var normalized = NormalizeForSave(checkpoint, stripCompilationExtraCandidates: false);
-        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, JsonOptions);
+        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, BilibiliWorkshopJsonContext.HarvestCheckpoint.BilibiliHarvestCheckpoint);
         if (utf8.Length > MaxFileBytes)
         {
             var compacted = NormalizeForSave(checkpoint, stripCompilationExtraCandidates: true);
-            byte[] compactedUtf8 = JsonSerializer.SerializeToUtf8Bytes(compacted, JsonOptions);
+            byte[] compactedUtf8 = JsonSerializer.SerializeToUtf8Bytes(compacted, BilibiliWorkshopJsonContext.HarvestCheckpoint.BilibiliHarvestCheckpoint);
             if (compactedUtf8.Length <= MaxFileBytes)
             {
                 utf8 = compactedUtf8;
@@ -222,7 +215,7 @@ internal sealed class BilibiliHarvestCheckpointStore
                     FileAccess.Read,
                     FileShare.Read | FileShare.Delete);
 
-                var cp = JsonSerializer.Deserialize<BilibiliHarvestCheckpoint>(fs, JsonOptions);
+                var cp = JsonSerializer.Deserialize(fs, BilibiliWorkshopJsonContext.HarvestCheckpoint.BilibiliHarvestCheckpoint);
                 if (cp is null || cp.Version < MinSupportedVersion || cp.Version > CurrentVersion)
                     return null;
 

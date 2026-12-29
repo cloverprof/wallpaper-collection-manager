@@ -44,13 +44,6 @@ internal static class BilibiliCandidatePresetCatalog
     internal const string BuiltInUhd4KVideoId = "builtin:uhd-4k-video";
     internal const string BuiltInCompactStorageId = "builtin:compact-storage";
 
-    private static readonly JsonSerializerOptions MergeJsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     public static bool IsBuiltInId(string? id) => id is BuiltInBalancedId or BuiltInQualitySceneId or BuiltInUhd4KVideoId or BuiltInCompactStorageId;
 
     public static CandidatePolicyPreset? TryMapBuiltInPreset(string? id) => id switch
@@ -289,8 +282,8 @@ internal static class BilibiliCandidatePresetCatalog
 
     public static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
     {
-        var local = JsonSerializer.Deserialize<BilibiliCandidatePreferences>(StripUtf8Bom(localBytes), MergeJsonOptions)?.Normalize();
-        var imported = JsonSerializer.Deserialize<BilibiliCandidatePreferences>(StripUtf8Bom(importedBytes), MergeJsonOptions)?.Normalize();
+        var local = JsonSerializer.Deserialize(StripUtf8Bom(localBytes), BilibiliWorkshopJsonContext.CandidatePrefs.BilibiliCandidatePreferences)?.Normalize();
+        var imported = JsonSerializer.Deserialize(StripUtf8Bom(importedBytes), BilibiliWorkshopJsonContext.CandidatePrefs.BilibiliCandidatePreferences)?.Normalize();
         if (local is null) return importedBytes;
         if (imported is null) return localBytes;
 
@@ -333,6 +326,6 @@ internal static class BilibiliCandidatePresetCatalog
             LastScanOptions = local.LastScanOptions ?? imported.LastScanOptions
         }).Normalize();
 
-        return Encoding.UTF8.GetBytes(JsonSerializer.Serialize(merged, MergeJsonOptions));
+        return JsonSerializer.SerializeToUtf8Bytes(merged, BilibiliWorkshopJsonContext.CandidatePrefs.BilibiliCandidatePreferences);
     }
 }

@@ -55,46 +55,78 @@ internal static class BilibiliAiBridge
         @"(?s)```(?:json)?\s*\r?\n(.*?)\r?\n?```",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
+    internal sealed record PendingExportVideo(
+        string Bvid,
+        long Aid,
+        string Title,
+        string VideoUrl,
+        string CoverUrl,
+        string SourceType,
+        string SourceName,
+        long? MediaId,
+        string OwnerName,
+        string Category,
+        string[] Tags,
+        string? Description,
+        string? PinnedComment);
+
+    internal sealed record PendingExportPayload(
+        string Format,
+        int Version,
+        DateTimeOffset GeneratedAtUtc,
+        int Count,
+        PendingExportVideo[] Videos);
+
+    internal sealed record AnalysisReportItem(
+        string Bvid,
+        long Aid,
+        string Title,
+        string VideoUrl,
+        string SourceKind,
+        string SourceName,
+        string Bucket,
+        string MatchedTier,
+        ulong[] SelectedWorkshopIds,
+        ulong[] AlreadyOwnedWorkshopIds,
+        float? TopVisualScore,
+        string? TopCandidateTitle,
+        string[] CloudLinks,
+        string StatusNote);
+
+    internal sealed record AnalysisReportPayload(
+        string Format,
+        int Version,
+        DateTimeOffset GeneratedAtUtc,
+        BilibiliHarvestAnalysisSummary Summary,
+        AnalysisReportItem[] Items);
 
     public static string ExportPendingForAiJson(IEnumerable<BilibiliVideoItem> videos)
     {
         ArgumentNullException.ThrowIfNull(videos);
 
-        var items = videos.Select(v => new
-        {
-            bvid = v.Bvid,
-            aid = v.Aid,
-            title = v.Title,
-            videoUrl = v.VideoUrl,
-            coverUrl = v.CoverUrl,
-            sourceType = v.SourceKind.ToString(),
-            sourceName = v.SourceName,
-            mediaId = v.FavoriteMediaId,
-            ownerName = v.OwnerName,
-            category = v.CategoryName,
-            tags = v.Tags,
-            description = Truncate(v.Description, 600),
-            pinnedComment = Truncate(v.PinnedComment, 600)
-        }).ToArray();
+        var items = videos.Select(v => new PendingExportVideo(
+            Bvid: v.Bvid,
+            Aid: v.Aid,
+            Title: v.Title,
+            VideoUrl: v.VideoUrl,
+            CoverUrl: v.CoverUrl,
+            SourceType: v.SourceKind.ToString(),
+            SourceName: v.SourceName,
+            MediaId: v.FavoriteMediaId,
+            OwnerName: v.OwnerName,
+            Category: v.CategoryName,
+            Tags: v.Tags,
+            Description: Truncate(v.Description, 600),
+            PinnedComment: Truncate(v.PinnedComment, 600))).ToArray();
 
-        var payload = new
-        {
-            format = PendingExportFormat,
-            version = 1,
-            generatedAtUtc = DateTimeOffset.UtcNow,
-            count = items.Length,
-            videos = items
-        };
+        var payload = new PendingExportPayload(
+            Format: PendingExportFormat,
+            Version: 1,
+            GeneratedAtUtc: DateTimeOffset.UtcNow,
+            Count: items.Length,
+            Videos: items);
 
-        return JsonSerializer.Serialize(payload, JsonOptions);
+        return JsonSerializer.Serialize(payload, BilibiliWorkshopJsonContext.WebIndented.PendingExportPayload);
     }
 
     public static string ExportAnalysisReportJson(
@@ -104,32 +136,28 @@ internal static class BilibiliAiBridge
         ArgumentNullException.ThrowIfNull(summary);
         ArgumentNullException.ThrowIfNull(items);
 
-        var payload = new
-        {
-            format = "wallarchivist-bilibili-analysis-report-v1",
-            version = 1,
-            generatedAtUtc = DateTimeOffset.UtcNow,
-            summary,
-            items = items.Select(i => new
-            {
-                bvid = i.Video.Bvid,
-                aid = i.Video.Aid,
-                title = i.Video.Title,
-                videoUrl = i.Video.VideoUrl,
-                sourceKind = i.Video.SourceKind.ToString(),
-                sourceName = i.Video.SourceName,
-                bucket = i.Bucket.ToString(),
-                matchedTier = i.MatchedTier.ToString(),
-                selectedWorkshopIds = i.SelectedWorkshopIds.ToArray(),
-                alreadyOwnedWorkshopIds = i.AlreadyOwnedWorkshopIds,
-                topVisualScore = i.Candidates.Count > 0 ? i.Candidates[0].VisualScore : null,
-                topCandidateTitle = i.Candidates.Count > 0 ? i.Candidates[0].Item.Title : null,
-                cloudLinks = i.FakeShare.CloudLinks,
-                statusNote = i.StatusNote
-            }).ToArray()
-        };
+        var payload = new AnalysisReportPayload(
+            Format: "wallarchivist-bilibili-analysis-report-v1",
+            Version: 1,
+            GeneratedAtUtc: DateTimeOffset.UtcNow,
+            Summary: summary,
+            Items: items.Select(i => new AnalysisReportItem(
+                Bvid: i.Video.Bvid,
+                Aid: i.Video.Aid,
+                Title: i.Video.Title,
+                VideoUrl: i.Video.VideoUrl,
+                SourceKind: i.Video.SourceKind.ToString(),
+                SourceName: i.Video.SourceName,
+                Bucket: i.Bucket.ToString(),
+                MatchedTier: i.MatchedTier.ToString(),
+                SelectedWorkshopIds: i.SelectedWorkshopIds.ToArray(),
+                AlreadyOwnedWorkshopIds: i.AlreadyOwnedWorkshopIds,
+                TopVisualScore: i.Candidates.Count > 0 ? i.Candidates[0].VisualScore : null,
+                TopCandidateTitle: i.Candidates.Count > 0 ? i.Candidates[0].Item.Title : null,
+                CloudLinks: i.FakeShare.CloudLinks,
+                StatusNote: i.StatusNote)).ToArray());
 
-        return JsonSerializer.Serialize(payload, JsonOptions);
+        return JsonSerializer.Serialize(payload, BilibiliWorkshopJsonContext.WebIndented.AnalysisReportPayload);
     }
 
     public static string GenerateAiAgentPrompt(string? exportPath = null)
@@ -523,7 +551,7 @@ internal sealed class BilibiliHarvestHistoryStore
     public const string FileName = "bilibili-harvest-history.json";
     private const int MaxStoredEntries = 2000;
 
-    private sealed record HistoryPayload(int Version, List<BilibiliCleanupHistoryEntry> Entries);
+    internal sealed record HistoryPayload(int Version, List<BilibiliCleanupHistoryEntry> Entries);
 
     public string HistoryFilePath { get; }
 
@@ -542,8 +570,8 @@ internal sealed class BilibiliHarvestHistoryStore
             if (!File.Exists(path)) continue;
             try
             {
-                string json = File.ReadAllText(path, Encoding.UTF8);
-                var payload = JsonSerializer.Deserialize<HistoryPayload>(json, BilibiliAiBridge.JsonOptions);
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                var payload = JsonSerializer.Deserialize(fs, BilibiliWorkshopJsonContext.WebIndented.HistoryPayload);
                 if (payload?.Entries is not null)
                     return payload.Entries;
             }
@@ -581,7 +609,7 @@ internal sealed class BilibiliHarvestHistoryStore
             Directory.CreateDirectory(dir);
 
         var payload = new HistoryPayload(Version: 1, Entries: entries);
-        string json = JsonSerializer.Serialize(payload, BilibiliAiBridge.JsonOptions);
+        string json = JsonSerializer.Serialize(payload, BilibiliWorkshopJsonContext.WebIndented.HistoryPayload);
         string tempPath = HistoryFilePath + ".tmp";
         string prevPath = HistoryFilePath + ".previous";
 

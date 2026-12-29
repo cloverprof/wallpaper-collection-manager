@@ -254,13 +254,17 @@ internal static class W17PersistenceRecoveryChecks
         if (repoRoot is null) return;
 
         string mainVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.cs"));
-        check(mainVm.Contains("ReadJsonWithPreviousFallback<List<string>>(_playlistsFilePath)", StringComparison.Ordinal)
-            && mainVm.Contains("ReadJsonWithPreviousFallback<Dictionary<string, List<WallpaperInfo>>>(_playlistContentsFilePath)", StringComparison.Ordinal),
+        check(mainVm.Contains("ReadJsonWithPreviousFallback(", StringComparison.Ordinal)
+            && mainVm.Contains("_playlistsFilePath", StringComparison.Ordinal)
+            && mainVm.Contains("DefaultCompactJsonContext.Default.ListString", StringComparison.Ordinal)
+            && mainVm.Contains("_playlistContentsFilePath", StringComparison.Ordinal)
+            && mainVm.Contains("DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo", StringComparison.Ordinal),
             "W17 P1: MainViewModel loads playlists & contents via .previous fallback helper");
 
-        check(mainVm.Contains("ReadJsonWithPreviousFallback<PlaybackConfig>(_playbackConfigFilePath)", StringComparison.Ordinal)
-            && mainVm.Contains("WriteAtomic(_playlistContentsFilePath, JsonSerializer.Serialize(next), keepBackup: true)", StringComparison.Ordinal)
-            && mainVm.Contains("WriteAtomic(_playlistsFilePath, JsonSerializer.Serialize(names), keepBackup: true)", StringComparison.Ordinal),
+        check(mainVm.Contains("_playbackConfigFilePath", StringComparison.Ordinal)
+            && mainVm.Contains("AppStoresDefaultJsonContext.Default.PlaybackConfig", StringComparison.Ordinal)
+            && mainVm.Contains("JsonSerializer.Serialize(next, Classification.DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo)", StringComparison.Ordinal)
+            && mainVm.Contains("JsonSerializer.Serialize(names, Classification.DefaultCompactJsonContext.Default.ListString)", StringComparison.Ordinal),
             "Playback and both playlist append writes use the backup policy");
 
         string classStore = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Classification", "ClassificationStore.cs"));

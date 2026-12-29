@@ -40,16 +40,6 @@ internal sealed partial class WallpaperConfigPanel
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private static readonly System.Text.Json.JsonSerializerOptions CamelCaseJsonOptions = new()
-    {
-        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
-    };
-
-    private static readonly System.Text.Json.JsonSerializerOptions CaseInsensitiveJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
     private static readonly Dictionary<string, WallpaperFxProfile> BuiltInPresetProfiles = CreateBuiltInPresetProfileCache();
 
     private static Dictionary<string, WallpaperFxProfile> CreateBuiltInPresetProfileCache()
@@ -2861,7 +2851,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             obj["fxProfile"] = System.Text.Json.JsonSerializer.SerializeToNode(
                 paired.FxProfile.CloneNormalized(),
-                CamelCaseJsonOptions);
+                AppStoresJsonContext.FxStore.WallpaperFxProfile);
             return obj.ToJsonString(indented ? IndentedJsonOptions : CompactJsonOptions);
         }
         return baseJson;
@@ -2881,9 +2871,9 @@ internal sealed partial class WallpaperConfigPanel
         {
             if (JsonNode.Parse(jsonText) is JsonObject obj && obj["fxProfile"] is JsonObject fxObj)
             {
-                return System.Text.Json.JsonSerializer.Deserialize<WallpaperFxProfile>(
+                return System.Text.Json.JsonSerializer.Deserialize(
                     fxObj.ToJsonString(),
-                    CaseInsensitiveJsonOptions)?.CloneNormalized();
+                    AppStoresJsonContext.FxStore.WallpaperFxProfile)?.CloneNormalized();
             }
         }
         catch (System.Text.Json.JsonException) { }

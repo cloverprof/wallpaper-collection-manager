@@ -488,7 +488,7 @@ public sealed partial record ClassificationRules
 
         RejectRemovedVisualFields(target);
 
-        var parsed = target.Deserialize<ClassificationRules>(JsonOptions)
+        var parsed = target.Deserialize(ClassificationJsonContext.WebIndented.ClassificationRules)
             ?? throw new InvalidDataException(UiText.Get("无法解析规则 JSON。"));
         return parsed with { Version = CurrentVersion };
     }

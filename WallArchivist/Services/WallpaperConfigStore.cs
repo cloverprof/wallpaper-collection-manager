@@ -112,14 +112,7 @@ internal sealed class WallpaperConfigStore
 {
     private const int MaxConfigBytes = 16 * 1024 * 1024;
 
-    private static readonly JsonSerializerOptions StoreJsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
-    private sealed class PersistedState
+    internal sealed class PersistedState
     {
         public const int CurrentVersion = 2;
         public int Version { get; set; } = CurrentVersion;
@@ -129,7 +122,7 @@ internal sealed class WallpaperConfigStore
         public List<WallpaperFilterRecipe> FilterRecipes { get; set; } = [];
     }
 
-    private sealed class PersistedPreset
+    internal sealed class PersistedPreset
     {
         public string Name { get; set; } = "";
         public JsonObject Properties { get; set; } = new();
@@ -1339,7 +1332,7 @@ internal sealed class WallpaperConfigStore
 
     private static PersistedState LoadState(string path)
     {
-        var parsed = ClassificationStore.ReadJsonWithPreviousFallback<PersistedState>(path, StoreJsonOptions);
+        var parsed = ClassificationStore.ReadJsonWithPreviousFallback(path, AppStoresDefaultJsonContext.ConfigStore.PersistedState);
         if (parsed is null) return new PersistedState();
 
         // Re-wrap deserialized dictionaries with case-insensitive comparers and null-coalesce all collections.
@@ -1415,7 +1408,7 @@ internal sealed class WallpaperConfigStore
     {
         try
         {
-            ClassificationStore.WriteAtomic(_storePath, JsonSerializer.Serialize(_state, StoreJsonOptions), keepBackup: true);
+            ClassificationStore.WriteAtomic(_storePath, JsonSerializer.Serialize(_state, AppStoresDefaultJsonContext.ConfigStore.PersistedState), keepBackup: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -32,7 +32,7 @@ internal static class OnboardingState
         {
             Directory.CreateDirectory(profileDirectory);
             var record = new OnboardingRecord(CurrentVersion, Dismissed: true, DateTimeOffset.UtcNow);
-            string json = JsonSerializer.Serialize(record, ClassificationRules.JsonOptions);
+            string json = JsonSerializer.Serialize(record, ClassificationJsonContext.WebIndented.OnboardingRecord);
             using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             using var writer = new StreamWriter(stream);
             writer.Write(json);

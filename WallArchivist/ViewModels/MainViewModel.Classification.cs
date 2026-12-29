@@ -1474,7 +1474,7 @@ public partial class MainViewModel
         var restored = await Task.Run(() =>
         {
             string raw = File.ReadAllText(prevPath);
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, WallpaperTagOverrides>>(raw, ClassificationRules.JsonOptions)
+            var parsed = JsonSerializer.Deserialize(raw, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides)
                 ?? throw new InvalidDataException(UiText.Get("手动标签快照为空。"));
             ClassificationStore.ValidateTagOverrides(parsed);
             return new Dictionary<string, WallpaperTagOverrides>(parsed, StringComparer.OrdinalIgnoreCase);

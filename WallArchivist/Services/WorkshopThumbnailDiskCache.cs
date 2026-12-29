@@ -21,7 +21,7 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
     public static readonly TimeSpan KnownVersionTtl = TimeSpan.FromDays(14);
     public static readonly TimeSpan UnknownVersionTtl = TimeSpan.FromHours(24);
 
-    private sealed class EntryRecord
+    internal sealed class EntryRecord
     {
         public string Key { get; set; } = "";
         public string FileName { get; set; } = "";
@@ -33,17 +33,11 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         public long LastAccessedUtcTicks { get; set; }
     }
 
-    private sealed class IndexPayload
+    internal sealed class IndexPayload
     {
         public int Version { get; set; } = 1;
         public List<EntryRecord> Entries { get; set; } = [];
     }
-
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false
-    };
 
     private readonly string _cacheDir;
     private readonly string _indexPath;
@@ -255,7 +249,7 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
                 return;
             IndexPayload? payload;
             using (var fs = new FileStream(_indexPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-                payload = JsonSerializer.Deserialize<IndexPayload>(fs, JsonOpts);
+                payload = JsonSerializer.Deserialize(fs, WorkshopThumbnailIndexJsonContext.Default.IndexPayload);
             if (payload?.Entries is not { Count: > 0 })
                 return;
 
@@ -345,7 +339,7 @@ internal sealed class WorkshopThumbnailDiskCache : IDisposable
         {
             Directory.CreateDirectory(_cacheDir);
             using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 8192))
-                JsonSerializer.Serialize(fs, payload, JsonOpts);
+                JsonSerializer.Serialize(fs, payload, WorkshopThumbnailIndexJsonContext.Default.IndexPayload);
             File.Move(tempPath, _indexPath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

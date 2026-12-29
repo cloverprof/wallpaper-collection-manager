@@ -79,16 +79,6 @@ internal sealed record WallpaperSharePack(
         return sb.ToString().Trim();
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
-
     public static bool LooksLikeSharePack(string? rawText) =>
         !string.IsNullOrWhiteSpace(rawText)
         && rawText.Contains(CurrentFormat, StringComparison.OrdinalIgnoreCase);
@@ -105,7 +95,7 @@ internal sealed record WallpaperSharePack(
         _ => "Unknown"
     };
 
-    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+    public string ToJson() => JsonSerializer.Serialize(this, ClassificationJsonContext.WebIndented.WallpaperSharePack);
 
     public static WallpaperSharePack Parse(string rawText)
     {
@@ -115,7 +105,7 @@ internal sealed record WallpaperSharePack(
             throw new InvalidDataException(UiText.Get("分享包文件不得大于 16 MB。"));
 
         string payload = ExtractJsonPayload(rawText);
-        var pack = JsonSerializer.Deserialize<WallpaperSharePack>(payload, JsonOptions)
+        var pack = JsonSerializer.Deserialize(payload, ClassificationJsonContext.WebIndented.WallpaperSharePack)
             ?? throw new InvalidDataException(UiText.Get("无法解析壁纸分享包 JSON。"));
 
         if (!string.Equals(pack.Format, CurrentFormat, StringComparison.OrdinalIgnoreCase)

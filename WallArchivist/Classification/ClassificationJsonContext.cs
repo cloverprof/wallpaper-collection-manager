@@ -27,6 +27,11 @@ namespace WallArchivist.Classification;
 [JsonSerializable(typeof(PinnedItemsPayload))]
 [JsonSerializable(typeof(WallpaperScanCache.CachePayload))]
 [JsonSerializable(typeof(WallpaperScanCache.CacheWritePayload))]
+[JsonSerializable(typeof(OnboardingRecord))]
+[JsonSerializable(typeof(WallpaperSharePack))]
+[JsonSerializable(typeof(CommunitySubmissionEnvelope))]
+[JsonSerializable(typeof(ClassificationExchange.LegacyExportPayload))]
+[JsonSerializable(typeof(ClassificationExchange.CompactExportPayload))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<string, WallpaperMetadata>))]
@@ -42,7 +47,15 @@ internal sealed partial class ClassificationJsonContext : JsonSerializerContext
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    internal static JsonSerializerOptions CreateWebCompactOptions() => new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     internal static readonly ClassificationJsonContext WebIndented = new(CreateWebIndentedOptions());
+    internal static readonly ClassificationJsonContext WebCompact = new(CreateWebCompactOptions());
     internal static readonly ClassificationJsonContext PinnedRead = new(new JsonSerializerOptions
     {
         PropertyNameCaseInsensitive = true
@@ -71,15 +84,28 @@ internal sealed partial class VisualStyleJsonContext : JsonSerializerContext
 }
 
 /// <summary>
-/// Default PascalCase compact source-generated context for legacy store files
-/// (favorites.json, groups.json, categories.json, metadata.json, classification.history.json, playlist_contents.json).
+/// Default PascalCase compact source-generated context for legacy store files and Wallpaper Engine project.json
+/// (project.json, custom_steam_paths.json, similar.ignored.json, favorites.json, groups.json,
+/// categories.json, metadata.json, classification.history.json, playlists.json, playlist_contents.json).
 /// </summary>
 [JsonSourceGenerationOptions]
+[JsonSerializable(typeof(ProjectJson))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<string, WallpaperMetadata>))]
 [JsonSerializable(typeof(Dictionary<string, ClassificationHistory.Row>))]
 [JsonSerializable(typeof(Dictionary<string, List<WallpaperInfo>>))]
+[JsonSerializable(typeof(SimilarIgnoreStore.IgnorePayload))]
 internal sealed partial class DefaultCompactJsonContext : JsonSerializerContext
 {
+    internal static readonly DefaultCompactJsonContext Indented = new(new JsonSerializerOptions
+    {
+        WriteIndented = true
+    });
+
+    internal static readonly DefaultCompactJsonContext CaseInsensitive = new(new JsonSerializerOptions
+    {
+        PropertyNameCaseInsensitive = true
+    });
 }

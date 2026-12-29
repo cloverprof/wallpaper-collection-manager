@@ -280,7 +280,7 @@ internal static class LibraryHealthScanner
                 try
                 {
                     using var plFs = File.OpenRead(playlistContentsPath);
-                    var contents = JsonSerializer.Deserialize<Dictionary<string, List<WallpaperInfo>>>(plFs);
+                    var contents = JsonSerializer.Deserialize(plFs, DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo);
                     if (contents is not null)
                     {
                         foreach (var (plName, items) in contents)
@@ -334,8 +334,7 @@ internal static class LibraryHealthScanner
             string manualPath = Path.Combine(profileDirectory, "classification.manual.json");
             if (File.Exists(manualPath))
             {
-                var records = DeserializeFile<Dictionary<string, WallpaperTagOverrides>>(
-                    manualPath, ClassificationRules.JsonOptions);
+                var records = DeserializeFile(manualPath, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides);
                 if (records is not null)
                 {
                     int before = records.Count;
@@ -344,7 +343,7 @@ internal static class LibraryHealthScanner
                     int diff = before - kept.Count;
                     if (diff > 0)
                     {
-                        ClassificationStore.WriteAtomic(manualPath, JsonSerializer.Serialize(kept, ClassificationRules.JsonOptions), keepBackup: true);
+                        ClassificationStore.WriteAtomic(manualPath, JsonSerializer.Serialize(kept, ClassificationJsonContext.WebIndented.DictionaryStringWallpaperTagOverrides), keepBackup: true);
                         removed += diff;
                     }
                 }
@@ -358,7 +357,7 @@ internal static class LibraryHealthScanner
             string metaPath = Path.Combine(profileDirectory, "metadata.json");
             if (File.Exists(metaPath))
             {
-                var meta = DeserializeFile<Dictionary<string, WallpaperMetadata>>(metaPath);
+                var meta = DeserializeFile(metaPath, DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata);
                 if (meta is not null)
                 {
                     int before = meta.Count;
@@ -366,7 +365,7 @@ internal static class LibraryHealthScanner
                     int diff = before - kept.Count;
                     if (diff > 0)
                     {
-                        ClassificationStore.WriteAtomic(metaPath, JsonSerializer.Serialize(kept), keepBackup: true);
+                        ClassificationStore.WriteAtomic(metaPath, JsonSerializer.Serialize(kept, DefaultCompactJsonContext.Default.DictionaryStringWallpaperMetadata), keepBackup: true);
                         removed += diff;
                     }
                 }
@@ -380,13 +379,13 @@ internal static class LibraryHealthScanner
             string favPath = Path.Combine(profileDirectory, "favorites.json");
             if (File.Exists(favPath))
             {
-                var favs = DeserializeFile<List<string>>(favPath);
+                var favs = DeserializeFile(favPath, DefaultCompactJsonContext.Default.ListString);
                 if (favs is not null)
                 {
                     int diff = favs.RemoveAll(favKeys.Contains);
                     if (diff > 0)
                     {
-                        ClassificationStore.WriteAtomic(favPath, JsonSerializer.Serialize(favs), keepBackup: true);
+                        ClassificationStore.WriteAtomic(favPath, JsonSerializer.Serialize(favs, DefaultCompactJsonContext.Default.ListString), keepBackup: true);
                         removed += diff;
                     }
                 }
@@ -399,7 +398,7 @@ internal static class LibraryHealthScanner
             string plPath = Path.Combine(profileDirectory, "playlist_contents.json");
             if (File.Exists(plPath))
             {
-                var contents = DeserializeFile<Dictionary<string, List<WallpaperInfo>>>(plPath);
+                var contents = DeserializeFile(plPath, DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo);
                 if (contents is not null)
                 {
                     int diff = 0;
@@ -413,7 +412,7 @@ internal static class LibraryHealthScanner
                     }
                     if (diff > 0)
                     {
-                        ClassificationStore.WriteAtomic(plPath, JsonSerializer.Serialize(contents), keepBackup: true);
+                        ClassificationStore.WriteAtomic(plPath, JsonSerializer.Serialize(contents, DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo), keepBackup: true);
                         removed += diff;
                     }
                 }
@@ -434,7 +433,7 @@ internal static class LibraryHealthScanner
                 int diff = before - kept.Count;
                 if (diff > 0)
                 {
-                    ClassificationStore.WriteAtomic(themePath, JsonSerializer.Serialize(kept, ClassificationRules.JsonOptions), keepBackup: true);
+                    ClassificationStore.WriteAtomic(themePath, JsonSerializer.Serialize(kept, AppStoresJsonContext.WebIndented.DictionaryStringWallpaperThemeOverride), keepBackup: true);
                     removed += diff;
                 }
             }
@@ -554,9 +553,9 @@ internal static class LibraryHealthScanner
         }
     }
 
-    private static T? DeserializeFile<T>(string path, JsonSerializerOptions? options = null)
+    private static T? DeserializeFile<T>(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> jsonTypeInfo)
     {
         using var fs = File.OpenRead(path);
-        return JsonSerializer.Deserialize<T>(fs, options);
+        return JsonSerializer.Deserialize(fs, jsonTypeInfo);
     }
 }

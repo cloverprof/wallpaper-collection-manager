@@ -42,7 +42,7 @@ public sealed record WorkshopSubscribedStats(
 internal static partial class WorkshopSubscriptions
 {
     private const int StatsCacheVersion = 1;
-    private sealed record StatsCachePayload(int Version, Dictionary<string, WorkshopSubscribedStats> Entries);
+    internal sealed record StatsCachePayload(int Version, Dictionary<string, WorkshopSubscribedStats> Entries);
 
     public static uint ResolveSubscriptionTime(
         WallpaperInfo wallpaper,
@@ -128,8 +128,9 @@ internal static partial class WorkshopSubscriptions
         try
         {
             if (!File.Exists(path)) return result;
-            var payload = JsonSerializer.Deserialize<StatsCachePayload>(
-                File.ReadAllText(path), ClassificationRules.JsonOptions);
+            StatsCachePayload? payload;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                payload = JsonSerializer.Deserialize(fs, BilibiliWorkshopJsonContext.WebIndented.StatsCachePayload);
             if (payload is not { Version: StatsCacheVersion, Entries: not null }) return result;
             foreach (var (key, value) in payload.Entries)
             {
@@ -156,7 +157,7 @@ internal static partial class WorkshopSubscriptions
                 if (id != 0 && value is not null) dict[id.ToString()] = value;
             }
             var payload = new StatsCachePayload(StatsCacheVersion, dict);
-            ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(payload, ClassificationRules.JsonOptions));
+            ClassificationStore.WriteAtomic(path, JsonSerializer.Serialize(payload, BilibiliWorkshopJsonContext.WebIndented.StatsCachePayload));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

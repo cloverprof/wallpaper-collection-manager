@@ -9,7 +9,7 @@ internal static class SimilarIgnoreStore
     private const long MaxFileBytes = 4L * 1024 * 1024;
     private const int MaxStoredPairs = 50_000;
 
-    private sealed record IgnorePayload(int Version, string[] Pairs);
+    internal sealed record IgnorePayload(int Version, string[] Pairs);
 
     public static string MakePairKey(string leftRef, string rightRef)
     {
@@ -29,8 +29,8 @@ internal static class SimilarIgnoreStore
         {
             var info = new FileInfo(path);
             if (info.Length <= 0 || info.Length > MaxFileBytes) return result;
-            string json = File.ReadAllText(path);
-            var payload = JsonSerializer.Deserialize<IgnorePayload>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var payload = JsonSerializer.Deserialize(fs, DefaultCompactJsonContext.CaseInsensitive.IgnorePayload);
             if (payload?.Pairs is null) return result;
             foreach (string raw in payload.Pairs)
             {
@@ -64,7 +64,7 @@ internal static class SimilarIgnoreStore
             if (normalized.Count >= MaxStoredPairs) break;
         }
         var payload = new IgnorePayload(1, normalized.ToArray());
-        string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        string json = JsonSerializer.Serialize(payload, DefaultCompactJsonContext.Indented.IgnorePayload);
         ClassificationStore.WriteAtomic(path, json);
     }
 
