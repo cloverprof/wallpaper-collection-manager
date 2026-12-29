@@ -322,7 +322,9 @@ namespace WallArchivist
             _ = EmptyWorkingSet(GetCurrentProcess());
         }
 
-        private void SetDockPreviewsPaused(bool paused)
+        private void SetDockPreviewsPaused(bool paused) => SetDockPreviewsPaused(paused, evictImmediately: false);
+
+        private void SetDockPreviewsPaused(bool paused, bool evictImmediately)
         {
             _previewsPaused = paused;
             MemoryTrimHelper.SetMainWindowBackgroundIdle(paused);
@@ -338,6 +340,8 @@ namespace WallArchivist
             if (window.Content is Frame { Content: MainPage page })
             {
                 page.SetWallpaperPreviewsPaused(paused);
+                if (paused && evictImmediately)
+                    page.EvictHiddenVisualCaches(includeBackdropArt: false);
                 ThemeService.Active.PauseGlass(paused);
             }
             _dockMemoryReleaseTimer?.Stop();
@@ -349,9 +353,10 @@ namespace WallArchivist
                 _dockMemoryReleaseTimer.IsRepeating = false;
                 _dockMemoryReleaseTimer.Interval = TimeSpan.FromMilliseconds(2500);
                 // Stage 1 (2.5s hidden): release transient ONNX/sound caches + gentle non-blocking GC (no WS trim)
-                // so quick hide/restore wakes instantaneously with zero page-fault stutter.
-                // Stage 2 (deep background idle: 18s normal / 8s LowMemory): full LOH compaction + WS trim,
-                // canceled immediately if the user brings the window back.
+                // so quick hide/restore wakes instantaneously with zero page-fault stutter or backdrop holes.
+                // Stage 2 (deep background idle: 18s normal / 8s LowMemory): evict decoded gallery thumbnails
+                // (plus banner/rail art only in LowMemory), then full LOH compaction + WS trim, canceled
+                // immediately if the user brings the window back.
                 _dockMemoryReleaseTimer.Tick += (_, _) =>
                 {
                     if (!_previewsPaused || _cleanedUp || _exiting) return;
@@ -372,6 +377,9 @@ namespace WallArchivist
                             await Task.Delay(deepIdleDelayMs, token).ConfigureAwait(false);
                             if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
 
+                            await EvictHiddenVisualCachesOnUiThreadAsync(token).ConfigureAwait(false);
+                            if (token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting) return;
+
                             ReclaimMemory(
                                 compactLoh: true,
                                 trimWorkingSet: true,
@@ -382,6 +390,37 @@ namespace WallArchivist
                 };
             }
             _dockMemoryReleaseTimer.Start();
+        }
+
+        private async Task EvictHiddenVisualCachesOnUiThreadAsync(CancellationToken token)
+        {
+            var win = window;
+            if (win is null || token.IsCancellationRequested || !_previewsPaused || _cleanedUp || _exiting
+                || MemoryTrimHelper.ActiveHeavyWindowCount > 0)
+            {
+                return;
+            }
+
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var reg = token.Register(static state => ((TaskCompletionSource)state!).TrySetCanceled(), tcs);
+            bool enqueued = win.DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    if (!token.IsCancellationRequested && _previewsPaused && !_cleanedUp && !_exiting
+                        && MemoryTrimHelper.ActiveHeavyWindowCount == 0
+                        && win.Content is Frame { Content: MainPage page })
+                    {
+                        page.EvictHiddenVisualCaches(includeBackdropArt: ThemeService.Active.Current.LowMemory);
+                    }
+                }
+                finally
+                {
+                    tcs.TrySetResult();
+                }
+            });
+            if (!enqueued) return;
+            await tcs.Task.ConfigureAwait(false);
         }
 
         public void ToggleWindowMode() => SetWindowMode(IsDockMode ? SessionWindowMode.Fullscreen : SessionWindowMode.Dock);
@@ -560,7 +599,7 @@ namespace WallArchivist
                     _backdropDeferred = true;
                     try { window.AppWindow.Hide(); }
                     catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
-                    SetDockPreviewsPaused(true);
+                    SetDockPreviewsPaused(true, evictImmediately: true);
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
                     {
                         if (!_cleanedUp && !_exiting)

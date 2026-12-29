@@ -774,3 +774,114 @@ internal sealed class DesktopGlassSessionState
         return previousWindow;
     }
 }
+
+internal enum RestoreExclusionGuardAction
+{
+    None,
+    SetExcludeFromCapture,
+    ScheduleRelease,
+    ClearAffinityNow,
+    AbandonWithoutClearing
+}
+
+/// <summary>
+/// Pure-.NET state machine guarding <c>CaptureMode::Session</c> live-glass windows
+/// (<c>wa_glass_status == 1</c>) against WGC self-capture feedback loops during DWM's
+/// minimize-to-restore transition animation. Arms temporary <c>WDA_EXCLUDEFROMCAPTURE</c>
+/// while minimized/hidden so DWM's animated transition visual clone cannot capture the
+/// window's own live glass SwapChain, then restores <c>WDA_NONE</c> after the transition
+/// settles (unless native fell back to <c>CaptureMode::Affinity</c>, <c>status == 2</c>).
+/// </summary>
+internal sealed class DesktopGlassRestoreExclusionGuard
+{
+    internal const int SessionCaptureStatus = 1;
+    internal const int AffinityCaptureStatus = 2;
+    internal const int RestoreAnimationHoldMs = 350;
+    internal const int NoAnimationSettleMs = 80;
+
+    internal nint ArmedHwnd { get; private set; }
+    internal bool IsArmed => ArmedHwnd != 0;
+    internal bool ReleasePending { get; private set; }
+
+    internal RestoreExclusionGuardAction Arm(nint hwnd, int nativeStatus)
+    {
+        if (hwnd == 0 || nativeStatus != SessionCaptureStatus)
+            return RestoreExclusionGuardAction.None;
+
+        ReleasePending = false;
+        if (ArmedHwnd == hwnd)
+            return RestoreExclusionGuardAction.None;
+
+        ArmedHwnd = hwnd;
+        return RestoreExclusionGuardAction.SetExcludeFromCapture;
+    }
+
+    internal void OnSuspend()
+    {
+        ReleasePending = false;
+    }
+
+    internal RestoreExclusionGuardAction OnResumed(
+        nint hwnd,
+        int nativeStatus,
+        bool animationsEnabled,
+        out int delayMs,
+        out nint hwndToClear)
+    {
+        delayMs = 0;
+        hwndToClear = 0;
+        if (ArmedHwnd == 0)
+            return RestoreExclusionGuardAction.None;
+
+        if (hwnd != 0 && ArmedHwnd != hwnd)
+        {
+            hwndToClear = ArmedHwnd;
+            ArmedHwnd = 0;
+            ReleasePending = false;
+            return RestoreExclusionGuardAction.ClearAffinityNow;
+        }
+
+        if (nativeStatus == AffinityCaptureStatus)
+        {
+            ArmedHwnd = 0;
+            ReleasePending = false;
+            return RestoreExclusionGuardAction.AbandonWithoutClearing;
+        }
+
+        if (nativeStatus < 0)
+        {
+            hwndToClear = ArmedHwnd;
+            ArmedHwnd = 0;
+            ReleasePending = false;
+            return RestoreExclusionGuardAction.ClearAffinityNow;
+        }
+
+        ReleasePending = true;
+        delayMs = animationsEnabled ? RestoreAnimationHoldMs : NoAnimationSettleMs;
+        return RestoreExclusionGuardAction.ScheduleRelease;
+    }
+
+    internal RestoreExclusionGuardAction OnReleaseTimerElapsed(int nativeStatus, out nint hwndToClear)
+    {
+        hwndToClear = 0;
+        ReleasePending = false;
+        if (ArmedHwnd == 0)
+            return RestoreExclusionGuardAction.None;
+
+        nint armed = ArmedHwnd;
+        ArmedHwnd = 0;
+        if (nativeStatus == AffinityCaptureStatus)
+            return RestoreExclusionGuardAction.AbandonWithoutClearing;
+
+        hwndToClear = armed;
+        return RestoreExclusionGuardAction.ClearAffinityNow;
+    }
+
+    internal nint OnStop()
+    {
+        nint armed = ArmedHwnd;
+        ArmedHwnd = 0;
+        ReleasePending = false;
+        return armed;
+    }
+}

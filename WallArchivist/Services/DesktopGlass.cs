@@ -61,8 +61,11 @@ internal sealed class DesktopGlass
     internal static readonly bool Available = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
         && RuntimeInformation.ProcessArchitecture == Architecture.X64 && File.Exists(Path.Combine(AppContext.BaseDirectory, Module));
     private readonly DesktopGlassSessionState _state = new();
+    private readonly DesktopGlassRestoreExclusionGuard _restoreGuard = new();
     private DispatcherTimer? _watch;
+    private DispatcherTimer? _restoreGuardTimer;
     private bool _windowActive = true;
+    private bool _lastAnimationsEnabled = true;
     internal event Action? Changed;
     internal bool Attached => _state.Attached;
     internal bool WatchParked => _state.WatchParked;
@@ -74,9 +77,11 @@ internal sealed class DesktopGlass
         bool day,
         bool preserveProcessFreeze = false,
         SecondaryGlassLook? lookOverride = null,
-        bool forceFreezeBehind = false)
+        bool forceFreezeBehind = false,
+        bool animationsEnabled = true)
     {
         if (!Available || _state.Failed) return false;
+        _lastAnimationsEnabled = animationsEnabled;
         var handle = WindowNative.GetWindowHandle(window);
         try
         {
@@ -94,7 +99,11 @@ internal sealed class DesktopGlass
             // Skip redundant wa_glass_apply calls on ThemeChanged/Sync storms: rf-glass's
             // set_dark unconditionally marks the window stale and forces a full GPU blur + readback.
             if (_state.ShouldSkipApply(key))
+            {
+                if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(handle) && !IsIconic(handle))
+                    HandleRestoreGuardOnResume(handle, wa_glass_status(handle), animationsEnabled);
                 return true;
+            }
 
             if (wa_glass_apply(handle, key.Dark, key.Frost, key.Tint, key.Bend, key.Saturation, key.Freeze) < 0)
             {
@@ -107,10 +116,16 @@ internal sealed class DesktopGlass
                 int nativeStatus = wa_glass_status(handle);
                 if (!_state.SyncNativeStatusOnResume(nativeStatus, out nint detachedWindow))
                 {
+                    ClearRestoreGuardNow();
                     StopWatch();
                     TryDetachNative(detachedWindow);
                     return false;
                 }
+                HandleRestoreGuardOnResume(handle, _state.Status, animationsEnabled);
+            }
+            else if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(handle) && !IsIconic(handle))
+            {
+                HandleRestoreGuardOnResume(handle, wa_glass_status(handle), animationsEnabled);
             }
             bool isForeground = GetForegroundWindow() == handle;
             _windowActive = isForeground;
@@ -172,16 +187,22 @@ internal sealed class DesktopGlass
             bool handled = _state.ResumeWatch(state, out bool statusChanged, out bool failedNow, out nint detachedWindow);
             if (failedNow)
             {
+                ClearRestoreGuardNow();
                 StopWatch();
                 TryDetachNative(detachedWindow);
                 Changed?.Invoke();
                 return;
             }
+            if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(window) && !IsIconic(window))
+                HandleRestoreGuardOnResume(window, state, _lastAnimationsEnabled);
             EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
             if (handled && statusChanged)
                 Changed?.Invoke();
             return;
         }
+
+        if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(window) && !IsIconic(window))
+            HandleRestoreGuardOnResume(window, wa_glass_status(window), _lastAnimationsEnabled);
 
         EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
     }
@@ -228,6 +249,7 @@ internal sealed class DesktopGlass
         bool handled = _state.RecordCheck(state, isForeground, out bool statusChanged, out bool failedNow, out nint detachedWindow);
         if (failedNow)
         {
+            ClearRestoreGuardNow();
             StopWatch();
             TryDetachNative(detachedWindow);
             Changed?.Invoke();
@@ -272,6 +294,8 @@ internal sealed class DesktopGlass
     }
 
     private const int GwlExStyle = -20;
+    private const uint WdaNone = 0x00000000;
+    private const uint WdaExcludeFromCapture = 0x00000011;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -287,6 +311,103 @@ internal sealed class DesktopGlass
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(nint hWnd);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hWnd, out NativeRect lpRect);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+    [DllImport("user32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowDisplayAffinity(nint hWnd, uint dwAffinity);
+
+    /// <summary>
+    /// Arms temporary <c>WDA_EXCLUDEFROMCAPTURE</c> while a <c>CaptureMode::Session</c> window is
+    /// minimized or hidden so DWM's restore-from-minimize transition visual cannot self-capture
+    /// the window's own live glass SwapChain. Never touches <c>CaptureMode::Affinity</c> windows.
+    /// </summary>
+    internal void ArmRestoreExclusionGuard()
+    {
+        nint window = _state.Window;
+        if (!Available || _state.Failed || window == 0) return;
+        int liveStatus;
+        try { liveStatus = wa_glass_status(window); }
+        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            return;
+        }
+        if (_restoreGuard.Arm(window, liveStatus) == RestoreExclusionGuardAction.SetExcludeFromCapture)
+        {
+            StopRestoreGuardTimer();
+            TrySetDisplayAffinity(window, WdaExcludeFromCapture);
+        }
+    }
+
+    private void HandleRestoreGuardOnResume(nint handle, int nativeStatus, bool animationsEnabled)
+    {
+        if (!_restoreGuard.IsArmed) return;
+        switch (_restoreGuard.OnResumed(handle, nativeStatus, animationsEnabled, out int delayMs, out nint hwndToClear))
+        {
+            case RestoreExclusionGuardAction.ScheduleRelease:
+                ScheduleRestoreGuardRelease(delayMs);
+                break;
+            case RestoreExclusionGuardAction.ClearAffinityNow:
+                StopRestoreGuardTimer();
+                TrySetDisplayAffinity(hwndToClear, WdaNone);
+                break;
+            case RestoreExclusionGuardAction.AbandonWithoutClearing:
+                StopRestoreGuardTimer();
+                break;
+        }
+    }
+
+    private void ScheduleRestoreGuardRelease(int delayMs)
+    {
+        if (_restoreGuardTimer is null)
+        {
+            _restoreGuardTimer = new DispatcherTimer();
+            _restoreGuardTimer.Tick += OnRestoreGuardTick;
+        }
+        else
+        {
+            _restoreGuardTimer.Stop();
+        }
+        _restoreGuardTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(16, delayMs));
+        _restoreGuardTimer.Start();
+    }
+
+    private void OnRestoreGuardTick(object? sender, object e)
+    {
+        StopRestoreGuardTimer();
+        nint armed = _restoreGuard.ArmedHwnd;
+        if (armed == 0) return;
+        int liveStatus = -1;
+        if (Available)
+        {
+            try { liveStatus = wa_glass_status(armed); }
+            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                liveStatus = -1;
+            }
+        }
+        if (_restoreGuard.OnReleaseTimerElapsed(liveStatus, out nint hwndToClear) == RestoreExclusionGuardAction.ClearAffinityNow)
+            TrySetDisplayAffinity(hwndToClear, WdaNone);
+    }
+
+    private void StopRestoreGuardTimer()
+    {
+        if (_restoreGuardTimer is null) return;
+        _restoreGuardTimer.Stop();
+        _restoreGuardTimer.Tick -= OnRestoreGuardTick;
+        _restoreGuardTimer = null;
+    }
+
+    private void ClearRestoreGuardNow()
+    {
+        StopRestoreGuardTimer();
+        nint armed = _restoreGuard.OnStop();
+        if (armed != 0)
+            TrySetDisplayAffinity(armed, WdaNone);
+    }
+
+    private static void TrySetDisplayAffinity(nint hwnd, uint affinity)
+    {
+        if (hwnd == 0) return;
+        try { _ = SetWindowDisplayAffinity(hwnd, affinity); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+    }
 
     /// <summary>
     /// Stops status polling while preserving the native rf-glass DComp/DXGI target on hidden or
@@ -296,12 +417,15 @@ internal sealed class DesktopGlass
     internal void Suspend()
     {
         StopWatch();
+        StopRestoreGuardTimer();
+        _restoreGuard.OnSuspend();
         _state.Suspend();
     }
 
     internal void Stop(bool failed = false)
     {
         StopWatch();
+        ClearRestoreGuardNow();
         nint previousWindow = _state.Stop(failed);
         TryDetachNative(previousWindow);
     }
