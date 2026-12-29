@@ -4,9 +4,11 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.Storage.Streams;
 
@@ -101,15 +103,18 @@ public sealed partial class WorkshopBrowserWindow
         public required FontIcon QuickActionIcon { get; init; }
         public required TextBlock QuickActionLabel { get; init; }
         public required Border DownloadProgressBar { get; init; }
-        public required Border RatingBadge { get; init; }
-        public required TextBlock RatingText { get; init; }
         public required Border SelectPlate { get; init; }
         public bool Hovered { get; set; }
         public bool QuickActionAlwaysVisible { get; set; }
         public bool QuickActionAvailable { get; set; }
         public required CheckBox SelectBox { get; init; }
         public required TextBlock TitleText { get; init; }
-        public required TextBlock MetaText { get; init; }
+        public required TextBlock SpecText { get; init; }
+        public required TextBlock RatingTokenText { get; init; }
+        public required CardMetricSlot SubsSlot { get; init; }
+        public required Run ApprovalGapRun { get; init; }
+        public required Run ApprovalRun { get; init; }
+        public required CardMetricSlot SizeSlot { get; init; }
         public required Ellipse AuthorDot { get; init; }
         public required TextBlock AuthorText { get; init; }
         public WorkshopBrowseItem? BoundItem { get; set; }

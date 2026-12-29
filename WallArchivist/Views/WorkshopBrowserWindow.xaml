@@ -10,8 +10,10 @@
     <Grid x:Name="Root">
         <Grid.Resources>
             <Style x:Key="WsModePillStyle" TargetType="ToggleButton">
-                <Setter Property="Height" Value="28" />
-                <Setter Property="Padding" Value="11,3" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="Padding" Value="11,0" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="SemiBold" />
@@ -55,64 +57,12 @@
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="MinWidth" Value="0" />
             </Style>
-            <Style x:Key="WsSearchSubmitButtonStyle" TargetType="Button">
+            <Style x:Key="WsSearchSubmitButtonStyle" TargetType="Button" BasedOn="{StaticResource GlassPrimaryButtonStyle}">
                 <Setter Property="Height" Value="30" />
                 <Setter Property="MinHeight" Value="30" />
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="Padding" Value="12,0" />
-                <Setter Property="CornerRadius" Value="6" />
-                <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="FontSize" Value="12" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="VerticalAlignment" Value="Center" />
-                <Setter Property="VerticalContentAlignment" Value="Center" />
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-                <Setter Property="UseSystemFocusVisuals" Value="True" />
-                <Setter Property="FocusVisualMargin" Value="-2" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Grid x:Name="RootGrid"
-                                  Background="{TemplateBinding Background}"
-                                  BorderBrush="{TemplateBinding BorderBrush}"
-                                  BorderThickness="{TemplateBinding BorderThickness}"
-                                  CornerRadius="{TemplateBinding CornerRadius}">
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal" />
-                                        <VisualState x:Name="PointerOver">
-                                            <VisualState.Setters>
-                                                <Setter Target="HoverOverlay.Background" Value="#1F000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <VisualState.Setters>
-                                                <Setter Target="HoverOverlay.Background" Value="#33000000" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <VisualState.Setters>
-                                                <Setter Target="RootGrid.Opacity" Value="0.45" />
-                                            </VisualState.Setters>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-                                <Border x:Name="HoverOverlay"
-                                        Background="#00000000"
-                                        CornerRadius="{TemplateBinding CornerRadius}"
-                                        IsHitTestVisible="False" />
-                                <ContentPresenter x:Name="ContentPresenter"
-                                                  Content="{TemplateBinding Content}"
-                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                  Padding="{TemplateBinding Padding}"
-                                                  Foreground="{TemplateBinding Foreground}"
-                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                                  AutomationProperties.AccessibilityView="Raw" />
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
             </Style>
             <Style x:Key="WsCompactPagerTextBoxStyle" TargetType="TextBox">
                 <Setter Property="Height" Value="32" />
@@ -172,23 +122,112 @@
                 </Setter>
             </Style>
             <Style x:Key="WsMicroIconButtonStyle" TargetType="Button">
-                <Setter Property="Width" Value="24" />
-                <Setter Property="Height" Value="24" />
+                <Setter Property="Width" Value="30" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="MinWidth" Value="30" />
+                <Setter Property="MinHeight" Value="30" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
-                <Setter Property="MinWidth" Value="0" />
+            </Style>
+            <Style x:Key="WsCardSelectCheckBoxStyle" TargetType="CheckBox">
+                <Setter Property="Width" Value="30" />
+                <Setter Property="Height" Value="30" />
+                <Setter Property="MinWidth" Value="30" />
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="CheckBox">
+                            <Grid x:Name="RootGrid"
+                                  Width="30"
+                                  Height="30"
+                                  Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CombinedStates">
+                                        <VisualState x:Name="UncheckedNormal" />
+                                        <VisualState x:Name="UncheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource GridViewItemCheckBoxPointerOverBorderBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="UncheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource PrimaryBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="UncheckedDisabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedNormal">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.Background" Value="{ThemeResource AccentFillColorSecondaryBrush}" />
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource AccentFillColorSecondaryBrush}" />
+                                                <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.Background" Value="{ThemeResource AccentFillColorTertiaryBrush}" />
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource AccentFillColorTertiaryBrush}" />
+                                                <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedDisabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="CheckBoxVisual.Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                <Setter Target="CheckBoxVisual.BorderBrush" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                                <Setter Target="CheckGlyph.Opacity" Value="1" />
+                                                <Setter Target="CheckBoxVisual.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border x:Name="CheckBoxVisual"
+                                        Width="18"
+                                        Height="18"
+                                        CornerRadius="4"
+                                        BorderThickness="1.5"
+                                        Background="{ThemeResource GridViewItemCheckBoxBrush}"
+                                        BorderBrush="{ThemeResource GridViewItemCheckBoxBorderBrush}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center">
+                                    <FontIcon x:Name="CheckGlyph"
+                                              Glyph="&#xE73E;"
+                                              FontSize="11"
+                                              Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Opacity="0" />
+                                </Border>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style x:Key="WsSearchTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Padding" Value="10,4,4,4" />
+                <Setter Property="Padding" Value="10,0,4,0" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="FontSize" Value="13" />
-                <Setter Property="MinHeight" Value="28" />
+                <Setter Property="MinHeight" Value="30" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -245,7 +284,7 @@
                                         Grid.Column="1"
                                         Visibility="Collapsed"
                                         IsTabStop="False"
-                                        Width="24" Height="24" Padding="0" Margin="0,0,2,0"
+                                        Width="30" Height="30" MinWidth="30" MinHeight="30" Padding="0" Margin="0,0,2,0"
                                         CornerRadius="6" BorderThickness="0" Background="Transparent"
                                         VerticalAlignment="Center"
                                         AutomationProperties.AccessibilityView="Raw">
@@ -364,11 +403,13 @@
                                                Typography.NumeralAlignment="Tabular"
                                                Visibility="Collapsed" />
                                 </StackPanel>
-                                <Button x:Name="QueueRetryAllButton" Grid.Column="1" Height="24" Padding="8,0"
-                                        CornerRadius="5" FontSize="12" BorderThickness="0" Background="Transparent"
+                                <Button x:Name="QueueRetryAllButton" Grid.Column="1" Height="30" MinHeight="30" Padding="8,0"
+                                        CornerRadius="6" FontSize="12" BorderThickness="0" Background="Transparent"
+                                        VerticalContentAlignment="Center"
                                         Click="QueueRetryAllButton_Click" />
-                                <Button x:Name="QueueClearDoneButton" Grid.Column="2" Height="24" Padding="8,0"
-                                        CornerRadius="5" FontSize="12" BorderThickness="0" Background="Transparent"
+                                <Button x:Name="QueueClearDoneButton" Grid.Column="2" Height="30" MinHeight="30" Padding="8,0"
+                                        CornerRadius="6" FontSize="12" BorderThickness="0" Background="Transparent"
+                                        VerticalContentAlignment="Center"
                                         Click="QueueClearDoneButton_Click" />
                             </Grid>
 
@@ -407,20 +448,23 @@
 
                             <StackPanel Spacing="6">
                                 <TextBlock x:Name="SettingsApiKeyHeading" FontSize="12" FontWeight="SemiBold" />
-                                <TextBlock x:Name="ApiKeyStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap" Opacity="0.88" />
+                                <TextBlock x:Name="ApiKeyStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextSecondaryBrush}" />
                                 <PasswordBox x:Name="ApiKeyPasswordBox" Height="32" FontSize="12" />
-                                <Grid ColumnSpacing="6">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Button x:Name="SaveApiKeyButton" Grid.Column="0" Height="30" CornerRadius="6"
-                                            HorizontalAlignment="Stretch" Style="{StaticResource WsSearchSubmitButtonStyle}"
+                                    <Button x:Name="SaveApiKeyButton" Grid.Column="0"
+                                            HorizontalAlignment="Stretch" Style="{StaticResource GlassPrimaryButtonStyle}"
                                             Click="SaveApiKeyButton_Click" />
-                                    <Button x:Name="ClearApiKeyButton" Grid.Column="1" Height="30" Padding="12,0"
-                                            CornerRadius="6" Click="ClearApiKeyButton_Click" />
+                                    <Button x:Name="ClearApiKeyButton" Grid.Column="1"
+                                            Style="{StaticResource GlassCompactButtonStyle}"
+                                            Click="ClearApiKeyButton_Click" />
                                 </Grid>
-                                <TextBlock x:Name="ApiKeyPrivacyNote" FontSize="11" TextWrapping="Wrap" Opacity="0.78" LineHeight="16" />
+                                <TextBlock x:Name="ApiKeyPrivacyNote" FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextSecondaryBrush}" LineHeight="16" />
                             </StackPanel>
 
                             <MenuFlyoutSeparator />
@@ -437,7 +481,7 @@
                                 <CheckBox x:Name="SettingsOnlineAliasCheck" MinWidth="0" FontSize="12"
                                           IsChecked="True" Click="SettingsOnlineAliasCheck_Click" />
                                 <TextBlock x:Name="SettingsOnlineAliasNote" FontSize="11" TextWrapping="Wrap"
-                                           Opacity="0.78" LineHeight="16" />
+                                           Foreground="{ThemeResource TextSecondaryBrush}" LineHeight="16" />
                             </StackPanel>
                         </StackPanel>
                     </Flyout>
@@ -591,10 +635,10 @@
                             BorderThickness="1" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock x:Name="PasteHintText" FontSize="12" VerticalAlignment="Center" />
-                            <Button x:Name="PasteHintActionButton" Height="30" Padding="8,0" CornerRadius="6"
-                                    FontSize="12" Click="PasteHintActionButton_Click" />
-                            <Button x:Name="PasteHintSecondaryActionButton" Height="30" Padding="8,0" CornerRadius="6"
-                                    FontSize="12" Visibility="Collapsed" Click="PasteHintSecondaryActionButton_Click" />
+                            <Button x:Name="PasteHintActionButton" Style="{StaticResource GlassCompactButtonStyle}"
+                                    Height="30" FontSize="12" Click="PasteHintActionButton_Click" />
+                            <Button x:Name="PasteHintSecondaryActionButton" Style="{StaticResource GlassCompactButtonStyle}"
+                                    Height="30" FontSize="12" Visibility="Collapsed" Click="PasteHintSecondaryActionButton_Click" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -677,15 +721,15 @@
                             </Border>
                             <TextBlock x:Name="DiagnosticBannerMessageText" Grid.Column="1" FontSize="12"
                                        TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <Button x:Name="DiagnosticBannerToolLinkButton" Grid.Column="2" Height="26" Padding="9,0"
-                                    CornerRadius="5" FontSize="12" Background="Transparent" BorderThickness="1"
-                                    VerticalAlignment="Center" Visibility="Collapsed"
+                            <Button x:Name="DiagnosticBannerToolLinkButton" Grid.Column="2" Height="30" MinHeight="30" Padding="10,0"
+                                    CornerRadius="6" FontSize="12" Background="Transparent" BorderThickness="1"
+                                    VerticalAlignment="Center" VerticalContentAlignment="Center" Visibility="Collapsed"
                                     Click="OpenSteamcommunity302Button_Click" />
-                            <Button x:Name="DiagnosticBannerActionButton" Grid.Column="3" Height="26" Padding="10,0"
-                                    CornerRadius="5" FontSize="12" VerticalAlignment="Center" Visibility="Collapsed"
+                            <Button x:Name="DiagnosticBannerActionButton" Grid.Column="3" Style="{StaticResource GlassCompactButtonStyle}"
+                                    Height="30" FontSize="12" VerticalAlignment="Center" Visibility="Collapsed"
                                     Click="DiagnosticBannerActionButton_Click" />
-                            <Button x:Name="DiagnosticBannerCloseButton" Grid.Column="4" Width="24" Height="24"
-                                    Padding="0" CornerRadius="5" Background="Transparent" BorderThickness="0"
+                            <Button x:Name="DiagnosticBannerCloseButton" Grid.Column="4" Width="30" Height="30" MinWidth="30" MinHeight="30"
+                                    Padding="0" CornerRadius="6" Background="Transparent" BorderThickness="0"
                                     VerticalAlignment="Center" Click="DiagnosticBannerCloseButton_Click">
                                 <FontIcon Glyph="&#xE711;" FontSize="10" />
                             </Button>
@@ -704,9 +748,9 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ToggleButton x:Name="MultiAliasToggleButton" Grid.Column="0" CornerRadius="5"
+                                    <ToggleButton x:Name="MultiAliasToggleButton" Grid.Column="0" CornerRadius="6"
                                                   Style="{StaticResource GlassPillToggleStyle}"
-                                                  Height="26" Padding="9,0" FontSize="12"
+                                                  Height="30" MinHeight="30" Padding="10,0" FontSize="12"
                                                   Visibility="Collapsed"
                                                   Click="MultiAliasToggleButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -725,7 +769,7 @@
                                         <TextBlock x:Name="OnlineAliasStatusText" FontSize="11"
                                                    VerticalAlignment="Center" Visibility="Collapsed" />
                                         <Button x:Name="OnlineAliasLookupButton" Style="{StaticResource WsChipButtonStyle}"
-                                                Height="24" Padding="7,0" Visibility="Collapsed"
+                                                Height="30" MinHeight="30" Padding="9,0" Visibility="Collapsed"
                                                 Click="OnlineAliasLookupButton_Click" />
                                     </StackPanel>
                                 </Grid>
@@ -846,12 +890,12 @@
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Button x:Name="SelectAllEligibleButton" Style="{StaticResource WsGhostButtonStyle}" Height="32"
                                             Click="SelectAllEligibleButton_Click" />
-                                    <Button x:Name="SubscribeSelectedButton" Height="32" Padding="12,0" CornerRadius="6"
-                                            Style="{StaticResource WsSearchSubmitButtonStyle}" IsEnabled="False"
+                                    <Button x:Name="SubscribeSelectedButton"
+                                            Style="{StaticResource GlassPrimaryButtonStyle}" IsEnabled="False"
                                             Click="SubscribeSelectedButton_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="5">
                                             <FontIcon Glyph="&#xE896;" FontSize="12" />
-                                            <TextBlock x:Name="SubscribeSelectedLabel" FontSize="12" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="SubscribeSelectedLabel" FontSize="13" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>
@@ -932,7 +976,7 @@
                                                TextAlignment="Center" HorizontalAlignment="Center" />
                                     <Button x:Name="EmptyAliasMultiSearchButton"
                                             Style="{StaticResource GlassPrimaryButtonStyle}"
-                                            Height="30" Padding="12,0" HorizontalAlignment="Center"
+                                            HorizontalAlignment="Center"
                                             Visibility="Collapsed"
                                             Click="EmptyAliasMultiSearchButton_Click" />
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto"
@@ -945,32 +989,32 @@
                             </Border>
                             <StackPanel x:Name="EmptyCreatorRescueRow" Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Center" Visibility="Collapsed">
-                                <Button x:Name="EmptyCreatorRemoveKeywordBtn" Height="32" Padding="12,0" CornerRadius="6"
+                                <Button x:Name="EmptyCreatorRemoveKeywordBtn" Style="{StaticResource GlassCompactButtonStyle}"
                                         Visibility="Collapsed" Click="EmptyCreatorRemoveKeywordBtn_Click" />
-                                <Button x:Name="EmptyCreatorFolderViewBtn" Height="32" Padding="12,0" CornerRadius="6"
+                                <Button x:Name="EmptyCreatorFolderViewBtn" Style="{StaticResource GlassCompactButtonStyle}"
                                         Visibility="Collapsed" Click="EmptyCreatorFolderViewBtn_Click" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                <Button x:Name="EmptyRetryButton" Height="32" Padding="13,0" CornerRadius="6"
-                                        Style="{StaticResource WsSearchSubmitButtonStyle}" Visibility="Collapsed"
+                                <Button x:Name="EmptyRetryButton"
+                                        Style="{StaticResource GlassPrimaryButtonStyle}" Visibility="Collapsed"
                                         Click="EmptyRetryButton_Click" />
-                                <Button x:Name="EmptyLaunchAppButton" Height="32" Padding="12,0" CornerRadius="6"
+                                <Button x:Name="EmptyLaunchAppButton" Style="{StaticResource GlassCompactButtonStyle}"
                                         Visibility="Collapsed" Click="EmptyLaunchAppButton_Click" />
-                                <Button x:Name="EmptyResetFiltersButton" Height="32" Padding="12,0" CornerRadius="6"
+                                <Button x:Name="EmptyResetFiltersButton" Style="{StaticResource GlassCompactButtonStyle}"
                                         Click="EmptyResetFiltersButton_Click" />
-                                <Button x:Name="EmptyOpenBrowserButton" Height="32" Padding="12,0" CornerRadius="6"
+                                <Button x:Name="EmptyOpenBrowserButton" Style="{StaticResource GlassCompactButtonStyle}"
                                         Visibility="Collapsed" Click="EmptyOpenBrowserButton_Click" />
                             </StackPanel>
                             <StackPanel x:Name="EmptyDiagFooterRow" Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Center" Visibility="Collapsed">
-                                <Button x:Name="EmptyToolLinkButton" Height="30" Padding="9,0" CornerRadius="6"
-                                        FontSize="12" Background="Transparent" BorderThickness="1"
+                                <Button x:Name="EmptyToolLinkButton" Height="30" MinHeight="30" Padding="10,0" CornerRadius="6"
+                                        FontSize="12" Background="Transparent" BorderThickness="1" VerticalContentAlignment="Center"
                                         Visibility="Collapsed" Click="OpenSteamcommunity302Button_Click" />
-                                <Button x:Name="EmptyRetryWebButton" Height="30" Padding="9,0" CornerRadius="6"
-                                        FontSize="12" Background="Transparent" BorderThickness="1"
+                                <Button x:Name="EmptyRetryWebButton" Height="30" MinHeight="30" Padding="10,0" CornerRadius="6"
+                                        FontSize="12" Background="Transparent" BorderThickness="1" VerticalContentAlignment="Center"
                                         Visibility="Collapsed" Click="EmptyRetryWebButton_Click" />
-                                <Button x:Name="EmptyCopyDiagButton" Height="30" Padding="9,0" CornerRadius="6"
-                                        FontSize="12" Background="Transparent" BorderThickness="1"
+                                <Button x:Name="EmptyCopyDiagButton" Height="30" MinHeight="30" Padding="10,0" CornerRadius="6"
+                                        FontSize="12" Background="Transparent" BorderThickness="1" VerticalContentAlignment="Center"
                                         Click="EmptyCopyDiagButton_Click" />
                             </StackPanel>
                         </StackPanel>
@@ -1002,20 +1046,20 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="PasteLinksButton" Grid.Column="0" Height="30" Padding="10,0" CornerRadius="6"
+                            <Button x:Name="PasteLinksButton" Grid.Column="0" Style="{StaticResource GlassCompactButtonStyle}"
                                     Click="PasteLinksButton_Click" />
-                            <Button x:Name="ImportLinksFileButton" Grid.Column="1" Height="30" Padding="10,0" CornerRadius="6"
+                            <Button x:Name="ImportLinksFileButton" Grid.Column="1" Style="{StaticResource GlassCompactButtonStyle}"
                                     Click="ImportLinksFileButton_Click" />
-                            <Button x:Name="ImportSharePackButton" Grid.Column="2" Height="30" Padding="10,0" CornerRadius="6"
+                            <Button x:Name="ImportSharePackButton" Grid.Column="2" Style="{StaticResource GlassCompactButtonStyle}"
                                     Click="ImportSharePackButton_Click" />
-                            <Button x:Name="ClearLinksButton" Grid.Column="3" Height="30" Padding="10,0" CornerRadius="6"
+                            <Button x:Name="ClearLinksButton" Grid.Column="3" Style="{StaticResource GlassCompactButtonStyle}"
                                     Click="ClearLinksButton_Click" />
                             <TextBlock x:Name="BatchLinksCountText" Grid.Column="4" FontSize="12"
                                        VerticalAlignment="Center" Margin="6,0" TextTrimming="CharacterEllipsis" />
-                            <Button x:Name="ParseLinksToGalleryButton" Grid.Column="5" Height="32" Padding="12,0"
-                                    CornerRadius="7" Click="ParseLinksToGalleryButton_Click" />
-                            <Button x:Name="QueueLinksDirectButton" Grid.Column="6" Height="32" Padding="12,0"
-                                    CornerRadius="7" Style="{StaticResource WsSearchSubmitButtonStyle}"
+                            <Button x:Name="ParseLinksToGalleryButton" Grid.Column="5" Style="{StaticResource GlassCompactButtonStyle}"
+                                    Click="ParseLinksToGalleryButton_Click" />
+                            <Button x:Name="QueueLinksDirectButton" Grid.Column="6"
+                                    Style="{StaticResource GlassPrimaryButtonStyle}"
                                     Click="QueueLinksDirectButton_Click" />
                         </Grid>
                         <Border x:Name="LinksModeInfoCard" Grid.Row="3" CornerRadius="8" BorderThickness="1" Padding="14"
@@ -1036,9 +1080,9 @@
                                            HorizontalAlignment="Center" TextAlignment="Center" />
                                 <TextBlock x:Name="ScreenshotDesc" FontSize="13" TextWrapping="Wrap"
                                            HorizontalAlignment="Center" TextAlignment="Center" LineHeight="20" />
-                                <Button x:Name="OpenScreenshotLegacyButton" Height="34" Padding="16,0" CornerRadius="7"
+                                <Button x:Name="OpenScreenshotLegacyButton"
                                         HorizontalAlignment="Center" Margin="0,4,0,0"
-                                        Style="{StaticResource WsSearchSubmitButtonStyle}"
+                                        Style="{StaticResource GlassHeroPrimaryButtonStyle}"
                                         Click="OpenScreenshotLegacyButton_Click">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <FontIcon Glyph="&#xE722;" FontSize="13" />

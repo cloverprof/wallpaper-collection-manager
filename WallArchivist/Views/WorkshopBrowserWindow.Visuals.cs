@@ -25,7 +25,6 @@ public sealed partial class WorkshopBrowserWindow
 
     private readonly SolidColorBrush _raisedBrush = new();
     private readonly SolidColorBrush _veilBrush = new();
-    private readonly SolidColorBrush _captionPlate = new();
     private readonly SolidColorBrush _badgeFgBrush = new();
     private readonly LinearGradientBrush _captionScrimBrush = new()
     {
@@ -60,7 +59,6 @@ public sealed partial class WorkshopBrowserWindow
         bool smoothDarkGlass = darkLiveGlass && !palette.IsLight && palette.IsTranslucent;
         WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 224, smoothDarkGlass));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
-        WindowMaterialHelper.SetBrushColor(_captionPlate, smoothDarkGlass ? palette.PillBackground : palette.PillBackground with { A = 210 });
         var primaryActionFg = ThemeService.Brush("PrimaryActionForegroundBrush")?.Color;
         var badgeFg = primaryActionFg is { } c
             ? new ArgbColor(c.A, c.R, c.G, c.B)
@@ -110,10 +108,10 @@ public sealed partial class WorkshopBrowserWindow
         ToolTipService.SetToolTip(control, label);
     }
 
-    // Comfortable: ~204 DIP (4-5 cols); Compact: ~160 DIP (5-6 cols). Slim 52 DIP caption keeps >=78% viewport for covers.
+    // Comfortable: ~204 DIP (4-5 cols); Compact: ~160 DIP (5-6 cols). 88 DIP caption fits 2-line title + Line 1 identity + Line 2 Tabular metrics cleanly.
     private const double ComfortableCardWidth = 204;
     private const double CompactCardWidth = 160;
-    private const double CardCaptionHeight = 52;
+    private const double CardCaptionHeight = 88;
 
     private void CardsRepeater_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -210,9 +208,9 @@ public sealed partial class WorkshopBrowserWindow
         // Compensate 1px <-> 2px border delta with Padding so total card geometry never shifts.
         holder.Root.BorderThickness = selected ? CardTwoThickness : CardOneThickness;
         holder.Root.Padding = selected ? CardZeroThickness : CardOneThickness;
-        holder.SelectPlate.Background = selected ? _captionPlate : _raisedBrush;
-        holder.SelectPlate.BorderBrush = selected ? _accentBrush : _pillBorderBrush;
-        holder.SelectPlate.Opacity = (selected || holder.Hovered || _selectedItems.Count > 0) ? 1 : 0;
+        bool showSelect = holder.SelectBox.IsEnabled && (selected || holder.Hovered || _selectedItems.Count > 0);
+        holder.SelectPlate.Opacity = showSelect ? 1 : 0;
+        holder.SelectPlate.IsHitTestVisible = showSelect;
 
         bool showQuick = holder.QuickActionAvailable && (holder.Hovered || holder.QuickActionAlwaysVisible);
         holder.QuickActionButton.Opacity = showQuick ? 1 : 0;

@@ -50,21 +50,6 @@ public sealed partial class WorkshopBrowserWindow
         var hcAccent = theme.IsHighContrast ? ThemeService.Brush("PrimaryBrush").Color : accentWinUi;
         _glassControls.Update(palette, accentWinUi, theme.IsHighContrast, hcBg, hcFg, hcAccent);
         UpdateCreatorHueBrushes(light, theme.IsHighContrast, hcAccent);
-
-        if (theme.IsHighContrast)
-        {
-            _primaryActionBgBrush.Color = ThemeService.Brush("SystemColorHighlightColor")?.Color ?? hcAccent;
-            _primaryActionFgBrush.Color = ThemeService.Brush("SystemColorHighlightTextColor")?.Color ?? (hcBg ?? Microsoft.UI.Colors.Black);
-            _primaryActionBorderBrush.Color = hcFg ?? Microsoft.UI.Colors.White;
-        }
-        else
-        {
-            var oklch = OklchColorMath.RgbToOklch(accentWinUi.R, accentWinUi.G, accentWinUi.B);
-            var safeRgb = OklchColorMath.OklchToRgb(Math.Min(oklch.L, 0.53), Math.Min(oklch.C, 0.16), oklch.H);
-            _primaryActionBgBrush.Color = Windows.UI.Color.FromArgb(255, safeRgb.R, safeRgb.G, safeRgb.B);
-            _primaryActionFgBrush.Color = Windows.UI.Color.FromArgb(255, 0xF6, 0xF3, 0xEB);
-            _primaryActionBorderBrush.Color = _borderHairlineBrush.Color;
-        }
     }
 
     private void BindInitialThemeBrushes()
@@ -134,14 +119,6 @@ public sealed partial class WorkshopBrowserWindow
         ApplyFooterButtonTheme(FooterContinueScanButton);
 
         QueueDiskSpaceText.Foreground = _textSecondaryBrush;
-
-        // Primary action brushes on SearchSubmitButton, SubscribeSelectedButton, EmptyRetryButton, QueueLinksDirectButton, SaveApiKeyButton, OpenScreenshotLegacyButton
-        ApplyPrimaryActionStyleBrushes(SearchSubmitButton);
-        ApplyPrimaryActionStyleBrushes(SubscribeSelectedButton);
-        ApplyPrimaryActionStyleBrushes(EmptyRetryButton);
-        ApplyPrimaryActionStyleBrushes(QueueLinksDirectButton);
-        ApplyPrimaryActionStyleBrushes(SaveApiKeyButton);
-        ApplyPrimaryActionStyleBrushes(OpenScreenshotLegacyButton);
     }
 
     private void ApplyFooterButtonTheme(Button btn)
@@ -149,14 +126,6 @@ public sealed partial class WorkshopBrowserWindow
         btn.Background = _cardBrush;
         btn.BorderBrush = _borderHairlineBrush;
         btn.Foreground = _textPrimaryBrush;
-    }
-
-    private void ApplyPrimaryActionStyleBrushes(Button? btn)
-    {
-        if (btn is null) return;
-        btn.Background = _primaryActionBgBrush;
-        btn.Foreground = _primaryActionFgBrush;
-        btn.BorderBrush = _primaryActionBorderBrush;
     }
 
     private void UpdateStatusAndPagination(WorkshopBrowsePage page)
