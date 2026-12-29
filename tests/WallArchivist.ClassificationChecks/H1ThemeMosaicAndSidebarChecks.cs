@@ -125,19 +125,47 @@ internal static class H1ThemeMosaicAndSidebarChecks
                     latestOverride: staleOverride, configStamp: configStamp, knownStaleOverride: staleOverride),
                 "H1 Policy: cold-start forced sync rejects known stale override from previous wallpaper");
 
-            // 3. Cold start with no prior snapshot, override predates config.json by hours, scene.pkg exists -> prefers scene.pkg.
+            // 3a. Path A: Cold start without prior snapshot (_seenOverride=default, _forceDesktop=true) where
+            //     override predates config.json by hours -> MUST reject stale override even if overrideChanged=true OR false.
             check(!DesktopFollowSourcePolicy.ShouldUseOverrideImage(
                     resolvedType: "scene", hasDirectImage: false, hasVideo: false, hasScenePackage: true,
                     selectionChanged: false, hintedSwitch: false, overrideChanged: false, forceDesktop: true,
+                    latestOverride: staleOverride, configStamp: configStamp, knownStaleOverride: default)
+                  && !DesktopFollowSourcePolicy.ShouldUseOverrideImage(
+                    resolvedType: "scene", hasDirectImage: false, hasVideo: false, hasScenePackage: true,
+                    selectionChanged: true, hintedSwitch: false, overrideChanged: true, forceDesktop: true,
                     latestOverride: staleOverride, configStamp: configStamp, knownStaleOverride: default),
-                "H1 Policy: cold-start rejects override older than config.json when scene.pkg is available");
+                "H1 Policy (Path A): cold-start without snapshot rejects override older than config.json when scene.pkg is available");
 
-            // 4. Genuinely fresh override written after switch -> accepted!
+            // 3b. Path B: >=2 switches while closed (closed on A with T1 -> switched to B with T2 -> switched to C/scene.pkg
+            //     with config T3 >> T2+15s while override stayed at T2). T2 != T1 sets overrideChanged=true, yet MUST reject T2!
+            long tSwitchB = new DateTime(2026, 12, 29, 10, 0, 0, DateTimeKind.Utc).Ticks;
+            var overrideFromB = new DesktopFileStamp(@"C:\Themes\WallpaperEngineOverride.jpg", tSwitchB, 2_700_000);
+            check(!DesktopFollowSourcePolicy.ShouldUseOverrideImage(
+                    resolvedType: "scene", hasDirectImage: false, hasVideo: false, hasScenePackage: true,
+                    selectionChanged: true, hintedSwitch: false, overrideChanged: true, forceDesktop: true,
+                    latestOverride: overrideFromB, configStamp: configStamp, knownStaleOverride: staleOverride),
+                "H1 Policy (Path B): multi-switch while closed rejects intermediate wallpaper override older than config.json");
+
+            // 4. Genuinely fresh override written after switch (WriteTicks >= configStamp) -> accepted!
             check(DesktopFollowSourcePolicy.ShouldUseOverrideImage(
                     resolvedType: "scene", hasDirectImage: false, hasVideo: false, hasScenePackage: true,
                     selectionChanged: false, hintedSwitch: false, overrideChanged: true, forceDesktop: false,
                     latestOverride: freshOverride, configStamp: configStamp, knownStaleOverride: staleOverride),
                 "H1 Policy: genuinely newer WallpaperEngineOverride.jpg is accepted to upgrade scene composite");
+
+            // 4b. Source guard: DesktopTheme.cs does not treat cold-start _seenOverride=default as overrideChanged
+            //     and preserves preferCache when scene override predates config.json.
+            var repoRoot = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "MainPage.DesktopTheme.cs");
+            check(repoRoot is not null, "H1 Policy: locate MainPage.DesktopTheme.cs");
+            if (repoRoot is not null)
+            {
+                string desktopThemeCs = File.ReadAllText(Path.Combine(repoRoot.FullName, "WallArchivist", "Views", "MainPage.DesktopTheme.cs"));
+                check(desktopThemeCs.Contains("!(!_seenOverride.Exists && _forceDesktop)", StringComparison.Ordinal)
+                      && desktopThemeCs.Contains("DesktopFollowSourcePolicy.IsOverrideOlderThanConfig(latestOverride, configStamp)", StringComparison.Ordinal)
+                      && desktopThemeCs.Contains("bool preferCache = !overrideChanged || overrideOlderThanSceneConfig", StringComparison.Ordinal),
+                    "H1 Policy: MainPage.DesktopTheme guards cold-start overrideChanged and preserves Layer B preferCache for stale scene overrides");
+            }
 
             // 5. Image and video wallpapers never use override when direct media exists.
             check(!DesktopFollowSourcePolicy.ShouldUseOverrideImage(

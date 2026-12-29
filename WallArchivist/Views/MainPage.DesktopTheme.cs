@@ -73,7 +73,8 @@ public sealed partial class MainPage
         int limitMb,
         int? videoFramePercent = null,
         string? displayTitle = null,
-        ThemeArtwork? targetArtwork = null)
+        ThemeArtwork? targetArtwork = null,
+        bool sourceAlreadyBoundedJpeg = false)
     {
         if (!CanTouchUi || !_inflightCacheKeys.TryAdd(wallpaperKey, 0)) return;
         var cache = ThemeCache;
@@ -95,7 +96,12 @@ public sealed partial class MainPage
 
                 tempFile = cache.CreateTempFilePath();
                 (int outW, int outH) dims;
-                if (encodeFromBytes is { Length: > 0 })
+                if (encodeFromBytes is { Length: > 0 } && sourceAlreadyBoundedJpeg && width > 0 && height > 0)
+                {
+                    await File.WriteAllBytesAsync(tempFile, encodeFromBytes).ConfigureAwait(false);
+                    dims = (width, height);
+                }
+                else if (encodeFromBytes is { Length: > 0 })
                     dims = await ThemeArtwork.EncodeCacheJpegFromBytesAsync(encodeFromBytes, tempFile).ConfigureAwait(false);
                 else if (!string.IsNullOrWhiteSpace(encodeFromFilePath))
                     dims = await ThemeArtwork.EncodeCacheJpegFromFileAsync(encodeFromFilePath, tempFile).ConfigureAwait(false);
@@ -458,8 +464,11 @@ public sealed partial class MainPage
             bool selectionChanged = state.Signature is not null &&
                 !StringComparer.OrdinalIgnoreCase.Equals(_seenSelection, state.Signature);
             bool hintedSwitch = hintedProject is not null;
-            bool overrideChanged = latestOverride.Exists &&
-                (latestOverride.WriteTicks != _seenOverride.WriteTicks || latestOverride.Length != _seenOverride.Length);
+            // On a cold forced sync with no prior _seenOverride baseline, an already-present override file
+            // is not a live "change" event; DesktopFollowSourcePolicy evaluates its freshness against configStamp.
+            bool overrideChanged = latestOverride.Exists
+                && !(!_seenOverride.Exists && _forceDesktop)
+                && (latestOverride.WriteTicks != _seenOverride.WriteTicks || latestOverride.Length != _seenOverride.Length);
 
             _activeFiles = state.Files;
             NotifyNowPlayingDesktopSignature(state.Signature, hintedProject);
@@ -555,8 +564,13 @@ public sealed partial class MainPage
             byte[]? encodedBytesForCache = null;
 
             // 1. Check Layer B cache first whenever switching wallpaper or doing a forced sync,
-            //    and even on non-upgrade override ticks if the user pinned a custom video frame percent.
-            bool preferCache = !overrideChanged || (resolvedType == "video" && manualOverride?.VideoFramePercent is not null) || resolvedType == "image";
+            //    and even on non-upgrade override ticks if the user pinned a custom video frame percent
+            //    or if a scene.pkg wallpaper's override JPEG predates config.json.
+            bool overrideOlderThanSceneConfig = source?.ScenePackagePath is not null
+                && DesktopFollowSourcePolicy.IsOverrideOlderThanConfig(latestOverride, configStamp);
+            bool preferCache = !overrideChanged || overrideOlderThanSceneConfig
+                || (resolvedType == "video" && manualOverride?.VideoFramePercent is not null)
+                || resolvedType == "image";
             if (preferCache && wallpaperKey is not null
                 && ThemeCache.TryGetValid(wallpaperKey, source, resolvedType == "video" ? videoPercent : null,
                     out var cachedEntry, out var cachedImgPath))
@@ -677,6 +691,7 @@ public sealed partial class MainPage
 
                     // Final fallback: only use override image when it is NOT proven stale from an earlier wallpaper.
                     bool overrideProvenStale = DesktopFollowSourcePolicy.IsKnownStaleOverride(latestOverride, _knownStaleOverride)
+                        || overrideOlderThanSceneConfig
                         || ((selectionChanged || hintedSwitch) && !overrideChanged);
                     if (artwork is null && palette is null && latestOverride.Exists && !overrideProvenStale)
                     {
@@ -805,7 +820,7 @@ public sealed partial class MainPage
                     QueueThemeCacheWrite(wallpaperKey, resolvedType == "other" ? "scene" : resolvedType,
                         projectFile, null, encodedBytesForCache,
                         artPalette, artFraming, artwork.SourceWidth, artwork.SourceHeight, artwork.Aspect,
-                        cacheLimitMb, displayTitle: displayTitle, targetArtwork: artwork);
+                        cacheLimitMb, displayTitle: displayTitle, targetArtwork: artwork, sourceAlreadyBoundedJpeg: true);
                 }
                 else if (useOverride && latestOverride.Exists)
                 {

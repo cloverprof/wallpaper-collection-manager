@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -231,6 +232,7 @@ internal static class ScenePkgArtworkExtractor
         if (!doc.RootElement.TryGetProperty("objects", out var objectsEl) || objectsEl.ValueKind != JsonValueKind.Array)
             return;
 
+        var modelTexCache = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         int drawOrder = 0;
         foreach (var obj in objectsEl.EnumerateArray())
         {
@@ -254,7 +256,11 @@ internal static class ScenePkgArtworkExtractor
 
             long canvasScore = ComputeCanvasMatchScore(obj, canvasW, canvasH);
 
-            string? texEntryPath = ResolveTexturePathFromModel(byPath, stream, modelRel);
+            if (!modelTexCache.TryGetValue(modelRel, out string? texEntryPath))
+            {
+                texEntryPath = ResolveTexturePathFromModel(byPath, stream, modelRel);
+                modelTexCache[modelRel] = texEntryPath;
+            }
             if (texEntryPath is null) continue;
 
             if (!results.TryGetValue(texEntryPath, out var existing)
@@ -381,10 +387,17 @@ internal static class ScenePkgArtworkExtractor
     {
         if (entry.AbsoluteOffset < 0 || entry.Length <= 0 || entry.AbsoluteOffset > stream.Length - entry.Length)
             return null;
-        byte[] buf = new byte[entry.Length];
-        stream.Position = entry.AbsoluteOffset;
-        stream.ReadExactly(buf);
-        return Encoding.UTF8.GetString(buf);
+        byte[] buf = ArrayPool<byte>.Shared.Rent(entry.Length);
+        try
+        {
+            stream.Position = entry.AbsoluteOffset;
+            stream.ReadExactly(buf, 0, entry.Length);
+            return Encoding.UTF8.GetString(buf, 0, entry.Length);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
+        }
     }
 
     private static JsonDocument? TryParseJson(string? json)

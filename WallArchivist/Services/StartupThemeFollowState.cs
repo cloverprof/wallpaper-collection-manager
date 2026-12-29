@@ -489,6 +489,10 @@ internal static class DesktopFollowSourcePolicy
         && candidate.WriteTicks == knownStale.WriteTicks
         && candidate.Length == knownStale.Length;
 
+    internal static bool IsOverrideOlderThanConfig(DesktopFileStamp latestOverride, DesktopFileStamp configStamp) =>
+        latestOverride.Exists && configStamp.Exists
+        && latestOverride.WriteTicks + StaleOverrideToleranceTicks < configStamp.WriteTicks;
+
     internal static bool ShouldUseOverrideImage(
         string resolvedType,
         bool hasDirectImage,
@@ -506,18 +510,11 @@ internal static class DesktopFollowSourcePolicy
         if (resolvedType == "image" && hasDirectImage) return false;
         if (resolvedType == "video" && hasVideo) return false;
         if (IsKnownStaleOverride(latestOverride, knownStaleOverride)) return false;
+        // Reject an override JPEG that predates config.json whenever crisp artwork can be extracted
+        // from scene.pkg (covers both cold start without a snapshot and >=2 switches while closed).
+        if (hasScenePackage && IsOverrideOlderThanConfig(latestOverride, configStamp)) return false;
         if ((selectionChanged || hintedSwitch) && !overrideChanged) return false;
         if (overrideChanged) return true;
-        if (!forceDesktop) return false;
-
-        // On a cold forced sync without a prior snapshot, reject an override JPEG that predates
-        // config.json when we can extract crisp artwork directly from scene.pkg.
-        if (hasScenePackage && configStamp.Exists
-            && latestOverride.WriteTicks + StaleOverrideToleranceTicks < configStamp.WriteTicks)
-        {
-            return false;
-        }
-
-        return true;
+        return forceDesktop;
     }
 }

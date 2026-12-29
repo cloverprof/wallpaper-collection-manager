@@ -213,10 +213,12 @@ public sealed partial class MainPage
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center
         };
+        int actionFontSize = UiText.IsEnglish ? 11 : 12;
+        int actionLineHeight = UiText.IsEnglish ? 15 : 16;
         NowPlayingCopyLabel = new TextBlock
         {
-            FontSize = 12,
-            LineHeight = 16,
+            FontSize = actionFontSize,
+            LineHeight = actionLineHeight,
             VerticalAlignment = VerticalAlignment.Center,
             Text = UiText.Get("复制")
         };
@@ -245,8 +247,8 @@ public sealed partial class MainPage
 
         NowPlayingLocateLabel = new TextBlock
         {
-            FontSize = 12,
-            LineHeight = 16,
+            FontSize = actionFontSize,
+            LineHeight = actionLineHeight,
             VerticalAlignment = VerticalAlignment.Center,
             Text = UiText.Get("定位")
         };
