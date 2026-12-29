@@ -19,7 +19,7 @@ internal sealed class CardMetricSlot
     public Run UnitRun { get; }
 
     public CardMetricSlot(
-        HorizontalAlignment horizontalAlignment = HorizontalAlignment.Left,
+        TextAlignment textAlignment = TextAlignment.Left,
         double fontSize = 12,
         double lineHeight = 17)
     {
@@ -29,9 +29,11 @@ internal sealed class CardMetricSlot
         {
             FontSize = fontSize,
             LineHeight = lineHeight,
+            MinHeight = lineHeight,
             TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            HorizontalAlignment = horizontalAlignment,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            TextAlignment = textAlignment,
             VerticalAlignment = VerticalAlignment.Center
         };
         Typography.SetNumeralAlignment(TextBlock, FontNumeralAlignment.Tabular);

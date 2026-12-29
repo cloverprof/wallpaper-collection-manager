@@ -89,14 +89,14 @@ internal static class MetricFormat
 
         if (en)
         {
-            if (count >= 1_000_000_000UL)
+            if (count >= 999_950_000UL)
                 return FormatCompactDecimal(count / 1_000_000_000.0) + "B";
-            if (count >= 1_000_000UL)
+            if (count >= 999_950UL)
                 return FormatCompactDecimal(count / 1_000_000.0) + "M";
             return FormatCompactDecimal(count / 1_000.0) + "K";
         }
 
-        if (count >= 100_000_000UL)
+        if (count >= 99_999_500UL)
             return FormatCompactDecimal(count / 100_000_000.0) + "亿";
         return FormatCompactDecimal(count / 10_000.0) + "万";
     }

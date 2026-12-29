@@ -243,6 +243,30 @@ public sealed partial class MainPage
             brush.Color = color;
     }
 
+    private static Color ToColor(ArgbColor color) => Color.FromArgb(color.A, color.R, color.G, color.B);
+
+    private static void SetGlassGradientStops(string key, Color top, Color bottom)
+    {
+        if (Application.Current.Resources.TryGetValue(key, out object? val)
+            && val is LinearGradientBrush gradient
+            && gradient.GradientStops.Count >= 2)
+        {
+            if (gradient.GradientStops[0].Color != top)
+                gradient.GradientStops[0].Color = top;
+            if (gradient.GradientStops[1].Color != bottom)
+                gradient.GradientStops[1].Color = bottom;
+        }
+    }
+
+    private static void ApplyPrimaryCtaTokens(GlassPrimaryCtaTokens cta)
+    {
+        SetGlassBrushColor("GlassPrimaryBgBrush", ToColor(cta.Background));
+        SetGlassBrushColor("GlassPrimaryHoverBgBrush", ToColor(cta.HoverBackground));
+        SetGlassBrushColor("GlassPrimaryPressedBgBrush", ToColor(cta.PressedBackground));
+        SetGlassGradientStops("GlassPrimaryBorderBrush", ToColor(cta.RimTop), ToColor(cta.RimBottom));
+        SetGlassBrushColor("GlassPrimaryFgBrush", ToColor(cta.Foreground));
+    }
+
     private static Color BlendColor(Color from, Color to, double amount, byte? alpha = null)
     {
         double t = Math.Clamp(amount, 0.0, 1.0);
@@ -274,11 +298,15 @@ public sealed partial class MainPage
             SetGlassBrushColor("GlassToolbarActiveHoverBgBrush", Color.FromArgb(104, accentHc.R, accentHc.G, accentHc.B));
             SetGlassBrushColor("GlassToolbarActivePressedBgBrush", Color.FromArgb(136, accentHc.R, accentHc.G, accentHc.B));
             SetGlassBrushColor("GlassToolbarActiveBorderBrush", textFg);
-            SetGlassBrushColor("GlassPrimaryBgBrush", hcHighlight);
-            SetGlassBrushColor("GlassPrimaryHoverBgBrush", BlendColor(hcHighlight, winBg, 0.12, 0xFF));
-            SetGlassBrushColor("GlassPrimaryPressedBgBrush", BlendColor(hcHighlight, winBg, 0.24, 0xFF));
-            SetGlassBrushColor("GlassPrimaryBorderBrush", textFg);
-            SetGlassBrushColor("GlassPrimaryFgBrush", hcHighlightText);
+            ApplyPrimaryCtaTokens(GlassControlTokens.ComputePrimaryCta(
+                isLight: light,
+                isTranslucent: theme.Translucent,
+                accent: WindowMaterialHelper.ToArgb(hcHighlight),
+                isHighContrast: true,
+                accentInk: WindowMaterialHelper.ToArgb(hcHighlightText),
+                hcBg: WindowMaterialHelper.ToArgb(winBg),
+                hcFg: WindowMaterialHelper.ToArgb(textFg),
+                hcAccent: WindowMaterialHelper.ToArgb(hcHighlight)));
             SetGlassBrushColor("GlassInputBgBrush", winBg);
             SetGlassBrushColor("GlassInputBorderBrush", textFg);
             SetGlassBrushColor("GlassSegmentTrackBgBrush", winBg);
@@ -292,12 +320,13 @@ public sealed partial class MainPage
         var accentInk = ThemeService.Brush("TextOnAccentFillColorPrimaryBrush").Color;
 
         SetGlassBrushColor("GlassToolbarBgBrush", Color.FromArgb(0, 0, 0, 0));
+        ApplyPrimaryCtaTokens(GlassControlTokens.ComputePrimaryCta(
+            isLight: light,
+            isTranslucent: theme.Translucent,
+            accent: WindowMaterialHelper.ToArgb(accent),
+            accentInk: WindowMaterialHelper.ToArgb(accentInk)));
         if (light)
         {
-            var lightShiftTarget = accentInk == Microsoft.UI.Colors.Black
-                ? Microsoft.UI.Colors.White
-                : Microsoft.UI.Colors.Black;
-
             SetGlassBrushColor("SelectionHoverBrush", BlendColor(selectionColor, accent, 0.09));
             SetGlassBrushColor("SelectionPressedBrush", BlendColor(selectionColor, accent, 0.17));
             SetGlassBrushColor("GlassToolbarHoverBgBrush", Color.FromArgb(0x0E, 0, 0, 0));
@@ -306,11 +335,6 @@ public sealed partial class MainPage
             SetGlassBrushColor("GlassToolbarActiveHoverBgBrush", Color.FromArgb(0x38, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassToolbarActivePressedBgBrush", Color.FromArgb(0x46, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassToolbarActiveBorderBrush", Color.FromArgb(0x7A, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryBgBrush", Color.FromArgb(theme.Translucent ? (byte)0xEB : (byte)0xFF, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryHoverBgBrush", BlendColor(accent, lightShiftTarget, 0.10, theme.Translucent ? (byte)0xF5 : (byte)0xFF));
-            SetGlassBrushColor("GlassPrimaryPressedBgBrush", BlendColor(accent, lightShiftTarget, 0.18, 0xFF));
-            SetGlassBrushColor("GlassPrimaryBorderBrush", Color.FromArgb(0xFF, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryFgBrush", accentInk);
             SetGlassBrushColor("GlassInputBgBrush", theme.Translucent ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : surfaceColor);
             SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(0x22, 0, 0, 0));
             SetGlassBrushColor("GlassSegmentTrackBgBrush", Color.FromArgb(0x10, 0, 0, 0));
@@ -337,11 +361,6 @@ public sealed partial class MainPage
             SetGlassBrushColor("GlassToolbarActiveHoverBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x4C : (byte)0x46, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassToolbarActivePressedBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x5E : (byte)0x58, accent.R, accent.G, accent.B));
             SetGlassBrushColor("GlassToolbarActiveBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x94 : (byte)0x8C, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x42 : (byte)0x48, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryHoverBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x5A : (byte)0x60, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryPressedBgBrush", Color.FromArgb(pureDarkGlass ? (byte)0x70 : (byte)0x76, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0xA8 : (byte)0xB0, accent.R, accent.G, accent.B));
-            SetGlassBrushColor("GlassPrimaryFgBrush", Color.FromArgb(0xFF, 0xF4, 0xF8, 0xFF));
             SetGlassBrushColor("GlassInputBgBrush", inputColor);
             SetGlassBrushColor("GlassInputBorderBrush", Color.FromArgb(pureDarkGlass ? (byte)0x3E : (byte)0x28, 0xFF, 0xFF, 0xFF));
             SetGlassBrushColor("GlassSegmentTrackBgBrush", trackColor);

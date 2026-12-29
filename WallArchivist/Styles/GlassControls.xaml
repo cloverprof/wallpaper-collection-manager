@@ -5,27 +5,17 @@
 
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Default">
-            <!-- Fresnel top-to-bottom rim gradient for GlassPrimaryButtonStyle (no hot #A8 solid ring) -->
-            <LinearGradientBrush x:Key="GlassPrimaryBorderBrush" StartPoint="0.5,0" EndPoint="0.5,1">
-                <GradientStop Color="#669DC8FF" Offset="0" />
-                <GradientStop Color="#209DC8FF" Offset="1" />
-            </LinearGradientBrush>
             <!-- Inline non-G rating ink tokens (no box) & group-best comparative metric emphasis ink -->
             <SolidColorBrush x:Key="RatingAdultInkBrush" Color="#FF8A80" />
             <SolidColorBrush x:Key="RatingMatureInkBrush" Color="#FFC870" />
             <SolidColorBrush x:Key="MetricBestInkBrush" Color="#9DC8FF" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
-            <LinearGradientBrush x:Key="GlassPrimaryBorderBrush" StartPoint="0.5,0" EndPoint="0.5,1">
-                <GradientStop Color="#D9005FB8" Offset="0" />
-                <GradientStop Color="#FF005FB8" Offset="1" />
-            </LinearGradientBrush>
             <SolidColorBrush x:Key="RatingAdultInkBrush" Color="#B31B1B" />
             <SolidColorBrush x:Key="RatingMatureInkBrush" Color="#8F4F00" />
             <SolidColorBrush x:Key="MetricBestInkBrush" Color="#1555A0" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
-            <SolidColorBrush x:Key="GlassPrimaryBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="RatingAdultInkBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="RatingMatureInkBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="MetricBestInkBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -42,10 +32,15 @@
     <SolidColorBrush x:Key="GlassToolbarActiveHoverBgBrush" Color="#4C9DC8FF" />
     <SolidColorBrush x:Key="GlassToolbarActivePressedBgBrush" Color="#5E9DC8FF" />
     <SolidColorBrush x:Key="GlassToolbarActiveBorderBrush" Color="#949DC8FF" />
-    <!-- Primary CTA defaults: clamped translucent tint at rest (#40), soft lift on hover (#55), tactile dim on press (#30) -->
+    <!-- Primary CTA defaults: clamped translucent tint at rest (#40), soft lift on hover (#55), tactile dim on press (#30),
+         plus top-level Fresnel rim gradient mutated in-place by MainPage.SyncGlassControlBrushes across Dark/Light/HighContrast. -->
     <SolidColorBrush x:Key="GlassPrimaryBgBrush" Color="#409DC8FF" />
     <SolidColorBrush x:Key="GlassPrimaryHoverBgBrush" Color="#559DC8FF" />
     <SolidColorBrush x:Key="GlassPrimaryPressedBgBrush" Color="#309DC8FF" />
+    <LinearGradientBrush x:Key="GlassPrimaryBorderBrush" StartPoint="0.5,0" EndPoint="0.5,1">
+        <GradientStop Color="#669DC8FF" Offset="0" />
+        <GradientStop Color="#209DC8FF" Offset="1" />
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="GlassPrimaryFgBrush" Color="#F4F8FF" />
     <SolidColorBrush x:Key="GlassInputBgBrush" Color="#2E080D16" />
     <SolidColorBrush x:Key="GlassInputBorderBrush" Color="#3EFFFFFF" />
@@ -136,7 +131,7 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Background" Value="{StaticResource GlassPrimaryBgBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource GlassPrimaryBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
         <Setter Property="Foreground" Value="{StaticResource GlassPrimaryFgBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="VerticalAlignment" Value="Center" />
@@ -158,13 +153,13 @@
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Background" Value="{StaticResource GlassPrimaryHoverBgBrush}" />
-                                        <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource GlassPrimaryBorderBrush}" />
+                                        <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Background" Value="{StaticResource GlassPrimaryPressedBgBrush}" />
-                                        <Setter Target="RootGrid.BorderBrush" Value="{ThemeResource GlassPrimaryBorderBrush}" />
+                                        <Setter Target="RootGrid.BorderBrush" Value="{StaticResource GlassPrimaryBorderBrush}" />
                                     </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Disabled">

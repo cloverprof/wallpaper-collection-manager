@@ -32,6 +32,7 @@ internal static class H3Phase0TokensAndMetricFormatChecks
         var root = doc.Root!;
 
         // 1. Dark Primary CTA rest/hover/pressed alphas (pressed MUST dim below rest: #30 < #40 < #55)
+        //    and top-level LinearGradientBrush Fresnel rim mutated in-place by SyncGlassControlBrushes
         var topBrushes = root.Elements(XamlNs + "SolidColorBrush")
             .ToDictionary(e => e.Attribute(XNs + "Key")?.Value ?? "", e => e.Attribute("Color")?.Value ?? "", StringComparer.Ordinal);
         check(topBrushes.GetValueOrDefault("GlassPrimaryBgBrush") == "#409DC8FF"
@@ -39,9 +40,18 @@ internal static class H3Phase0TokensAndMetricFormatChecks
             && topBrushes.GetValueOrDefault("GlassPrimaryPressedBgBrush") == "#309DC8FF"
             && topBrushes.GetValueOrDefault("GlassPrimaryFgBrush") == "#F4F8FF"
             && !topBrushes.ContainsKey("GlassPrimaryBorderBrush"),
-            "Phase 0: GlassControls.xaml clamps Dark Primary CTA (#40/#55/#30 sink) and removes flat #A8 top-level border");
+            "Phase 0: GlassControls.xaml clamps Dark Primary CTA (#40/#55/#30 sink) and removes flat #A8 top-level SolidColorBrush border");
 
-        // 2. ThemeDictionaries: Fresnel gradient rim + RatingAdult/Mature/MetricBest ink brushes across Default/Light/HighContrast
+        var topRim = root.Elements(XamlNs + "LinearGradientBrush")
+            .FirstOrDefault(e => e.Attribute(XNs + "Key")?.Value == "GlassPrimaryBorderBrush");
+        var topRimStops = topRim?.Elements(XamlNs + "GradientStop").ToArray() ?? [];
+        check(topRim is not null
+            && topRimStops.Length == 2
+            && topRimStops[0].Attribute("Color")?.Value == "#669DC8FF"
+            && topRimStops[1].Attribute("Color")?.Value == "#209DC8FF",
+            "Phase 0: Top-level GlassPrimaryBorderBrush is a LinearGradientBrush Fresnel rim (#669DC8FF -> #209DC8FF)");
+
+        // 2. ThemeDictionaries: RatingAdult/Mature/MetricBest ink brushes across Default/Light/HighContrast
         var themeDicts = root.Element(XamlNs + "ResourceDictionary.ThemeDictionaries")?
             .Elements(XamlNs + "ResourceDictionary")
             .ToDictionary(e => e.Attribute(XNs + "Key")?.Value ?? "", e => e, StringComparer.Ordinal);
@@ -54,24 +64,15 @@ internal static class H3Phase0TokensAndMetricFormatChecks
         if (themeDicts is not null)
         {
             var darkDict = themeDicts["Default"];
-            var darkRim = darkDict.Elements(XamlNs + "LinearGradientBrush")
-                .FirstOrDefault(e => e.Attribute(XNs + "Key")?.Value == "GlassPrimaryBorderBrush");
-            var darkStops = darkRim?.Elements(XamlNs + "GradientStop").ToArray() ?? [];
-            check(darkRim is not null
-                && darkStops.Length == 2
-                && darkStops[0].Attribute("Color")?.Value == "#669DC8FF"
-                && darkStops[1].Attribute("Color")?.Value == "#209DC8FF",
-                "Phase 0: Default GlassPrimaryBorderBrush uses Opus Fresnel rim gradient (#669DC8FF -> #209DC8FF)");
-
             foreach (string themeKey in new[] { "Default", "Light", "HighContrast" })
             {
                 var td = themeDicts[themeKey];
                 var keys = td.Elements().Select(e => e.Attribute(XNs + "Key")?.Value ?? "").ToHashSet(StringComparer.Ordinal);
-                check(keys.Contains("GlassPrimaryBorderBrush")
+                check(!keys.Contains("GlassPrimaryBorderBrush")
                     && keys.Contains("RatingAdultInkBrush")
                     && keys.Contains("RatingMatureInkBrush")
                     && keys.Contains("MetricBestInkBrush"),
-                    $"Phase 0: ThemeDictionary '{themeKey}' provides GlassPrimaryBorderBrush, RatingAdultInkBrush, RatingMatureInkBrush, MetricBestInkBrush");
+                    $"Phase 0: ThemeDictionary '{themeKey}' provides RatingAdultInkBrush, RatingMatureInkBrush, MetricBestInkBrush (and leaves GlassPrimaryBorderBrush top-level)");
             }
 
             var darkInks = darkDict.Elements(XamlNs + "SolidColorBrush")
@@ -96,9 +97,9 @@ internal static class H3Phase0TokensAndMetricFormatChecks
             && primarySetters.GetValueOrDefault("Padding") == "14,0"
             && primarySetters.GetValueOrDefault("FontSize") == "13"
             && primarySetters.GetValueOrDefault("FontWeight") == "SemiBold"
-            && primarySetters.GetValueOrDefault("BorderBrush") == "{ThemeResource GlassPrimaryBorderBrush}"
+            && primarySetters.GetValueOrDefault("BorderBrush") == "{StaticResource GlassPrimaryBorderBrush}"
             && primarySetters.GetValueOrDefault("VerticalContentAlignment") == "Center",
-            "Phase 0: GlassPrimaryButtonStyle sets H=32, Padding=14,0, FontSize=13 SemiBold, ThemeResource Fresnel border, VCA=Center");
+            "Phase 0: GlassPrimaryButtonStyle sets H=32, Padding=14,0, FontSize=13 SemiBold, StaticResource Fresnel border, VCA=Center");
 
         var heroStyle = styles["GlassHeroPrimaryButtonStyle"];
         var heroSetters = GetSetterMap(heroStyle);
@@ -168,6 +169,32 @@ internal static class H3Phase0TokensAndMetricFormatChecks
             string src = File.ReadAllText(Path.Combine(repoRoot, rel));
             check(!staticBrushRegex.IsMatch(src), $"Phase 0: Zero static DependencyObjects in {Path.GetFileName(rel)}");
         }
+
+        // Guard: CardMetricSlot stretches horizontally + uses TextAlignment so empty <10-vote slots remain hoverable for tooltips
+        string cardMetricSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Controls", "CardMetricText.cs"));
+        check(cardMetricSrc.Contains("HorizontalAlignment = HorizontalAlignment.Stretch", StringComparison.Ordinal)
+            && cardMetricSrc.Contains("TextAlignment = textAlignment", StringComparison.Ordinal),
+            "Phase 0: CardMetricSlot stretches horizontally with TextAlignment so empty approval tooltip stays hoverable");
+
+        // Guard: MainPage.Materials.cs SyncGlassControlBrushes wires GlassControlTokens.ComputePrimaryCta,
+        // mutates GlassPrimaryBorderBrush GradientStops in-place, and drops legacy 0x70/0xA8 dark primary overrides
+        string materialsSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Views", "MainPage.Materials.cs"));
+        int syncIdx = materialsSrc.IndexOf("SyncGlassControlBrushes(", StringComparison.Ordinal);
+        int nextRegionIdx = syncIdx >= 0 ? materialsSrc.IndexOf("BannerBlendCaptionStops", syncIdx, StringComparison.Ordinal) : -1;
+        string syncBody = syncIdx >= 0 && nextRegionIdx > syncIdx
+            ? materialsSrc[syncIdx..nextRegionIdx]
+            : "";
+        check(!string.IsNullOrEmpty(syncBody)
+            && materialsSrc.Contains("GlassControlTokens.ComputePrimaryCta(", StringComparison.Ordinal)
+            && syncBody.Contains("GlassControlTokens.ComputePrimaryCta(", StringComparison.Ordinal)
+            && materialsSrc.Contains("GradientStops[0]", StringComparison.Ordinal)
+            && materialsSrc.Contains("GradientStops[1]", StringComparison.Ordinal)
+            && materialsSrc.Contains("cta.RimTop", StringComparison.Ordinal)
+            && materialsSrc.Contains("cta.RimBottom", StringComparison.Ordinal)
+            && !materialsSrc.Contains("SetGlassBrushColor(\"GlassPrimaryBorderBrush\"", StringComparison.Ordinal)
+            && !syncBody.Contains("0x70", StringComparison.Ordinal)
+            && !syncBody.Contains("0xA8", StringComparison.Ordinal),
+            "Phase 0: MainPage.Materials.cs SyncGlassControlBrushes delegates to ComputePrimaryCta, mutates GlassPrimaryBorderBrush GradientStops in-place, and drops 0x70/0xA8");
     }
 
     private static void CheckMetricFormatSubs(Action<bool, string> check)
@@ -194,6 +221,15 @@ internal static class H3Phase0TokensAndMetricFormatChecks
         var s1eZh = MetricFormat.Subs(120_000_000, hasCount: true, englishOverride: false);
         check(s125mEn.Number == "1.2M" && s1eZh.Number == "1.2亿",
             $"MetricFormat.Subs large magnitudes => EN '{s125mEn.Number}', ZH '{s1eZh.Number}'");
+
+        // Boundary rounding promotion: 999_950 -> 1M (never "1000K"), 999_950_000 -> 1B (never "1000M"), 99_999_500 -> 1亿 (never "10000万")
+        check(MetricFormat.SubsNumber(999_949, hasCount: true, englishOverride: true) == "999.9K"
+            && MetricFormat.SubsNumber(999_950, hasCount: true, englishOverride: true) == "1M"
+            && MetricFormat.SubsNumber(999_949_999, hasCount: true, englishOverride: true) == "999.9M"
+            && MetricFormat.SubsNumber(999_950_000, hasCount: true, englishOverride: true) == "1B"
+            && MetricFormat.SubsNumber(99_999_499, hasCount: true, englishOverride: false) == "9999.9万"
+            && MetricFormat.SubsNumber(99_999_500, hasCount: true, englishOverride: false) == "1亿",
+            "MetricFormat.SubsNumber promotes rounding boundaries (999_950->1M, 999_950_000->1B, 99_999_500->1亿)");
 
         var knownZero = MetricFormat.Subs(0, hasCount: true, englishOverride: false);
         var unknownNull = MetricFormat.Subs(0, hasCount: null, englishOverride: false);
