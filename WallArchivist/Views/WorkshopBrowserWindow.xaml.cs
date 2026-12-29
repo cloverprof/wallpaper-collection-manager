@@ -363,7 +363,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         ShortcutsHeading.Text = UiText.Get("快捷键");
         ShortcutsBody.Text = string.Join("\n",
-            UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看全年龄\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进"),
+            UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看大众级\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进"),
             UiText.Get("Ctrl+A  全选本页"),
             UiText.Get("@  按作者搜索"));
 
@@ -411,7 +411,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ToolTipService.SetToolTip(NavBackButton, UiText.Get("后退（Alt+←）"));
         ToolTipService.SetToolTip(NavForwardButton, UiText.Get("前进（Alt+→）"));
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
-        ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("年龄分级保护（Ctrl+Shift+G 仅看全年龄）"));
+        ToolTipService.SetToolTip(RatingSafetyPillButton, UiText.Get("工坊分级（Ctrl+Shift+G 仅看大众级）"));
         ToolTipService.SetToolTip(ShortcutsHelpButton, UiText.Get("查看键盘快捷键"));
 
         AutomationProperties.SetName(ExploreModeButton, ExploreModeLabel.Text);
@@ -600,8 +600,9 @@ public sealed partial class WorkshopBrowserWindow : Window
         if (IsClosingOrHidden) return;
         UpdateTitleBarPassthroughRects();
         UpdateResponsiveLayout(Root.ActualWidth);
-        if (CardsRepeater.ActualWidth >= 1)
-            UpdateCardGridLayout(CardsRepeater.ActualWidth);
+        double galleryWidth = ResolveGalleryAvailableWidth();
+        if (galleryWidth >= 1)
+            UpdateCardGridLayout(galleryWidth);
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
@@ -635,8 +636,9 @@ public sealed partial class WorkshopBrowserWindow : Window
                     UpdateTitleBarPassthroughRects();
                     if (Root.ActualWidth >= 1)
                         UpdateResponsiveLayout(Root.ActualWidth);
-                    if (CardsRepeater.ActualWidth >= 1)
-                        UpdateCardGridLayout(CardsRepeater.ActualWidth);
+                    double galleryWidth = ResolveGalleryAvailableWidth();
+                    if (galleryWidth >= 1)
+                        UpdateCardGridLayout(galleryWidth);
                 }
                 catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
             });
@@ -719,7 +721,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             new(
                 Id: "ws-search-safe",
                 Title: UiText.Get("一框多用与安全分级"),
-                Body: UiText.Get("可搜词、排除词或直接粘贴工坊链接/ID。默认继承主库年龄分级，按 Ctrl+Shift+G 秒回仅全年龄。"),
+                Body: UiText.Get("可搜词、排除词或直接粘贴工坊链接/ID。默认仅看大众级（G），按 Ctrl+Shift+G 秒回仅看大众级。"),
                 ResolveTarget: () => SearchInput),
             new(
                 Id: "ws-filters",
@@ -891,7 +893,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             _ = ShortcutHelpDialog.ShowAsync(Root.XamlRoot, "创意工坊浏览",
             [
                 ("Ctrl + F, /", "聚焦工坊搜索框"),
-                ("Ctrl + Shift + G", "立即切换至全年龄安全模式"),
+                ("Ctrl + Shift + G", "立即切换至仅看大众级（G）"),
                 ("Alt + ← / →", "后退或前进浏览历史"),
                 ("[ / ]", "切换上一页或下一页"),
                 ("Esc", "关闭详情抽屉、队列气泡或退出输入"),

@@ -84,7 +84,12 @@ public sealed partial class WorkshopBrowserWindow
     private void SelectAllEligibleButton_Click(object sender, RoutedEventArgs e)
     {
         UiSoundService.Shared.Play(UiSoundCue.Tap);
-        foreach (var bi in _visibleItems)
+        IEnumerable<WorkshopBrowseItem> sourceItems =
+            (_currentMode == WorkshopBrowseMode.MultiAuthor && _creatorViewMode == WorkshopCreatorViewMode.Folders)
+                ? EnumerateVisibleFolderShelfItems()
+                : _visibleItems;
+
+        foreach (var bi in sourceItems)
         {
             bool installed = _options.IsLocallyInstalled?.Invoke(bi.Id) == true || bi.Item.IsInstalledOnSteam;
             bool queued = IsItemQueuedOrSubscribed(bi.Id) || bi.Item.IsSubscribedOnSteam;

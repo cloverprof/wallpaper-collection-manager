@@ -515,7 +515,7 @@
                                     <TextBlock x:Name="CreatorScopeTokenExtra" FontSize="12"
                                                Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" Visibility="Collapsed" />
                                     <FontIcon x:Name="CreatorScopeTokenChevron" Glyph="&#xE70D;" FontSize="11" VerticalAlignment="Center" />
-                                    <Button x:Name="CreatorScopeClearButton" Width="28" Height="28" MinWidth="0" MinHeight="0"
+                                    <Button x:Name="CreatorScopeClearButton" Width="30" Height="30" MinWidth="0" MinHeight="0"
                                             Padding="0" CornerRadius="6" BorderThickness="0" Background="Transparent"
                                             VerticalAlignment="Center" Visibility="Collapsed"
                                             Click="CreatorScopeClearButton_Click">
@@ -591,9 +591,9 @@
                             BorderThickness="1" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock x:Name="PasteHintText" FontSize="12" VerticalAlignment="Center" />
-                            <Button x:Name="PasteHintActionButton" Height="26" Padding="8,0" CornerRadius="6"
+                            <Button x:Name="PasteHintActionButton" Height="30" Padding="8,0" CornerRadius="6"
                                     FontSize="12" Click="PasteHintActionButton_Click" />
-                            <Button x:Name="PasteHintSecondaryActionButton" Height="26" Padding="8,0" CornerRadius="6"
+                            <Button x:Name="PasteHintSecondaryActionButton" Height="30" Padding="8,0" CornerRadius="6"
                                     FontSize="12" Visibility="Collapsed" Click="PasteHintSecondaryActionButton_Click" />
                         </StackPanel>
                     </Border>
@@ -900,7 +900,8 @@
                         </ScrollViewer>
 
                         <ScrollViewer x:Name="CreatorShelvesScroll" VerticalScrollBarVisibility="Visible"
-                                      HorizontalScrollBarVisibility="Disabled" Padding="2,2,4,24" Visibility="Collapsed">
+                                      HorizontalScrollBarVisibility="Disabled" Padding="2,2,4,24" Visibility="Collapsed"
+                                      SizeChanged="CardsRepeater_SizeChanged">
                             <StackPanel x:Name="CreatorShelvesStack" Spacing="16">
                                 <ItemsRepeater x:Name="CreatorShelvesRepeater" VerticalCacheLength="0.5" />
                                 <Button x:Name="ShelvesContinueScanButton" Height="36" Padding="18,0" CornerRadius="8"
@@ -962,13 +963,13 @@
                             </StackPanel>
                             <StackPanel x:Name="EmptyDiagFooterRow" Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Center" Visibility="Collapsed">
-                                <Button x:Name="EmptyToolLinkButton" Height="28" Padding="9,0" CornerRadius="6"
+                                <Button x:Name="EmptyToolLinkButton" Height="30" Padding="9,0" CornerRadius="6"
                                         FontSize="12" Background="Transparent" BorderThickness="1"
                                         Visibility="Collapsed" Click="OpenSteamcommunity302Button_Click" />
-                                <Button x:Name="EmptyRetryWebButton" Height="28" Padding="9,0" CornerRadius="6"
+                                <Button x:Name="EmptyRetryWebButton" Height="30" Padding="9,0" CornerRadius="6"
                                         FontSize="12" Background="Transparent" BorderThickness="1"
                                         Visibility="Collapsed" Click="EmptyRetryWebButton_Click" />
-                                <Button x:Name="EmptyCopyDiagButton" Height="28" Padding="9,0" CornerRadius="6"
+                                <Button x:Name="EmptyCopyDiagButton" Height="30" Padding="9,0" CornerRadius="6"
                                         FontSize="12" Background="Transparent" BorderThickness="1"
                                         Click="EmptyCopyDiagButton_Click" />
                             </StackPanel>

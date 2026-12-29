@@ -39,12 +39,7 @@ internal sealed class WorkshopCreatorDirectory
         IReadOnlyList<(ulong Id, string Name)>? sessionCreators,
         long bookGeneration = 0)
     {
-        long sig = HashCode.Combine(
-            libraryCreators?.Count ?? 0,
-            pinnedCreators?.Count ?? 0,
-            recentCreators?.Count ?? 0,
-            sessionCreators?.Count ?? 0,
-            bookGeneration);
+        long sig = ComputeSourceSignature(libraryCreators, pinnedCreators, recentCreators, sessionCreators, bookGeneration);
         if (sig == _lastSourceSignature && _entries.Length > 0)
             return false;
 
@@ -304,6 +299,40 @@ internal sealed class WorkshopCreatorDirectory
         }
 
         return string.Compare(a.SafeDisplayName, b.SafeDisplayName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static long ComputeSourceSignature(
+        IReadOnlyList<(ulong Id, string Name, int LocalCount)>? libraryCreators,
+        IReadOnlyList<WorkshopCreatorRef>? pinnedCreators,
+        IReadOnlyList<WorkshopCreatorRef>? recentCreators,
+        IReadOnlyList<(ulong Id, string Name)>? sessionCreators,
+        long bookGeneration)
+    {
+        var hc = new HashCode();
+        hc.Add(bookGeneration);
+        hc.Add(libraryCreators?.Count ?? 0);
+        if (libraryCreators is not null)
+        {
+            for (int i = 0; i < libraryCreators.Count; i++)
+            {
+                var (id, name, count) = libraryCreators[i];
+                hc.Add(id);
+                hc.Add(count);
+                hc.Add(name, StringComparer.Ordinal);
+            }
+        }
+        hc.Add(pinnedCreators?.Count ?? 0);
+        hc.Add(recentCreators?.Count ?? 0);
+        hc.Add(sessionCreators?.Count ?? 0);
+        if (sessionCreators is not null)
+        {
+            for (int i = 0; i < sessionCreators.Count; i++)
+            {
+                hc.Add(sessionCreators[i].Id);
+                hc.Add(sessionCreators[i].Name, StringComparer.Ordinal);
+            }
+        }
+        return hc.ToHashCode();
     }
 
     private static bool IsAllDigits(string s)

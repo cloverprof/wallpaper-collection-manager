@@ -136,12 +136,30 @@ public sealed partial class WorkshopBrowserWindow
         UpdateCreatorShelvesGeometry(columns, itemWidth, itemHeight, gap);
     }
 
+    private double ResolveGalleryAvailableWidth()
+    {
+        if (_currentMode == WorkshopBrowseMode.MultiAuthor && _creatorViewMode == WorkshopCreatorViewMode.Folders)
+        {
+            if (CreatorShelvesScroll.ActualWidth >= 1)
+                return Math.Max(1, CreatorShelvesScroll.ActualWidth - 6);
+        }
+        if (CardsRepeater.ActualWidth >= 1)
+            return CardsRepeater.ActualWidth;
+        if (CardsScrollViewer.ActualWidth >= 1)
+            return Math.Max(1, CardsScrollViewer.ActualWidth - 6);
+        if (CreatorShelvesScroll.ActualWidth >= 1)
+            return Math.Max(1, CreatorShelvesScroll.ActualWidth - 6);
+        if (CenterWorkspaceHost.ActualWidth >= 1)
+            return Math.Max(1, CenterWorkspaceHost.ActualWidth - 6);
+        return 0;
+    }
+
     private void DensityToggleButton_Click(object sender, RoutedEventArgs e)
     {
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _isCompactDensity = !_isCompactDensity;
         UpdateDensityToggleVisual();
-        double w = CardsRepeater.ActualWidth >= 1 ? CardsRepeater.ActualWidth : CreatorShelvesScroll.ActualWidth - 8;
+        double w = ResolveGalleryAvailableWidth();
         if (w >= 1)
             UpdateCardGridLayout(w);
     }

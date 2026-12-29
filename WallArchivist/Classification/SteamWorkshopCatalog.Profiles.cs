@@ -6,7 +6,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
-using System.Xml.Linq;
 using WallArchivist.Services;
 
 namespace WallArchivist.Classification;
@@ -31,17 +30,6 @@ internal static partial class SteamWorkshopCatalog
         string cacheKey = "v:" + clean;
         string url = $"https://steamcommunity.com/id/{Uri.EscapeDataString(clean)}/?xml=1";
         return FetchProfileInternalAsync(cacheKey, url, expectedId64: 0, ct);
-    }
-
-    public static Task<WorkshopProfileResult> FetchProfileAsync(ulong id64, CancellationToken ct)
-    {
-        if (!WorkshopCreatorInputParser.IsValidSteamId64(id64))
-            return Task.FromResult(new WorkshopProfileResult(WorkshopProfileStatus.NotFound));
-
-        string idText = id64.ToString(CultureInfo.InvariantCulture);
-        string cacheKey = "id:" + idText;
-        string url = $"https://steamcommunity.com/profiles/{idText}/?xml=1";
-        return FetchProfileInternalAsync(cacheKey, url, expectedId64: id64, ct);
     }
 
     private static async Task<WorkshopProfileResult> FetchProfileInternalAsync(
@@ -149,26 +137,61 @@ internal static partial class SteamWorkshopCatalog
 
         try
         {
+            // Streaming XmlReader stops as soon as <steamID64>, <steamID>, and <privacyState> are read,
+            // so even >64 KB profile XMLs with long <groups> tails parse cleanly without truncation failure.
             using var reader = XmlReader.Create(new StringReader(body), new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
                 MaxCharactersInDocument = MaxProfileXmlBytes
             });
-            var root = XDocument.Load(reader).Root;
-            if (root is null)
-                return new WorkshopProfileResult(WorkshopProfileStatus.Transient);
 
-            if (string.Equals(root.Name.LocalName, "response", StringComparison.OrdinalIgnoreCase)
-                && root.Element("error") is not null)
+            string? rootName = null;
+            string? idText = null;
+            string? persona = null;
+            string? privacy = null;
+            bool sawError = false;
+
+            while (reader.Read())
             {
-                return new WorkshopProfileResult(WorkshopProfileStatus.NotFound);
+                if (reader.NodeType != XmlNodeType.Element) continue;
+                if (rootName is null)
+                {
+                    rootName = reader.LocalName;
+                    if (!string.Equals(rootName, "profile", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(rootName, "response", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new WorkshopProfileResult(WorkshopProfileStatus.Transient);
+                    }
+                    continue;
+                }
+
+                if (reader.Depth == 1)
+                {
+                    if (string.Equals(rootName, "response", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(reader.LocalName, "error", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sawError = true;
+                        break;
+                    }
+                    if (string.Equals(reader.LocalName, "steamID64", StringComparison.OrdinalIgnoreCase))
+                        idText = reader.ReadElementContentAsString().Trim();
+                    else if (string.Equals(reader.LocalName, "steamID", StringComparison.OrdinalIgnoreCase))
+                        persona = reader.ReadElementContentAsString().Trim();
+                    else if (string.Equals(reader.LocalName, "privacyState", StringComparison.OrdinalIgnoreCase))
+                        privacy = reader.ReadElementContentAsString().Trim();
+
+                    if (idText is not null && persona is not null && privacy is not null)
+                        break;
+                }
             }
 
-            if (!string.Equals(root.Name.LocalName, "profile", StringComparison.OrdinalIgnoreCase))
+            if (sawError)
+                return new WorkshopProfileResult(WorkshopProfileStatus.NotFound);
+
+            if (!string.Equals(rootName, "profile", StringComparison.OrdinalIgnoreCase))
                 return new WorkshopProfileResult(WorkshopProfileStatus.Transient);
 
-            string? idText = root.Element("steamID64")?.Value.Trim();
             if (!ulong.TryParse(idText, NumberStyles.None, CultureInfo.InvariantCulture, out ulong parsedId)
                 || !WorkshopCreatorInputParser.IsValidSteamId64(parsedId))
             {
@@ -177,10 +200,8 @@ internal static partial class SteamWorkshopCatalog
             if (expectedId64 != 0 && parsedId != expectedId64)
                 return new WorkshopProfileResult(WorkshopProfileStatus.Transient);
 
-            string? persona = root.Element("steamID")?.Value.Trim();
             if (persona is { Length: > 200 }) persona = persona[..200];
 
-            string? privacy = root.Element("privacyState")?.Value.Trim();
             bool isPrivate = !string.IsNullOrEmpty(privacy)
                 && !string.Equals(privacy, "public", StringComparison.OrdinalIgnoreCase);
 

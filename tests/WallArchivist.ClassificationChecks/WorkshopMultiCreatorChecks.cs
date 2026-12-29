@@ -33,6 +33,7 @@ internal static class WorkshopMultiCreatorChecks
         RunPrivateProfileSsrChecks(check);
         RunCoordinatorMockChecksAsync(check).GetAwaiter().GetResult();
         RunPersistenceChecks(check);
+        RunBlindReviewP1RegressionChecks(check);
     }
 
     private static void RunSquareGridMathChecks(Action<bool, string> check)
@@ -126,6 +127,12 @@ internal static class WorkshopMultiCreatorChecks
 
         var htmlChallenge = SteamWorkshopCatalog.ParseProfileXml("<!DOCTYPE html><html><body>Just a moment...</body></html>");
         check(htmlChallenge.Status == WorkshopProfileStatus.Transient, "Profile XML parser flags HTML challenge as Transient");
+
+        // Truncated >64KB profile XML (cut off inside trailing <groups>) still resolves cleanly via streaming XmlReader.
+        string truncatedLongXml = okXml.Replace("</profile>", "<groups>" + new string('x', 5000));
+        var truncatedRes = SteamWorkshopCatalog.ParseProfileXml(truncatedLongXml);
+        check(truncatedRes.Status == WorkshopProfileStatus.Ok && truncatedRes.SteamId64 == 76561198012345678UL && truncatedRes.Persona == "新岛真不真",
+            "Streaming profile XML parser resolves even when trailing XML is truncated at 64KB cap");
     }
 
     private static void RunDirectoryAndDiscoverChecks(Action<bool, string> check)
@@ -142,6 +149,16 @@ internal static class WorkshopMultiCreatorChecks
 
         dir.RebuildIfChanged(lib, pinned, recent, session, bookGeneration: 1);
         check(dir.EntryCount == 5, "Directory merges all 4 sources without duplicates");
+
+        // Refreshed author name with identical counts must trigger rebuild (content-sensitive signature).
+        var libRefreshed = new (ulong, string, int)[]
+        {
+            (76561198000000001UL, "新岛真不真_Renamed", 12),
+            (76561198000000002UL, "abi toads", 4)
+        };
+        bool rebuilt = dir.RebuildIfChanged(libRefreshed, pinned, recent, session, bookGeneration: 1);
+        check(rebuilt && dir.TryGetById(76561198000000001UL, out var renamedRef) && renamedRef.DisplayName == "新岛真不真_Renamed",
+            "Directory rebuild signature detects refreshed names even when source entry counts are unchanged");
 
         var hits = dir.Query("abi");
         check(hits.Count == 3 && hits[0].SteamId64 == 76561198000000003UL && hits[1].SteamId64 == 76561198000000002UL,
@@ -344,6 +361,116 @@ internal static class WorkshopMultiCreatorChecks
             && resA6.RequestsIssued <= WorkshopCreatorQueryPlanner.LibraryScanRequestBudget
             && resA6.Combined.Items.Count == 2,
             $"A6 LibraryScan finds client-filtered matches within <=8 requests at DOP=1 (issued={resA6.RequestsIssued}, matched={resA6.Combined.Items.Count})");
+
+        // P1-5: HTTP(30/page) -> Native(50/page) flip mid-LibraryScan resumes by item offset (never skips items 61..100).
+        bool circuitOpenFlip = false;
+        int flipReq = 0;
+        var flip429Mock = new MockCreatorGateway((authorId, q, _) =>
+        {
+            int call = Interlocked.Increment(ref flipReq);
+            if (!circuitOpenFlip && call == 3)
+            {
+                // Page 1 (1..30) and Page 2 (31..60) succeeded on HTTP SSR; Page 3 trips 429 -> flip to Native (50/page).
+                circuitOpenFlip = true;
+                throw new WorkshopHttpRateLimitException(TimeSpan.FromSeconds(1));
+            }
+            uint pageSize = circuitOpenFlip ? WorkshopPagination.NativeSteamPageSize : WorkshopPagination.HttpSsrPageSize;
+            var backend = circuitOpenFlip ? WorkshopSearchBackend.NativeSteamUgc : WorkshopSearchBackend.HttpSsr;
+            uint start = (q.Page - 1u) * pageSize + 1u;
+            var items = new List<WorkshopBrowseItem>((int)pageSize);
+            for (uint idx = start; idx < start + pageSize && idx <= 120u; idx++)
+            {
+                string title = idx == 75 ? "rare_target_75" : $"filler_{idx}";
+                items.Add(MakeItem(20_000UL + idx, title, authorId, "FlipCreator"));
+            }
+            return Task.FromResult(new WorkshopBrowsePage(items, TotalMatching: 120u, Page: q.Page, PageSize: pageSize, BackendSource: backend));
+        });
+        var coordFlip429 = new WorkshopMultiCreatorSearchCoordinator(
+            flip429Mock,
+            isHttpRateLimited: () => false,
+            isHttpCircuitOpen: () => circuitOpenFlip,
+            minDispatchSpacing: TimeSpan.Zero);
+
+        var scan1 = await coordFlip429.SearchAsync(
+            [authors3[0]],
+            new WorkshopSearchQuery { SearchText = "rare_target_75", Page = 1 },
+            workScope: true,
+            workScopeTerms: ["rare_target_75"]);
+        check(scan1.Slices[0].NextScanOffset == 60u && scan1.Slices[0].State == WorkshopCreatorSliceState.RateLimited,
+            $"P1-5 scan1 stops at offset 60 on HTTP 429 (offset={scan1.Slices[0].NextScanOffset}, state={scan1.Slices[0].State})");
+
+        var scan2 = await coordFlip429.ContinueLibraryScanAsync(scan1, new WorkshopSearchQuery { SearchText = "rare_target_75", Page = 1 });
+        check(scan2.Slices[0].State == WorkshopCreatorSliceState.Ok
+            && scan2.Combined.Items.Any(i => i.Id == 20_075UL),
+            "P1-5 ContinueLibraryScanAsync after HTTP->Native flip resumes at item offset 60 (native page 2: 51..100), finds item #75, and clears RateLimited state");
+
+        // P2: InvalidateAuthor refetches only the invalidated author; others hit cache (1 network call instead of 3).
+        coordA4.InvalidateAuthor(authors3[1].SteamId64);
+        var resSingleRetry = await coordA4.SearchAsync(authors3, new WorkshopSearchQuery { SearchText = "cyberpunk", Sort = WorkshopBrowseSort.Relevance, Page = 1 });
+        check(resSingleRetry.RequestsIssued == 1,
+            $"P2 InvalidateAuthor refetches only 1 author instead of all 3 (issued={resSingleRetry.RequestsIssued})");
+
+        // P2: Skipped exhausted author stays Empty (not RateLimited) and retains knownAuthorTotals.
+        var knownPagesMap = new Dictionary<ulong, uint> { [authors3[0].SteamId64] = 1u };
+        var knownTotalsMap = new Dictionary<ulong, uint> { [authors3[0].SteamId64] = 15u };
+        var resSkip = await coordA4.SearchAsync(
+            authors3[..2],
+            new WorkshopSearchQuery { SearchText = "cyberpunk", Sort = WorkshopBrowseSort.Relevance, Page = 2 },
+            knownAuthorMaxPages: knownPagesMap,
+            knownAuthorTotals: knownTotalsMap);
+        check(resSkip.Slices[0].State == WorkshopCreatorSliceState.Empty && resSkip.Slices[0].AuthorTotal == 15u,
+            "P2 skipped exhausted author stays Empty and preserves known AuthorTotal");
+    }
+
+    private static void RunBlindReviewP1RegressionChecks(Action<bool, string> check)
+    {
+        var repoRoot = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "WorkshopBrowserWindow.xaml");
+        check(repoRoot is not null, "Locate repo root for Workshop v15 P1 regression checks");
+        if (repoRoot is null) return;
+
+        string viewsDir = Path.Combine(repoRoot.FullName, "WallArchivist", "Views");
+        string xaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
+        string xamlCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
+        string visualsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Visuals.cs"));
+        string navCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Navigation.cs"));
+        string queueCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
+        string creatorsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Creators.cs"));
+        string pickerCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CreatorPicker.cs"));
+        string shelvesCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CreatorShelves.cs"));
+        string ratingCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Rating.cs"));
+
+        // P1-1: Folder view clears stale _visibleItems & SelectAll uses visible shelf items.
+        check(creatorsCs.Contains("ClearVisibleItems();", StringComparison.Ordinal)
+            && queueCs.Contains("EnumerateVisibleFolderShelfItems()", StringComparison.Ordinal),
+            "P1-1: Folder view clears stale _visibleItems and SelectAll selects from visible folder shelves");
+
+        // P1-2: ResolveGalleryAvailableWidth handles collapsed CardsRepeater in folder view.
+        check(visualsCs.Contains("private double ResolveGalleryAvailableWidth()", StringComparison.Ordinal)
+            && xamlCs.Contains("ResolveGalleryAvailableWidth()", StringComparison.Ordinal)
+            && shelvesCs.Contains("ResolveGalleryAvailableWidth()", StringComparison.Ordinal)
+            && xaml.Contains("x:Name=\"CreatorShelvesScroll\"", StringComparison.Ordinal)
+            && xaml.Contains("SizeChanged=\"CardsRepeater_SizeChanged\"", StringComparison.Ordinal),
+            "P1-2: Grid layout uses ResolveGalleryAvailableWidth() across Root_Loaded, ScheduleLayoutSync, shelves, and resize");
+
+        // P1-3: OpenAuthorView(Y) with 1 scoped author X does not load X under Y's header.
+        check(navCs.Contains("if (effectiveMode == WorkshopBrowseMode.AuthorPublished && singleAuthorId != 0)", StringComparison.Ordinal)
+            && navCs.Contains("if (_scopedCreators.Count == 1 && _scopedCreators[0].SteamId64 != authorSteamId)", StringComparison.Ordinal),
+            "P1-3: BuildCurrentQuery preserves explicit AuthorPublished target and OpenAuthorView replaces mismatched single scope");
+
+        // P1-4: CreatorPicker keeps resolve spinner/error state in _pickerResolveStates across rebuilds.
+        check(pickerCs.Contains("_pickerResolveStates[stateKey] = (true, null);", StringComparison.Ordinal)
+            && pickerCs.Contains("_pickerResolveStates[stateKey] = (false, UiText.Get(\"未找到\"));", StringComparison.Ordinal)
+            && !pickerCs.Contains("holder.RowSurface.Opacity = fullAndUnselected ? 0.45", StringComparison.Ordinal),
+            "P1-4 & UX: CreatorPicker preserves resolve spinner/error state across RefreshCreatorPickerRows and avoids 0.45 glass text opacity");
+
+        // P1-UX & P2: WE native copy, hit targets >= 30 DIP, hide teardown order.
+        check(!xamlCs.Contains("仅看全年龄", StringComparison.Ordinal)
+            && !ratingCs.Contains("公共场合模式（仅全年龄）", StringComparison.Ordinal)
+            && !xaml.Contains("CreatorScopeClearButton\" Width=\"28\"", StringComparison.Ordinal)
+            && !xaml.Contains("PasteHintActionButton\" Height=\"26\"", StringComparison.Ordinal)
+            && shelvesCs.IndexOf("CreatorShelvesRepeater.ItemsSource = null;", StringComparison.Ordinal)
+               < shelvesCs.IndexOf("_creatorShelfFactory?.Clear();", StringComparison.Ordinal),
+            "P1-UX & P2: WE-native copy, >=30 DIP hit targets, and ClearCreatorShelvesForHide detaches ItemsSource before clearing pool");
     }
 
     private static void RunPersistenceChecks(Action<bool, string> check)

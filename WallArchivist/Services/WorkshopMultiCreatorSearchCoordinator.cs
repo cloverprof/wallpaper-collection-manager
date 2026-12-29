@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -12,9 +11,10 @@ namespace WallArchivist.Services;
 
 /// <summary>
 /// Pure-.NET bounded multi-author Steam Workshop search coordinator (§3.5).
-/// Enforces DOP &lt;= 2, 300 ms minimum dispatch spacing, 48-entry 10-min page cache,
+/// Enforces DOP &lt;= 2, 300 ms minimum dispatch spacing, 48-entry 10-min backend-aware page cache,
 /// partial-result preservation on mid-flight HTTP 429 (zero auto-retry), honest totals,
-/// and LibraryScan round-robin continuation. Never nests <see cref="WorkshopMultiAliasSearchCoordinator"/>.
+/// and item-offset LibraryScan round-robin continuation across HTTP(30) &lt;-&gt; Native(50) flips.
+/// Never nests <see cref="WorkshopMultiAliasSearchCoordinator"/>.
 /// </summary>
 internal sealed class WorkshopMultiCreatorSearchCoordinator
 {
@@ -25,12 +25,13 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
     private readonly IWorkshopBrowserGateway _gateway;
     private readonly Func<bool> _isHttpRateLimited;
     private readonly Func<bool> _isHttpCircuitOpen;
-    private readonly Func<ulong, WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage?>>? _nativePrivateFallback;
     private readonly TimeSpan _minDispatchSpacing;
     private readonly TimeProvider _timeProvider;
 
     private readonly BoundedFifoCache<string, CachedPageEntry> _pageCache =
         new(PageCacheCapacity, StringComparer.Ordinal);
+    private readonly Dictionary<ulong, int> _authorCacheVersion = [];
+    private readonly object _versionGate = new();
     private readonly object _pacingGate = new();
     private long _lastDispatchTickMs;
 
@@ -42,9 +43,9 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         public readonly string? AuthorName;
         public readonly Dictionary<ulong, (WorkshopBrowseItem Item, double RrfScore)> ItemsById = [];
         public uint MaxTermTotal;
-        public uint SumTermTotal;
         public int TermSuccessCount;
         public int TermFailureCount;
+        public bool WasSkippedExhausted;
         public bool IsPrivateProfile;
         public bool IsRateLimited;
         public TimeSpan? RetryAfter;
@@ -64,7 +65,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         IWorkshopBrowserGateway gateway,
         Func<bool>? isHttpRateLimited = null,
         Func<bool>? isHttpCircuitOpen = null,
-        Func<ulong, WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage?>>? nativePrivateFallback = null,
         TimeSpan? minDispatchSpacing = null,
         TimeProvider? timeProvider = null)
     {
@@ -72,12 +72,31 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         _gateway = gateway;
         _isHttpRateLimited = isHttpRateLimited ?? (static () => WorkshopSubscriptions.IsHttpRateLimited);
         _isHttpCircuitOpen = isHttpCircuitOpen ?? (static () => WorkshopSubscriptions.IsHttpBrowseCircuitOpen);
-        _nativePrivateFallback = nativePrivateFallback;
         _minDispatchSpacing = minDispatchSpacing ?? DefaultMinDispatchSpacing;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public void ClearCache() => _pageCache.Clear();
+
+    /// <summary>
+    /// Invalidates cached pages for a single author so retrying one failed/rate-limited shelf
+    /// never refetches the other healthy authors.
+    /// </summary>
+    public void InvalidateAuthor(ulong authorSteamId)
+    {
+        if (authorSteamId == 0) return;
+        lock (_versionGate)
+        {
+            _authorCacheVersion.TryGetValue(authorSteamId, out int ver);
+            _authorCacheVersion[authorSteamId] = ver + 1;
+        }
+    }
+
+    private int GetAuthorCacheVersion(ulong authorSteamId)
+    {
+        lock (_versionGate)
+            return _authorCacheVersion.TryGetValue(authorSteamId, out int ver) ? ver : 0;
+    }
 
     public Task<WorkshopMultiCreatorPage> SearchAsync(
         IReadOnlyList<WorkshopCreatorRef> authors,
@@ -87,6 +106,7 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         bool workScope = false,
         IReadOnlyList<string>? workScopeTerms = null,
         IReadOnlyDictionary<ulong, uint>? knownAuthorMaxPages = null,
+        IReadOnlyDictionary<ulong, uint>? knownAuthorTotals = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(authors);
@@ -112,7 +132,7 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
 
         return plan.Strategy == WorkshopCreatorFetchStrategy.LibraryScan
             ? ExecuteLibraryScanAsync(plan, baseQuery, previous: null, ct)
-            : ExecuteServerTextAsync(plan, baseQuery, ct);
+            : ExecuteServerTextAsync(plan, baseQuery, knownAuthorTotals, ct);
     }
 
     public Task<WorkshopMultiCreatorPage> ContinueLibraryScanAsync(
@@ -123,17 +143,40 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(baseQuery);
         ct.ThrowIfCancellationRequested();
-        return ExecuteLibraryScanAsync(previous.Plan, baseQuery, previous, ct);
+
+        // Re-evaluate live circuit state on continuation so HTTP <-> Native flips adjust page size & DOP honestly.
+        bool nativeNow = _isHttpRateLimited() || _isHttpCircuitOpen();
+        var activePlan = previous.Plan with
+        {
+            IsNativeOnly = nativeNow,
+            MaxDegreeOfParallelism = nativeNow ? 1 : WorkshopCreatorQueryPlanner.ServerTextMaxDop
+        };
+        return ExecuteLibraryScanAsync(activePlan, baseQuery, previous, ct);
     }
 
     private async Task<WorkshopMultiCreatorPage> ExecuteServerTextAsync(
         WorkshopCreatorFetchPlan plan,
         WorkshopSearchQuery baseQuery,
+        IReadOnlyDictionary<ulong, uint>? knownAuthorTotals,
         CancellationToken ct)
     {
         var buckets = new Dictionary<ulong, AuthorMergeBucket>(plan.Authors.Count);
+        var scheduledAuthors = new HashSet<ulong>(plan.Authors.Count);
+        for (int i = 0; i < plan.SubQueries.Count; i++)
+            scheduledAuthors.Add(plan.SubQueries[i].AuthorSteamId);
+
         for (int i = 0; i < plan.Authors.Count; i++)
-            buckets[plan.Authors[i].SteamId64] = new AuthorMergeBucket(plan.Authors[i].SteamId64, plan.Authors[i].SafeDisplayName);
+        {
+            var a = plan.Authors[i];
+            var bucket = new AuthorMergeBucket(a.SteamId64, a.SafeDisplayName);
+            if (!scheduledAuthors.Contains(a.SteamId64))
+            {
+                bucket.WasSkippedExhausted = true;
+                if (knownAuthorTotals is not null && knownAuthorTotals.TryGetValue(a.SteamId64, out uint knownTotal))
+                    bucket.MaxTermTotal = knownTotal;
+            }
+            buckets[a.SteamId64] = bucket;
+        }
 
         string filterSig = BuildFilterSignature(baseQuery);
         var clientFilter = WorkshopCreatorClientFilter.Compile(baseQuery, clientMatchTerms: null, verifyMatchTerms: false);
@@ -177,13 +220,13 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         await Task.WhenAll(tasks).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
-        // Mark any untouched authors as RateLimited when a sibling tripped 429 mid-flight (§3.5).
+        // Mark ONLY scheduled (non-exhausted) untouched authors as RateLimited when a sibling tripped 429 mid-flight (§3.5).
         if (Volatile.Read(ref rateLimitedTripped) != 0)
         {
             TimeSpan retry = rateLimitRetryAfter ?? TimeSpan.FromSeconds(30);
             foreach (var bucket in buckets.Values)
             {
-                if (bucket.TermSuccessCount == 0 && !bucket.IsPrivateProfile)
+                if (!bucket.WasSkippedExhausted && bucket.TermSuccessCount == 0 && !bucket.IsPrivateProfile)
                 {
                     bucket.IsRateLimited = true;
                     bucket.RetryAfter ??= retry;
@@ -216,7 +259,9 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
             return;
         }
 
-        string cacheKey = BuildCacheKey(sub.AuthorSteamId, sub.SearchTerm, filterSig, plan.EffectiveSort, sub.Page);
+        int ver = GetAuthorCacheVersion(sub.AuthorSteamId);
+        string backendKey = plan.IsNativeOnly ? "nat" : "web";
+        string cacheKey = BuildCacheKey(sub.AuthorSteamId, ver, sub.SearchTerm, filterSig, plan.EffectiveSort, backendKey, sub.Page);
         if (TryGetCachedPage(cacheKey, out var cachedPage))
         {
             AcceptServerTextPage(bucket, sub, cachedPage, clientFilter, mergeLock);
@@ -241,7 +286,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 return;
             }
 
-            // Re-check cache after acquiring gate.
             if (TryGetCachedPage(cacheKey, out cachedPage))
             {
                 AcceptServerTextPage(bucket, sub, cachedPage, clientFilter, mergeLock);
@@ -269,38 +313,17 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
             onNetworkRequestIssued();
             var page = await _gateway.GetAuthorPublishedAsync(sub.AuthorSteamId, subQuery, token).ConfigureAwait(false);
 
-            // Private profile detection: try native once if available, otherwise mark PrivateProfile (§3.1).
             if ((page.DowngradeReasons & WorkshopDowngradeReason.AuthorPrivateProfile) != 0)
             {
-                if (_nativePrivateFallback is not null && page.BackendSource == WorkshopSearchBackend.HttpSsr)
-                {
-                    try
-                    {
-                        var nativePage = await _nativePrivateFallback(sub.AuthorSteamId, subQuery, token).ConfigureAwait(false);
-                        if (nativePage is not null && nativePage.Items.Count > 0)
-                        {
-                            page = nativePage;
-                        }
-                        else
-                        {
-                            lock (mergeLock) bucket.IsPrivateProfile = true;
-                            return;
-                        }
-                    }
-                    catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
-                    {
-                        lock (mergeLock) bucket.IsPrivateProfile = true;
-                        return;
-                    }
-                }
-                else
-                {
-                    lock (mergeLock) bucket.IsPrivateProfile = true;
-                    return;
-                }
+                lock (mergeLock) bucket.IsPrivateProfile = true;
+                return;
             }
 
-            SetCachedPage(cacheKey, page);
+            string actualBackendKey = page.BackendSource == WorkshopSearchBackend.NativeSteamUgc ? "nat" : "web";
+            string storeKey = string.Equals(actualBackendKey, backendKey, StringComparison.Ordinal)
+                ? cacheKey
+                : BuildCacheKey(sub.AuthorSteamId, ver, sub.SearchTerm, filterSig, plan.EffectiveSort, actualBackendKey, sub.Page);
+            SetCachedPage(storeKey, page);
             AcceptServerTextPage(bucket, sub, page, clientFilter, mergeLock);
         }
         catch (WorkshopHttpRateLimitException rateEx)
@@ -362,7 +385,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         {
             bucket.TermSuccessCount++;
             if (page.TotalMatching > bucket.MaxTermTotal) bucket.MaxTermTotal = page.TotalMatching;
-            bucket.SumTermTotal += page.TotalMatching;
             if (bucket.Backend == WorkshopSearchBackend.Unknown && page.BackendSource != WorkshopSearchBackend.Unknown)
                 bucket.Backend = page.BackendSource;
             bucket.DowngradeReasons |= page.DowngradeReasons;
@@ -399,7 +421,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         var allCandidates = new List<(WorkshopBrowseItem Item, double RrfScore)>();
 
         ulong totalMatchingSum = 0;
-        uint maxAuthorPages = 0;
         uint effectivePageSize = WorkshopPagination.HttpSsrPageSize;
         WorkshopSearchBackend backend = WorkshopSearchBackend.Unknown;
         WorkshopDowngradeReason combinedReasons = WorkshopDowngradeReason.None;
@@ -428,7 +449,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
             uint authorTotal = bucket.MaxTermTotal;
             totalMatchingSum += authorTotal;
             uint authorPages = WorkshopPagination.ComputeTotalPages(authorTotal, bucket.EffectivePageSize);
-            if (authorPages > maxAuthorPages) maxAuthorPages = authorPages;
             if (bucket.EffectivePageSize > effectivePageSize) effectivePageSize = bucket.EffectivePageSize;
             if (backend == WorkshopSearchBackend.Unknown && bucket.Backend != WorkshopSearchBackend.Unknown)
                 backend = bucket.Backend;
@@ -436,6 +456,7 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
 
             WorkshopCreatorSliceState state =
                 bucket.IsPrivateProfile ? WorkshopCreatorSliceState.PrivateProfile
+                : bucket.WasSkippedExhausted ? WorkshopCreatorSliceState.Empty
                 : bucket.IsRateLimited && orderedItems.Length == 0 ? WorkshopCreatorSliceState.RateLimited
                 : bucket.TermSuccessCount == 0 && bucket.TermFailureCount > 0 ? WorkshopCreatorSliceState.Failed
                 : orderedItems.Length == 0 ? WorkshopCreatorSliceState.Empty
@@ -451,7 +472,8 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 State: state,
                 RetryAfter: bucket.RetryAfter,
                 Diagnostic: bucket.LastDiagnostic,
-                PagesScanned: bucket.TermSuccessCount > 0 ? baseQuery.NormalizedPage : 0u));
+                PagesScanned: bucket.TermSuccessCount > 0 ? baseQuery.NormalizedPage : 0u,
+                LastPageSize: bucket.EffectivePageSize));
         }
 
         List<WorkshopBrowseItem> combinedItems;
@@ -469,7 +491,6 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         }
         else
         {
-            // Fair attribution across authors (§3.5).
             combinedItems = WorkshopResultMerge.RoundRobinInterleave(perAuthorRanked);
         }
 
@@ -506,10 +527,11 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         int n = plan.Authors.Count;
         var itemsByAuthor = new List<WorkshopBrowseItem>[n];
         var seenByAuthor = new HashSet<ulong>[n];
-        var nextPage = new uint[n];
+        var nextOffset = new uint[n];
         var pagesScanned = new uint[n];
         var scannedCount = new uint[n];
         var authorTotal = new uint[n];
+        var lastPageSize = new uint[n];
         var hasMore = new bool[n];
         var sliceState = new WorkshopCreatorSliceState[n];
         var retryAfter = new TimeSpan?[n];
@@ -527,17 +549,21 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 for (int k = 0; k < prev.Items.Count; k++) seenByAuthor[i].Add(prev.Items[k].Id);
                 totalMatched += prev.Items.Count;
                 pagesScanned[i] = prev.PagesScanned;
-                nextPage[i] = prev.PagesScanned + 1u;
+                uint prevSize = prev.LastPageSize > 0 ? prev.LastPageSize : WorkshopPagination.HttpSsrPageSize;
+                nextOffset[i] = prev.NextScanOffset > 0 ? prev.NextScanOffset : prev.PagesScanned * prevSize;
                 scannedCount[i] = prev.Scanned;
                 authorTotal[i] = prev.AuthorTotal;
+                lastPageSize[i] = prev.LastPageSize;
                 hasMore[i] = prev.HasMore && prev.State != WorkshopCreatorSliceState.PrivateProfile;
-                sliceState[i] = prev.State;
-                retryAfter[i] = prev.RetryAfter;
+                sliceState[i] = prev.State == WorkshopCreatorSliceState.RateLimited
+                    ? WorkshopCreatorSliceState.Ok
+                    : prev.State;
+                retryAfter[i] = prev.State == WorkshopCreatorSliceState.RateLimited ? null : prev.RetryAfter;
                 diagnostics[i] = prev.Diagnostic;
             }
             else
             {
-                nextPage[i] = 1u;
+                nextOffset[i] = 0u;
                 hasMore[i] = true;
                 sliceState[i] = WorkshopCreatorSliceState.Ok;
             }
@@ -546,7 +572,9 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         int requestsIssued = 0;
         bool isContinue = previous is not null;
         int maxPagesCap = isContinue ? int.MaxValue : WorkshopCreatorQueryPlanner.LibraryScanMaxAutoPagesPerAuthor;
-        int targetMatches = isContinue ? totalMatched + WorkshopCreatorQueryPlanner.LibraryScanTargetMatches : WorkshopCreatorQueryPlanner.LibraryScanTargetMatches;
+        int targetMatches = isContinue
+            ? totalMatched + WorkshopCreatorQueryPlanner.LibraryScanTargetMatches
+            : WorkshopCreatorQueryPlanner.LibraryScanTargetMatches;
         WorkshopSearchBackend backend = previous?.Combined.BackendSource ?? WorkshopSearchBackend.Unknown;
         WorkshopDowngradeReason combinedReasons = previous?.Combined.DowngradeReasons ?? WorkshopDowngradeReason.None;
         bool rateLimited = false;
@@ -564,8 +592,15 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 if (totalMatched >= targetMatches) break;
 
                 var author = plan.Authors[i];
-                uint p = nextPage[i];
-                string cacheKey = BuildCacheKey(author.SteamId64, "", unfilteredSig, WorkshopBrowseSort.MostRecent, p);
+                bool isNativeNow = plan.IsNativeOnly || _isHttpRateLimited() || _isHttpCircuitOpen();
+                uint expectedPageSize = isNativeNow
+                    ? WorkshopPagination.NativeSteamPageSize
+                    : WorkshopPagination.HttpSsrPageSize;
+                string backendKey = isNativeNow ? "nat" : "web";
+                // Resume by item offset so HTTP(30) <-> Native(50) backend flips never skip items.
+                uint p = (nextOffset[i] / expectedPageSize) + 1u;
+                int ver = GetAuthorCacheVersion(author.SteamId64);
+                string cacheKey = BuildCacheKey(author.SteamId64, ver, "", unfilteredSig, WorkshopBrowseSort.MostRecent, backendKey, p);
 
                 WorkshopBrowsePage? page;
                 if (TryGetCachedPage(cacheKey, out var cached))
@@ -582,7 +617,9 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                         Sort = WorkshopBrowseSort.MostRecent,
                         RatingFilter = baseQuery.RatingFilter,
                         RequiredTags = baseQuery.RequiredTags,
+                        RequiredTagGroups = baseQuery.RequiredTagGroups,
                         ExcludedTags = baseQuery.ExcludedTags,
+                        Categories = baseQuery.Categories,
                         Page = p
                     };
 
@@ -596,7 +633,11 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                             hasMore[i] = false;
                             continue;
                         }
-                        SetCachedPage(cacheKey, page);
+                        string actualBackend = page.BackendSource == WorkshopSearchBackend.NativeSteamUgc ? "nat" : "web";
+                        string storeKey = string.Equals(actualBackend, backendKey, StringComparison.Ordinal)
+                            ? cacheKey
+                            : BuildCacheKey(author.SteamId64, ver, "", unfilteredSig, WorkshopBrowseSort.MostRecent, actualBackend, p);
+                        SetCachedPage(storeKey, page);
                     }
                     catch (WorkshopHttpRateLimitException rateEx)
                     {
@@ -627,13 +668,23 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 }
 
                 madeProgress = true;
-                pagesScanned[i] = p;
-                nextPage[i] = p + 1u;
-                scannedCount[i] += (uint)page.Items.Count;
+                uint actualPageSize = page.EffectivePageSize > 0 ? page.EffectivePageSize : expectedPageSize;
+                lastPageSize[i] = actualPageSize;
+                pagesScanned[i]++;
+                uint pageStartOffset = (p - 1u) * actualPageSize;
+                uint overlap = nextOffset[i] > pageStartOffset ? nextOffset[i] - pageStartOffset : 0u;
+                uint newlyScanned = (uint)page.Items.Count > overlap ? (uint)page.Items.Count - overlap : 0u;
+                scannedCount[i] += newlyScanned;
+                // Advance cursor to the end of the fetched page slot so sparse pages advance cleanly
+                // while HTTP(30) <-> Native(50) backend flips resume at exact item offset without skipping items.
+                uint slotEndOffset = p * actualPageSize;
                 if (page.TotalMatching > authorTotal[i]) authorTotal[i] = page.TotalMatching;
+                nextOffset[i] = authorTotal[i] > 0 ? Math.Min(authorTotal[i], slotEndOffset) : slotEndOffset;
                 if (backend == WorkshopSearchBackend.Unknown && page.BackendSource != WorkshopSearchBackend.Unknown)
                     backend = page.BackendSource;
                 combinedReasons |= page.DowngradeReasons;
+                sliceState[i] = WorkshopCreatorSliceState.Ok;
+                retryAfter[i] = null;
 
                 var matched = WorkshopCreatorClientFilter.FilterPage(page.Items, filter);
                 for (int m = 0; m < matched.Count; m++)
@@ -646,7 +697,8 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                     }
                 }
 
-                hasMore[i] = page.HasNextPage && page.Items.Count > 0;
+                hasMore[i] = page.HasNextPage && page.Items.Count > 0
+                    && (authorTotal[i] == 0 || nextOffset[i] < authorTotal[i]);
             }
 
             if (!madeProgress) break;
@@ -670,9 +722,7 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
         {
             var author = plan.Authors[i];
             if (WorkshopResultMerge.UsesMetricSort(plan.EffectiveSort))
-            {
                 itemsByAuthor[i].Sort((a, b) => WorkshopResultMerge.CompareWithRrfTieBreak(a, 0, b, 0, plan.EffectiveSort));
-            }
             var arr = itemsByAuthor[i].ToArray();
             buckets.Add(arr);
 
@@ -690,7 +740,9 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
                 State: state,
                 RetryAfter: retryAfter[i],
                 Diagnostic: diagnostics[i],
-                PagesScanned: pagesScanned[i]));
+                PagesScanned: pagesScanned[i],
+                NextScanOffset: nextOffset[i],
+                LastPageSize: lastPageSize[i]));
         }
 
         List<WorkshopBrowseItem> combinedItems = WorkshopResultMerge.UsesMetricSort(plan.EffectiveSort)
@@ -781,42 +833,54 @@ internal sealed class WorkshopMultiCreatorSearchCoordinator
 
     internal static string BuildCacheKey(
         ulong authorId,
+        int authorVersion,
         string searchTerm,
         string filterSig,
         WorkshopBrowseSort sort,
+        string backendKey,
         uint page)
     {
         string termNorm = TextKey.Normalize(searchTerm);
-        return $"{authorId}|{termNorm}|{filterSig}|{(int)sort}|{page}";
+        return $"{authorId}v{authorVersion}|{backendKey}|{termNorm}|{filterSig}|{(int)sort}|{page}";
     }
 
-    private static string BuildFilterSignature(WorkshopSearchQuery q) => string.Join(";",
-        (int)q.RatingFilter,
-        string.Join(",", q.ExcludedTerms),
-        string.Join(",", q.RequiredTags),
-        string.Join(",", q.ExcludedTags),
-        string.Join(",", q.WallpaperTypes),
-        string.Join(",", q.Resolution?.Tags ?? []),
-        q.Resolution?.IncludeDynamic == true ? "D" : "",
-        q.Resolution?.IncludeMultiMonitor == true ? "M" : "",
-        q.Resolution?.IncludePortrait == true ? "P" : "");
+    private static string BuildFilterSignature(WorkshopSearchQuery q)
+    {
+        string tagGroups = q.RequiredTagGroups.Count == 0
+            ? ""
+            : string.Join("/", Array.ConvertAll(
+                q.RequiredTagGroups is WorkshopTagGroup[] arr ? arr : [.. q.RequiredTagGroups],
+                static g => string.Join(",", g.GetNormalizedTags())));
+
+        return string.Join(";",
+            (int)q.RatingFilter,
+            string.Join(",", q.ExcludedTerms),
+            string.Join(",", q.RequiredTags),
+            tagGroups,
+            string.Join(",", q.ExcludedTags),
+            string.Join(",", q.Categories),
+            string.Join(",", q.WallpaperTypes),
+            string.Join(",", q.Resolution?.Tags ?? []),
+            q.Resolution?.IncludeDynamic == true ? "D" : "",
+            q.Resolution?.IncludeMultiMonitor == true ? "M" : "",
+            q.Resolution?.IncludePortrait == true ? "P" : "");
+    }
 
     private static string BuildUnfilteredScanSignature(WorkshopSearchQuery q) => string.Join(";",
         "scan",
         (int)q.RatingFilter,
         string.Join(",", q.RequiredTags),
-        string.Join(",", q.ExcludedTags));
+        string.Join(",", q.ExcludedTags),
+        string.Join(",", q.Categories));
 
-    /// <summary>
-    /// Computes honest max page count across authors for ServerText pagination (§3.5).
-    /// </summary>
     public static uint ComputeMaxAuthorPages(WorkshopMultiCreatorPage page)
     {
         uint maxPages = 0;
-        uint pageSize = page.Combined.EffectivePageSize;
+        uint fallbackSize = page.Combined.EffectivePageSize;
         for (int i = 0; i < page.Slices.Count; i++)
         {
-            uint p = WorkshopPagination.ComputeTotalPages(page.Slices[i].AuthorTotal, pageSize);
+            uint sz = page.Slices[i].LastPageSize > 0 ? page.Slices[i].LastPageSize : fallbackSize;
+            uint p = WorkshopPagination.ComputeTotalPages(page.Slices[i].AuthorTotal, sz);
             if (p > maxPages) maxPages = p;
         }
         return maxPages;

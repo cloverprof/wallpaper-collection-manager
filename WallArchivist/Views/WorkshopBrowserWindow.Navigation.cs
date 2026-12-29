@@ -310,7 +310,11 @@ public sealed partial class WorkshopBrowserWindow
 
         if (effectiveMode is not WorkshopBrowseMode.CollectionChildren and not WorkshopBrowseMode.Collections)
         {
-            if (authorIds.Length >= 2 && effectiveMode != WorkshopBrowseMode.AuthorPublished)
+            if (effectiveMode == WorkshopBrowseMode.AuthorPublished && singleAuthorId != 0)
+            {
+                // Preserve explicit single-author drill-in or OpenAuthorView(Y) target even if scope holds another author.
+            }
+            else if (authorIds.Length >= 2)
             {
                 effectiveMode = WorkshopBrowseMode.MultiAuthor;
                 singleAuthorId = 0;
@@ -868,11 +872,22 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (authorSteamId == 0) return;
         if (_detailDrawerOpen) CloseDetailDrawer();
+        string? resolvedName = DisplayName(authorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(authorSteamId));
         _currentMode = WorkshopBrowseMode.AuthorPublished;
         _currentAuthorSteamId = authorSteamId;
-        _currentAuthorName = DisplayName(authorName) ?? DisplayName(_options.GetCachedAuthorName?.Invoke(authorSteamId));
+        _currentAuthorName = resolvedName;
         _currentCollectionId = 0;
         _currentCollectionTitle = null;
+
+        // If the creator scope currently holds a single different author X, replace X with Y so the token matches the page.
+        if (_scopedCreators.Count == 1 && _scopedCreators[0].SteamId64 != authorSteamId)
+        {
+            _scopedCreators[0] = new WorkshopCreatorRef(authorSteamId, ResolveBestCreatorName(authorSteamId, resolvedName), WorkshopCreatorSource.Resolved);
+            _knownAuthorMaxPages.Clear();
+            _knownAuthorTotals.Clear();
+            RefreshCreatorScopeSurfaces();
+        }
+
         SwitchTab(WorkshopBrowserTab.Explore);
         _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: true);
     }

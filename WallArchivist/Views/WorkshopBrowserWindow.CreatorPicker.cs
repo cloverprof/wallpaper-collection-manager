@@ -79,7 +79,8 @@ public sealed partial class WorkshopBrowserWindow
     }
 
     private readonly ObservableCollection<CreatorPickerRowModel> _pickerRows = [];
-    private readonly List<WorkshopCreatorRef> _pickerResolved = [];
+    private readonly List<(WorkshopCreatorRef Creator, string? StatusTag)> _pickerResolved = [];
+    private readonly Dictionary<string, (bool IsResolving, string? StatusTag)> _pickerResolveStates = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<WorkshopCreatorRef> _pickerDiscovered = [];
     private DispatcherTimer? _pickerDebounceTimer;
     private CancellationTokenSource? _pickerAsyncCts;
@@ -293,6 +294,7 @@ public sealed partial class WorkshopBrowserWindow
         if (IsClosingOrHidden) return;
         _pickerScopeDirty = false;
         _pickerResolved.Clear();
+        _pickerResolveStates.Clear();
         _pickerDiscovered.Clear();
         _pickerFocusedIndex = -1;
 
@@ -370,6 +372,7 @@ public sealed partial class WorkshopBrowserWindow
         _pickerDebounceTimer?.Stop();
         if (IsClosingOrHidden || !_pickerOpen) return;
         _pickerDiscovered.Clear();
+        _pickerResolveStates.Clear();
         RefreshCreatorPickerRows(_pickerInputBox?.Text ?? "");
     }
 
@@ -498,7 +501,7 @@ public sealed partial class WorkshopBrowserWindow
 
         // 1. Free parsed IDs + resolvable tokens (zero network requests until explicit click!)
         var resolveRows = new List<CreatorPickerRowModel>();
-        foreach (var resolved in _pickerResolved)
+        foreach (var (resolved, statusTag) in _pickerResolved)
         {
             if (seenIds.Add(resolved.SteamId64))
             {
@@ -507,7 +510,8 @@ public sealed partial class WorkshopBrowserWindow
                     Kind = PickerRowKind.Creator,
                     Title = resolved.SafeDisplayName,
                     Meta = resolved.SteamId64.ToString(CultureInfo.InvariantCulture),
-                    Creator = resolved
+                    Creator = resolved,
+                    StatusTag = statusTag
                 });
             }
         }
@@ -523,12 +527,15 @@ public sealed partial class WorkshopBrowserWindow
             else if (inp.Kind is WorkshopCreatorInputKind.VanityUrl or WorkshopCreatorInputKind.MaybeVanity or WorkshopCreatorInputKind.ItemOwnerLookup)
             {
                 string label = inp.Kind == WorkshopCreatorInputKind.ItemOwnerLookup ? $"#{inp.WorkshopItemId}" : (inp.Vanity ?? inp.RawToken);
+                _pickerResolveStates.TryGetValue(inp.RawToken, out var rState);
                 resolveRows.Add(new CreatorPickerRowModel
                 {
                     Kind = PickerRowKind.Resolvable,
                     Title = label,
                     Meta = inp.Kind == WorkshopCreatorInputKind.ItemOwnerLookup ? UiText.Get("工坊号") : inp.RawToken,
-                    ResolvableInput = inp
+                    ResolvableInput = inp,
+                    IsResolving = rState.IsResolving,
+                    StatusTag = rState.StatusTag
                 });
             }
         }
@@ -540,7 +547,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         if (_pickerDiscovered.Count > 0)
         {
-            _pickerRows.Add(new CreatorPickerRowModel { Kind = PickerRowKind.Header, Title = UiText.Get("解析结果") });
+            _pickerRows.Add(new CreatorPickerRowModel { Kind = PickerRowKind.Header, Title = UiText.Get("发现的作者") });
             for (int i = 0; i < _pickerDiscovered.Count; i++)
             {
                 var d = _pickerDiscovered[i];
@@ -616,7 +623,7 @@ public sealed partial class WorkshopBrowserWindow
         Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
         var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { nameText, metaText } };
         var busyRing = new ProgressRing { Width = 14, Height = 14, IsActive = false, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
-        var actionBtn = new Button { Height = 28, MinWidth = 32, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), FontSize = 12, Background = _glassControls.Card, BorderBrush = _glassControls.Border, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
+        var actionBtn = new Button { Height = 30, MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), FontSize = 12, Background = _glassControls.Card, BorderBrush = _glassControls.Border, Foreground = _textPrimaryBrush, VerticalAlignment = VerticalAlignment.Center };
 
         var rowGrid = new Grid { ColumnSpacing = 8 };
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -755,10 +762,11 @@ public sealed partial class WorkshopBrowserWindow
         holder.ActionButton.Visibility = Visibility.Visible;
         holder.ActionButton.IsEnabled = !fullAndUnselected;
         holder.ActionButton.Content = selected ? "✓" : "＋";
-        holder.RowSurface.Opacity = fullAndUnselected ? 0.45 : 1.0;
+        holder.RowSurface.Opacity = 1.0;
+        holder.NameText.Foreground = fullAndUnselected ? _textSecondaryBrush : _textPrimaryBrush;
         holder.RowSurface.Background = selected
             ? _glassControls.CardOn
-            : (holder.Hovered ? _glassControls.CardHover : _glassControls.Card);
+            : (holder.Hovered && !fullAndUnselected ? _glassControls.CardHover : _glassControls.Card);
         holder.RowSurface.BorderBrush = selected ? _glassControls.BorderOn : _glassControls.Border;
         ToolTipService.SetToolTip(holder.RowSurface, fullAndUnselected ? UiText.Get("最多同时 5 位作者") : null);
     }
@@ -783,10 +791,14 @@ public sealed partial class WorkshopBrowserWindow
     private async Task ResolvePickerInputAsync(CreatorPickerRowModel row, WorkshopCreatorInput input)
     {
         if (IsClosingOrHidden || !_pickerOpen) return;
+        string stateKey = input.RawToken;
+        if (_pickerResolveStates.TryGetValue(stateKey, out var existingState) && existingState.IsResolving)
+            return;
+
         CancelCreatorPickerTasks();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _pickerAsyncCts = cts;
-        row.IsResolving = true;
+        _pickerResolveStates[stateKey] = (true, null);
         RefreshCreatorPickerRows(_pickerInputBox?.Text ?? "");
 
         try
@@ -817,32 +829,29 @@ public sealed partial class WorkshopBrowserWindow
             }
 
             if (IsClosingOrHidden || !_pickerOpen || cts.IsCancellationRequested) return;
-            row.IsResolving = false;
 
             if (resolved is not null)
             {
-                _pickerResolved.RemoveAll(r => r.SteamId64 == resolved.SteamId64);
-                _pickerResolved.Insert(0, resolved);
+                _pickerResolveStates.Remove(stateKey);
+                _pickerResolved.RemoveAll(r => r.Creator.SteamId64 == resolved.SteamId64);
+                _pickerResolved.Insert(0, (resolved, statusTag));
                 RefreshCreatorPickerRows(_pickerInputBox?.Text ?? "");
-                if (!string.IsNullOrEmpty(statusTag))
-                {
-                    var matchRow = _pickerRows.FirstOrDefault(r => r.Creator?.SteamId64 == resolved.SteamId64);
-                    if (matchRow is not null) matchRow.StatusTag = statusTag;
-                }
             }
             else
             {
-                row.StatusTag = UiText.Get("未找到");
+                _pickerResolveStates[stateKey] = (false, UiText.Get("未找到"));
                 RefreshCreatorPickerRows(_pickerInputBox?.Text ?? "");
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            _pickerResolveStates.Remove(stateKey);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (_pickerOpen && !IsClosingOrHidden)
             {
-                row.IsResolving = false;
-                row.StatusTag = FormatFriendlyError(ex);
+                _pickerResolveStates[stateKey] = (false, FormatFriendlyError(ex));
                 RefreshCreatorPickerRows(_pickerInputBox?.Text ?? "");
             }
         }

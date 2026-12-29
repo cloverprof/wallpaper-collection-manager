@@ -35,6 +35,8 @@ public sealed partial class WorkshopBrowserWindow
 
     private readonly List<WorkshopCreatorRef> _scopedCreators = [];
     private readonly Dictionary<ulong, uint> _knownAuthorMaxPages = [];
+    private readonly Dictionary<ulong, uint> _knownAuthorTotals = [];
+    private WorkshopSearchBackend _knownAuthorMaxPagesBackend = WorkshopSearchBackend.Unknown;
     private WorkshopCreatorViewMode _creatorViewMode = WorkshopCreatorViewMode.Folders;
     private bool _workScopeEnabled;
     private WorkshopMultiCreatorSearchCoordinator? _multiCreatorCoordinator;
@@ -264,10 +266,10 @@ public sealed partial class WorkshopBrowserWindow
             ulong idToRemove = creator.SteamId64;
             var removeBtn = new Button
             {
-                Width = 28,
-                Height = 28,
-                MinWidth = 0,
-                MinHeight = 0,
+                Width = 30,
+                Height = 30,
+                MinWidth = 30,
+                MinHeight = 30,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(0),
@@ -393,6 +395,7 @@ public sealed partial class WorkshopBrowserWindow
         _scopedCreators.Add(new WorkshopCreatorRef(steamId64, resolvedName, WorkshopCreatorSource.Resolved));
         GetOrCreateCreatorBookStore().RecordRecent(steamId64, resolvedName);
         _knownAuthorMaxPages.Clear();
+        _knownAuthorTotals.Clear();
         SyncBrowseModeFromCreatorScope();
         RefreshCreatorScopeSurfaces();
         if (executeImmediately)
@@ -405,6 +408,7 @@ public sealed partial class WorkshopBrowserWindow
         int removed = _scopedCreators.RemoveAll(c => c.SteamId64 == steamId64);
         if (removed == 0) return;
         _knownAuthorMaxPages.Clear();
+        _knownAuthorTotals.Clear();
         SyncBrowseModeFromCreatorScope();
         RefreshCreatorScopeSurfaces();
         if (executeImmediately)
@@ -416,6 +420,7 @@ public sealed partial class WorkshopBrowserWindow
         if (_scopedCreators.Count == 0 && _currentMode != WorkshopBrowseMode.MultiAuthor) return;
         _scopedCreators.Clear();
         _knownAuthorMaxPages.Clear();
+        _knownAuthorTotals.Clear();
         _workScopeEnabled = false;
         _lastMultiCreatorPage = null;
         if (_currentMode is WorkshopBrowseMode.MultiAuthor or WorkshopBrowseMode.AuthorPublished)
@@ -496,6 +501,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         _scopedCreators.Clear();
         _knownAuthorMaxPages.Clear();
+        _knownAuthorTotals.Clear();
         _workScopeEnabled = false;
         if (restoredViewMode is { } vm) _creatorViewMode = vm;
 
@@ -604,6 +610,15 @@ public sealed partial class WorkshopBrowserWindow
         var coordinator = GetOrCreateMultiCreatorCoordinator();
         var authorsSnapshot = _scopedCreators.ToArray();
 
+        var expectedBackend = (WorkshopSubscriptions.IsHttpRateLimited || WorkshopSubscriptions.IsHttpBrowseCircuitOpen)
+            ? WorkshopSearchBackend.NativeSteamUgc
+            : WorkshopSearchBackend.HttpSsr;
+        if (_knownAuthorMaxPagesBackend != expectedBackend)
+        {
+            _knownAuthorMaxPages.Clear();
+            _knownAuthorMaxPagesBackend = expectedBackend;
+        }
+
         var result = await coordinator.SearchAsync(
             authorsSnapshot,
             query,
@@ -612,18 +627,25 @@ public sealed partial class WorkshopBrowserWindow
             _workScopeEnabled,
             workScopeTerms,
             _knownAuthorMaxPages,
+            _knownAuthorTotals,
             timeoutToken);
 
         if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ctsToken.IsCancellationRequested || epoch != _requestEpoch)
             return;
 
-        // Record max known pages per author for future page skips.
+        // Record max known pages & totals per author for future page skips without shrinking totals.
         uint effPageSize = result.Combined.EffectivePageSize;
+        if (result.Combined.BackendSource != WorkshopSearchBackend.Unknown)
+            _knownAuthorMaxPagesBackend = result.Combined.BackendSource;
         for (int i = 0; i < result.Slices.Count; i++)
         {
             var s = result.Slices[i];
             if (s.State is WorkshopCreatorSliceState.Ok or WorkshopCreatorSliceState.Empty && s.AuthorTotal > 0)
-                _knownAuthorMaxPages[s.AuthorId] = WorkshopPagination.ComputeTotalPages(s.AuthorTotal, effPageSize);
+            {
+                uint sz = s.LastPageSize > 0 ? s.LastPageSize : effPageSize;
+                _knownAuthorMaxPages[s.AuthorId] = WorkshopPagination.ComputeTotalPages(s.AuthorTotal, sz);
+                _knownAuthorTotals[s.AuthorId] = s.AuthorTotal;
+            }
         }
 
         _lastMultiCreatorPage = result;
@@ -717,6 +739,8 @@ public sealed partial class WorkshopBrowserWindow
         if (folderView)
         {
             CardsScrollViewer.Visibility = Visibility.Collapsed;
+            // Clear stale hidden grid items so Ctrl+A / QuickSelectPage can never select invisible previous-page items.
+            ClearVisibleItems();
             if (scrollReset) CreatorShelvesScroll.ChangeView(null, 0, null, disableAnimation: true);
             RenderCreatorShelves(multiPage);
 
@@ -730,7 +754,7 @@ public sealed partial class WorkshopBrowserWindow
                 string countPart = multiPage.TotalIsExact
                     ? UiText.Format($"{multiPage.Slices.Count} 位作者 · 共 {multiPage.Combined.TotalMatching} 件")
                     : UiText.Format($"{multiPage.Slices.Count} 位作者 · 约 {multiPage.Combined.TotalMatching} 件");
-                ResultSummaryText.Text = $"{countPart} · {UiText.Format($"{multiPage.Combined.TotalMatching} 件 · 本页匹配 {totalMatchedOnPage}")}";
+                ResultSummaryText.Text = $"{countPart} · {UiText.Format($"本页匹配 {totalMatchedOnPage}")}";
             }
 
             UpdatePaginationControls(

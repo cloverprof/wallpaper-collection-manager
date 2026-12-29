@@ -123,7 +123,9 @@ internal sealed record WorkshopCreatorSlice(
     WorkshopCreatorSliceState State,
     TimeSpan? RetryAfter = null,
     WorkshopDiagnostic? Diagnostic = null,
-    uint PagesScanned = 0);
+    uint PagesScanned = 0,
+    uint NextScanOffset = 0,
+    uint LastPageSize = 0);
 
 internal sealed record WorkshopMultiCreatorPage(
     WorkshopBrowsePage Combined,

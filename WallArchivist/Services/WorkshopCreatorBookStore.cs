@@ -43,6 +43,7 @@ internal sealed class WorkshopCreatorBookStore : IDisposable
     private readonly string _filePath;
     private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
+    private readonly object _ioGate = new();
     private Timer? _debounceTimer;
     private WorkshopCreatorBookDocument _doc = new();
     private bool _loaded;
@@ -96,17 +97,6 @@ internal sealed class WorkshopCreatorBookStore : IDisposable
             list[i] = new WorkshopCreatorRef(e.Id, e.Name, WorkshopCreatorSource.Recent, LastSeenUtc: e.SeenUtc);
         }
         return list;
-    }
-
-    public bool IsPinned(ulong steamId64)
-    {
-        if (steamId64 == 0) return false;
-        var doc = Load();
-        for (int i = 0; i < doc.Pinned.Length; i++)
-        {
-            if (doc.Pinned[i].Id == steamId64) return true;
-        }
-        return false;
     }
 
     public void SetPinned(ulong steamId64, string? displayName, bool pinned)
@@ -172,18 +162,23 @@ internal sealed class WorkshopCreatorBookStore : IDisposable
 
     public void Flush()
     {
-        WorkshopCreatorBookDocument? snapshot = null;
-        lock (_gate)
+        lock (_ioGate)
         {
-            _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-            if (_dirty)
+            WorkshopCreatorBookDocument? snapshot = null;
+            lock (_gate)
             {
-                snapshot = _doc;
-                _dirty = false;
+                _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+                if (_dirty)
+                {
+                    snapshot = _doc;
+                    _dirty = false;
+                }
+            }
+            if (snapshot is not null && !TryWriteAtomic(_filePath, snapshot))
+            {
+                lock (_gate) _dirty = true;
             }
         }
-        if (snapshot is not null)
-            TryWriteAtomic(_filePath, snapshot);
     }
 
     public void Dispose()
@@ -279,7 +274,7 @@ internal sealed class WorkshopCreatorBookStore : IDisposable
         }
     }
 
-    private static void TryWriteAtomic(string path, WorkshopCreatorBookDocument doc)
+    private static bool TryWriteAtomic(string path, WorkshopCreatorBookDocument doc)
     {
         string tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
@@ -290,10 +285,12 @@ internal sealed class WorkshopCreatorBookStore : IDisposable
             string json = JsonSerializer.Serialize(doc, AppStoresJsonContext.WebIndented.WorkshopCreatorBookDocument);
             File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(tempPath, path, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
             System.Diagnostics.Debug.WriteLine($"WorkshopCreatorBookStore write failed ({path}): {ex.Message}");
+            return false;
         }
         finally
         {

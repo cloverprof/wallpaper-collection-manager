@@ -86,9 +86,21 @@ public sealed partial class WorkshopBrowserWindow
 
     private readonly ResettableObservableCollection<CreatorShelfViewModel> _creatorShelves = [];
     private readonly HashSet<CreatorShelfHolder> _realizedShelves = [];
+    private readonly Dictionary<ulong, DateTimeOffset> _rateLimitReadyByAuthor = [];
     private CreatorShelfFactory? _creatorShelfFactory;
     private ulong _expandedShelfAuthorId;
     private DispatcherTimer? _shelfRateLimitTimer;
+
+    private IEnumerable<WorkshopBrowseItem> EnumerateVisibleFolderShelfItems()
+    {
+        for (int i = 0; i < _creatorShelves.Count; i++)
+        {
+            var vm = _creatorShelves[i];
+            int take = vm.IsExpanded ? Math.Min(vm.FilteredItems.Count, 30) : Math.Min(vm.FilteredItems.Count, vm.Columns);
+            for (int k = 0; k < take; k++)
+                yield return vm.FilteredItems[k];
+        }
+    }
 
     private void InitializeCreatorShelves()
     {
@@ -128,6 +140,11 @@ public sealed partial class WorkshopBrowserWindow
 
     private void RenderCreatorShelves(WorkshopMultiCreatorPage multiPage)
     {
+        // Ensure grid geometry reflects live viewport width even when CardsScrollViewer is collapsed (cold-start/resize/maximize).
+        double liveWidth = ResolveGalleryAvailableWidth();
+        if (liveWidth >= 1)
+            UpdateCardGridLayout(liveWidth);
+
         int cols = _cardsLayout.Columns;
         string kw = (SearchInput.Text ?? "").Trim();
         var models = new List<CreatorShelfViewModel>(multiPage.Slices.Count);
@@ -136,7 +153,19 @@ public sealed partial class WorkshopBrowserWindow
         for (int i = 0; i < multiPage.Slices.Count; i++)
         {
             var slice = multiPage.Slices[i];
-            if (slice.State == WorkshopCreatorSliceState.RateLimited) anyRateLimited = true;
+            if (slice.State == WorkshopCreatorSliceState.RateLimited)
+            {
+                anyRateLimited = true;
+                if (!_rateLimitReadyByAuthor.ContainsKey(slice.AuthorId))
+                {
+                    int waitSec = Math.Max(1, (int)Math.Ceiling((slice.RetryAfter ?? TimeSpan.FromSeconds(30)).TotalSeconds));
+                    _rateLimitReadyByAuthor[slice.AuthorId] = DateTimeOffset.UtcNow.AddSeconds(waitSec);
+                }
+            }
+            else
+            {
+                _rateLimitReadyByAuthor.Remove(slice.AuthorId);
+            }
             var localFiltered = FilterSliceItemsLocally(slice.Items);
             models.Add(new CreatorShelfViewModel
             {
@@ -441,16 +470,32 @@ public sealed partial class WorkshopBrowserWindow
         }
         else if (slice.State == WorkshopCreatorSliceState.RateLimited && !hasItems)
         {
-            int waitSec = Math.Max(1, (int)Math.Ceiling((slice.RetryAfter ?? TimeSpan.FromSeconds(30)).TotalSeconds));
-            holder.RateLimitReadyUtc = DateTimeOffset.UtcNow.AddSeconds(waitSec);
-            holder.MetaText.Text = UiText.Format($"限流中 · {waitSec} 秒后可重试");
+            if (!_rateLimitReadyByAuthor.TryGetValue(slice.AuthorId, out var readyUtc))
+            {
+                int waitSecInit = Math.Max(1, (int)Math.Ceiling((slice.RetryAfter ?? TimeSpan.FromSeconds(30)).TotalSeconds));
+                readyUtc = DateTimeOffset.UtcNow.AddSeconds(waitSecInit);
+                _rateLimitReadyByAuthor[slice.AuthorId] = readyUtc;
+            }
+            int remainingSec = (int)Math.Ceiling((readyUtc - DateTimeOffset.UtcNow).TotalSeconds);
             holder.CardsRepeater.Visibility = Visibility.Collapsed;
             holder.Items.ReplaceAll([]);
             holder.StatePanel.Visibility = Visibility.Visible;
-            holder.StateText.Text = holder.MetaText.Text;
             holder.StateActionButton.Content = UiText.Get("重试");
-            holder.StateActionButton.IsEnabled = false;
             holder.StateActionButton.Visibility = Visibility.Visible;
+            if (remainingSec > 0)
+            {
+                holder.RateLimitReadyUtc = readyUtc;
+                holder.MetaText.Text = UiText.Format($"限流中 · {remainingSec} 秒后可重试");
+                holder.StateText.Text = holder.MetaText.Text;
+                holder.StateActionButton.IsEnabled = false;
+            }
+            else
+            {
+                holder.RateLimitReadyUtc = null;
+                holder.MetaText.Text = UiText.Get("重试");
+                holder.StateText.Text = UiText.Get("重试");
+                holder.StateActionButton.IsEnabled = true;
+            }
         }
         else if (slice.State == WorkshopCreatorSliceState.Failed && !hasItems)
         {
@@ -503,7 +548,9 @@ public sealed partial class WorkshopBrowserWindow
         }
         else if (slice.State is WorkshopCreatorSliceState.RateLimited or WorkshopCreatorSliceState.Failed)
         {
-            _multiCreatorCoordinator?.ClearCache();
+            // Invalidate ONLY the failed/rate-limited author so healthy cached authors are served at 0 cost.
+            _rateLimitReadyByAuthor.Remove(slice.AuthorId);
+            _multiCreatorCoordinator?.InvalidateAuthor(slice.AuthorId);
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
         }
         else
@@ -578,12 +625,15 @@ public sealed partial class WorkshopBrowserWindow
             _shelfRateLimitTimer.Tick -= OnShelfRateLimitTick;
             _shelfRateLimitTimer = null;
         }
+        _rateLimitReadyByAuthor.Clear();
+        // Detach repeater ItemsSource and clear observable collection BEFORE clearing pool
+        // so recycled shelves aren't pushed back into the pool and retained while hidden.
+        _creatorShelves.ReplaceAll([]);
+        CreatorShelvesRepeater.ItemsSource = null;
         foreach (var holder in _realizedShelves)
             DetachCreatorShelf(holder);
         _realizedShelves.Clear();
         _creatorShelfFactory?.Clear();
-        _creatorShelves.ReplaceAll([]);
-        CreatorShelvesRepeater.ItemsSource = null;
         CreatorShelvesScroll.Visibility = Visibility.Collapsed;
     }
 }
