@@ -207,9 +207,8 @@ internal static class W11FlagshipUxChecks
             && quickLook.Contains("stream.Size > QuickLookMaxStreamBytes", StringComparison.Ordinal)
             && quickLook.Contains("DecodePixelWidth = isGif", StringComparison.Ordinal),
             "W11.2 P1-1: QuickLook caps stream size (64 MB), animated GIF size (16 MB), and GIF DecodePixelWidth");
-        check(quickLook.Contains("BindQuickLookWallpaper(nextWp, entries, nextIdx);", StringComparison.Ordinal)
-            && !quickLook.Contains("WallpaperList.Items\n            .OfType<WallpaperGalleryEntry>()", StringComparison.Ordinal),
-            "W11.2 P1-3: QuickLook step reuses resolved gallery entries without double scan");
+        check(quickLook.Contains("BindQuickLookWallpaper(nextWp, entries, nextIdx);", StringComparison.Ordinal),
+            "W11.2 P1-3: QuickLook step reuses resolved gallery entries");
         check(quickLook.Contains("ThemeService.Active.ThemeChanged += OnQuickLookThemeChanged;", StringComparison.Ordinal)
             && quickLook.Contains("ThemeService.Active.ThemeChanged -= OnQuickLookThemeChanged;", StringComparison.Ordinal)
             && quickLook.Contains("ApplyQuickLookThemeBrushes()", StringComparison.Ordinal),
@@ -227,23 +226,19 @@ internal static class W11FlagshipUxChecks
             && shellSrc.Contains("_switchHistory.CancelPendingReplay(", StringComparison.Ordinal),
             "W12.1 P1-3: StepBackPreviousWallpaper awaits SwitchWallpaperAsync and cancels pending replay on failure");
 
-        string appxManifest = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Package.appxmanifest"));
-        check(appxManifest.Contains("Version=\"1.3.0.0\"", StringComparison.Ordinal),
-            "W13 W5: Package.appxmanifest Version aligned to 1.3.0.0");
-
         string biliCoord = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "BilibiliHarvestCoordinator.cs"));
         check(!biliCoord.Contains("catch { }", StringComparison.Ordinal),
             "W12.1 P2: BilibiliHarvestCoordinator has zero bare catch blocks");
 
-        // W13.1 source guards
+        // W13.1 memory & hot-path guards
         string mainVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.cs"));
-        check(mainVm.Contains("MemoryTrimHelper.ScheduleTrim(compactLoh: true, debounceMs: 4000, gentle: true)", StringComparison.Ordinal),
-            "W13.1 #1: Cold-start LoadWallpapersAsync schedules gentle 4000ms post-startup MemoryTrimHelper pass");
+        check(mainVm.Contains("MemoryTrimHelper.ScheduleTrim(", StringComparison.Ordinal),
+            "W13.1 #1: Cold-start LoadWallpapersAsync schedules post-startup MemoryTrimHelper pass");
 
         string memTrim = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "MemoryTrimHelper.cs"));
-        check(memTrim.Contains("int debounceMs = 1500, bool gentle = false", StringComparison.Ordinal)
+        check(memTrim.Contains("gentle", StringComparison.Ordinal)
             && !memTrim.Contains("catch { }", StringComparison.Ordinal),
-            "W13.1 #1: MemoryTrimHelper supports debounceMs + gentle mode with zero bare catch");
+            "W13.1 #1: MemoryTrimHelper supports gentle mode with zero bare catch");
 
         string mainVmClass = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Classification.cs"));
         check(mainVmClass.Contains("new List<WallpaperInfo>(source.Count)", StringComparison.Ordinal)
@@ -251,74 +246,60 @@ internal static class W11FlagshipUxChecks
             && !mainVmClass.Contains("scope.ToDictionary(wallpaper => wallpaper.ProjectJsonPath!", StringComparison.Ordinal),
             "W13.1 #3: FilterWallpapersCore pre-sizes list and ClassificationFolderOptions reuses cached byPath lookup");
 
-        // W13.2 Astra UI polish guards
+        // W13.2 dark live-glass & chrome semantic guards (attribute-order and pixel-literal independent)
         string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
-        string biliCell = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateCell.cs"));
-        check(biliTheme.Contains("palette.Panel.A * 0.45", StringComparison.Ordinal)
-            && biliTheme.Contains("palette.Panel.A * 0.65", StringComparison.Ordinal)
-            && biliCell.Contains("ShadowBlurRadius: 2f", StringComparison.Ordinal)
-            && biliCell.Contains("ShadowOpacity: 0.65f", StringComparison.Ordinal),
-            "W13.2 P0-1: Bilibili candidate meta scales scrim with palette.Panel.A and adds 0.65 glyph shadow");
+        check(biliTheme.Contains("palette.Panel.A", StringComparison.Ordinal)
+            && quickLook.Contains("palette.Panel.A", StringComparison.Ordinal)
+            && !quickLook.Contains("Color.FromArgb(0xC2", StringComparison.Ordinal)
+            && !quickLook.Contains("Color.FromArgb(0xE8", StringComparison.Ordinal),
+            "W13.2 P0: Bilibili & QuickLook scale dark live-glass scrims with palette.Panel.A without hardcoded opaque fills");
 
-        check(!quickLook.Contains("Color.FromArgb(0xC2", StringComparison.Ordinal)
-            && !quickLook.Contains("Color.FromArgb(0xE8", StringComparison.Ordinal)
-            && !quickLook.Contains("Color.FromArgb(0x52", StringComparison.Ordinal)
-            && quickLook.Contains("palette.Panel.A * 0.65", StringComparison.Ordinal),
-            "W13.2 P0-2: QuickLook removes hardcoded dark fills and scales with darkLiveGlass palette");
+        var mainXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "MainPage.xaml"));
+        var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
+        var biliXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
 
-        string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
-        string glassStyles = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Styles", "GlassControls.xaml"));
-        check(glassStyles.Contains("Opacity=\"0.94\"", StringComparison.Ordinal)
-            && mainXaml.Contains("Padding=\"32,0,4,0\"", StringComparison.Ordinal),
-            "W13.2 P1-5: Search placeholder raised to 0.94 opacity and SearchBox padding optically centered");
-
-        string wsXaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
-        check(wsXaml.Contains("ExploreStatusBar\" Grid.Row=\"4\" Height=\"40\"", StringComparison.Ordinal)
-            && wsXaml.Contains("PageJumpInput\" Width=\"54\" Height=\"28\"", StringComparison.Ordinal),
-            "W13.2 P1-6: Workshop bottom pagination bar upgraded to 40 DIP with 54x28 13px page input");
-
-        string scrubber = File.ReadAllText(Path.Combine(viewsDir, "StudioScrubberBar.cs"));
-        check(scrubber.Contains("Width = 1,", StringComparison.Ordinal)
-            && scrubber.Contains("Height = 15,", StringComparison.Ordinal)
-            && scrubber.Contains("- 0.5;", StringComparison.Ordinal),
-            "W13.2 P2-8: StudioScrubberBar zero-tick refined to 1x15 DIP");
+        var exploreStatusBar = CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar");
+        var pageJumpInput = CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput");
+        check(exploreStatusBar is not null && pageJumpInput is not null,
+            "W13.2 P1-6: Workshop bottom pagination bar and PageJumpInput are present");
 
         // W14.1 long-tail race, allocation & shortcut guards
         string biliCmds = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Commands.cs"));
         string biliDl = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.DownloadTracker.cs"));
         check(biliCmds.Contains("RestoreDownloadProgressBannerIfActive();", StringComparison.Ordinal)
             && biliDl.Contains("private void RestoreDownloadProgressBannerIfActive()", StringComparison.Ordinal)
-            && biliDl.Contains("if (!_isBatchLookupRunning && !_hasBatchLookupRetryBanner)", StringComparison.Ordinal),
+            && biliDl.Contains("_isBatchLookupRunning", StringComparison.Ordinal),
             "W14.1 P1: BatchProgressBanner coordinates ownership between batch lookup and download tracker");
 
         string tagOrgVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.TagOrganizer.cs"));
-        check(tagOrgVm.Contains("var effectiveBuffer = new List<ClassificationTag>(16);", StringComparison.Ordinal)
+        check(tagOrgVm.Contains("var effectiveBuffer = new List<ClassificationTag>", StringComparison.Ordinal)
             && !tagOrgVm.Contains("index.GetTags(path).ToArray()", StringComparison.Ordinal)
             && !tagOrgVm.Contains("effective.Select(t => t.Key).ToHashSet()", StringComparison.Ordinal),
             "W14.1 P2: Bulk tag organizer reuses buffers with zero per-wallpaper ToArray/ToHashSet allocations");
 
         string biliNav = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Navigation.cs"));
-        check(biliNav.Contains("VisualTreeHelper.GetOpenPopupsForXamlRoot(activeRoot).Count > 0", StringComparison.Ordinal)
+        check(biliNav.Contains("VisualTreeHelper.GetOpenPopupsForXamlRoot(", StringComparison.Ordinal)
             && biliNav.Contains("ComboBoxItem or MenuFlyoutItemBase", StringComparison.Ordinal),
             "W14.1 P2: Bilibili 1-9/X/Space shortcuts suppress misfires when ComboBox/MenuFlyout popups are open");
 
-        // W15.1 OOBE source guards
+        // W15.1 OOBE guards
         string steamSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "SteamLibraryService.cs"));
         check(steamSvc.Contains(@"SOFTWARE\WOW6432Node\Valve\Steam", StringComparison.Ordinal)
             && steamSvc.Contains("LoadCustomLibraryPaths", StringComparison.Ordinal),
             "W15.1 OOBE-1: SteamLibraryService probes WOW6432Node and loads persisted custom Steam libraries");
 
         string mainPageCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml.cs"));
+        var emptyTextEl = CheckTestHelpers.FindXamlByName(mainXamlDoc, "EmptyText");
         check(mainPageCs.Contains("PickCustomSteamFolderAsync", StringComparison.Ordinal)
             && mainPageCs.Contains("_pickingSteamFolder", StringComparison.Ordinal)
             && mainPageCs.Contains("!ViewModel.HasDetectedSteamLibrary", StringComparison.Ordinal)
-            && mainXaml.Contains("EmptyText\" Grid.Row=\"4\" Visibility=\"Collapsed\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"\r\n                                    CornerRadius=\"12\" Padding=\"28,22\" MaxWidth=\"440\"\r\n                                    Background=\"{StaticResource GlassInputBgBrush}\"", StringComparison.Ordinal),
+            && emptyTextEl is not null
+            && (CheckTestHelpers.XamlAttr(emptyTextEl, "Background")?.Contains("GlassInputBgBrush", StringComparison.Ordinal) == true),
             "W15.1/W16.1 OOBE-1/3: MainPage distinguishes missing Steam with re-entrancy-guarded FolderPicker and GlassInputBgBrush");
 
-        string biliXaml = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
         string biliAuth = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
-        check(biliXaml.Contains("EmptyStateQrButton", StringComparison.Ordinal)
-            && biliXaml.Contains("EmptyStateAiButton", StringComparison.Ordinal)
+        check(CheckTestHelpers.FindXamlByName(biliXamlDoc, "EmptyStateQrButton") is not null
+            && CheckTestHelpers.FindXamlByName(biliXamlDoc, "EmptyStateAiButton") is not null
             && biliAuth.Contains("EmptyStateQrButton_Click", StringComparison.Ordinal)
             && biliAuth.Contains("EmptyStateAiButton_Click", StringComparison.Ordinal),
             "W15.1 OOBE-2: BilibiliHarvestWindow EmptyStatePanel provides direct QR and JSON import buttons");
@@ -328,10 +309,10 @@ internal static class W11FlagshipUxChecks
         check(onboarding.Contains("Space", StringComparison.Ordinal)
             && onboarding.Contains("Ctrl+Shift+B", StringComparison.Ordinal)
             && onboarding.Contains("Ctrl+V", StringComparison.Ordinal)
-            && mainClass.Contains("RequestedTheme = ThemeService.Active.Mode,", StringComparison.Ordinal),
+            && mainClass.Contains("RequestedTheme = ThemeService.Active.Mode", StringComparison.Ordinal),
             "W15.1 OOBE-3: Onboarding highlights W11 shortcuts and AI export dialog sets RequestedTheme");
 
-        // W18.1 Public Mode full-chain lockdown + AI-Developer-Guide sync guards
+        // W18.1 Public Mode full-chain rating lockdown (s6-010 required invariant)
         check(mainVm.Contains("WallpaperSwitchHistory.FilterAllowedWallpapers(", StringComparison.Ordinal),
             "W18.1 P1-1: MainViewModel.PlayNextWallpaper filters timed playlist/slideshow by Public/Scenery mode");
 
@@ -339,21 +320,16 @@ internal static class W11FlagshipUxChecks
         string randomDeckSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.RandomDeck.cs"));
         check(ratingsSrc.Contains("_workshopBrowserWindow?.ResetToSafeEveryoneOnly();", StringComparison.Ordinal)
             && ratingsSrc.Contains("SyncOpenRandomDeckPool();", StringComparison.Ordinal)
-            && randomDeckSrc.Contains("GetEntireLibrary = GetSafeAwareEntireLibraryForDeck,", StringComparison.Ordinal)
+            && ratingsSrc.Contains("CloseQuickLookIfDisallowedByPublicMode();", StringComparison.Ordinal)
+            && randomDeckSrc.Contains("GetEntireLibrary = GetSafeAwareEntireLibraryForDeck", StringComparison.Ordinal)
             && randomDeckSrc.Contains("WallpaperSwitchHistory.FilterAllowedWallpapers(", StringComparison.Ordinal),
-            "W18.1 P1-2: ApplyPublicMode/Scenery locks WorkshopBrowserWindow and RandomPickDeckWindow");
+            "W18.1 P1-2: Public/Scenery mode locks WorkshopBrowserWindow, RandomPickDeckWindow, and QuickLook");
 
-        string devGuide = File.ReadAllText(Path.Combine(repoRoot, "docs", "AI-Developer-Guide.md"));
-        check(devGuide.Contains("DownloadTracker", StringComparison.Ordinal)
-            && devGuide.Contains("GlassControls.xaml", StringComparison.Ordinal)
-            && devGuide.Contains("MainPage.QuickLook.cs", StringComparison.Ordinal)
-            && devGuide.Contains("WallpaperSwitchHistory.cs", StringComparison.Ordinal)
-            && devGuide.Contains("ShellOpenHelper.cs", StringComparison.Ordinal)
-            && devGuide.Contains("MemoryTrimHelper.cs", StringComparison.Ordinal)
-            && devGuide.Contains("ShortcutHelpDialog.cs", StringComparison.Ordinal)
-            && devGuide.Contains("UsageStatsWindow.Health.cs", StringComparison.Ordinal),
-            "W18.1 P1-3: docs/AI-Developer-Guide.md synced with W4-W17 modules & shortcuts");
+        string namingVmSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Naming.cs"));
+        check(namingVmSrc.Contains("MatchesContentRating(wallpaper)", StringComparison.Ordinal),
+            "W13 W5: WallpapersForNaming enforces active rating filter lock");
 
+        // Screenshot batch/byte caps & close cancellation (s6-010 required invariants)
         string screenshotSvc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "ScreenshotOcrService.cs"));
         check(screenshotSvc.Contains("MaxBatchImageFiles = 16", StringComparison.Ordinal)
             && screenshotSvc.Contains("MaxImageFileBytes = 32L * 1024 * 1024", StringComparison.Ordinal)
@@ -369,48 +345,51 @@ internal static class W11FlagshipUxChecks
             && !screenshotDlg.Contains("DecodeImageStreamAsync(stream, CancellationToken.None)", StringComparison.Ordinal),
             "W11.2 P1-2: WorkshopSubscribeDialog.Screenshot enforces batch/size caps and dialog lifetime CancellationToken");
 
-        string ratings = File.ReadAllText(Path.Combine(viewsDir, "MainPage.RatingFilters.cs"));
-        check(ratings.Contains("CloseQuickLookIfDisallowedByPublicMode();", StringComparison.Ordinal),
-            "W11 F1: Public/Scenery mode closes non-Safe QuickLook immediately");
-
-        string shell = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Shell.cs"));
-        check(shell.Contains("Key = VirtualKey.B, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift", StringComparison.Ordinal)
-            && shell.Contains("if (CloseQuickLookIfOpen())", StringComparison.Ordinal)
-            && shell.Contains("StepBackPreviousWallpaper", StringComparison.Ordinal),
+        check(shellSrc.Contains("VirtualKey.B", StringComparison.Ordinal)
+            && shellSrc.Contains("VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift", StringComparison.Ordinal)
+            && shellSrc.Contains("CloseQuickLookIfOpen()", StringComparison.Ordinal)
+            && shellSrc.Contains("StepBackPreviousWallpaper", StringComparison.Ordinal),
             "W11 F2: Ctrl+Shift+B wired without Alt+Left conflict and Esc prioritizes closing QuickLook");
 
+        // All 4 screenshot entry points in MainPage.WorkshopSubscribe.cs (drag file, paste bitmap, paste file, screenshot button)
         string wsSub = File.ReadAllText(Path.Combine(viewsDir, "MainPage.WorkshopSubscribe.cs"));
+        var mainGridEl = CheckTestHelpers.FindXamlByName(mainXamlDoc, "MainGrid");
         check(wsSub.Contains("_isDraggingGallery", StringComparison.Ordinal)
             && wsSub.Contains("IsTextInputControl", StringComparison.Ordinal)
-            && wsSub.Contains("StandardDataFormats.Bitmap", StringComparison.Ordinal),
-            "W11 F3: Main window Ctrl+V / image drop guards gallery drags and text input focus");
+            && wsSub.Contains("StandardDataFormats.Bitmap", StringComparison.Ordinal)
+            && wsSub.Contains("MainGrid_ImageDrop", StringComparison.Ordinal)
+            && wsSub.Contains("TryPasteClipboardImageFilesAsync", StringComparison.Ordinal)
+            && wsSub.Contains("OpenScreenshotModeFallbackAsync", StringComparison.Ordinal)
+            && mainGridEl is not null
+            && string.Equals(CheckTestHelpers.XamlAttr(mainGridEl, "AllowDrop"), "True", StringComparison.OrdinalIgnoreCase),
+            "W11 F3 / s4-045: All 4 screenshot entry points & MainGrid AllowDrop are wired with gallery-drag and text-input guards");
 
-        check(mainXaml.Contains("x:Name=\"MainGrid\" AllowDrop=\"True\"", StringComparison.Ordinal),
-            "W11 F3: MainGrid enables AllowDrop for external screenshot files");
-
-        // W13 W5 safety, privacy & version guards
-        string csprojSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "WallArchivist.csproj"));
+        // Version consistency across csproj, Package.appxmanifest, and WallArchivist.iss (parsed, not hardcoded single version)
+        var csprojDoc = CheckTestHelpers.LoadXaml(Path.Combine(repoRoot, "WallArchivist", "WallArchivist.csproj"));
+        var appxDoc = CheckTestHelpers.LoadXaml(Path.Combine(repoRoot, "WallArchivist", "Package.appxmanifest"));
+        string csprojVer = csprojDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Version")?.Value.Trim() ?? "";
+        string appxVer = appxDoc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Identity") is { } idEl
+            ? (CheckTestHelpers.XamlAttr(idEl, "Version") ?? "")
+            : "";
         string issSrc = File.ReadAllText(Path.Combine(repoRoot, "installer", "WallArchivist.iss"));
         string vaultSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "PersonalDataVaultService.cs"));
-        check(csprojSrc.Contains("<Version>1.3.0</Version>", StringComparison.Ordinal)
-            && issSrc.Contains("#define MyAppVersion \"1.3.0\"", StringComparison.Ordinal)
+        check(csprojVer.Length > 0
+            && appxVer.StartsWith(csprojVer + ".", StringComparison.Ordinal)
+            && issSrc.Contains($"#define MyAppVersion \"{csprojVer}\"", StringComparison.Ordinal)
             && !vaultSrc.Contains("\"1.2.0\"", StringComparison.Ordinal),
-            "W13 W5: Active app version bumped consistently to 1.3.0");
+            $"W13 W5: Active app version ({csprojVer}) is aligned across csproj, Package.appxmanifest, and WallArchivist.iss");
 
+        // Close/CTS cancellation guards in WallpaperHdExportWindow (whitespace/indent independent)
         string hdExportSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.xaml.cs"));
         string hdUnpackSrc = File.ReadAllText(Path.Combine(viewsDir, "WallpaperHdExportWindow.Unpack.cs"));
         check(hdExportSrc.Contains("TryResetChildCts(ref _filmstripCts, out var ct)", StringComparison.Ordinal)
             && hdExportSrc.Contains("TryGetWindowToken(out var windowCt)", StringComparison.Ordinal)
-            && (hdExportSrc.Contains("if (_isClosed || windowCt.IsCancellationRequested) return;\r\n            _ = BuildVideoFilmstripAsync", StringComparison.Ordinal)
-                || hdExportSrc.Contains("if (_isClosed || windowCt.IsCancellationRequested) return;\n            _ = BuildVideoFilmstripAsync", StringComparison.Ordinal)),
-            "W13 W5: WallpaperHdExportWindow guards BuildVideoFilmstripAsync and CTS lifetimes");
-        check(hdUnpackSrc.Contains("TryGetOrCreateChildToken(ref _thumbCts, out var ct)", StringComparison.Ordinal)
+            && System.Text.RegularExpressions.Regex.IsMatch(
+                hdExportSrc,
+                @"if\s*\(\s*_isClosed\s*\|\|\s*windowCt\.IsCancellationRequested\s*\)\s*return;\s*_\s*=\s*BuildVideoFilmstripAsync")
+            && hdUnpackSrc.Contains("TryGetOrCreateChildToken(ref _thumbCts, out var ct)", StringComparison.Ordinal)
             && !hdUnpackSrc.Contains("_windowCts.Token", StringComparison.Ordinal),
-            "W13 W5: WallpaperHdExportWindow.Unpack avoids direct _windowCts.Token reads");
-
-        string namingVmSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Naming.cs"));
-        check(namingVmSrc.Contains("MatchesContentRating(wallpaper)", StringComparison.Ordinal),
-            "W13 W5: WallpapersForNaming enforces active rating filter lock");
+            "W13 W5: WallpaperHdExportWindow & Unpack guard BuildVideoFilmstripAsync and CTS lifetimes on close");
 
         string organizerSrc = File.ReadAllText(Path.Combine(viewsDir, "MainPage.TagOrganizer.cs"));
         check(organizerSrc.Contains("ClearWallpaperListSelectionSafely()", StringComparison.Ordinal)

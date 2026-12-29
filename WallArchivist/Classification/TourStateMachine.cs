@@ -773,37 +773,6 @@ internal static class InteractiveTourState
         }
     }
 
-    public static bool ResetTourSeen(string profileDirectory, string? tourId = null)
-    {
-        if (string.IsNullOrWhiteSpace(profileDirectory))
-            return false;
-
-        string path = Path.Combine(profileDirectory, FileName);
-        if (!File.Exists(path)) return true;
-
-        try
-        {
-            if (string.IsNullOrWhiteSpace(tourId))
-            {
-                File.Delete(path);
-                return true;
-            }
-
-            var seen = ReadSeenMap(profileDirectory);
-            if (!seen.Remove(tourId.Trim()))
-                return true;
-
-            var record = new InteractiveTourStateRecord(CurrentVersion, seen);
-            string json = JsonSerializer.Serialize(record, ClassificationJsonContext.WebIndented.InteractiveTourStateRecord);
-            ClassificationStore.WriteAtomic(path, json);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     private static Dictionary<string, DateTimeOffset> ReadSeenMap(string profileDirectory)
     {
         var result = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);

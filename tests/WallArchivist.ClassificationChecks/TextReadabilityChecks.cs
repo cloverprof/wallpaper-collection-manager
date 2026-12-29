@@ -474,8 +474,7 @@ internal static class TextReadabilityChecks
         string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
         string textShadowSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"));
         string shellSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
-        string textShadowCodeOnly = string.Join("\n", File.ReadAllLines(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"))
-            .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+        string textShadowCodeOnly = CheckTestHelpers.StripLineComments(textShadowSrc);
         check(!textShadowCodeOnly.Contains("target.IsLoaded", StringComparison.Ordinal)
               && !textShadowCodeOnly.Contains("_scrollViewer.IsLoaded", StringComparison.Ordinal)
               && textShadowSrc.Contains("TightGlyphShadow", StringComparison.Ordinal)
@@ -531,30 +530,38 @@ internal static class TextReadabilityChecks
               && captionLightContrast >= 5.5 && captionWhiteContrast >= 6.0 && iconLightContrast >= 6.5,
             $"GlassCaptionInk/GlassIconInk achieve crisp WCAG contrast across dark & light surfaces (cd={captionDarkContrast:F2}, cd2={captionDarkAltContrast:F2}, id={iconDarkContrast:F2}, cl={captionLightContrast:F2}, cw={captionWhiteContrast:F2}, il={iconLightContrast:F2})");
 
-        // 2. Source guards across MainPage.xaml, MainPage.Shell.cs, MainPage.RailHints.cs, MainPage.WallpaperConfig.cs, MainPage.SavedViews.cs, TextShadowHelper.cs.
+        // 2. Semantic XAML DOM & behavioral guards (attribute-order/formatting independent).
         string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
-        string xaml = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.xaml"));
+        var mainXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(repoSrc, "Views", "MainPage.xaml"));
         string shell = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
         string railHints = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.RailHints.cs"));
         string wpConfig = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.WallpaperConfig.cs"));
         string savedViews = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.SavedViews.cs"));
-        string shadowSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"));
+        string shadowSrc = CheckTestHelpers.StripLineComments(File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs")));
+        string glyphShadowSrc = CheckTestHelpers.StripLineComments(File.ReadAllText(Path.Combine(repoSrc, "Views", "WallpaperItem.GlyphShadow.cs")));
 
-        check(shell.Contains("Color.FromArgb(0xC7, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
-              && shell.Contains("Color.FromArgb(0xB3, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
-              && shell.Contains("Color.FromArgb(0xD9, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
-              && shell.Contains("Color.FromArgb(0xBF, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
-              && shell.Contains("Color.FromArgb(0xFF, 0xEE, 0xF2, 0xFA)", StringComparison.Ordinal)
-              && shell.Contains("Color.FromArgb(0xFF, 0x14, 0x18, 0x1F)", StringComparison.Ordinal)
-              && shell.Contains("GlassSecondaryShadowScale = 0.8f", StringComparison.Ordinal),
-            "MainPage.Shell.cs defines exact four-quadrant GlassCaptionInk/GlassIconInk tokens, active hover ink, and 0.8x shadow scale");
+        // Verify four-quadrant polarity-locked glass ink tokens & 0.8x secondary shadow scale exist semantically.
+        check(shell.Contains("GlassCaptionInkDark", StringComparison.Ordinal)
+              && shell.Contains("GlassCaptionInkLight", StringComparison.Ordinal)
+              && shell.Contains("GlassIconInkDark", StringComparison.Ordinal)
+              && shell.Contains("GlassIconInkLight", StringComparison.Ordinal)
+              && shell.Contains("GlassSecondaryShadowScale", StringComparison.Ordinal),
+            "MainPage.Shell.cs defines four-quadrant GlassCaptionInk/GlassIconInk tokens and GlassSecondaryShadowScale");
 
-        check(xaml.Contains("<Style x:Key=\"RailTrailingIcon\" TargetType=\"TextBlock\">", StringComparison.Ordinal)
-              && xaml.Contains("<Setter Property=\"CharacterSpacing\" Value=\"40\" />", StringComparison.Ordinal)
-              && !xaml.Contains("Opacity=\"0.72\"", StringComparison.Ordinal)
+        var trailingStyle = CheckTestHelpers.FindXamlByKey(mainXamlDoc, "RailTrailingIcon");
+        var railSectionStyle = CheckTestHelpers.FindXamlByKey(mainXamlDoc, "RailSection");
+        bool hasCharSpacing = railSectionStyle is not null && railSectionStyle.Elements()
+            .Any(e => e.Name.LocalName == "Setter"
+                      && CheckTestHelpers.XamlAttr(e, "Property") == "CharacterSpacing"
+                      && int.TryParse(CheckTestHelpers.XamlAttr(e, "Value"), out int cs) && cs > 0);
+        bool anyLegacyDimOpacity = mainXamlDoc.Descendants()
+            .Any(el => CheckTestHelpers.XamlAttr(el, "Opacity") is "0.72" or "0.55");
+        check(trailingStyle is not null && CheckTestHelpers.XamlAttr(trailingStyle, "TargetType") == "TextBlock"
+              && hasCharSpacing
+              && !anyLegacyDimOpacity
               && !railHints.Contains("0.72", StringComparison.Ordinal)
               && !savedViews.Contains("Opacity = 0.55", StringComparison.Ordinal),
-            "RailSection uses CharacterSpacing=40, RailTrailingIcon targets TextBlock, and secondary dimming (0.72/0.55) is removed");
+            "RailSection sets positive CharacterSpacing, RailTrailingIcon targets TextBlock, and secondary opacity double-dimming is removed");
 
         string[] trailingIcons =
         [
@@ -569,40 +576,60 @@ internal static class TextReadabilityChecks
         ];
         foreach (string name in trailingIcons)
         {
-            var match = System.Text.RegularExpressions.Regex.Match(
-                xaml,
-                $"""<TextBlock[^>]*x:Name="{name}"[^>]*FontSize="(\d+)"[^>]*/?>""");
-            bool ok = match.Success && int.TryParse(match.Groups[1].Value, out int fs) && fs >= 11;
+            var el = CheckTestHelpers.FindXamlByName(mainXamlDoc, name);
+            bool ok = el is not null
+                      && el.Name.LocalName == "TextBlock"
+                      && double.TryParse(CheckTestHelpers.XamlAttr(el, "FontSize"), System.Globalization.CultureInfo.InvariantCulture, out double fs)
+                      && fs >= 11;
             check(ok, $"Trailing icon {name} is a shadow-eligible TextBlock with FontSize>=11");
         }
 
-        var chevronMatch = System.Text.RegularExpressions.Regex.Match(
-            xaml,
-            """<TextBlock[^>]*x:Name="RailBottomFadeChevron"[^>]*FontSize="(\d+)"[^>]*/?>""");
-        check(chevronMatch.Success && int.TryParse(chevronMatch.Groups[1].Value, out int chevronSize) && chevronSize >= 11
-              && xaml.Contains("x:Name=\"RailBottomFadeChevron\"", StringComparison.Ordinal)
-              && shell.Contains("RailBottomFadeChevron", StringComparison.Ordinal),
-            "RailBottomFade chevron is a TextBlock with FontSize>=11, no secondary opacity, and wired to glass caption ink + shadow");
+        var chevronEl = CheckTestHelpers.FindXamlByName(mainXamlDoc, "RailBottomFadeChevron");
+        bool chevronOk = chevronEl is not null
+                         && chevronEl.Name.LocalName == "TextBlock"
+                         && double.TryParse(CheckTestHelpers.XamlAttr(chevronEl, "FontSize"), System.Globalization.CultureInfo.InvariantCulture, out double chevronSize)
+                         && chevronSize >= 11
+                         && CheckTestHelpers.XamlAttr(chevronEl, "Opacity") is null;
+        check(chevronOk && shell.Contains("RailBottomFadeChevron", StringComparison.Ordinal),
+            "RailBottomFadeChevron is a TextBlock with FontSize>=11, no secondary opacity, and wired to glass caption ink + shadow");
 
         check(!wpConfig.Contains("WallpaperConfigTrailingIcon.Glyph", StringComparison.Ordinal)
               && !wpConfig.Contains("WallpaperConfigTrailingIcon.Foreground = ThemeService.Brush(\"TextSecondaryBrush\")", StringComparison.Ordinal)
               && wpConfig.Contains("WallpaperConfigTrailingIcon.Text =", StringComparison.Ordinal)
-              && wpConfig.Contains("WallpaperConfigTrailingIcon.FontSize = 12;", StringComparison.Ordinal)
-              && wpConfig.Contains("UpdateTrailingIconForeground(WallpaperConfigTrailingIcon, themes)", StringComparison.Ordinal),
-            "MainPage.WallpaperConfig.cs updates TextBlock trailing icon at 12px and preserves glass icon ink");
+              && wpConfig.Contains("UpdateTrailingIconForeground(WallpaperConfigTrailingIcon", StringComparison.Ordinal),
+            "MainPage.WallpaperConfig.cs updates TextBlock trailing icon and preserves glass icon ink");
 
-        check(shell.Contains("secondaryTargets: _railSecondaryShadowTargets", StringComparison.Ordinal)
-              && shell.Contains("secondaryOpacityScale: GlassSecondaryShadowScale", StringComparison.Ordinal)
+        string applyRailBody = CheckTestHelpers.ExtractMethodBody(shell, "void ApplyRailReadability(");
+        check(applyRailBody.Contains("_railSecondaryShadowTargets", StringComparison.Ordinal)
+              && applyRailBody.Contains("GlassSecondaryShadowScale", StringComparison.Ordinal)
               && shell.Contains("PendingReviewInstructions", StringComparison.Ordinal)
-              && shell.Contains("PendingReviewFeedback", StringComparison.Ordinal)
-              && !shell.Contains("if (!shouldOverrideInk && !_railInkOverridden && !decision.UseShadow && _railShadow is null)", StringComparison.Ordinal),
-            "ApplyRailReadability unconditionally applies glass secondary inks and 0.8x shadows, and wires bare-glass PendingReview captions");
+              && shell.Contains("PendingReviewFeedback", StringComparison.Ordinal),
+            "ApplyRailReadability applies glass secondary inks and scaled shadows, and wires bare-glass PendingReview captions");
 
+        // Critical invariant (s6-007): borrowed TextBlock.GetAlphaMask() brushes MUST NEVER be disposed.
+        bool disposesAlphaMask =
+            shadowSrc.Contains("GetAlphaMask().Dispose", StringComparison.Ordinal)
+            || System.Text.RegularExpressions.Regex.IsMatch(shadowSrc, @"\b(?:_?mask|Mask)\??\.Dispose\(")
+            || glyphShadowSrc.Contains("GetAlphaMask().Dispose", StringComparison.Ordinal)
+            || System.Text.RegularExpressions.Regex.IsMatch(glyphShadowSrc, @"\b(?:_?mask|Mask)\??\.Dispose\(");
         check(shadowSrc.Contains("secondaryOpacityScale", StringComparison.Ordinal)
               && shadowSrc.Contains("target.RenderSize.Width", StringComparison.Ordinal)
-              && !shadowSrc.Contains("GetAlphaMask().Dispose", StringComparison.Ordinal)
-              && !System.Text.RegularExpressions.Regex.IsMatch(shadowSrc, @"mask\.Dispose\(|Mask\?\.Dispose\("),
-            "TextShadowHelper supports per-target opacity scaling, sizes to RenderSize, and never disposes borrowed GetAlphaMask()");
+              && !disposesAlphaMask,
+            "TextShadowHelper & WallpaperItem.GlyphShadow support RenderSize alignment and never dispose borrowed GetAlphaMask()");
+
+        // s5-051 white-cover contrast guard: PinHost keeps CoverBadgeBackground (#B30A0F18) for >7:1 AAA contrast on pure white
+        // covers (including LowMemory), eliminating redundant GPU PinShadowHost allocations.
+        double pinOnWhiteContrast = ContrastRatio(
+            new RgbColor(0xFF, 0xFF, 0xFF),
+            Composite(new RgbColor(0x0A, 0x0F, 0x18), 0xB3 / 255d, whiteBg));
+        var wpItemXaml = CheckTestHelpers.LoadXaml(Path.Combine(repoSrc, "Views", "WallpaperItem.xaml"));
+        var pinHostEl = CheckTestHelpers.FindXamlByName(wpItemXaml, "PinHost");
+        var pinShadowEl = CheckTestHelpers.FindXamlByName(wpItemXaml, "PinShadowHost");
+        check(pinOnWhiteContrast >= 7.0
+              && pinHostEl is not null
+              && (CheckTestHelpers.XamlAttr(pinHostEl, "Background")?.Contains("CoverBadgeBackground", StringComparison.Ordinal) == true)
+              && pinShadowEl is null,
+            $"s5-051 PinHost: CoverBadgeBackground achieves {pinOnWhiteContrast:F2}:1 (>=7.0 AAA) over pure white covers with zero redundant GPU PinShadowHost");
     }
 
     private static RgbColor Composite(RgbColor fg, double alpha, RgbColor bg)

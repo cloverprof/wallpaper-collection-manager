@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Text.Json;
 using WallArchivist.Services;
 
@@ -7,6 +8,8 @@ internal static class SimilarWallpaperChecks
     private sealed record EvalImage(string Id, double Aspect, string BgraBase64);
     private sealed record EvalPair(string Category, string A, string B, bool ExpectedSimilar);
     private sealed record EvalDataset(EvalImage[] Images, EvalPair[] Pairs);
+    // Test-only legacy baseline (9x9 dHash + global RGB) isolated from production SimilarWallpaperMatcher (s2-024).
+    private sealed record LegacySignature(ulong Across, ulong Down, double Aspect, int Red, int Green, int Blue);
 
     public static void Run(Action<bool, string> check)
     {
@@ -27,6 +30,12 @@ internal static class SimilarWallpaperChecks
         var sigBright = Sign(brightA, W, H, 16.0 / 9.0);
         check(sigBright is not null && SimilarWallpaperMatcher.IsSimilar(sigA!, sigBright),
             "Brightness/contrast shift (+42 luma) still matches");
+        var legacyA = CreateLegacySignature(ResizeBilinear(sceneA, W, H, SimilarWallpaperMatcher.SampleSize, SimilarWallpaperMatcher.SampleSize),
+            SimilarWallpaperMatcher.SampleSize, SimilarWallpaperMatcher.SampleSize, 16.0 / 9.0);
+        var legacyBright = CreateLegacySignature(ResizeBilinear(brightA, W, H, SimilarWallpaperMatcher.SampleSize, SimilarWallpaperMatcher.SampleSize),
+            SimilarWallpaperMatcher.SampleSize, SimilarWallpaperMatcher.SampleSize, 16.0 / 9.0);
+        check(legacyA is not null && legacyBright is not null && IsLegacySimilar(legacyA, legacyA) && !IsLegacySimilar(legacyA, legacyBright),
+            "Test-only legacy A/B baseline matches identical scene and misses +42 brightness shift");
 
         // 3. 80% center zoom crop
         byte[] zoomA = CropBgra(sceneA, W, H, 0.10f, 0.10f, 0.80f, 0.80f, out int zW, out int zH);
@@ -284,14 +293,14 @@ internal static class SimilarWallpaperChecks
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidDataException("Invalid eval dataset");
 
-        var legacySigs = new Dictionary<string, SimilarWallpaperMatcher.LegacySignature?>(StringComparer.Ordinal);
+        var legacySigs = new Dictionary<string, LegacySignature?>(StringComparer.Ordinal);
         var tunedSigs = new Dictionary<string, WallpaperVisualSignature?>(StringComparer.Ordinal);
 
         foreach (var img in dataset.Images)
         {
             byte[] bgra = Convert.FromBase64String(img.BgraBase64);
             int s = SimilarWallpaperMatcher.SampleSize;
-            legacySigs[img.Id] = SimilarWallpaperMatcher.CreateLegacySignature(bgra, s, s, img.Aspect);
+            legacySigs[img.Id] = CreateLegacySignature(bgra, s, s, img.Aspect);
             tunedSigs[img.Id] = SimilarWallpaperMatcher.CreateSignature(bgra, s, s, img.Aspect);
         }
 
@@ -299,7 +308,7 @@ internal static class SimilarWallpaperChecks
         var legacyStats = Evaluate(dataset.Pairs, (a, b) =>
             legacySigs.TryGetValue(a, out var sa) && sa is not null
             && legacySigs.TryGetValue(b, out var sb) && sb is not null
-            && SimilarWallpaperMatcher.IsLegacySimilar(sa, sb));
+            && IsLegacySimilar(sa, sb));
         swLegacy.Stop();
 
         var swTuned = Stopwatch.StartNew();
@@ -471,6 +480,76 @@ internal static class SimilarWallpaperChecks
         for (int i = 3; i < dst.Length; i += 4) dst[i] = 255;
         Buffer.BlockCopy(src, 0, dst, barRows * w * 4, src.Length);
         return dst;
+    }
+
+    private static LegacySignature? CreateLegacySignature(byte[] bgraPixels, int width, int height, double aspect)
+    {
+        if (width <= 0 || height <= 0 || bgraPixels.Length != width * height * 4) return null;
+        const int g = 9;
+        const int samples = g * g;
+        Span<int> luminance = stackalloc int[samples];
+        int red = 0, green = 0, blue = 0, visible = 0;
+        int darkest = 255, lightest = 0;
+        for (int y = 0; y < g; y++)
+        {
+            for (int x = 0; x < g; x++)
+            {
+                SampleBilinearBgra(bgraPixels, width, height, (x + 0.5f) / g, (y + 0.5f) / g,
+                    out float rF, out float gF, out float bF, out float aF);
+                int alpha = (int)MathF.Round(aF);
+                int r = (int)MathF.Round(rF * alpha / 255f);
+                int gr = (int)MathF.Round(gF * alpha / 255f);
+                int b = (int)MathF.Round(bF * alpha / 255f);
+                int light = (r * 3 + gr * 6 + b) / 10;
+                int idx = y * g + x;
+                luminance[idx] = light;
+                darkest = Math.Min(darkest, light);
+                lightest = Math.Max(lightest, light);
+                red += r;
+                green += gr;
+                blue += b;
+                if (alpha > 32) visible++;
+            }
+        }
+        if (lightest - darkest < 17 || visible < samples / 4) return null;
+
+        ulong across = 0, down = 0;
+        for (int y = 0; y < g - 1; y++)
+            for (int x = 0; x < g - 1; x++)
+            {
+                int index = y * g + x;
+                int light = luminance[index];
+                across = (across << 1) | (light > luminance[index + 1] ? 1UL : 0UL);
+                down = (down << 1) | (light > luminance[index + g] ? 1UL : 0UL);
+            }
+        return new(across, down, aspect, red / samples, green / samples, blue / samples);
+    }
+
+    private static bool IsLegacySimilar(LegacySignature left, LegacySignature right) =>
+        Math.Max(left.Aspect, right.Aspect) <= Math.Min(left.Aspect, right.Aspect) * 1.25
+        && Math.Abs(left.Red - right.Red) + Math.Abs(left.Green - right.Green) + Math.Abs(left.Blue - right.Blue) <= 72
+        && BitOperations.PopCount(left.Across ^ right.Across) + BitOperations.PopCount(left.Down ^ right.Down) <= 13;
+
+    private static void SampleBilinearBgra(byte[] bgra, int w, int h, float u, float v,
+        out float r, out float g, out float b, out float a)
+    {
+        float fx = Math.Clamp(u * w - 0.5f, 0f, w - 1.0001f);
+        float fy = Math.Clamp(v * h - 0.5f, 0f, h - 1.0001f);
+        int x0 = (int)fx, y0 = (int)fy;
+        int x1 = Math.Min(x0 + 1, w - 1), y1 = Math.Min(y0 + 1, h - 1);
+        float tx = fx - x0, ty = fy - y0;
+        float w00 = (1f - tx) * (1f - ty);
+        float w10 = tx * (1f - ty);
+        float w01 = (1f - tx) * ty;
+        float w11 = tx * ty;
+        int i00 = (y0 * w + x0) * 4;
+        int i10 = (y0 * w + x1) * 4;
+        int i01 = (y1 * w + x0) * 4;
+        int i11 = (y1 * w + x1) * 4;
+        b = bgra[i00] * w00 + bgra[i10] * w10 + bgra[i01] * w01 + bgra[i11] * w11;
+        g = bgra[i00 + 1] * w00 + bgra[i10 + 1] * w10 + bgra[i01 + 1] * w01 + bgra[i11 + 1] * w11;
+        r = bgra[i00 + 2] * w00 + bgra[i10 + 2] * w10 + bgra[i01 + 2] * w01 + bgra[i11 + 2] * w11;
+        a = bgra[i00 + 3] * w00 + bgra[i10 + 3] * w10 + bgra[i01 + 3] * w01 + bgra[i11 + 3] * w11;
     }
 
     private static byte[] ResizeBilinear(byte[] src, int sw, int sh, int dw, int dh)

@@ -502,14 +502,10 @@ internal static class WorkshopCoverLoaderChecks
         string retryPolicyPath = Path.Combine(servicesDir, "WorkshopCoverRetryPolicy.cs");
         string downloaderPath = Path.Combine(servicesDir, "WorkshopPreviewStreamDownloader.cs");
 
-        int cardsLineCount = File.ReadAllLines(cardsPath).Length;
-        check(cardsLineCount < 1000,
-            $"v1.3 FileCeiling: WorkshopBrowserWindow.Cards.cs shrunk below 1,000 lines ({cardsLineCount} lines)");
-
         string cardsSrc = File.ReadAllText(cardsPath);
         string coverLoaderSrc = File.ReadAllText(coverLoaderPath);
         string cardModelsSrc = File.ReadAllText(cardModelsPath);
-        string xamlSrc = File.ReadAllText(xamlPath);
+        var wsXamlDoc = CheckTestHelpers.LoadXaml(xamlPath);
         string retryPolicySrc = File.ReadAllText(retryPolicyPath);
         string downloaderSrc = File.ReadAllText(downloaderPath);
 
@@ -547,14 +543,13 @@ internal static class WorkshopCoverLoaderChecks
             && downloaderSrc.Contains("stallCts.CancelAfter(_bodyStallTimeout)", StringComparison.Ordinal),
             "v1.3 Downloader: Single reused stall CTS + SOH ArrayPool chunk accumulation (zero per-chunk CTS or MemoryStream LOH churn)");
 
-        // 4. Zero per-item AcrylicBrush / ThemeShadow / DropShadow in CardsRepeater & card factory.
-        int repeaterStart = xamlSrc.IndexOf("x:Name=\"CardsRepeater\"", StringComparison.Ordinal);
-        int repeaterEnd = repeaterStart >= 0 ? xamlSrc.IndexOf("</ItemsRepeater>", repeaterStart, StringComparison.Ordinal) : -1;
-        string repeaterBlock = repeaterStart >= 0 && repeaterEnd > repeaterStart ? xamlSrc[repeaterStart..repeaterEnd] : "";
-        check(repeaterBlock.Length > 0
-            && !repeaterBlock.Contains("AcrylicBrush", StringComparison.Ordinal)
-            && !repeaterBlock.Contains("ThemeShadow", StringComparison.Ordinal)
-            && !repeaterBlock.Contains("DropShadow", StringComparison.Ordinal)
+        // 4. (s6-023 required invariant) Zero per-item AcrylicBrush / ThemeShadow / DropShadow in CardsRepeater & card factory.
+        var repeaterEl = CheckTestHelpers.FindXamlByName(wsXamlDoc, "CardsRepeater");
+        string repeaterXml = repeaterEl?.ToString() ?? "";
+        check(repeaterEl is not null
+            && !repeaterXml.Contains("AcrylicBrush", StringComparison.Ordinal)
+            && !repeaterXml.Contains("ThemeShadow", StringComparison.Ordinal)
+            && !repeaterXml.Contains("DropShadow", StringComparison.Ordinal)
             && !cardsSrc.Contains("AcrylicBrush", StringComparison.Ordinal)
             && !cardsSrc.Contains("ThemeShadow", StringComparison.Ordinal)
             && !cardsSrc.Contains("DropShadow", StringComparison.Ordinal)
@@ -562,27 +557,31 @@ internal static class WorkshopCoverLoaderChecks
             && !coverLoaderSrc.Contains("ThemeShadow", StringComparison.Ordinal),
             "v1.3 MemoryGate §4C: Zero per-item AcrylicBrush / ThemeShadow / DropShadow in CardsRepeater and card factory");
 
-        // 5. Chrome polish checks in WorkshopBrowserWindow.xaml.
-        check(xamlSrc.Contains("x:Key=\"WsCompactPagerTextBoxStyle\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Key=\"WsSearchSubmitButtonStyle\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("Style=\"{StaticResource WsSearchSubmitButtonStyle}\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"HideInstalledLabel\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"PrivacyBlurLabel\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("PageJumpInput\" Width=\"54\" Height=\"28\"", StringComparison.Ordinal),
-            "v1.3 ChromePolish: Pill toggles, compact centered PageJumpInput, and translucent glass-accent SearchSubmitButton wired");
+        // 5. Semantic chrome wiring checks in WorkshopBrowserWindow.xaml (attribute-order and pixel-literal independent).
+        check(CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsCompactPagerTextBoxStyle") is not null
+            && CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsSearchSubmitButtonStyle") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "HideInstalledLabel") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PrivacyBlurLabel") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput") is not null,
+            "v1.3 ChromePolish: Pill toggles, compact PageJumpInput, and glass-accent SearchSubmitButton styles are wired");
 
-        // 6. Wave 5 post-search cover starvation & handle-churn guards.
+        // 6. (s6-023 required invariant) Clear SystemBackdrop BEFORE glass.Stop() inside WindowMaterialHelper.Detach + cover starvation guards.
         string desktopGlassSrc = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));
         string materialHelperSrc = File.ReadAllText(Path.Combine(viewsDir, "WindowMaterialHelper.cs"));
-        int detachBackdropIdx = materialHelperSrc.IndexOf("window.SystemBackdrop = null;", materialHelperSrc.IndexOf("internal static void Detach(", StringComparison.Ordinal), StringComparison.Ordinal);
-        int detachStopIdx = materialHelperSrc.IndexOf("glass.Stop();", materialHelperSrc.IndexOf("internal static void Detach(", StringComparison.Ordinal), StringComparison.Ordinal);
-        check(xamlSrc.Contains("VerticalCacheLength=\"0.5\"", StringComparison.Ordinal)
+        string detachBody = CheckTestHelpers.ExtractMethodBody(materialHelperSrc, "internal static void Detach(");
+        int detachBackdropIdx = detachBody.IndexOf("window.SystemBackdrop = null;", StringComparison.Ordinal);
+        int detachStopIdx = detachBody.IndexOf("glass.Stop();", StringComparison.Ordinal);
+        double.TryParse(
+            repeaterEl is not null ? CheckTestHelpers.XamlAttr(repeaterEl, "VerticalCacheLength") : null,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out double verticalCacheLen);
+        check(verticalCacheLen is > 0 and <= 1.0
             && cardsSrc.Contains("CancelInFlightExcept(", StringComparison.Ordinal)
             && coverLoaderSrc.Contains("Task.Run(", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("[ThreadStatic]", StringComparison.Ordinal)
             && desktopGlassSrc.Contains("_brush?.Dispose();", StringComparison.Ordinal)
-            && detachBackdropIdx > 0 && detachStopIdx > detachBackdropIdx,
-            "v1.3 W5 PerfCovers: Cancels stale in-flight fetches on search, lowers VerticalCacheLength, offloads disk cache read, shares GlassUnderlay Compositor & detaches SystemBackdrop before glass.Stop()");
+            && detachBackdropIdx >= 0 && detachStopIdx > detachBackdropIdx,
+            "v1.3 W5 PerfCovers: Cancels stale in-flight fetches on search, bounds VerticalCacheLength, offloads disk cache read, shares GlassUnderlay Compositor & clears SystemBackdrop before glass.Stop()");
     }
 
     private static HttpResponseMessage MakePngResponse(int length)

@@ -332,11 +332,6 @@ internal static class TourStateMachineChecks
                 && InteractiveTourState.HasSeenTour(profile, "bilibili-harvest"),
                 "Multiple distinct tours coexist in tour.state.json");
 
-            check(InteractiveTourState.ResetTourSeen(profile, "bilibili-harvest")
-                && !InteractiveTourState.HasSeenTour(profile, "bilibili-harvest")
-                && InteractiveTourState.HasSeenTour(profile, InteractiveTourState.MainWindowTourId),
-                "Resetting one tour leaves other tours intact");
-
             // Corrupt JSON resilience
             File.WriteAllText(Path.Combine(profile, InteractiveTourState.FileName), "{broken");
             check(!InteractiveTourState.HasSeenTour(profile, InteractiveTourState.MainWindowTourId),

@@ -76,57 +76,6 @@ internal static class SimilarWallpaperMatcher
 {
     internal const int SampleSize = 32;
 
-    // Legacy baseline signature (9x9 dHash + global RGB) preserved for offline A/B benchmarking.
-    internal sealed record LegacySignature(ulong Across, ulong Down, double Aspect, int Red, int Green, int Blue);
-
-    internal static LegacySignature? CreateLegacySignature(byte[] bgraPixels, int width, int height, double aspect)
-    {
-        if (width <= 0 || height <= 0 || bgraPixels.Length != width * height * 4) return null;
-        const int g = 9;
-        const int samples = g * g;
-        Span<int> luminance = stackalloc int[samples];
-        int red = 0, green = 0, blue = 0, visible = 0;
-        int darkest = 255, lightest = 0;
-        for (int y = 0; y < g; y++)
-        {
-            for (int x = 0; x < g; x++)
-            {
-                SampleBilinearBgra(bgraPixels, width, height, (x + 0.5f) / g, (y + 0.5f) / g,
-                    out float rF, out float gF, out float bF, out float aF);
-                int alpha = (int)MathF.Round(aF);
-                int r = (int)MathF.Round(rF * alpha / 255f);
-                int gr = (int)MathF.Round(gF * alpha / 255f);
-                int b = (int)MathF.Round(bF * alpha / 255f);
-                int light = (r * 3 + gr * 6 + b) / 10;
-                int idx = y * g + x;
-                luminance[idx] = light;
-                darkest = Math.Min(darkest, light);
-                lightest = Math.Max(lightest, light);
-                red += r;
-                green += gr;
-                blue += b;
-                if (alpha > 32) visible++;
-            }
-        }
-        if (lightest - darkest < 17 || visible < samples / 4) return null;
-
-        ulong across = 0, down = 0;
-        for (int y = 0; y < g - 1; y++)
-            for (int x = 0; x < g - 1; x++)
-            {
-                int index = y * g + x;
-                int light = luminance[index];
-                across = (across << 1) | (light > luminance[index + 1] ? 1UL : 0UL);
-                down = (down << 1) | (light > luminance[index + g] ? 1UL : 0UL);
-            }
-        return new(across, down, aspect, red / samples, green / samples, blue / samples);
-    }
-
-    internal static bool IsLegacySimilar(LegacySignature left, LegacySignature right) =>
-        Math.Max(left.Aspect, right.Aspect) <= Math.Min(left.Aspect, right.Aspect) * 1.25
-        && Math.Abs(left.Red - right.Red) + Math.Abs(left.Green - right.Green) + Math.Abs(left.Blue - right.Blue) <= 72
-        && BitOperations.PopCount(left.Across ^ right.Across) + BitOperations.PopCount(left.Down ^ right.Down) <= 13;
-
     internal static WallpaperVisualSignature? CreateSignature(byte[] bgraPixels, int width, int height, double aspect)
     {
         if (width < 9 || height < 9 || aspect <= 0 || !double.IsFinite(aspect)

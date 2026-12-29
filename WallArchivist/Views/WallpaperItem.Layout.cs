@@ -323,7 +323,7 @@ public sealed partial class WallpaperItem
         bool revealHidden = _organizerDisplay is null && CardLayoutSpec.RevealsInfoOnlyOnHover(_currentInfoLayout) && !(_hovered || _focused);
         if (useSolid || revealHidden)
         {
-            ClearTextGlyphShadows();
+            ClearGlyphShadows();
             return;
         }
 
@@ -409,7 +409,7 @@ public sealed partial class WallpaperItem
         }
         else
         {
-            ClearTextGlyphShadows();
+            ClearGlyphShadows();
         }
     }
 
@@ -444,7 +444,7 @@ public sealed partial class WallpaperItem
             if (display is not null)
                 SyncOrganizerFooterGlyphShadow(ThemeService.Active.Current);
             else
-                ClearTextGlyphShadows();
+                ClearGlyphShadows();
         }
     }
 
@@ -562,7 +562,7 @@ public sealed partial class WallpaperItem
             }
             else
             {
-                ClearTextGlyphShadows();
+                ClearGlyphShadows();
             }
         }
     }
@@ -720,7 +720,7 @@ public sealed partial class WallpaperItem
         else
         {
             ClearFrostedBand();
-            ClearTextGlyphShadows();
+            ClearGlyphShadows();
             if (layoutGeometryChanged)
             {
                 int maxLines = CardLayoutSpec.ResolveTitleMaxLines(prefs.CardTitleLines);
@@ -767,30 +767,16 @@ public sealed partial class WallpaperItem
         _lastCardLayoutStamp = layoutStamp;
 
         UpdateMetadataRow(Cover);
-        UpdatePinBadge(prefs);
+        UpdatePinBadge();
         SyncHoverAndFocusVisuals(applyOverlayBrushes: false);
         if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
             ApplyOverlaySurfaceBrushes(prefs);
         if (CardLayoutSpec.UsesFrostedBand(_currentInfoLayout)) UpdateBandClip();
     }
 
-    private void UpdatePinBadge(AppearanceSettings prefs)
+    private void UpdatePinBadge()
     {
-        bool pinned = Entry?.IsPinned == true;
-        if (!pinned)
-        {
-            PinHost.Visibility = Visibility.Collapsed;
-            _pinShadow?.Dispose();
-            _pinShadow = null;
-            return;
-        }
-
-        PinHost.Visibility = Visibility.Visible;
-        PinGlyphText.Foreground = CleanTitleBrush;
-        float tight = CardLayoutSpec.GlyphShadowDefaultOpacity;
-        var mode = prefs.LowMemory ? GlyphShadowMode.DualMicroOffset : GlyphShadowMode.QuadDilatedDrop;
-        float drop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(tight) : 0f;
-        ApplyGlyphShadowSlot(ref _pinShadow, PinShadowHost, PinGlyphText, GlyphShadowBlackColor, tight, drop, mode);
+        PinHost.Visibility = Entry?.IsPinned == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateMetadataRow(WallpaperInfo? cover)

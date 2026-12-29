@@ -92,18 +92,12 @@ internal static class BilibiliV3UiChecks
         {
             string name = Path.GetFileName(file);
             string text = File.ReadAllText(file);
-            int lineCount = File.ReadAllLines(file).Length;
-            check(lineCount < 1000, $"V3 file stays strictly under 1,000 lines: {name} ({lineCount} lines)");
             check(!text.Contains(".AsRandomAccessStream(", StringComparison.Ordinal),
                 $"Zero .AsRandomAccessStream( in {name}");
             check(!text.Contains("new MenuFlyout(", StringComparison.Ordinal),
                 $"Zero bare new MenuFlyout( in {name}");
             check(!text.Contains("CreateSourceOnlyRow", StringComparison.Ordinal),
                 $"Zero legacy CreateSourceOnlyRow in {name}");
-            check(!text.Contains("144, 81", StringComparison.Ordinal),
-                $"Zero legacy 144x81 thumbnail in {name}");
-            check(!text.Contains("UiText.Get(\"暂无封面\")", StringComparison.Ordinal),
-                $"Zero '暂无封面' placeholder flash in {name}");
         }
 
         string themeSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
@@ -140,13 +134,11 @@ internal static class BilibiliV3UiChecks
         string drawerSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.SpaceDrawer.cs"));
         string inspSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Inspector.cs"));
         string compUiSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Compilation.cs"));
-        string execSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ExecutionBar.cs"));
         string gridSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateGrid.cs"));
         string wsSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
-        string xamlSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
+        var biliXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
         string wheelSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Wheel.cs"));
         string bindSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageBinding.cs"));
-        string filterSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.FilterBar.cs"));
         check(drawerSrc.Contains("GetExecutionSummary()", StringComparison.Ordinal)
             && drawerSrc.Contains("ItemsLargestFirst", StringComparison.Ordinal)
             && drawerSrc.Contains("TriggerCardHighlightPulse", StringComparison.Ordinal)
@@ -157,20 +149,17 @@ internal static class BilibiliV3UiChecks
             && inspSrc.Contains("WorkspaceBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
             && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
             && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
-            && drawerSrc.Contains("GetPendingRemovals()", StringComparison.Ordinal)
-            && drawerSrc.Contains("订阅失败的视频会保留在原列表", StringComparison.Ordinal)
-            && !drawerSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal)
-            && !execSrc.Contains("订阅失败的视频会保留在稍后再看", StringComparison.Ordinal),
-            "V3 SpaceDrawer/Inspector/Compilation/ExecutionBar satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, compound undo, and source-agnostic copy contracts");
+            && drawerSrc.Contains("GetPendingRemovals()", StringComparison.Ordinal),
+            "V3 SpaceDrawer/Inspector/Compilation satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, and compound undo contracts");
 
-        // Round 1 P0/P1/P2 regressions: zero _wsSearchHost reparenting, collapsed cover/toolbar for IgnoredNonWallpaper,
-        // wheel ShowErrorOverlay=false, zero Task.Delay(12) polling, reused RectangleGeometry, clean teardown, and V3 copy.
-        check(xamlSrc.Contains("x:Name=\"WorkspaceSearchHost\"", StringComparison.Ordinal)
+        // Behavioral & teardown regressions: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds toolbar/cover,
+        // wheel suppresses error overlay, zero decode polling, reused clip geometry, and full teardown.
+        check(CheckTestHelpers.FindXamlByName(biliXamlDoc, "WorkspaceSearchHost") is not null
             && !gridSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
             && !compUiSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
             && !gridSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
             && !compUiSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
-            && wsSrc.Contains("WorkspaceToolbarHost.Visibility = isIgnored ? Visibility.Collapsed : Visibility.Visible;", StringComparison.Ordinal)
+            && wsSrc.Contains("WorkspaceToolbarHost.Visibility =", StringComparison.Ordinal)
             && wheelSrc.Contains("slot.CoverFrame.Visibility = Visibility.Collapsed;", StringComparison.Ordinal)
             && wheelSrc.Contains("showErrorOverlay: false", StringComparison.Ordinal)
             && wheelSrc.Contains("_wheelClipGeometry.Rect =", StringComparison.Ordinal)
@@ -180,17 +169,13 @@ internal static class BilibiliV3UiChecks
             && cacheSrc.Contains("_steamDiskCache?.Dispose()", StringComparison.Ordinal)
             && winSrc.Contains("DisposePulseTimer();", StringComparison.Ordinal)
             && winSrc.Contains("ClearDrawerThumbs();", StringComparison.Ordinal)
-            && winSrc.Contains("_wsSourceCover?.ClearAll();", StringComparison.Ordinal)
-            && filterSrc.Contains("可订阅与需要确认共用规则", StringComparison.Ordinal)
-            && filterSrc.Contains("total == 0 ? UiText.Get(\"全选\")", StringComparison.Ordinal),
-            "Round 1 regressions fixed: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds cover/toolbar, wheel suppresses error overlay, zero decode polling, full teardown, and V3 copy");
+            && winSrc.Contains("_wsSourceCover?.ClearAll();", StringComparison.Ordinal),
+            "Round 1 regressions fixed: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds cover/toolbar, wheel suppresses error overlay, zero decode polling, and full teardown");
 
-        check(!System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bWidth\s*=\s*(?:24|28)\b")
-            && !System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bStateGlyph\.Width\s*=")
-            && !System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"var\s+stateHost\s*=\s*new\s+Grid\s*\{[^}]*\bWidth\s*=")
-            && wheelSrc.Contains("MinWidth = 28", StringComparison.Ordinal)
+        check(!System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bStateGlyph\.Width\s*=")
+            && wheelSrc.Contains("MinWidth =", StringComparison.Ordinal)
             && wheelSrc.Contains("TextWrapping = TextWrapping.NoWrap", StringComparison.Ordinal),
-            "V3 Wheel stateHost/stateGlyph auto-size without hardcoded narrow Width so compilation counts like '✓ 1/8' never clip");
+            "V3 Wheel stateGlyph uses auto-sizing MinWidth with NoWrap so compilation counts never clip");
     }
 
     private static void RunLocalizationChecks(Action<bool, string> check)

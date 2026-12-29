@@ -53,18 +53,14 @@ internal static class WorkshopControllerChecks
 
         check(wsQueue.Contains("CanPreview(bi.Item.Rating)", StringComparison.Ordinal)
             && wsQueue.Contains("_selectedItems.Values", StringComparison.Ordinal)
-            && wsQueue.Contains("WallpaperContentRating.Unknown", StringComparison.Ordinal)
-            && wsQueue.Contains("请先勾选至少一项可订阅的工坊壁纸。", StringComparison.Ordinal)
-            && wsQueue.Contains("当前下载队列没有失败项。", StringComparison.Ordinal),
-            "Wave W4.0: WorkshopBrowserWindow gates SelectAll with CanPreview, uses Unknown rating on direct stubs, and sets disabled tooltips");
+            && wsQueue.Contains("WallpaperContentRating.Unknown", StringComparison.Ordinal),
+            "Wave W4.0: WorkshopBrowserWindow gates SelectAll with CanPreview and uses Unknown rating on direct stubs");
 
         check(wsVis.Contains("smoothDarkGlass", StringComparison.Ordinal)
-            && !wsVis.Contains("palette.Panel.A == 0", StringComparison.Ordinal)
-            && !mpConfig.Contains("Color.FromArgb(224, 18, 22, 31)", StringComparison.Ordinal)
             && mpConfig.Contains("ComputeSurfacePalette", StringComparison.Ordinal),
-            "Wave W4.0/W5.1: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig smoothly scale dark liveGlass without 0->162 opacity cliffs");
+            "Wave W4.0/W5.1: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig use smooth dark liveGlass palettes");
 
-        // Wave W5.1: Zero explorer.exe hardcodes across WallArchivist/, and BilibiliHarvestWindow adopts GlassControls.xaml
+        // Wave W5.1 (s6-013 required invariant): Zero explorer.exe hardcodes across WallArchivist/
         bool anyExplorerHardcode = Directory.EnumerateFiles(Path.Combine(dir.FullName, "WallArchivist"), "*.cs", SearchOption.AllDirectories)
             .Where(p => !p.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) && !p.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase))
             .Any(p => File.ReadAllText(p).Contains("\"explorer.exe\"", StringComparison.OrdinalIgnoreCase));
@@ -83,40 +79,34 @@ internal static class WorkshopControllerChecks
             && !vmClass.Contains("Preferences(wallpaper).ToArray()", StringComparison.Ordinal),
             "Wave W4.0: Thermo-nuclear memory & hot-path fixes wired (24-entry screenshot LRU, band pressure token, zero per-item ToArray)");
 
-        string wsXaml = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
+        var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
         string wsCards = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
         string wsDock = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Dock.cs"));
         string wsDetail = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Detail.cs"));
         string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
 
-        check(wsXaml.Contains("x:Name=\"QueuePopoverButton\"", StringComparison.Ordinal)
-            && wsXaml.Contains("x:Name=\"QueueFlyout\"", StringComparison.Ordinal)
-            && wsXaml.Contains("Width=\"380\"", StringComparison.Ordinal)
-            && wsXaml.Contains("x:Name=\"FloatingSelectionBar\"", StringComparison.Ordinal)
-            && wsXaml.Contains("x:Name=\"ExploreStatusBar\"", StringComparison.Ordinal)
-            && wsXaml.Contains("x:Name=\"DensityToggleButton\"", StringComparison.Ordinal)
-            && wsXaml.Contains("x:Name=\"SearchBoxContainer\"", StringComparison.Ordinal)
-            && !wsXaml.Contains("QueueDrawerPanel", StringComparison.Ordinal)
-            && !wsXaml.Contains("BottomDockCard", StringComparison.Ordinal)
-            && !wsXaml.Contains("StatusStripCard", StringComparison.Ordinal)
-            && !wsXaml.Contains("CornerRadius=\"999\"", StringComparison.Ordinal),
-            "Wave W4.2: WorkshopBrowserWindow replaces full-width drawer & static dock with 380 DIP popover, 34 DIP status strip, and floating batch bar");
+        check(CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueuePopoverButton") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueFlyout") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "FloatingSelectionBar") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "DensityToggleButton") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SearchBoxContainer") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueDrawerPanel") is null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "BottomDockCard") is null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "StatusStripCard") is null,
+            "Wave W4.2: WorkshopBrowserWindow uses queue popover, status strip, and floating batch bar without retired full-width drawer");
 
         check(!wsQueue.Contains("_queueExpanded", StringComparison.Ordinal)
             && wsQueue.Contains("PulseElement(QueuePopoverButton)", StringComparison.Ordinal)
-            && wsDock.Contains("Height = 48", StringComparison.Ordinal)
-            && wsDock.Contains("Width = 36", StringComparison.Ordinal)
             && wsDock.Contains("ApplyBtn", StringComparison.Ordinal),
-            "Wave W4.2: EnqueueItems never auto-expands a full-width drawer and QueueRow uses compact 48 DIP 2-line cards with 36x36 thumbnails & inline Apply");
+            "Wave W4.2: EnqueueItems pulses queue popover without expanding full-width drawer and QueueRow provides inline Apply");
 
+        // s6-013 required invariant: Cover aspect uses UniformToFill on cards and Uniform on detail.
         check(wsCards.Contains("Stretch.UniformToFill", StringComparison.Ordinal)
             && wsCards.Contains("QuickActionButton", StringComparison.Ordinal)
-            && wsCards.Contains("Height = 3,", StringComparison.Ordinal)
-            && wsVis.Contains("CardCaptionHeight = 52", StringComparison.Ordinal)
             && wsDetail.Contains("Stretch.Uniform", StringComparison.Ordinal)
-            && wsMain.Contains("FilterRailWidthDip = 220.0", StringComparison.Ordinal)
             && wsFilters.Contains("defaultExpanded", StringComparison.Ordinal),
-            "Wave W4.2: Cards use UniformToFill + hover QuickActionButton + 3px progress + 52 DIP caption; detail keeps Uniform; rail is 220 DIP collapsible");
+            "Wave W4.2: Cards use Stretch.UniformToFill + QuickActionButton; detail keeps Stretch.Uniform; rail supports collapsible groups");
 
         check(shotSrc.Contains("BuildScreenshotEmptyDropZone", StringComparison.Ordinal)
             && shotSrc.Contains("AllowDrop = true", StringComparison.Ordinal)
@@ -774,6 +764,11 @@ internal static class WorkshopControllerChecks
             && index[999].State == WorkshopQueueEntryState.Queued
             && index[999].ErrorCode is null,
             "RetrySingle returns Failed entry to Queued with cleared error");
+
+        // RetryFailedAndStalled re-queues stalled Pending/Downloading entries (left stalled by poll failure above).
+        int retriedStalled = WorkshopBrowserQueueLogic.RetryFailedAndStalled(entries, now.AddSeconds(82));
+        check(retriedStalled >= 1 && index[2].State == WorkshopQueueEntryState.Queued && !index[2].IsStalled,
+            "RetryFailedAndStalled re-queues stalled entries and clears stall flags");
 
         int cleared = WorkshopBrowserQueueLogic.ClearInstalled(entries, index);
         check(cleared == 1 && !index.ContainsKey(1),

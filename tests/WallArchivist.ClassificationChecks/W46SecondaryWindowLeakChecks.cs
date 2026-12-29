@@ -184,11 +184,7 @@ internal static class W46SecondaryWindowLeakChecks
             && biliMainCs.Contains("existing.ShowAndRefresh();", StringComparison.Ordinal),
             "W46/W48B Bilibili: CandidateCardView disposes MetaShadowHelper and window uses HideForReuse + ForceClose");
 
-        int clearHideIdx = wsCardsCs.IndexOf("private void ClearCardsForHide()", StringComparison.Ordinal);
-        int disposeCardsIdx = wsCardsCs.IndexOf("private void DisposeCardsAndPreviewCache()", StringComparison.Ordinal);
-        string clearHideBody = clearHideIdx >= 0 && disposeCardsIdx > clearHideIdx
-            ? wsCardsCs[clearHideIdx..disposeCardsIdx]
-            : "";
+        string clearHideBody = CheckTestHelpers.ExtractMethodBody(wsCardsCs, "void ClearCardsForHide()");
         check(previewCacheCs.Contains("private CancellationTokenSource _cycleCts", StringComparison.Ordinal)
             && authorResolverCs.Contains("public void CancelPending()", StringComparison.Ordinal)
             && wsXamlCs.Contains("_authorResolver?.CancelPending();", StringComparison.Ordinal)
@@ -225,28 +221,33 @@ internal static class W46SecondaryWindowLeakChecks
 
         check(hdExporterCs.Contains("VideoDecodeGate", StringComparison.Ordinal)
             && hdExporterCs.Contains("\"-threads\"", StringComparison.Ordinal)
-            && (hdExporterCs.Contains(".GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame)\r\n            .AsTask(ct)", StringComparison.Ordinal)
-                || hdExporterCs.Contains(".GetThumbnailAsync(at, w, h, VideoFramePrecision.NearestFrame)\n            .AsTask(ct)", StringComparison.Ordinal)),
+            && System.Text.RegularExpressions.Regex.IsMatch(
+                hdExporterCs,
+                @"GetThumbnailAsync\([^)]*\)\s*\.AsTask\("),
             "v1.3 W6 HdExporter: Serializes video decodes via VideoDecodeGate, bounds ffmpeg threads, and cancels WinRT MediaComposition calls");
 
         check(memTrimCs.Contains("blocking: true, compacting: compactLoh", StringComparison.Ordinal)
-            && memTrimCs.Contains("await Task.Delay(3500, token)", StringComparison.Ordinal),
+            && System.Text.RegularExpressions.Regex.IsMatch(memTrimCs, @"Task\.Delay\([^)]*token"),
             "v1.3 W6 MemoryTrimHelper: Runs blocking Gen2/LOH compaction before SetProcessWorkingSetSizeEx plus cancelable settle trim");
 
         check(biliAuthCs.Contains("if (_isClosed || _isHidden) return;", StringComparison.Ordinal)
             && biliAuthCs.Contains("Interlocked.Increment(ref _qrRequestEpoch);", StringComparison.Ordinal)
             && statsCs.Contains("_trackedBitmapDetachers", StringComparison.Ordinal)
             && statsCs.Contains("_gifDecodeGate", StringComparison.Ordinal)
-            && statsCs.Contains("if (prevLight != _isLight || prevHc != _lastHighContrast)", StringComparison.Ordinal)
+            && statsCs.Contains("_lastHighContrast", StringComparison.Ordinal)
             && configWinCs.Contains("MemoryTrimHelper.RegisterWindowOpened();", StringComparison.Ordinal)
             && configWinCs.Contains("MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);", StringComparison.Ordinal)
             && configPanelCs.Contains("if (_disposed || _hidden) return;", StringComparison.Ordinal)
-            && tagOrgCs.Contains("MemoryTrimHelper.ScheduleTrim(compactLoh: false, debounceMs: 2500, gentle: true);", StringComparison.Ordinal),
+            && tagOrgCs.Contains("MemoryTrimHelper.ScheduleTrim(", StringComparison.Ordinal),
             "v1.3 W6 SoakHygiene: Stops hidden Bilibili QR polling, prevents UsageStats live-glass rebuild storm & detaches bitmaps, balances StudioV2 & TagOrganizer trim");
 
-        int gifGateDisposeCount = statsCs.Split("_gifDecodeGate.Dispose()", StringSplitOptions.None).Length - 1;
+        string statsCodeOnly = CheckTestHelpers.StripLineComments(statsCs);
+        string statsHideBody = CheckTestHelpers.ExtractMethodBody(statsCodeOnly, "void HideForReuse()");
+        int gifGateDisposeCount = statsCodeOnly.Split("_gifDecodeGate.Dispose()", StringSplitOptions.None).Length - 1;
         check(gifGateDisposeCount == 1
-            && statsCs.Contains("ObjectDisposedException", StringComparison.Ordinal),
-            "v1.3 W6 UsageStats: _gifDecodeGate is disposed only once in OnWindowClosed (never in HideForReuse or RenderActiveTab)");
+            && statsHideBody.Length > 0
+            && !statsHideBody.Contains("_gifDecodeGate.Dispose()", StringComparison.Ordinal)
+            && statsCodeOnly.Contains("ObjectDisposedException", StringComparison.Ordinal),
+            "v1.3 W6 UsageStats: _gifDecodeGate is disposed strictly once (never in HideForReuse) with ObjectDisposedException guard");
     }
 }

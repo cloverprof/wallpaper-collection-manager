@@ -1,3 +1,5 @@
+using System.Text;
+using System.Xml.Linq;
 using WallArchivist.Services;
 
 namespace WallArchivist.ClassificationChecks;
@@ -21,6 +23,93 @@ internal static class CheckTestHelpers
 
     public static string RequireRepoRoot() =>
         FindRepoRoot() ?? throw new DirectoryNotFoundException("Could not locate WallArchivist repository root.");
+
+    public static XDocument LoadXaml(string path) => XDocument.Load(path);
+
+    public static XElement? FindXamlByName(XDocument doc, string xName) =>
+        doc.Descendants().FirstOrDefault(el =>
+            string.Equals(XamlAttr(el, "Name"), xName, StringComparison.Ordinal));
+
+    public static XElement? FindXamlByKey(XDocument doc, string xKey) =>
+        doc.Descendants().FirstOrDefault(el =>
+            string.Equals(XamlAttr(el, "Key"), xKey, StringComparison.Ordinal));
+
+    public static string? XamlAttr(XElement element, string localName) =>
+        element.Attributes().FirstOrDefault(a =>
+            string.Equals(a.Name.LocalName, localName, StringComparison.Ordinal))?.Value;
+
+    public static string StripLineComments(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        using var reader = new StringReader(source);
+        while (reader.ReadLine() is { } line)
+        {
+            if (!line.TrimStart().StartsWith("//", StringComparison.Ordinal))
+                sb.AppendLine(line);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Extracts the brace-balanced body of a C# method matching <paramref name="signatureMarker"/>
+    /// regardless of declaration order, line endings, or indentation.
+    /// </summary>
+    public static string ExtractMethodBody(string source, string signatureMarker)
+    {
+        int start = source.IndexOf(signatureMarker, StringComparison.Ordinal);
+        if (start < 0) return "";
+        int openBrace = source.IndexOf('{', start);
+        if (openBrace < 0) return "";
+
+        int depth = 0;
+        bool inString = false;
+        bool inChar = false;
+        bool inLineComment = false;
+        bool inBlockComment = false;
+
+        for (int i = openBrace; i < source.Length; i++)
+        {
+            char c = source[i];
+            char next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+            if (inLineComment)
+            {
+                if (c == '\n') inLineComment = false;
+                continue;
+            }
+            if (inBlockComment)
+            {
+                if (c == '*' && next == '/') { inBlockComment = false; i++; }
+                continue;
+            }
+            if (inString)
+            {
+                if (c == '\\') { i++; continue; }
+                if (c == '"') inString = false;
+                continue;
+            }
+            if (inChar)
+            {
+                if (c == '\\') { i++; continue; }
+                if (c == '\'') inChar = false;
+                continue;
+            }
+
+            if (c == '/' && next == '/') { inLineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { inBlockComment = true; i++; continue; }
+            if (c == '"') { inString = true; continue; }
+            if (c == '\'') { inChar = true; continue; }
+
+            if (c == '{') depth++;
+            else if (c == '}')
+            {
+                depth--;
+                if (depth == 0)
+                    return source.Substring(openBrace, i - openBrace + 1);
+            }
+        }
+        return "";
+    }
 
     public static bool ThrowsInvalidData(Action action)
     {

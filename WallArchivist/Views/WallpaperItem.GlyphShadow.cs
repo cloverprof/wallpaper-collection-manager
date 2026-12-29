@@ -12,7 +12,6 @@ public sealed partial class WallpaperItem
     private GlyphShadowSlot? _titleShadow;
     private GlyphShadowSlot? _metaLeftShadow;
     private GlyphShadowSlot? _metaRightShadow;
-    private GlyphShadowSlot? _pinShadow;
 
     private enum GlyphShadowMode : byte
     {
@@ -363,7 +362,7 @@ public sealed partial class WallpaperItem
         slot.Apply(color, tightOpacity, dropOpacity, mode);
     }
 
-    private void ClearTextGlyphShadows()
+    internal void ClearGlyphShadows()
     {
         _titleShadow?.Dispose();
         _titleShadow = null;
@@ -373,18 +372,10 @@ public sealed partial class WallpaperItem
         _metaRightShadow = null;
     }
 
-    internal void ClearGlyphShadows()
-    {
-        ClearTextGlyphShadows();
-        _pinShadow?.Dispose();
-        _pinShadow = null;
-    }
-
     private void SyncGlyphShadowsAfterLoad()
     {
         if (!CanMutateVisuals) return;
         if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
             ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
-        UpdatePinBadge(ThemeService.Active.Current);
     }
 }
