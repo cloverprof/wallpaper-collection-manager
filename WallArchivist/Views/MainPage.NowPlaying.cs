@@ -1043,6 +1043,7 @@ public sealed partial class MainPage
             copyFeedback.Visibility = Visibility.Visible;
         }
 
+        var compactStyle = Application.Current.Resources.TryGetValue("GlassCompactButtonStyle", out object? cObj) ? cObj as Style : null;
         // Copy buttons
         var copyShareBtn = new Button
         {
@@ -1068,7 +1069,7 @@ public sealed partial class MainPage
                 }
             }
         };
-        if (ghostStyle is not null) copyShareBtn.Style = ghostStyle;
+        if ((compactStyle ?? ghostStyle) is { } copyShareStyle) copyShareBtn.Style = copyShareStyle;
         copyShareBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.TitleAndWorkshopId);
         root.Children.Add(copyShareBtn);
 
@@ -1088,7 +1089,7 @@ public sealed partial class MainPage
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = UiText.Get("仅复制壁纸名")
             };
-            if (ghostStyle is not null) copyTitleBtn.Style = ghostStyle;
+            if ((compactStyle ?? ghostStyle) is { } copyTitleStyle) copyTitleBtn.Style = copyTitleStyle;
             copyTitleBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.TitleOnly);
 
             var copyIdBtn = new Button
@@ -1101,7 +1102,7 @@ public sealed partial class MainPage
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Content = UiText.Get("仅复制工坊号")
             };
-            if (ghostStyle is not null) copyIdBtn.Style = ghostStyle;
+            if ((compactStyle ?? ghostStyle) is { } copyIdStyle) copyIdBtn.Style = copyIdStyle;
             copyIdBtn.Click += (_, _) => RunFlyoutCopy(WallpaperCopyKind.WorkshopIdOnly);
 
             Grid.SetColumn(copyTitleBtn, 0);

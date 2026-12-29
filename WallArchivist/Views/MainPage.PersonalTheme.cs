@@ -223,7 +223,7 @@ public sealed partial class MainPage
             var crop = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"],
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal, Spacing = 8,

@@ -26,6 +26,8 @@ public sealed partial class ToastNotificationWindow : Window
     private readonly SolidColorBrush _statusBrush = new();
     private SystemBackdrop? _backdrop;
     private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private TextShadowHelper? _textShadowHelper;
     private bool _closed;
     private bool _cleanedUp;
 
@@ -90,6 +92,16 @@ public sealed partial class ToastNotificationWindow : Window
             palette.IsTranslucent,
             palette.IsLight,
             ThemeService.Brush("BorderBrush"));
+        TopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
+            ref _topScrimBrush,
+            palette);
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            RootCard,
+            "ToastTextShadowHost",
+            readability,
+            [TitleText, MessageText]);
 
         var primary = WindowMaterialHelper.ToWinUiColor(palette.TextPrimary);
         if (_titleBrush.Color != primary)
@@ -147,6 +159,8 @@ public sealed partial class ToastNotificationWindow : Window
         RootCard.Loaded -= OnRootLoaded;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Closed -= OnClosed;
+        _textShadowHelper?.Clear();
+        _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         if (_current == this) _current = null;
     }

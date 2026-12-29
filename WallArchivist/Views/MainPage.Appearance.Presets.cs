@@ -796,10 +796,14 @@ public sealed partial class MainPage
             var ok = new Button
             {
                 Content = UiText.Get("保存"),
-                Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+                Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"],
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            var cancel = new Button { Content = UiText.Get("取消") };
+            var cancel = new Button
+            {
+                Content = UiText.Get("取消"),
+                Style = (Style)Application.Current.Resources["GlassCompactButtonStyle"]
+            };
             bool submitted = false;
             async Task SubmitAsync()
             {

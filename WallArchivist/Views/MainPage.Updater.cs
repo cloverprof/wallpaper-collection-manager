@@ -271,7 +271,7 @@ public sealed partial class MainPage
                 Content = UiText.Get("下载并更新"),
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? accentStyle) && accentStyle is Style style)
+            if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out object? accentStyle) && accentStyle is Style style)
                 oneClickUpdateBtn.Style = style;
 
             var quarkMirrorBtn = MakeGlassActionButton("\uE896", UiText.Get("夸克网盘高速镜像"));

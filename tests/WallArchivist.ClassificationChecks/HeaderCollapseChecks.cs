@@ -212,15 +212,13 @@ internal static class HeaderCollapseChecks
             "Collapsed header removes heavy hardcoded dark/light scrim slabs and opaque translucent overrides");
 
         check(!headerSrc.Contains("static readonly SolidColorBrush CollapsedTransparentSurfaceBrush", StringComparison.Ordinal)
-              && headerSrc.Contains("private SolidColorBrush? _collapsedTransparentSurfaceBrush;", StringComparison.Ordinal)
-              && headerSrc.Contains("_collapsedTransparentSurfaceBrush ??= new SolidColorBrush(Microsoft.UI.Colors.Transparent)", StringComparison.Ordinal)
-              && headerSrc.Contains("ComputeCollapsedSceneScrimAlpha(", StringComparison.Ordinal)
-              && headerSrc.Contains("CollapsedDarkExtremeSnowScrimAlpha = 0x59", StringComparison.Ordinal)
-              && headerSrc.Contains("CollapsedLightExtremeDarkScrimAlpha = 0x66", StringComparison.Ordinal)
-              && headerSrc.Contains("TextReadabilityMath.DarkModeBrightZoneMinLuma", StringComparison.Ordinal)
-              && (headerSrc.Contains("themes.Translucent\n                ? (_collapsedTransparentSurfaceBrush", StringComparison.Ordinal)
-                  || headerSrc.Contains("themes.Translucent\r\n                ? (_collapsedTransparentSurfaceBrush", StringComparison.Ordinal)),
-            "Collapsed header stays transparent on normal scenes and translucent chrome via lazy instance brush, with restrained CanvasColor veil only on extreme opposite-polarity banners");
+              && headerSrc.Contains("private LinearGradientBrush? _collapsedTopTitleScrimBrush;", StringComparison.Ordinal)
+              && headerSrc.Contains("CompactHeaderScrimOverhangPx = 20.0", StringComparison.Ordinal)
+              && headerSrc.Contains("CompactHeroFadeDurationMs = 140", StringComparison.Ordinal)
+              && headerSrc.Contains("SyncCompactHeroOpacity(", StringComparison.Ordinal)
+              && headerSrc.Contains("UpdateCollapsedTopTitleScrimBrush(", StringComparison.Ordinal)
+              && headerSrc.Contains("CompactDarkTopTitleScrimPeakAlpha = 148", StringComparison.Ordinal),
+            "Collapsed header cross-fades hero art to 0 (140ms CubicEase out) and applies top-down TopTitleScrim (alpha .58 -> 0) + 20px overhang via lazy instance brush");
 
         check(headerSrc.Contains("private void SyncCollapsedSkyShade(bool collapsed)", StringComparison.Ordinal)
               && headerSrc.Contains("if (collapsed && themes.IsLightAdaptiveSurface())", StringComparison.Ordinal)

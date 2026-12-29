@@ -76,7 +76,8 @@ public sealed partial class SimilarWallpapersWindow
             Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 2
+            MaxLines = 2,
+            IsTextSelectionEnabled = true
         };
         ToolTipService.SetToolTip(titleText, snapshot.DisplayName);
 
@@ -99,7 +100,7 @@ public sealed partial class SimilarWallpapersWindow
         // Structured spec comparison table with diff highlights
         var specsPanel = new StackPanel { Spacing = 4 };
         string sizeText = snapshot.DiskBytes > 0
-            ? WallpaperDiskSize.FormatCompact(snapshot.DiskBytes)
+            ? MetricFormat.Size(snapshot.DiskBytes).FullText
             : UiText.Get("大小未知");
         var sizeBadges = new List<(string Text, Brush Fg, Brush Bg)>();
         if (metrics.IsLargestSize)
@@ -150,7 +151,8 @@ public sealed partial class SimilarWallpapersWindow
                 Text = UiText.Format($"已引用：{summary}"),
                 FontSize = 12,
                 Foreground = _accentBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
             };
             ToolTipService.SetToolTip(refText, string.Join("\n", snapshot.References));
             refElement = refText;
@@ -160,7 +162,7 @@ public sealed partial class SimilarWallpapersWindow
         var keepOnlyButton = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 34,
+            Height = 32,
             CornerRadius = new CornerRadius(6),
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
@@ -169,12 +171,11 @@ public sealed partial class SimilarWallpapersWindow
         if (metrics.OtherUnsubscribableCount > 0)
         {
             string saved = metrics.EstimatedBytesSavedIfKeepThis > 0
-                ? $"（{UiText.Format($"可释放 {WallpaperDiskSize.FormatCompact(metrics.EstimatedBytesSavedIfKeepThis)}")}）"
+                ? $"（{UiText.Format($"可释放 {MetricFormat.Size(metrics.EstimatedBytesSavedIfKeepThis).FullText}")}）"
                 : "";
             keepOnlyButton.Content = UiText.Format($"仅保留此张，退订其余 {metrics.OtherUnsubscribableCount:N0} 张");
-            keepOnlyButton.Background = _accentBrush;
-            keepOnlyButton.Foreground = _accentInkBrush;
-            keepOnlyButton.BorderThickness = new Thickness(0);
+            if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out var primaryObj) && primaryObj is Style primaryStyle)
+                keepOnlyButton.Style = primaryStyle;
             ToolTipService.SetToolTip(keepOnlyButton, UiText.Format($"保留当前壁纸并退订本组其他 {metrics.OtherUnsubscribableCount:N0} 个工坊项") + saved);
             keepOnlyButton.Click += async (_, _) => await KeepOnlyMemberAsync(memberIndex);
         }
@@ -315,7 +316,7 @@ public sealed partial class SimilarWallpapersWindow
         string value,
         bool isDiff,
         IReadOnlyList<(string Text, Brush Fg, Brush Bg)> badges,
-        bool isSelectable = false)
+        bool isSelectable = true)
     {
         var labelText = new TextBlock
         {
@@ -335,6 +336,7 @@ public sealed partial class SimilarWallpapersWindow
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(valueText, FontNumeralAlignment.Tabular);
         ToolTipService.SetToolTip(valueText, value);
 
         var valueHost = new StackPanel

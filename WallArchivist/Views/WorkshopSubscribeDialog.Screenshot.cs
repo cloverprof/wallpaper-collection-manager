@@ -1205,15 +1205,20 @@ internal sealed partial class WorkshopSubscribeDialog
         };
         leftPanel.Children.Add(queryBox);
 
+        var compactBtnStyle = Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var cStyleObj) == true
+            ? cStyleObj as Style
+            : null;
         var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         var retryBtn = new Button
         {
             Content = UiText.Get("重搜"),
-            Padding = new Thickness(8, 3, 8, 3),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             IsEnabled = !_isBusy && !card.IsSkipped
         };
+        if (compactBtnStyle is not null) retryBtn.Style = compactBtnStyle;
         retryBtn.Click += async (_, _) => await RetrySingleScreenshotCardAsync(card);
         _screenshotRowControls.Add((retryBtn, !card.IsSkipped));
         leftActions.Children.Add(retryBtn);
@@ -1221,11 +1226,13 @@ internal sealed partial class WorkshopSubscribeDialog
         var skipBtn = new Button
         {
             Content = card.IsSkipped ? UiText.Get("恢复") : UiText.Get("跳过"),
-            Padding = new Thickness(8, 3, 8, 3),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             FontSize = 12,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             IsEnabled = !_isBusy
         };
+        if (compactBtnStyle is not null) skipBtn.Style = compactBtnStyle;
         skipBtn.Click += (_, _) =>
         {
             card.IsSkipped = !card.IsSkipped;
@@ -1241,9 +1248,11 @@ internal sealed partial class WorkshopSubscribeDialog
             var localBtn = new Button
             {
                 Content = UiText.Get("比对本地库"),
-                Padding = new Thickness(8, 3, 8, 3),
+                Height = 30,
+                Padding = new Thickness(12, 0, 12, 0),
                 FontSize = 12,
-                CornerRadius = new CornerRadius(5),
+                Style = compactBtnStyle,
+                CornerRadius = new CornerRadius(6),
                 IsEnabled = !_isBusy
             };
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));

@@ -8,6 +8,8 @@
     Title="">
 
     <Grid x:Name="RootGrid" Padding="20,18,20,18" CornerRadius="{StaticResource OverlayCornerRadius}" BorderThickness="1">
+        <Border x:Name="TopScrim" Height="36" Margin="-20,-18,-20,0" CornerRadius="10,10,0,0"
+                VerticalAlignment="Top" IsHitTestVisible="False" />
         <Grid x:Name="DialogBody">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -16,15 +18,15 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock x:Name="DialogTitle" TextWrapping="Wrap" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="15" FontWeight="SemiBold" Text="{StaticResource Text_Rename}" Margin="0,0,0,12" />
+            <TextBlock x:Name="DialogTitle" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextPrimaryBrush}" FontSize="15" FontWeight="SemiBold" Text="{StaticResource Text_Rename}" Margin="0,0,0,12" />
 
             <TextBox x:Name="InputBox" Style="{StaticResource GlassCompactTextBoxStyle}" CornerRadius="{StaticResource ControlCornerRadius}" Grid.Row="1" Height="34" Padding="10,0,10,0" Margin="0,0,0,6" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" />
 
-            <TextBlock x:Name="ErrorText" Grid.Row="2" FontSize="12" Foreground="{ThemeResource ErrorBrush}" MinHeight="18" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="ErrorText" Grid.Row="2" FontSize="12" IsTextSelectionEnabled="True" Foreground="{ThemeResource ErrorBrush}" MinHeight="18" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
 
             <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
-                <Button x:Name="CancelButton" Content="{StaticResource Text_Cancel}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" />
-                <Button x:Name="OkButton" Content="{StaticResource Text_Save}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" Style="{StaticResource AccentButtonStyle}" />
+                <Button x:Name="CancelButton" Style="{StaticResource GlassCompactButtonStyle}" Content="{StaticResource Text_Cancel}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" />
+                <Button x:Name="OkButton" Content="{StaticResource Text_Save}" CornerRadius="{StaticResource ControlCornerRadius}" MinWidth="80" Style="{StaticResource GlassPrimaryButtonStyle}" />
             </StackPanel>
         </Grid>
     </Grid>

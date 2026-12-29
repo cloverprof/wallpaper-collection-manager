@@ -323,7 +323,7 @@ internal sealed class ClassificationTagEditor
 
     private static void ApplyButtonChrome(Button button, string glyph, string label, bool isAccent)
     {
-        string styleKey = isAccent ? "AccentButtonStyle" : "GlassGhostButtonStyle";
+        string styleKey = isAccent ? "GlassPrimaryButtonStyle" : "GlassGhostButtonStyle";
         if (Application.Current.Resources.TryGetValue(styleKey, out var st) && st is Style style)
             button.Style = style;
         button.Height = 32;

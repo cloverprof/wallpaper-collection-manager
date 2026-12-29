@@ -406,7 +406,7 @@ public sealed partial class MainPage
         if (_quickLookOverlay is not null) return;
 
         var ghostStyle = Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? gObj) ? gObj as Style : null;
-        var accentStyle = Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? aObj) ? aObj as Style : null;
+        var accentStyle = Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out object? aObj) ? aObj as Style : null;
 
         _quickLookImage = new Image
         {

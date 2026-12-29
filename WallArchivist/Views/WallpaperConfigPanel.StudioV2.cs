@@ -1614,8 +1614,16 @@ internal sealed partial class WallpaperConfigPanel
             FontSize = 12
         };
         var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed };
+        var compactBtnStyle = Application.Current.Resources.TryGetValue("GlassCompactButtonStyle", out var cObj) ? cObj as Style : null;
         var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var copyB64 = new Button { Content = UiText.Get("复制 Base64"), Height = 28, FontSize = 12 };
+        var copyB64 = new Button
+        {
+            Content = UiText.Get("复制 Base64"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            FontSize = 12
+        };
+        if (compactBtnStyle is not null) copyB64.Style = compactBtnStyle;
         copyB64.Click += (_, _) =>
         {
             editor.Text = b64;
@@ -1623,7 +1631,14 @@ internal sealed partial class WallpaperConfigPanel
             feedback.Text = copied ? UiText.Get("已复制 Base64 分享字符串") : UiText.Get("剪贴板正忙，请稍后重试");
             feedback.Visibility = Visibility.Visible;
         };
-        var copyJson = new Button { Content = UiText.Get("复制 JSON"), Height = 28, FontSize = 12 };
+        var copyJson = new Button
+        {
+            Content = UiText.Get("复制 JSON"),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
+            FontSize = 12
+        };
+        if (compactBtnStyle is not null) copyJson.Style = compactBtnStyle;
         copyJson.Click += (_, _) =>
         {
             editor.Text = json;

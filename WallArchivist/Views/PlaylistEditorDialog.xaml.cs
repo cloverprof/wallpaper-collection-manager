@@ -64,6 +64,7 @@ namespace WallArchivist.Views
         private string? _pendingDeletePlaylist;
         private DispatcherTimer? _deleteConfirmTimer;
         private readonly List<(string Description, Action Undo, bool IsWeTab)> _undoStack = [];
+        private readonly DialogGlassChrome _glassChrome = new();
         private bool _closed;
 
         // Tab 2 (Wallpaper Engine native playlists — merged directly into this dialog)
@@ -151,6 +152,7 @@ namespace WallArchivist.Views
                 return;
             }
             _closed = true;
+            _glassChrome.Clear();
             _weSaveCancellation?.Cancel();
             ResetDeleteConfirmation();
             _undoStack.Clear();
@@ -180,6 +182,11 @@ namespace WallArchivist.Views
             _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
             PlaylistEmptyHint.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
             WeStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+            _glassChrome.ApplyToContentDialog(
+                this,
+                DialogRootGrid,
+                [PlaybackStatusText, WeStatusText, UndoBannerText],
+                topScrimTarget: TopScrim);
 
             if (_viewModel != null)
             {

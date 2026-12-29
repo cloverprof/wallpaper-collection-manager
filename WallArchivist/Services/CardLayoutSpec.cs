@@ -90,10 +90,26 @@ internal static class CardLayoutSpec
     internal static readonly ArgbColor FrostedDarkMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
     internal static readonly ArgbColor FrostedDarkSolidFallback = new(0x9E, 0x14, 0x19, 0x22);
 
-    // CleanOverlay ("极净叠加"): 100% uniform white text + TaskbarTextOutline-aligned tight per-glyph shadow (zero scrim box).
+    // CleanOverlay ("极净叠加"): eased 8-stop cool-neutral #0B0E14 bottom-45% scrim + #F6F8FB title / solid #E3E7EE meta + tight per-glyph shadows.
     internal const double CleanOverlayBusyMinStdDev = 0.18;
-    internal static readonly ArgbColor CleanOverlayTitle = new(0xFF, 0xFF, 0xFF, 0xFF);
-    internal static readonly ArgbColor CleanOverlayMeta = new(0xE6, 0xFF, 0xFF, 0xFF);
+    internal static readonly ArgbColor CleanOverlayTitle = new(0xFF, 0xF6, 0xF8, 0xFB);
+    internal static readonly ArgbColor CleanOverlayMeta = new(0xFF, 0xE3, 0xE7, 0xEE);
+    internal static readonly ArgbColor CleanOverlayScrimTint = new(0xFF, 0x0B, 0x0E, 0x14);
+    internal const double CleanOverlayScrimHeightRatio = 0.45;
+    internal const double CleanOverlayBrightLumaThreshold = 0.62;
+    internal const double CleanOverlayStandardPeakAlpha = 0.64;
+    internal const double CleanOverlayBrightPeakAlpha = 0.74;
+    internal static readonly double[] CleanOverlayScrimAlphas =
+    [
+        0.00, 0.02, 0.06, 0.13, 0.23, 0.36, 0.50, 0.64
+    ];
+    internal static readonly double[] CleanOverlayBrightScrimAlphas =
+    [
+        0.00, 0.023, 0.069, 0.150, 0.266, 0.416, 0.578, 0.740
+    ];
+
+    internal static bool UsesBrightCoverScrim(byte? packedBottomLuma) =>
+        packedBottomLuma is { } packed && UnpackRegionLuma(packed).MeanLuma > CleanOverlayBrightLumaThreshold;
 
     // TaskbarTextOutline-aligned GPU glyph shadow parameters (settings.ini: shadowStrength=78, blurPasses=1;
     // taskbar_shadow_worker.cpp: black rgb(0,0,0), 1px soft-octagon dilation + [1,2,1] blur + (bUp * 220 >> 8) at +1px).
@@ -629,6 +645,62 @@ internal static class CardLayoutSpec
         string right = FormatFolderMetaRight(showSize, diskSizeLabel, sortBadge);
         if (count.Length > 0 && right.Length > 0) return $"{count} · {right}";
         return count.Length > 0 ? count : right;
+    }
+
+    internal readonly record struct SingleCardMetaSlots(
+        string TypeToken,
+        string SizeToken,
+        bool BoldSize,
+        RatingTokenParts TrailingLeftRating,
+        string RightSortBadge,
+        RatingTokenParts RightRating)
+    {
+        internal bool HasLeft =>
+            TypeToken.Length > 0 || SizeToken.Length > 0 || TrailingLeftRating.HasValue;
+
+        internal bool HasRight =>
+            RightSortBadge.Length > 0 || RightRating.HasValue;
+    }
+
+    /// <summary>
+    /// Opus §1 MainPage card grammar:
+    /// - MetaLeft = "{Type} · {Size}" (size goes SemiBold when sorted by disk size).
+    /// - MetaRight = non-G rating ink token (hidden for G/Unknown).
+    /// - When sorted by date/subs/favs, that sort value takes MetaRight and any non-G rating moves to a 3rd MetaLeft token.
+    /// </summary>
+    internal static SingleCardMetaSlots ResolveSingleCardMetaSlots(
+        bool showType,
+        string? typeLabel,
+        bool showSize,
+        string? diskSizeLabel,
+        bool showRating,
+        ArchiveRating rating,
+        string? sortBadge,
+        bool sortedByDiskSize)
+    {
+        string type = showType && !string.IsNullOrWhiteSpace(typeLabel) ? typeLabel.Trim() : "";
+        string size = showSize && !string.IsNullOrWhiteSpace(diskSizeLabel) ? diskSizeLabel.Trim() : "";
+        string rightSort = showSize && !string.IsNullOrWhiteSpace(sortBadge) ? sortBadge.Trim() : "";
+        var ratingToken = showRating ? MetricFormat.RatingToken(rating) : RatingTokenParts.Empty;
+
+        if (rightSort.Length > 0)
+        {
+            return new SingleCardMetaSlots(
+                TypeToken: type,
+                SizeToken: size,
+                BoldSize: false,
+                TrailingLeftRating: ratingToken,
+                RightSortBadge: rightSort,
+                RightRating: RatingTokenParts.Empty);
+        }
+
+        return new SingleCardMetaSlots(
+            TypeToken: type,
+            SizeToken: size,
+            BoldSize: sortedByDiskSize && size.Length > 0,
+            TrailingLeftRating: RatingTokenParts.Empty,
+            RightSortBadge: "",
+            RightRating: ratingToken);
     }
 
     internal static bool IsBadgeVisible(bool settingEnabled, string? value) =>

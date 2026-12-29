@@ -314,11 +314,13 @@ public sealed partial class RandomPickDeckWindow
         _poolClearButton = new Button
         {
             Height = 30,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
             FontSize = 12,
             Content = UiText.Get("清空已选")
         };
+        if (Application.Current.Resources.TryGetValue("GlassCompactButtonStyle", out object? compactBtnObj) && compactBtnObj is Style compactBtnStyle)
+            _poolClearButton.Style = compactBtnStyle;
         _poolClearButton.Click += (_, _) =>
         {
             UiSoundService.Shared.Play(UiSoundCue.SoftBack);
@@ -330,13 +332,16 @@ public sealed partial class RandomPickDeckWindow
 
         var collapseBtn = new Button
         {
-            Width = 28,
-            Height = 28,
+            Width = 30,
+            Height = 30,
+            MinWidth = 30,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             Background = _transparentBrush,
             Content = new FontIcon { Glyph = "\uE70E", FontSize = 11, Foreground = _textSecondaryBrush }
         };
+        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out object? ghostBtnObj) && ghostBtnObj is Style ghostBtnStyle)
+            collapseBtn.Style = ghostBtnStyle;
         ToolTipService.SetToolTip(collapseBtn, UiText.Get("收起范围面板"));
         AutomationProperties.SetName(collapseBtn, UiText.Get("收起范围面板"));
         collapseBtn.Click += (_, _) => SetPoolDrawerOpen(false);
@@ -382,8 +387,8 @@ public sealed partial class RandomPickDeckWindow
         {
             Width = 220,
             MinWidth = 220,
-            Height = 30,
-            MinHeight = 28,
+            Height = 32,
+            MinHeight = 30,
             Padding = new Thickness(10, 0, 8, 0),
             FontSize = 12,
             CornerRadius = new CornerRadius(8),
@@ -709,8 +714,9 @@ public sealed partial class RandomPickDeckWindow
 
             var chip = new ToggleButton
             {
-                Height = 28,
-                Padding = new Thickness(10, 0, 10, 0),
+                Height = 30,
+                MinHeight = 30,
+                Padding = new Thickness(12, 0, 12, 0),
                 CornerRadius = new CornerRadius(6),
                 IsChecked = isSelected,
                 Content = new StackPanel

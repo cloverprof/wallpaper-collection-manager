@@ -280,7 +280,7 @@ internal static class ReviewSetVisuals
         string type = CardLayoutSpec.FormatWallpaperTypeLabel(wallpaper.WallpaperType);
         if (type.Length > 0) parts.Add(type);
         if (wallpaper.CachedDiskBytes > 0)
-            parts.Add(WallpaperDiskSize.FormatCompact(wallpaper.CachedDiskBytes));
+            parts.Add(MetricFormat.Size(wallpaper.CachedDiskBytes).FullText);
         string rating = CardLayoutSpec.FormatRatingText(wallpaper.EffectiveArchiveRating);
         if (rating.Length > 0) parts.Add(rating);
         return string.Join(" · ", parts);
@@ -322,6 +322,9 @@ public sealed partial class WallpaperSetsView
     private readonly SolidColorBrush _setPlaceholderFgBrush = new();
     private readonly SolidColorBrush _setToolbarBtnBgBrush = new();
     private readonly SolidColorBrush _setToolbarBtnBorderBrush = new();
+    private LinearGradientBrush? _setsGlassRimBrush;
+    private LinearGradientBrush? _setsTopScrimBrush;
+    private TextShadowHelper? _setsTextShadowHelper;
     private bool _setChromeWired;
     private Border? _focusedSearchBorder;
 
@@ -435,6 +438,26 @@ public sealed partial class WallpaperSetsView
 
         if (_focusedSearchBorder is not null)
             _focusedSearchBorder.BorderBrush = ThemeService.Brush("PrimaryBrush");
+
+        var palette = ReviewSetVisuals.CapturePalette();
+        DirectoryEmptyCard.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _setsGlassRimBrush,
+            palette.IsTranslucent,
+            palette.IsLight,
+            _setControlBorderBrush);
+        SetsTopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
+            ref _setsTopScrimBrush,
+            palette);
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        if (SetsRootGrid.XamlRoot is not null)
+        {
+            WindowMaterialHelper.ApplyReadabilityTextShadows(
+                ref _setsTextShadowHelper,
+                SetsRootGrid,
+                "WallpaperSetsTextShadowHost",
+                readability,
+                [ImportSourceLocation, ImportRulesSummary, PickedCount, SetStatusText]);
+        }
     }
 
     private void WireSetSearchChrome(Border host, TextBox box, FontIcon icon)

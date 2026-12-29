@@ -327,13 +327,15 @@ public partial class MainViewModel
         _diskSizes = map;
     }
 
+    internal bool IsSortedByDiskSize => ActiveBadgeSortField() == GallerySortField.DiskSize;
+
     internal string? FormatWallpaperDiskSizeLabel(WallpaperInfo wallpaper) =>
-        DiskSizeOf(wallpaper) is > 0 and var bytes ? WallpaperDiskSize.FormatCompact(bytes) : null;
+        DiskSizeOf(wallpaper) is > 0 and var bytes ? MetricFormat.Size(bytes).FullText : null;
 
     internal string? FormatFolderDiskSizeLabel(FacetOption folder)
     {
         if (folder.TotalBytes <= 0) return null;
-        string formatted = WallpaperDiskSize.FormatCompact(folder.TotalBytes);
+        string formatted = MetricFormat.Size(folder.TotalBytes).FullText;
         return folder.KnownSizeCount > 0 && folder.KnownSizeCount < folder.Count ? $"≥{formatted}" : formatted;
     }
 
@@ -349,23 +351,19 @@ public partial class MainViewModel
             {
                 ulong subs = WorkshopSubscribersOf(wallpaper);
                 if (subs == 0) return null;
-                string num = FormatCompactMetricCount(subs);
-                return UiText.Format($"{num} 订");
+                return MetricFormat.Subs(subs).FullText;
             }
             case GallerySortField.WorkshopFavorites:
             {
                 ulong favs = WorkshopFavoritesOf(wallpaper);
                 if (favs == 0) return null;
-                string num = FormatCompactMetricCount(favs);
+                string num = MetricFormat.SubsNumber(favs, hasCount: true);
                 return UiText.Format($"{num} 藏");
             }
             case GallerySortField.WorkshopScore:
-            {
-                int pct = WorkshopApprovalPercentOf(wallpaper);
-                return pct > 0 ? $"{pct}%" : null;
-            }
             case GallerySortField.ApprovedTrophy:
-                return IsApprovedOf(wallpaper) ? UiText.Get("🏆 精选") : null;
+                // Opus §1: No WE star/approval on owned library cards.
+                return null;
             case GallerySortField.CreationTime:
                 return FormatShortDate(CreationTimeOf(wallpaper), includeDay: false);
             case GallerySortField.UpdateTime:

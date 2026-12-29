@@ -639,7 +639,7 @@ internal sealed partial class UsageStatsWindow
             line.Children.Add(right);
 
             item.Children.Add(line);
-            item.Children.Add(BuildProgressBar(ratio, barBrush));
+            item.Children.Add(BuildProgressBar(ratio, barBrush, height: 3));
 
             string meta = UiText.Format($"涉及 {f.WallpaperCount:N0} 张 · 挂图跨度 {UsageStatsFormatters.FormatDurationShort(f.TotalCalendarSpanSeconds)}");
             if (!string.IsNullOrWhiteSpace(f.TopWallpaperTitle))
@@ -895,17 +895,18 @@ internal sealed partial class UsageStatsWindow
         }
     }
 
-    private Border BuildProgressBar(double ratio, SolidColorBrush fill)
+    private Border BuildProgressBar(double ratio, SolidColorBrush fill, double height = 3)
     {
+        double radius = height * 0.5;
         var track = new Grid
         {
-            Height = 5,
-            CornerRadius = new CornerRadius(3),
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
             Background = _trackBrush
         };
         var bar = new Border
         {
-            CornerRadius = new CornerRadius(3),
+            CornerRadius = new CornerRadius(radius),
             Background = fill,
             HorizontalAlignment = HorizontalAlignment.Left
         };
