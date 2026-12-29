@@ -195,6 +195,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private ulong _downloadLastBytesDown;
     private DateTimeOffset _downloadLastProgressUtc = DateTimeOffset.UtcNow;
     private Grid? _dialogRootGrid;
+    private readonly DialogGlassChrome _glassChrome = new();
     private FrameworkElement? _modeTabsHost;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -232,7 +233,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ConfigureSizing(root);
         InitializeControls();
         InitializeScreenshotControls();
-        Content = BuildLayout(root);
+        Content = _glassChrome.WrapDialogContent(this, BuildLayout(root), [_statusText, _selectionSummaryText, _pageInfoText]);
         WireEvents();
         WireScreenshotEvents();
         UpdateModeVisuals();
@@ -767,6 +768,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         if (_dialogClosed) return;
         _dialogClosed = true;
+        _glassChrome.Clear();
         if (_tourThemeSubscribed)
         {
             _tourThemeSubscribed = false;

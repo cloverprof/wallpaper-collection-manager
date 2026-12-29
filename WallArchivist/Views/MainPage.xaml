@@ -388,11 +388,11 @@
                                 </RadialGradientBrush>
                             </Border.Background>
                         </Border>
-                        <!-- Stable backdrop for the collapsed sticky header: keeps title/caption contrast
-                             predictable over bright artwork and carries the 1 DIP separation hairline. -->
-                        <Border x:Name="CollapsedSurface" VerticalAlignment="Top" IsHitTestVisible="False"
-                                BorderThickness="0,0,0,1" Visibility="Collapsed" />
-                        <Grid x:Name="Masthead" ColumnSpacing="0" Padding="22,12" Height="132">
+                        <!-- Top-down TopTitleScrim gradient spanning header height + 20px overhang over scroll viewport top:
+                             softly dissolves scrolling cards underneath with zero opaque slab and zero 1px divider. -->
+                        <Border x:Name="CollapsedSurface" Grid.RowSpan="3" VerticalAlignment="Top" IsHitTestVisible="False"
+                                BorderThickness="0" Canvas.ZIndex="2" Visibility="Collapsed" />
+                        <Grid x:Name="Masthead" ColumnSpacing="0" Padding="22,12" Height="132" Canvas.ZIndex="3">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -419,7 +419,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="LibraryHeading" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" FontSize="28" FontWeight="SemiBold" LineHeight="34" CharacterSpacing="-20" TextTrimming="CharacterEllipsis" Foreground="White" />
-                                <TextBlock x:Name="LibraryCaption" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,5,0,0" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="#EEF6FBFF" AutomationProperties.LiveSetting="Polite" />
+                                <TextBlock x:Name="LibraryCaption" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,5,0,0" FontSize="13" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" Foreground="#EEF6FBFF" AutomationProperties.LiveSetting="Polite" />
                             </Grid>
                             <StackPanel x:Name="WindowActions" Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal" Spacing="6"
                                         DoubleTapped="ClassificationNavigation_DoubleTapped">
@@ -466,8 +466,8 @@
                                 </Button>
                             </StackPanel>
                         </Grid>
-                        <Border x:Name="CaptionDrag" Background="Transparent" VerticalAlignment="Top" Height="48" Visibility="Collapsed" />
-                        <Grid x:Name="CategoryBar" Grid.Row="1" Padding="20,4,20,8" ColumnSpacing="8" RowSpacing="0"
+                        <Border x:Name="CaptionDrag" Background="Transparent" VerticalAlignment="Top" Height="48" Canvas.ZIndex="4" Visibility="Collapsed" />
+                        <Grid x:Name="CategoryBar" Grid.Row="1" Padding="20,4,20,8" ColumnSpacing="8" RowSpacing="0" Canvas.ZIndex="3"
                               SizeChanged="CategoryBar_SizeChanged" DoubleTapped="ClassificationNavigation_DoubleTapped">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />

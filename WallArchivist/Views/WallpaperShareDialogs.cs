@@ -73,6 +73,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private readonly TextBlock _summaryText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly TextBlock _feedbackText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
 
+    private readonly DialogGlassChrome _glassChrome = new();
     private bool _titleTouched;
     private bool _updatingTitle;
 
@@ -94,7 +95,9 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
 
         ShareDialogLayout.ConfigureSizing(Resources, root, 480, 600);
         InitializeControls();
-        Content = BuildContent(root);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_summaryText, FontNumeralAlignment.Tabular);
+        Content = _glassChrome.WrapDialogContent(this, BuildContent(root), [_summaryText, _feedbackText]);
+        Closed += (_, _) => _glassChrome.Clear();
         WireEvents();
 
         _scopeBox.ItemsSource = _scopes;
@@ -432,6 +435,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     private readonly CancellationTokenSource _dialogLifetimeCts = new();
     private CancellationTokenSource? _opCts;
+    private readonly DialogGlassChrome _glassChrome = new();
     private bool _isRunning;
     private bool _polling;
     private bool _dialogClosed;
@@ -463,7 +467,10 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         ShareDialogLayout.ConfigureSizing(Resources, root, 540, 680);
         RefreshInstalledSet();
         InitializeControls();
-        Content = BuildContent(root);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_headerInfoText, FontNumeralAlignment.Tabular);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_selectionSummaryText, FontNumeralAlignment.Tabular);
+        Content = _glassChrome.WrapDialogContent(this, BuildContent(root), [_headerInfoText, _selectionSummaryText, _statusText]);
+        Closed += (_, _) => _glassChrome.Clear();
         WireEvents();
         RebuildWorkChecklist(selectAll: true);
     }
@@ -482,7 +489,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         int installed = _installedIds.Count;
         int missing = Math.Max(0, total - installed);
         long missingBytes = _pack.Items.Where(i => !_installedIds.Contains(i.NumericId)).Sum(i => Math.Max(0L, i.SizeBytes));
-        string sizeStr = missingBytes > 0 ? WallpaperDiskSize.FormatCompact(missingBytes) : UiText.Get("大小未知");
+        string sizeStr = missingBytes > 0 ? MetricFormat.Size(missingBytes).FullText : UiText.Get("大小未知");
         string dateText = _pack.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         _headerInfoText.Text = UiText.Format($"创建时间：{dateText} · 包内共 {total:N0} 张 · 本地已有 {installed:N0} 张 · 待下载 {missing:N0} 张（预计 {sizeStr}）");
 

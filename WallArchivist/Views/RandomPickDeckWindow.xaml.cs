@@ -989,10 +989,13 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             Foreground = _textPrimaryBrush
         };
         ToolTipService.SetToolTip(titleText, BuildWallpaperTooltip(wp));
         footer.Children.Add(titleText);
+        if (BuildStructuredMetaRow(wp) is { } deckMetaRow)
+            footer.Children.Add(deckMetaRow);
 
         var actions = new Grid { ColumnSpacing = 5 };
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1243,19 +1246,11 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             Foreground = _textPrimaryBrush
         });
-        string meta = BuildMetaLine(wp);
-        if (!string.IsNullOrEmpty(meta))
-        {
-            footer.Children.Add(new TextBlock
-            {
-                Text = meta,
-                FontSize = 12,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = _textSecondaryBrush
-            });
-        }
+        if (BuildStructuredMetaRow(wp) is { } pkMetaRow)
+            footer.Children.Add(pkMetaRow);
         Grid.SetRow(footer, 1);
         stack.Children.Add(footer);
 
@@ -1332,19 +1327,11 @@ public sealed partial class RandomPickDeckWindow : Window
             FontSize = 16,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             Foreground = _textPrimaryBrush
         });
-        string meta = BuildMetaLine(winner);
-        if (!string.IsNullOrEmpty(meta))
-        {
-            infoStack.Children.Add(new TextBlock
-            {
-                Text = meta,
-                FontSize = 12,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = _textSecondaryBrush
-            });
-        }
+        if (BuildStructuredMetaRow(winner) is { } winnerMetaRow)
+            infoStack.Children.Add(winnerMetaRow);
         Grid.SetColumn(infoStack, 0);
         footer.Children.Add(infoStack);
 
@@ -1358,6 +1345,8 @@ public sealed partial class RandomPickDeckWindow : Window
             CornerRadius = new CornerRadius(6),
             Content = UiText.Get("定位到主列表")
         };
+        if (Application.Current.Resources.TryGetValue("GlassCompactButtonStyle", out object? locateStyleObj) && locateStyleObj is Style locateStyle)
+            locateBtn.Style = locateStyle;
         locateBtn.Click += (_, _) =>
         {
             UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -1444,7 +1433,7 @@ public sealed partial class RandomPickDeckWindow : Window
         }
         else
         {
-            btn.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+            btn.Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"];
         }
         btn.Click += (_, _) => ApplyWithFeedback(wp, -1);
         return btn;
@@ -1558,13 +1547,91 @@ public sealed partial class RandomPickDeckWindow : Window
         _ => ""
     };
 
+    private Grid? BuildStructuredMetaRow(WallpaperInfo wp)
+    {
+        string type = FormatTypeBadge(wp.WallpaperType);
+        string author = wp.ProjectAuthor?.Trim() ?? "";
+        string size = wp.CachedDiskBytes > 0
+            ? MetricFormat.Size(wp.CachedDiskBytes).FullText
+            : (_options.FormatSizeBadge(wp) ?? "");
+        var ratingToken = MetricFormat.RatingToken(wp.EffectiveArchiveRating);
+        if (type.Length == 0 && author.Length == 0 && size.Length == 0 && !ratingToken.HasValue)
+            return null;
+
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        if (type.Length > 0)
+        {
+            var typeBlock = new TextBlock
+            {
+                Text = type,
+                FontSize = 12,
+                LineHeight = 17,
+                Foreground = _textSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(typeBlock, 0);
+            row.Children.Add(typeBlock);
+        }
+
+        if (author.Length > 0)
+        {
+            var authorBlock = new TextBlock
+            {
+                Text = author,
+                FontSize = 12,
+                LineHeight = 17,
+                Foreground = _textSecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(authorBlock, 1);
+            row.Children.Add(authorBlock);
+        }
+
+        if (size.Length > 0)
+        {
+            var sizeBlock = new TextBlock
+            {
+                Text = size,
+                FontSize = 12,
+                LineHeight = 17,
+                Foreground = _textSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(sizeBlock, FontNumeralAlignment.Tabular);
+            Grid.SetColumn(sizeBlock, 2);
+            row.Children.Add(sizeBlock);
+        }
+
+        if (ratingToken.HasValue)
+        {
+            var ratingBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+            Brush adultBrush = ThemeService.Brush("RatingAdultInkBrush");
+            Brush matureBrush = ThemeService.Brush("RatingMatureInkBrush");
+            Controls.CardMetricSlot.ApplyRatingToken(ratingBlock, ratingToken, adultBrush, matureBrush);
+            Grid.SetColumn(ratingBlock, 3);
+            row.Children.Add(ratingBlock);
+        }
+
+        return row;
+    }
+
     private string BuildMetaLine(WallpaperInfo wp)
     {
         var parts = new List<string>(3);
         string type = FormatTypeBadge(wp.WallpaperType);
         if (!string.IsNullOrEmpty(type)) parts.Add(type);
         if (!string.IsNullOrWhiteSpace(wp.ProjectAuthor)) parts.Add(wp.ProjectAuthor);
-        if (_options.FormatSizeBadge(wp) is { Length: > 0 } size) parts.Add(size);
+        string size = wp.CachedDiskBytes > 0
+            ? MetricFormat.Size(wp.CachedDiskBytes).FullText
+            : (_options.FormatSizeBadge(wp) ?? "");
+        if (size.Length > 0) parts.Add(size);
         return string.Join(" · ", parts);
     }
 

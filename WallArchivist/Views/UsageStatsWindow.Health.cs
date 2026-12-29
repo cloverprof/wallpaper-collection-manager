@@ -177,7 +177,7 @@ internal sealed partial class UsageStatsWindow
         }
 
         var report = _healthReport;
-        string totalSize = report.TotalLibraryBytes > 0 ? WallpaperDiskSize.FormatCompact(report.TotalLibraryBytes) : "0 B";
+        string totalSize = report.TotalLibraryBytes > 0 ? MetricFormat.Size(report.TotalLibraryBytes).FullText : "0 B";
         string weStatus = report.WallpaperEngineDetected ? UiText.Get("已检测到 WE") : UiText.Get("未检测到 WE");
 
         // 1. 4-Card Health KPI Strip (1x4 >= 840 DIP, 2x2 < 840 DIP)
@@ -263,7 +263,7 @@ internal sealed partial class UsageStatsWindow
         if (report.SizeByType.Length > 0)
         {
             var typeParts = report.SizeByType.Take(4)
-                .Select(t => $"{HealthTypeLabel(t.WallpaperType)} {t.Count:N0} ({WallpaperDiskSize.FormatCompact(t.Bytes)})");
+                .Select(t => $"{HealthTypeLabel(t.WallpaperType)} {t.Count:N0} ({MetricFormat.Size(t.Bytes).FullText})");
             var typeText = new TextBlock
             {
                 Text = string.Join(" · ", typeParts),
@@ -284,12 +284,8 @@ internal sealed partial class UsageStatsWindow
         {
             Height = 32,
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 0, 10, 0),
+            Padding = new Thickness(12, 0, 12, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            Background = _transparentBrush,
-            BorderBrush = _borderBrush,
-            BorderThickness = new Thickness(1),
-            Foreground = _textPrimaryBrush,
             IsEnabled = !_healthScanning,
             Content = new StackPanel
             {
@@ -302,6 +298,8 @@ internal sealed partial class UsageStatsWindow
                 }
             }
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var rescanStyleObj) == true && rescanStyleObj is Style rescanStyle)
+            rescanBtn.Style = rescanStyle;
         rescanBtn.Click += (_, _) =>
         {
             UiSoundService.Shared.Play(UiSoundCue.Tap);
@@ -322,13 +320,17 @@ internal sealed partial class UsageStatsWindow
                 }
                 else
                 {
+                    long maxBytes = report.LargestWallpapers.Max(x => x.Bytes);
                     foreach (var item in report.LargestWallpapers)
                     {
+                        double? ratio = maxBytes > 0 ? Math.Clamp(item.Bytes / (double)maxBytes, 0.03, 1.0) : null;
                         listPanel.Children.Add(BuildHealthItemRow(
                             item.Title,
-                            $"{HealthTypeLabel(item.WallpaperType)} · {WallpaperDiskSize.FormatCompact(item.Bytes)}",
+                            HealthTypeLabel(item.WallpaperType),
                             item.ProjectJsonPath,
-                            item.WorkshopId));
+                            item.WorkshopId,
+                            rightMetric: MetricFormat.Size(item.Bytes).FullText,
+                            proportionRatio: ratio));
                     }
                 }
                 _contentHost.Children.Add(CreateCard(listPanel));
@@ -423,11 +425,10 @@ internal sealed partial class UsageStatsWindow
             Content = UiText.Get("全选"),
             Height = 32,
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(12, 0, 12, 0),
-            Background = _cardSubtleBrush,
-            BorderBrush = _borderBrush,
-            Foreground = _textPrimaryBrush
+            Padding = new Thickness(12, 0, 12, 0)
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var selAllObj) == true && selAllObj is Style selAllStyle)
+            selectAllBtn.Style = selAllStyle;
         selectAllBtn.Click += (_, _) => orphanList.SelectAll();
 
         var cleanBtn = new Button
@@ -438,7 +439,7 @@ internal sealed partial class UsageStatsWindow
             Padding = new Thickness(14, 0, 14, 0),
             IsEnabled = false
         };
-        if (Application.Current?.Resources.TryGetValue("AccentButtonStyle", out var styleObj) == true && styleObj is Style accentStyle)
+        if (Application.Current?.Resources.TryGetValue("GlassPrimaryButtonStyle", out var styleObj) == true && styleObj is Style accentStyle)
             cleanBtn.Style = accentStyle;
 
         orphanList.SelectionChanged += (_, _) => cleanBtn.IsEnabled = orphanList.SelectedItems.Count > 0;
@@ -490,13 +491,22 @@ internal sealed partial class UsageStatsWindow
         _contentHost.Children.Add(CreateCard(panel));
     }
 
-    private Border BuildHealthItemRow(string title, string detail, string? localPath, string? workshopId)
+    private Border BuildHealthItemRow(
+        string title,
+        string detail,
+        string? localPath,
+        string? workshopId,
+        string? rightMetric = null,
+        double? proportionRatio = null)
     {
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var info = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        var topLine = new Grid { ColumnSpacing = 8 };
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titleBlock = new TextBlock
         {
             Text = title,
@@ -508,7 +518,27 @@ internal sealed partial class UsageStatsWindow
             IsTextSelectionEnabled = true
         };
         ToolTipService.SetToolTip(titleBlock, title);
-        info.Children.Add(titleBlock);
+        topLine.Children.Add(titleBlock);
+        if (!string.IsNullOrWhiteSpace(rightMetric))
+        {
+            var metricBlock = new TextBlock
+            {
+                Text = rightMetric,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _textPrimaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsTextSelectionEnabled = true
+            };
+            Typography.SetNumeralAlignment(metricBlock, FontNumeralAlignment.Tabular);
+            Grid.SetColumn(metricBlock, 1);
+            topLine.Children.Add(metricBlock);
+        }
+        info.Children.Add(topLine);
+
+        if (proportionRatio is { } ratio)
+            info.Children.Add(BuildProgressBar(ratio, _accentBrush, height: 3));
+
         var detailBlock = new TextBlock
         {
             Text = detail,
@@ -530,13 +560,12 @@ internal sealed partial class UsageStatsWindow
                 Content = UiText.Get("本地目录"),
                 Height = 32,
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 0, 10, 0),
+                Padding = new Thickness(12, 0, 12, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
-                FontSize = 12,
-                Background = _cardSubtleBrush,
-                BorderBrush = _borderBrush,
-                Foreground = _textPrimaryBrush
+                FontSize = 12
             };
+            if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var dirStyleObj) == true && dirStyleObj is Style dirStyle)
+                openDir.Style = dirStyle;
             string target = localPath;
             openDir.Click += (_, _) => OpenHealthTargetLocation(target);
             actions.Children.Add(openDir);

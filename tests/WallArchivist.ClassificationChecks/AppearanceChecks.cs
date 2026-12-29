@@ -376,9 +376,9 @@ internal static class AppearanceChecks
               && !CardLayoutSpec.UsesFrostedBand(CardInfoLayout.CleanOverlay)
               && CardLayoutSpec.IsCleanOverlay(CardInfoLayout.CleanOverlay)
               && CardLayoutSpec.ShowsFolderTopPeek(isFolder: true, CardInfoLayout.CleanOverlay)
-              && CardLayoutSpec.CleanOverlayTitle == new ArgbColor(0xFF, 0xFF, 0xFF, 0xFF)
-              && CardLayoutSpec.CleanOverlayMeta == new ArgbColor(0xE6, 0xFF, 0xFF, 0xFF),
-            "CleanOverlay=3 preserves enum order, bypasses frosted band clone, and locks uniform white text");
+              && CardLayoutSpec.CleanOverlayTitle == new ArgbColor(0xFF, 0xF6, 0xF8, 0xFB)
+              && CardLayoutSpec.CleanOverlayMeta == new ArgbColor(0xFF, 0xE3, 0xE7, 0xEE),
+            "CleanOverlay=3 preserves enum order, bypasses frosted band clone, and locks Opus §2a #F6F8FB / solid #E3E7EE text");
 
         var (uDark, uDarkBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.45, 0.05));
         var (uGray, uGrayBusy) = CardLayoutSpec.UnpackRegionLuma(CardLayoutSpec.PackRegionLuma(0.54, 0.05));

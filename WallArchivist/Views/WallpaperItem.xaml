@@ -35,6 +35,14 @@
                         <RectangleGeometry x:Name="BandClip" />
                     </Image.Clip>
                 </Image>
+                <!-- Eased 8-stop cool-neutral #0B0E14 scrim over exact bottom 45% for CleanOverlay (leaves top 55% untouched). -->
+                <Grid x:Name="CleanScrimHost" Canvas.ZIndex="2" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="55*" />
+                        <RowDefinition Height="45*" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="CleanScrim" Grid.Row="1" IsHitTestVisible="False" />
+                </Grid>
                 <!-- Scoped pin badge: shared CoverBadgeBackground (#B30A0F18) guarantees >7:1 white-cover contrast without GPU glyph shadows. -->
                 <Grid x:Name="PinHost" HorizontalAlignment="Right" VerticalAlignment="Top"
                       Margin="0,6,6,0" Padding="5,3" CornerRadius="4"

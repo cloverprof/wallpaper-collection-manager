@@ -245,6 +245,25 @@ public sealed partial class WallpaperItem
             Sync(refreshMask);
         }
 
+        internal void InvalidateContent()
+        {
+            if (!_attached) return;
+            if (!HasVisibleText() && _root is not null)
+                _root.IsVisible = false;
+            SchedulePostLayoutSync(refreshMask: true);
+        }
+
+        private bool HasVisibleText()
+        {
+            if (!string.IsNullOrEmpty(_target.Text)) return true;
+            for (int i = 0; i < _target.Inlines.Count; i++)
+            {
+                if (_target.Inlines[i] is Microsoft.UI.Xaml.Documents.Run run && !string.IsNullOrEmpty(run.Text))
+                    return true;
+            }
+            return false;
+        }
+
         private void Sync(bool refreshMask)
         {
             if (!_attached || _root is null || _layers.Count == 0) return;
@@ -262,7 +281,7 @@ public sealed partial class WallpaperItem
                 || _target.Visibility != Visibility.Visible
                 || width <= 0.5
                 || height <= 0.5
-                || string.IsNullOrEmpty(_target.Text))
+                || !HasVisibleText())
             {
                 _root.IsVisible = false;
                 return;
@@ -360,6 +379,13 @@ public sealed partial class WallpaperItem
         }
         slot ??= new GlyphShadowSlot(host, target);
         slot.Apply(color, tightOpacity, dropOpacity, mode);
+    }
+
+    internal void InvalidateGlyphShadowContent()
+    {
+        _titleShadow?.InvalidateContent();
+        _metaLeftShadow?.InvalidateContent();
+        _metaRightShadow?.InvalidateContent();
     }
 
     internal void ClearGlyphShadows()

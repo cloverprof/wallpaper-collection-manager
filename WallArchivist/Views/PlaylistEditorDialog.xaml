@@ -35,8 +35,8 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="UndoBannerText" Grid.Column="0" FontSize="12" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
-                <Button x:Name="UndoBannerButton" Grid.Column="1" Height="26" Padding="10,0" CornerRadius="6"
-                        Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_Undo}"
+                <Button x:Name="UndoBannerButton" Grid.Column="1" Height="30" Padding="12,0" CornerRadius="6"
+                        Style="{StaticResource GlassCompactButtonStyle}" Content="{StaticResource Text_Undo}"
                         ToolTipService.ToolTip="Ctrl+Z" Click="UndoBannerButton_Click" />
             </Grid>
         </Border>
@@ -52,9 +52,9 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <ComboBox x:Name="PlaylistComboBox" Grid.Column="0" MinWidth="80" CornerRadius="6" HorizontalAlignment="Stretch" />
-                <Button x:Name="NewPlaylistButton" Grid.Column="1" CornerRadius="6" Content="{StaticResource Text_New}" Click="NewPlaylistButton_Click" />
-                <Button x:Name="RenamePlaylistButton" Grid.Column="2" CornerRadius="6" Content="{StaticResource Text_Rename}" Click="RenamePlaylistButton_Click" />
-                <Button x:Name="DeletePlaylistButton" Grid.Column="3" CornerRadius="6" Content="{StaticResource Text_Delete}" Click="DeletePlaylistButton_Click" />
+                <Button x:Name="NewPlaylistButton" Grid.Column="1" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_New}" Click="NewPlaylistButton_Click" />
+                <Button x:Name="RenamePlaylistButton" Grid.Column="2" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_Rename}" Click="RenamePlaylistButton_Click" />
+                <Button x:Name="DeletePlaylistButton" Grid.Column="3" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_Delete}" Click="DeletePlaylistButton_Click" />
             </Grid>
 
             <!-- Playlist contents -->
@@ -91,16 +91,16 @@
                                     </Grid>
                                 </Border>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="{x:Bind Title}" FontSize="13"
+                                    <TextBlock Text="{x:Bind Title}" FontSize="13" IsTextSelectionEnabled="True"
                                                TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title}" />
-                                    <TextBlock Text="{x:Bind Meta}" FontSize="12"
+                                    <TextBlock Text="{x:Bind Meta}" FontSize="12" Typography.NumeralAlignment="Tabular"
                                                Visibility="{x:Bind MetaVisibility}"
                                                Loaded="PlaylistMeta_Loaded"
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <Button x:Name="RemoveRowButton" Grid.Column="3" Width="28" Height="28" Padding="0"
-                                        CornerRadius="6" Background="Transparent" BorderThickness="0"
-                                        Opacity="0.55" VerticalAlignment="Center"
+                                <Button x:Name="RemoveRowButton" Grid.Column="3" Width="30" Height="30" MinWidth="30" Padding="0"
+                                        Style="{StaticResource GlassGhostButtonStyle}"
+                                        CornerRadius="6" VerticalAlignment="Center"
                                         ToolTipService.ToolTip="{StaticResource Text_Delete}"
                                         Click="RemoveFromPlaylistButton_Click" Tag="{x:Bind Wallpaper}">
                                     <FontIcon Glyph="&#xE74D;" FontSize="13" />
@@ -189,8 +189,8 @@
                     <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="StopPlaybackButton" CornerRadius="6" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
-                    <Button x:Name="StartPlaybackButton" CornerRadius="6" Style="{StaticResource AccentButtonStyle}" Content="{StaticResource Text_Play}" Click="StartPlaybackButton_Click" />
+                    <Button x:Name="StopPlaybackButton" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
+                    <Button x:Name="StartPlaybackButton" CornerRadius="6" Style="{StaticResource GlassPrimaryButtonStyle}" Content="{StaticResource Text_Play}" Click="StartPlaybackButton_Click" />
                 </StackPanel>
             </Grid>
         </StackPanel>
@@ -204,7 +204,7 @@
                 </Grid.ColumnDefinitions>
                 <ComboBox x:Name="WeSavedPlaylists" Header="{StaticResource Text_SavedPlaylists}" CornerRadius="6" HorizontalAlignment="Stretch"
                           PlaceholderText="{StaticResource Text_ChooseAPlaylist}" SelectionChanged="WeSavedPlaylists_SelectionChanged" />
-                <Button x:Name="WeRefreshButton" Grid.Column="1" CornerRadius="6" Content="{StaticResource Text_Refresh}" VerticalAlignment="Bottom"
+                <Button x:Name="WeRefreshButton" Grid.Column="1" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_Refresh}" VerticalAlignment="Bottom"
                         Click="WeRefresh_Click" ToolTipService.ToolTip="{StaticResource Text_ReloadTheSavedPlaylistsFromWallpaperEngine}" />
             </Grid>
 
@@ -238,13 +238,13 @@
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                <TextBlock Text="{x:Bind Title}" FontSize="13" IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12" Typography.NumeralAlignment="Tabular"
                                            Loaded="PlaylistMeta_Loaded" />
                             </StackPanel>
-                            <Button x:Name="RemoveRowButton" Grid.Column="3" Width="28" Height="28" Padding="0"
-                                    CornerRadius="6" Background="Transparent" BorderThickness="0"
-                                    Opacity="0.55" VerticalAlignment="Center"
+                            <Button x:Name="RemoveRowButton" Grid.Column="3" Width="30" Height="30" MinWidth="30" Padding="0"
+                                    Style="{StaticResource GlassGhostButtonStyle}"
+                                    CornerRadius="6" VerticalAlignment="Center"
                                     ToolTipService.ToolTip="{StaticResource Text_Remove}"
                                     Click="WeRemoveRowButton_Click" Tag="{x:Bind}">
                                 <FontIcon Glyph="&#xE74D;" FontSize="13" />
@@ -261,10 +261,10 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="WeMoveEarlier" CornerRadius="6" Content="{StaticResource Text_MoveUp}" Click="WeMoveEarlier_Click" />
-                    <Button x:Name="WeMoveLater" CornerRadius="6" Content="{StaticResource Text_MoveDown}" Click="WeMoveLater_Click" />
+                    <Button x:Name="WeMoveEarlier" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_MoveUp}" Click="WeMoveEarlier_Click" />
+                    <Button x:Name="WeMoveLater" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_MoveDown}" Click="WeMoveLater_Click" />
                 </StackPanel>
-                <Button x:Name="WeSaveButton" Grid.Column="2" CornerRadius="6" Style="{StaticResource AccentButtonStyle}"
+                <Button x:Name="WeSaveButton" Grid.Column="2" CornerRadius="6" Style="{StaticResource GlassPrimaryButtonStyle}"
                         Content="{StaticResource Text_Save}" IsEnabled="False" Click="WeSaveButton_Click" />
             </Grid>
 

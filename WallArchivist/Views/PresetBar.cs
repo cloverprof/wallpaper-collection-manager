@@ -327,19 +327,22 @@ internal sealed class PresetBar : Grid
         var cancelBtn = new Button
         {
             Content = UiText.Get("取消"),
-            Height = 28,
-            Padding = new Thickness(11, 0, 11, 0),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = 12
+            FontSize = 12,
+            Style = Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var cancelRes) == true
+                ? cancelRes as Style
+                : null
         };
         var confirmBtn = new Button
         {
             Content = confirmText,
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12,
-            Style = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out var res) == true
+            Style = Application.Current?.Resources.TryGetValue("GlassPrimaryButtonStyle", out var res) == true
                 ? res as Style
                 : null
         };
@@ -412,19 +415,22 @@ internal sealed class PresetBar : Grid
         var cancelBtn = new Button
         {
             Content = UiText.Get("取消"),
-            Height = 28,
-            Padding = new Thickness(11, 0, 11, 0),
+            Height = 30,
+            Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
-            FontSize = 12
+            FontSize = 12,
+            Style = Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var cancelRes) == true
+                ? cancelRes as Style
+                : null
         };
         var deleteBtn = new Button
         {
             Content = UiText.Get("删除"),
-            Height = 28,
+            Height = 30,
             Padding = new Thickness(12, 0, 12, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12,
-            Style = Application.Current?.Resources.TryGetValue("AccentButtonStyle", out var res) == true
+            Style = Application.Current?.Resources.TryGetValue("GlassPrimaryButtonStyle", out var res) == true
                 ? res as Style
                 : null
         };

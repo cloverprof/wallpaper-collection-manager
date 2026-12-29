@@ -120,6 +120,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private void WallpaperSetsView_Unloaded(object sender, RoutedEventArgs e)
     {
         _isUnloaded = true;
+        _setsTextShadowHelper?.Clear();
         RatingLabels.ModeChanged -= OnRatingModeChanged;
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();
@@ -131,6 +132,8 @@ public sealed partial class WallpaperSetsView : UserControl
         if (_isDisposed) return;
         _isDisposed = true;
         _isUnloaded = true;
+        _setsTextShadowHelper?.Clear();
+        _setsTextShadowHelper = null;
         RatingLabels.ModeChanged -= OnRatingModeChanged;
         CancelPendingSessionScrollRestore();
         DetachAllScrollViewers();

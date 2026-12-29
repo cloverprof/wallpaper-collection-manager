@@ -544,7 +544,7 @@ internal sealed partial class UsageStatsWindow
         };
         if (primary)
         {
-            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var acc) && acc is Style accStyle)
+            if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out var acc) && acc is Style accStyle)
                 btn.Style = accStyle;
         }
         else

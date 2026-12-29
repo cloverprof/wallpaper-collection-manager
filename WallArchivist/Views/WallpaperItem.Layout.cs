@@ -1,12 +1,16 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using WallArchivist.Controls;
 using WallArchivist.Services;
+using WallArchivist.ViewModels;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -14,6 +18,69 @@ namespace WallArchivist.Views;
 
 public sealed partial class WallpaperItem
 {
+    /// <summary>
+    /// Per-UI-thread cached brush set for CleanOverlay scrims and rating ink tokens:
+    /// exactly 2 shared LinearGradientBrush instances (standard .64 peak and bright .74 peak),
+    /// zero per-card brush allocations, and zero static DependencyObjects in C#.
+    /// </summary>
+    private sealed class CleanOverlayBrushHost
+    {
+        public LinearGradientBrush CleanStandardCoverScrimBrush { get; }
+        public LinearGradientBrush CleanBrightCoverScrimBrush { get; }
+        public SolidColorBrush TitleBrush { get; }
+        public SolidColorBrush MetaBrush { get; }
+        public SolidColorBrush RatingAdultDarkBrush { get; }
+        public SolidColorBrush RatingMatureDarkBrush { get; }
+        public SolidColorBrush RatingAdultLightBrush { get; }
+        public SolidColorBrush RatingMatureLightBrush { get; }
+
+        public CleanOverlayBrushHost()
+        {
+            CleanStandardCoverScrimBrush = BuildEasedScrimBrush(CardLayoutSpec.CleanOverlayScrimAlphas);
+            CleanBrightCoverScrimBrush = BuildEasedScrimBrush(CardLayoutSpec.CleanOverlayBrightScrimAlphas);
+            TitleBrush = new SolidColorBrush(ToWinUiColor(CardLayoutSpec.CleanOverlayTitle));
+            MetaBrush = new SolidColorBrush(ToWinUiColor(CardLayoutSpec.CleanOverlayMeta));
+            RatingAdultDarkBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x8A, 0x80));
+            RatingMatureDarkBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xC8, 0x70));
+            RatingAdultLightBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xB3, 0x1B, 0x1B));
+            RatingMatureLightBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x8F, 0x4F, 0x00));
+        }
+
+        private static LinearGradientBrush BuildEasedScrimBrush(double[] alphas)
+        {
+            var tint = CardLayoutSpec.CleanOverlayScrimTint;
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1)
+            };
+            int last = Math.Max(1, alphas.Length - 1);
+            for (int i = 0; i < alphas.Length; i++)
+            {
+                byte a = (byte)Math.Clamp((int)Math.Round(alphas[i] * 255.0), 0, 255);
+                brush.GradientStops.Add(new GradientStop
+                {
+                    Offset = i / (double)last,
+                    Color = Color.FromArgb(a, tint.R, tint.G, tint.B)
+                });
+            }
+            return brush;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<DispatcherQueue, CleanOverlayBrushHost> CleanBrushHosts = new();
+    private CleanOverlayBrushHost? _cleanBrushHost;
+
+    private CleanOverlayBrushHost GetCleanBrushHost()
+    {
+        if (_cleanBrushHost is not null) return _cleanBrushHost;
+        var dq = DispatcherQueue;
+        _cleanBrushHost = dq is not null
+            ? CleanBrushHosts.GetValue(dq, static _ => new CleanOverlayBrushHost())
+            : new CleanOverlayBrushHost();
+        return _cleanBrushHost;
+    }
+
     // Shared immutable-style brushes reused across all 2,000+ virtualized cards (0 per-card allocations, 0 Acrylic/DropShadow).
     private static readonly SolidColorBrush FrostedLightTintBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTint));
     private static readonly SolidColorBrush FrostedLightTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTitle));
@@ -24,33 +91,6 @@ public sealed partial class WallpaperItem
     private static readonly SolidColorBrush FrostedDarkTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTitle));
     private static readonly SolidColorBrush FrostedDarkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkMeta));
     private static readonly SolidColorBrush FrostedDarkSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkSolidFallback));
-
-    private static readonly SolidColorBrush CleanTitleBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayTitle));
-    private static readonly SolidColorBrush CleanMetaBrush = new(ToWinUiColor(CardLayoutSpec.CleanOverlayMeta));
-    private static readonly LinearGradientBrush CleanBrightCoverScrimBrush = new()
-    {
-        StartPoint = new Point(0.5, 0),
-        EndPoint = new Point(0.5, 1),
-        GradientStops =
-        {
-            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 0.28, Color = Color.FromArgb(0x38, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 0.64, Color = Color.FromArgb(0x7A, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0xAE, 0x08, 0x0D, 0x16) }
-        }
-    };
-    private static readonly LinearGradientBrush CleanMediumBrightCoverScrimBrush = new()
-    {
-        StartPoint = new Point(0.5, 0),
-        EndPoint = new Point(0.5, 1),
-        GradientStops =
-        {
-            new GradientStop { Offset = 0.0, Color = Color.FromArgb(0x00, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 0.34, Color = Color.FromArgb(0x28, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 0.72, Color = Color.FromArgb(0x5C, 0x08, 0x0D, 0x16) },
-            new GradientStop { Offset = 1.0, Color = Color.FromArgb(0x84, 0x08, 0x0D, 0x16) }
-        }
-    };
 
     private static readonly SolidColorBrush FooterDarkInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterDarkInkMeta));
     private static readonly SolidColorBrush FooterLightInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterLightInkMeta));
@@ -127,6 +167,12 @@ public sealed partial class WallpaperItem
     private string? _displayedBandPath;
     private int _lumaGeneration;
     private CancellationTokenSource? _lumaCts;
+    private bool _rightShowsRatingToken;
+    private MainViewModel? _cachedViewModel;
+    private Run? _metaLeftPrefixRun;
+    private Run? _metaLeftSizeRun;
+    private Run? _metaLeftRatingSepRun;
+    private Run? _metaLeftRatingRun;
 
     private static Color ToWinUiColor(ArgbColor c) => Color.FromArgb(c.A, c.R, c.G, c.B);
 
@@ -306,6 +352,8 @@ public sealed partial class WallpaperItem
         }
 
         // Theme-uniform Overlay / Minimal frosted band: follows app Light/Dark mode globally, never per-card luma flipping.
+        CleanScrimHost.Visibility = Visibility.Collapsed;
+        CleanScrim.Background = null;
         bool isLightTheme = ThemeService.Active.Mode == ElementTheme.Light;
         bool useSolid = prefs.LowMemory || BandImage.Source is null;
 
@@ -334,29 +382,25 @@ public sealed partial class WallpaperItem
         ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, shadowColor, shadowOpacity, 0f, GlyphShadowMode.SingleOverlay);
     }
 
-    private Brush ResolveCleanOverlayScrimBrush()
+    private Brush ResolveCleanOverlayScrimBrush(CleanOverlayBrushHost host)
     {
-        // Normal/dark covers stay completely transparent; bright bottom-left text zones get a full-width
-        // top-feathered dark gradient scrim so white text stays legible without floating corner boxes.
-        if (_coverBottomLuma is { } packed)
-        {
-            var (mean, isBusy) = CardLayoutSpec.UnpackRegionLuma(packed);
-            if (mean >= CardLayoutSpec.BrightCoverShadowBoostThreshold)
-                return CleanBrightCoverScrimBrush;
-            if (mean >= 0.62 || (isBusy && mean >= 0.56))
-                return CleanMediumBrightCoverScrimBrush;
-        }
-        return TransparentBrush;
+        // Eased 8-stop cool-neutral #0B0E14 scrim over bottom 45%; adaptive .74 peak when bottom-30% mean luma > 0.62
+        // (shadow boost threshold still lives in CardLayoutSpec.BrightCoverShadowBoostThreshold).
+        return CardLayoutSpec.UsesBrightCoverScrim(_coverBottomLuma)
+            ? host.CleanBrightCoverScrimBrush
+            : host.CleanStandardCoverScrimBrush;
     }
 
     private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
     {
-        MetaHost.Background = ResolveCleanOverlayScrimBrush();
+        var host = GetCleanBrushHost();
+        CleanScrimHost.Visibility = Visibility.Visible;
+        CleanScrim.Background = ResolveCleanOverlayScrimBrush(host);
+        MetaHost.Background = TransparentBrush;
         MetaHost.BorderBrush = TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
-        TitleText.Foreground = CleanTitleBrush;
-        ApplyOrganizerOrDefaultMetaForeground(CleanMetaBrush, isLightBackground: false);
-        MetaRightText.Foreground = CleanMetaBrush;
+        TitleText.Foreground = host.TitleBrush;
+        ApplyOrganizerOrDefaultMetaForeground(host.MetaBrush, isLightBackground: false);
 
         var (titleTight, metaTight) = CardLayoutSpec.ResolveCleanOverlayShadowOpacities(_coverBottomLuma);
         var mode = prefs.LowMemory ? GlyphShadowMode.DualMicroOffset : GlyphShadowMode.QuadDilatedDrop;
@@ -364,8 +408,7 @@ public sealed partial class WallpaperItem
         float metaDrop = mode == GlyphShadowMode.QuadDilatedDrop ? CardLayoutSpec.ResolveGlyphShadowDropOpacity(metaTight) : 0f;
         ApplyGlyphShadowSlot(ref _titleShadow, TitleShadowHost, TitleText, GlyphShadowBlackColor, titleTight, titleDrop, mode);
         ApplyGlyphShadowSlot(ref _metaLeftShadow, MetaLeftShadowHost, MetaLeftText, GlyphShadowBlackColor, metaTight, metaDrop, mode);
-        _metaRightShadow?.Dispose();
-        _metaRightShadow = null;
+        ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, GlyphShadowBlackColor, metaTight, metaDrop, mode);
     }
 
     private static SolidColorBrush GetOrganizerAccentBrush(bool isLightBackground)
@@ -389,14 +432,15 @@ public sealed partial class WallpaperItem
         {
             bool useAccent = org.IsPendingRemoval || org.IsBrushHovered || org.IsModified;
             MetaLeftText.Foreground = useAccent ? GetOrganizerAccentBrush(isLightBackground) : defaultBrush;
-            MetaLeftText.Opacity = !useAccent && org.IsEmpty ? 0.62 : 1.0;
+            MetaLeftText.Opacity = !useAccent && org.IsEmpty ? 0.88 : 1.0;
             MetaRightText.Foreground = defaultBrush;
         }
         else
         {
             MetaLeftText.Foreground = defaultBrush;
             MetaLeftText.Opacity = 1.0;
-            MetaRightText.Foreground = defaultBrush;
+            if (!_rightShowsRatingToken)
+                MetaRightText.Foreground = defaultBrush;
         }
     }
 
@@ -681,6 +725,7 @@ public sealed partial class WallpaperItem
                     _ => CleanOverlayStandardPadding
                 };
                 MetaHost.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
+                CleanScrim.CornerRadius = new CornerRadius(0, 0, innerRadius, innerRadius);
                 MetaStack.VerticalAlignment = VerticalAlignment.Bottom;
             }
 
@@ -688,6 +733,8 @@ public sealed partial class WallpaperItem
         }
         else if (isOverlay)
         {
+            CleanScrimHost.Visibility = Visibility.Collapsed;
+            CleanScrim.Background = null;
             if (layoutGeometryChanged)
             {
                 var pad = isFolder
@@ -719,6 +766,8 @@ public sealed partial class WallpaperItem
         }
         else
         {
+            CleanScrimHost.Visibility = Visibility.Collapsed;
+            CleanScrim.Background = null;
             ClearFrostedBand();
             ClearGlyphShadows();
             if (layoutGeometryChanged)
@@ -779,11 +828,34 @@ public sealed partial class WallpaperItem
         PinHost.Visibility = Entry?.IsPinned == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private (Brush Adult, Brush Mature) ResolveRatingInkBrushes()
+    {
+        var themes = ThemeService.Active;
+        if (themes.IsHighContrast)
+            return (ThemeService.Brush("RatingAdultInkBrush"), ThemeService.Brush("RatingMatureInkBrush"));
+
+        var host = GetCleanBrushHost();
+        bool isLightBackground = !CardLayoutSpec.IsCleanOverlay(_currentInfoLayout)
+            && (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout)
+                ? themes.Mode == ElementTheme.Light
+                : themes.IsLightAdaptiveSurface());
+        return isLightBackground
+            ? (host.RatingAdultLightBrush, host.RatingMatureLightBrush)
+            : (host.RatingAdultDarkBrush, host.RatingMatureDarkBrush);
+    }
+
+    private bool IsSortedByDiskSize()
+    {
+        _cachedViewModel ??= App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
+        return _cachedViewModel?.IsSortedByDiskSize == true;
+    }
+
     private void UpdateMetadataRow(WallpaperInfo? cover)
     {
         var entry = Entry;
         if (_organizerDisplay is { } org)
         {
+            _rightShowsRatingToken = false;
             string orgText = org.IsPendingRemoval
                 ? TagOrganizerState.FormatPendingRemovalMeta(org.PendingRemovalLabel ?? "", org.PendingRemovalWasRemoved)
                 : (org.IsBrushHovered && !string.IsNullOrEmpty(org.BrushHoverLabel)
@@ -794,11 +866,13 @@ public sealed partial class WallpaperItem
             MetaLeftText.Visibility = Visibility.Visible;
             MetaRightText.Visibility = Visibility.Collapsed;
             MetaRow.Visibility = Visibility.Visible;
+            InvalidateGlyphShadowContent();
             return;
         }
         bool isClean = CardLayoutSpec.IsCleanOverlay(_currentInfoLayout);
         if (entry?.Folder is { } folder)
         {
+            _rightShowsRatingToken = false;
             if (isClean)
             {
                 string inline = CardLayoutSpec.FormatFolderMetaInline(folder.ShortCountLabel, _showSizeBadge, entry.DiskSizeLabel, entry.SortBadge);
@@ -807,6 +881,7 @@ public sealed partial class WallpaperItem
                 MetaLeftText.Visibility = inline.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 MetaRightText.Visibility = Visibility.Collapsed;
                 MetaRow.Visibility = inline.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                InvalidateGlyphShadowContent();
                 return;
             }
 
@@ -817,42 +892,109 @@ public sealed partial class WallpaperItem
             MetaLeftText.Visibility = left.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             MetaRightText.Visibility = right.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             MetaRow.Visibility = left.Length > 0 || right.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            InvalidateGlyphShadowContent();
             return;
         }
 
         string typeLabel = CardLayoutSpec.FormatWallpaperTypeLabel(entry?.Wallpaper?.WallpaperType);
-        if (isClean)
-        {
-            string inline = CardLayoutSpec.FormatSingleMetaInline(
-                _showTypeBadge,
-                typeLabel,
-                _showSizeBadge,
-                entry?.DiskSizeLabel,
-                _showRatingBadge,
-                cover?.EffectiveArchiveRating ?? ArchiveRating.Unknown,
-                entry?.SortBadge);
-            MetaLeftText.Text = inline;
-            MetaRightText.Text = "";
-            MetaLeftText.Visibility = inline.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            MetaRightText.Visibility = Visibility.Collapsed;
-            MetaRow.Visibility = inline.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            return;
-        }
-
-        string singleLeft = CardLayoutSpec.FormatSingleMetaLeft(
+        var slots = CardLayoutSpec.ResolveSingleCardMetaSlots(
             _showTypeBadge,
             typeLabel,
             _showSizeBadge,
             entry?.DiskSizeLabel,
             _showRatingBadge,
-            cover?.EffectiveArchiveRating ?? ArchiveRating.Unknown);
-        string singleRight = CardLayoutSpec.FormatSingleMetaRight(_showSizeBadge, entry?.SortBadge);
+            cover?.EffectiveArchiveRating ?? ArchiveRating.Unknown,
+            entry?.SortBadge,
+            IsSortedByDiskSize());
 
-        MetaLeftText.Text = singleLeft;
-        MetaRightText.Text = singleRight;
-        MetaLeftText.Visibility = singleLeft.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MetaRightText.Visibility = singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MetaRow.Visibility = singleLeft.Length > 0 || singleRight.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var (adultBrush, matureBrush) = ResolveRatingInkBrushes();
+        ApplySingleCardLeftMeta(slots, adultBrush, matureBrush);
+        ApplySingleCardRightMeta(slots, adultBrush, matureBrush);
+        MetaRow.Visibility = slots.HasLeft || slots.HasRight ? Visibility.Visible : Visibility.Collapsed;
+        InvalidateGlyphShadowContent();
+    }
+
+    private void ApplySingleCardLeftMeta(
+        CardLayoutSpec.SingleCardMetaSlots slots,
+        Brush adultBrush,
+        Brush matureBrush)
+    {
+        if (!slots.HasLeft)
+        {
+            MetaLeftText.Text = "";
+            MetaLeftText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!slots.BoldSize && !slots.TrailingLeftRating.HasValue)
+        {
+            MetaLeftText.Text = slots.TypeToken.Length > 0 && slots.SizeToken.Length > 0
+                ? $"{slots.TypeToken} · {slots.SizeToken}"
+                : (slots.TypeToken.Length > 0 ? slots.TypeToken : slots.SizeToken);
+            MetaLeftText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _metaLeftPrefixRun ??= new Run();
+        _metaLeftSizeRun ??= new Run();
+        _metaLeftRatingSepRun ??= new Run();
+        _metaLeftRatingRun ??= new Run();
+
+        if (MetaLeftText.Inlines.Count != 4 || !ReferenceEquals(MetaLeftText.Inlines[0], _metaLeftPrefixRun))
+        {
+            MetaLeftText.Inlines.Clear();
+            MetaLeftText.Inlines.Add(_metaLeftPrefixRun);
+            MetaLeftText.Inlines.Add(_metaLeftSizeRun);
+            MetaLeftText.Inlines.Add(_metaLeftRatingSepRun);
+            MetaLeftText.Inlines.Add(_metaLeftRatingRun);
+        }
+
+        _metaLeftPrefixRun.Text = slots.TypeToken.Length > 0
+            ? (slots.SizeToken.Length > 0 ? $"{slots.TypeToken} · " : slots.TypeToken)
+            : "";
+        _metaLeftSizeRun.Text = slots.SizeToken;
+        _metaLeftSizeRun.FontWeight = slots.BoldSize ? FontWeights.SemiBold : FontWeights.Normal;
+
+        if (slots.TrailingLeftRating.HasValue)
+        {
+            bool hasBefore = slots.TypeToken.Length > 0 || slots.SizeToken.Length > 0;
+            _metaLeftRatingSepRun.Text = hasBefore ? " · " : "";
+            _metaLeftRatingRun.Text = slots.TrailingLeftRating.Label;
+            _metaLeftRatingRun.FontWeight = FontWeights.SemiBold;
+            _metaLeftRatingRun.Foreground = slots.TrailingLeftRating.Tone == RatingInkTone.Adult ? adultBrush : matureBrush;
+        }
+        else
+        {
+            _metaLeftRatingSepRun.Text = "";
+            _metaLeftRatingRun.Text = "";
+        }
+
+        MetaLeftText.Visibility = Visibility.Visible;
+    }
+
+    private void ApplySingleCardRightMeta(
+        CardLayoutSpec.SingleCardMetaSlots slots,
+        Brush adultBrush,
+        Brush matureBrush)
+    {
+        if (slots.RightRating.HasValue)
+        {
+            _rightShowsRatingToken = true;
+            CardMetricSlot.ApplyRatingToken(MetaRightText, slots.RightRating, adultBrush, matureBrush);
+            return;
+        }
+
+        _rightShowsRatingToken = false;
+        if (slots.RightSortBadge.Length > 0)
+        {
+            MetaRightText.Text = slots.RightSortBadge;
+            MetaRightText.FontWeight = FontWeights.SemiBold;
+            MetaRightText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        MetaRightText.Text = "";
+        MetaRightText.Visibility = Visibility.Collapsed;
     }
 
     internal void RefreshRatingBadge() => UpdateRatingBadge(Cover ?? Entry?.Wallpaper);

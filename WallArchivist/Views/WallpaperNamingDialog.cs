@@ -87,15 +87,15 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private readonly Button _helpButton = new()
     {
         Content = new FontIcon { Glyph = "\uE897", FontSize = 14 },
-        Width = 28,
-        Height = 28,
+        Width = 30,
+        Height = 30,
+        MinWidth = 30,
         Padding = new Thickness(0),
         CornerRadius = new CornerRadius(6),
-        Background = new SolidColorBrush(Colors.Transparent),
-        BorderThickness = new Thickness(0),
         VerticalAlignment = VerticalAlignment.Center,
         VerticalContentAlignment = VerticalAlignment.Center
     };
+    private readonly DialogGlassChrome _glassChrome = new();
     private readonly TextBlock _tabScopeHint = Label("", 12);
 
     // Auto prefix settings controls (left: max 5 persistent items; extras inside Expander)
@@ -179,6 +179,8 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         ToolTipService.SetToolTip(_overwrite, UiText.Get("勾选后会覆盖你之前手动改过的自定义名称。"));
         ToolTipService.SetToolTip(_helpButton, UiText.Get("查看本页说明与示例"));
         AutomationProperties.SetName(_helpButton, UiText.Get("查看本页说明与示例"));
+        if (Application.Current?.Resources.TryGetValue("GlassGhostButtonStyle", out var helpStyleObj) == true && helpStyleObj is Style helpStyle)
+            _helpButton.Style = helpStyle;
         _helpButton.Click += (_, _) => ShowTabHelpFlyout();
 
         double maxDialogWidth = Math.Clamp(root.Size.Width - 48, 360, 860);
@@ -258,10 +260,14 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
 
         Grid.SetRow(_error, 3);
         bodyGrid.Children.Add(_error);
-        Content = bodyGrid;
+        Content = _glassChrome.WrapDialogContent(this, bodyGrid, [_tabScopeHint, _summary, _error]);
 
         _sectionBar.SelectionChanged += (_, _) => RefreshActiveSection();
-        Closed += (_, _) => DisposePreviewResources();
+        Closed += (_, _) =>
+        {
+            _glassChrome.Clear();
+            DisposePreviewResources();
+        };
         PrimaryButtonClick += (_, args) =>
         {
             try

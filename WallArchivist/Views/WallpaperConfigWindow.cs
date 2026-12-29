@@ -41,6 +41,7 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly OverlappedPresenter _presenter;
     private readonly Grid _root;
     private readonly Border _expandedFrame;
+    private readonly Border _expandedTopScrim;
     private readonly Border _panelHost;
     private readonly Border _collapsedBar;
     private readonly TextBlock _collapsedTitleText;
@@ -49,6 +50,9 @@ internal sealed class WallpaperConfigWindow : Window
     private readonly LinearGradientBrush _expandedRimBrush = CreateExpandedRimBrush();
     private readonly SolidColorBrush _barBackgroundBrush = new(Color.FromArgb(148, 16, 20, 30));
     private readonly SolidColorBrush _barBorderBrush = new(Color.FromArgb(90, 255, 255, 255));
+    private LinearGradientBrush? _collapsedRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private TextShadowHelper? _textShadowHelper;
     private DispatcherTimer? _opacitySaveTimer;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
@@ -91,13 +95,24 @@ internal sealed class WallpaperConfigWindow : Window
 
 
         _panelHost = new Border();
+        _expandedTopScrim = new Border
+        {
+            Height = 40,
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(9, 9, 0, 0),
+            IsHitTestVisible = false
+        };
+        var expandedHost = new Grid();
+        expandedHost.Children.Add(_expandedTopScrim);
+        expandedHost.Children.Add(_panelHost);
         _expandedFrame = new Border
         {
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             BorderBrush = _expandedRimBrush,
             Background = new SolidColorBrush(Colors.Transparent),
-            Child = _panelHost
+            Child = expandedHost
         };
 
         // Compact rounded-rectangle title bar shown when manually collapsed (not a pill).
@@ -130,16 +145,17 @@ internal sealed class WallpaperConfigWindow : Window
 
         _expandButton = new Button
         {
-            Width = 28,
-            Height = 28,
+            Width = 30,
+            Height = 30,
+            MinWidth = 30,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
             Foreground = _barForegroundBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Content = new FontIcon { Glyph = "\uE740", FontSize = 12 }
         };
+        if (Application.Current?.Resources.TryGetValue("GlassGhostButtonStyle", out var ghostObj) == true && ghostObj is Style ghostStyle)
+            _expandButton.Style = ghostStyle;
         ToolTipService.SetToolTip(_expandButton, UiText.Get("展开配置窗口"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_expandButton, UiText.Get("展开配置窗口"));
         _expandButton.Click += ExpandButton_Click;
@@ -373,6 +389,8 @@ internal sealed class WallpaperConfigWindow : Window
         Closed -= OnWindowClosed;
         DetachPanel();
         SetPeek(null);
+        _textShadowHelper?.Clear();
+        _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _lastThemeSignature = null;
         if (_isVisibleForTrim)
@@ -429,6 +447,21 @@ internal sealed class WallpaperConfigWindow : Window
         WindowMaterialHelper.SetBrushColor(_barBackgroundBrush, palette.PillBackground);
         WindowMaterialHelper.SetBrushColor(_barBorderBrush, palette.PillBorder);
         WindowMaterialHelper.SetBrushColor(_barForegroundBrush, palette.TextPrimary);
+        _collapsedBar.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
+            ref _collapsedRimBrush,
+            palette.IsTranslucent,
+            palette.IsLight,
+            _barBorderBrush);
+        _expandedTopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
+            ref _topScrimBrush,
+            palette);
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            _root,
+            "WallpaperConfigTextShadowHost",
+            readability,
+            [_collapsedTitleText]);
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _attachedPanel?.NotifyHostMaterialChanged();
     }

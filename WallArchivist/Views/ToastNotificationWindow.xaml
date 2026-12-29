@@ -10,6 +10,8 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
+        <Border x:Name="TopScrim" Grid.ColumnSpan="3" Height="32" Margin="-14,-12,-10,0"
+                CornerRadius="10,10,0,0" VerticalAlignment="Top" IsHitTestVisible="False" />
         <FontIcon x:Name="Status" Glyph="&#xE946;" FontSize="16" Width="16" Height="16"
                   VerticalAlignment="Top" Margin="0,2,0,0" />
         <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">

@@ -242,7 +242,7 @@ public sealed partial class MainPage
         {
             Content = UiText.Get("保存"),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Style = Application.Current.Resources.TryGetValue("AccentButtonStyle", out var styleObj) && styleObj is Style st ? st : null
+            Style = Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out var styleObj) && styleObj is Style st ? st : null
         };
 
         var panel = new StackPanel { MinWidth = 260, MaxWidth = 340, Spacing = 10 };

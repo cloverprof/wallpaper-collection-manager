@@ -13,6 +13,8 @@ public sealed partial class InputDialog : Window
     private readonly TaskCompletionSource<bool> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private SystemBackdrop? _backdrop;
     private LinearGradientBrush? _glassRimBrush;
+    private LinearGradientBrush? _topScrimBrush;
+    private TextShadowHelper? _textShadowHelper;
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _shown;
     private bool _closed;
@@ -53,6 +55,16 @@ public sealed partial class InputDialog : Window
             palette.IsTranslucent,
             palette.IsLight,
             ThemeService.Brush("BorderBrush"));
+        TopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
+            ref _topScrimBrush,
+            palette);
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            RootGrid,
+            "InputDialogTextShadowHost",
+            readability,
+            [DialogTitle, ErrorText]);
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -89,6 +101,8 @@ public sealed partial class InputDialog : Window
         InputBox.TextChanged -= OnInputTextChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Closed -= OnClosed;
+        _textShadowHelper?.Clear();
+        _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _result.TrySetResult(false);
     }

@@ -683,6 +683,7 @@ WallArchivist.ClassificationChecks.WorkshopMultiCreatorChecks.Run(Check);
 WallArchivist.ClassificationChecks.H1ThemeMosaicAndSidebarChecks.Run(Check);
 WallArchivist.ClassificationChecks.BilibiliCoverSourceBugChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3Phase0TokensAndMetricFormatChecks.Run(Check);
+WallArchivist.ClassificationChecks.H3AppWideCohesionChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

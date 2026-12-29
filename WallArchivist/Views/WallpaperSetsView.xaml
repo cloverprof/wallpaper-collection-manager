@@ -77,10 +77,10 @@
                     </Grid>
                 </Border>
                 <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
-                    <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis"
+                    <TextBlock Text="{x:Bind Title}" FontSize="13" IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis"
                                ToolTipService.ToolTip="{x:Bind Title}" />
                     <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}"
-                               Loaded="SetDetail_Loaded" FontSize="12"
+                               Loaded="SetDetail_Loaded" FontSize="12" Typography.NumeralAlignment="Tabular"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="4,0,0,0">
@@ -88,7 +88,7 @@
                               Foreground="{ThemeResource TextSecondaryBrush}"
                               Visibility="{x:Bind PinGlyphVisibility}" />
                     <TextBlock Text="{x:Bind ShortcutHint}" Visibility="{x:Bind ShortcutHintVisibility}"
-                               FontSize="11" VerticalAlignment="Center"
+                               FontSize="11" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"
                                Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </Grid>
@@ -121,6 +121,8 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <Border x:Name="SetsTopScrim" Grid.RowSpan="3" Height="40" Margin="-12,-8,-12,0"
+                VerticalAlignment="Top" IsHitTestVisible="False" />
         <Grid ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -242,6 +244,7 @@
                             Click="RemoveSelectedFromSet_Click" IsEnabled="False" />
                 </StackPanel>
                 <TextBlock x:Name="SetPlaylistSelectionText" Foreground="{ThemeResource TextSecondaryBrush}"
+                           Typography.NumeralAlignment="Tabular"
                            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
             </StackPanel>
             <ListView x:Name="SetDirectoryList" Grid.Row="3" SelectionMode="None" IsItemClickEnabled="True"
@@ -255,10 +258,10 @@
                 <StackPanel Spacing="12" HorizontalAlignment="Center">
                     <FontIcon x:Name="DirectoryEmptyIcon" Glyph="&#xE8F1;" FontSize="32" HorizontalAlignment="Center"
                               Foreground="{ThemeResource TextSecondaryBrush}" />
-                    <TextBlock x:Name="DirectoryEmpty" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"
+                    <TextBlock x:Name="DirectoryEmpty" FontSize="13" IsTextSelectionEnabled="True" TextWrapping="Wrap" TextAlignment="Center"
                                Foreground="{ThemeResource TextPrimaryBrush}" />
                     <Button x:Name="DirectoryEmptyActionButton" Content="{StaticResource Text_NewWallpaperSet}"
-                            Style="{StaticResource GlassPrimaryButtonStyle}" Height="34" MinHeight="34" CornerRadius="6"
+                            Style="{StaticResource GlassPrimaryButtonStyle}" Height="32" MinHeight="32" CornerRadius="6"
                             HorizontalAlignment="Center" Click="NewSet_Click" />
                 </StackPanel>
             </Border>
@@ -287,7 +290,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="PickedCount" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="PickedCount" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite" />
                 <Button x:Name="SelectPickerResultsButton" Style="{StaticResource GlassGhostButtonStyle}" Grid.Column="1" Content="{StaticResource Text_SelectResults}" Click="SelectPickerResults_Click"
                         ToolTipService.ToolTip="{StaticResource Text_SelectAllWallpapersInTheCurrentResults}" />
             </Grid>
@@ -296,7 +299,7 @@
                       ItemContainerStyle="{StaticResource SetListItemStyle}" AutomationProperties.Name="{StaticResource Text_AvailableWallpapers}" />
             <TextBlock x:Name="PickerEmpty" Grid.Row="2" Margin="6,4" TextWrapping="Wrap" IsHitTestVisible="False"
                        Foreground="{ThemeResource TextSecondaryBrush}" />
-            <Button x:Name="AddPickedButton" Grid.Row="3" Height="34" MinHeight="34" HorizontalAlignment="Stretch" CornerRadius="6"
+            <Button x:Name="AddPickedButton" Grid.Row="3" Height="36" MinHeight="36" HorizontalAlignment="Stretch" CornerRadius="6"
                     Style="{StaticResource GlassPrimaryButtonStyle}" Click="AddPicked_Click"
                     ToolTipService.ToolTip="{StaticResource Text_AddTheSelectedWallpapersToThisFolder}" />
         </Grid>
@@ -309,7 +312,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBlock x:Name="ImportSourceLocation" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ImportSourceLocation" IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
             <ComboBox x:Name="SetSourceKind" Grid.Row="1" Header="{StaticResource Text_GroupBy2}" MinWidth="0" HorizontalAlignment="Stretch"
                       SelectionChanged="SourceKind_SelectionChanged" AutomationProperties.Name="{StaticResource Text_CategorySourceType}" />
             <Border x:Name="SetSourceSearchBorder" Grid.Row="2" Style="{StaticResource GlassAttachedInputStyle}" Height="34" CornerRadius="8">
@@ -335,8 +338,8 @@
                             </Grid.ColumnDefinitions>
                             <SymbolIcon Symbol="Folder" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{x:Bind CountLabel}" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" />
+                                <TextBlock Text="{x:Bind Name}" IsTextSelectionEnabled="True" ToolTipService.ToolTip="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind CountLabel}" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" />
                             </StackPanel>
                         </Grid>
                     </DataTemplate>
@@ -344,7 +347,7 @@
             </ListView>
             <TextBlock x:Name="SourceEmpty" Grid.Row="3" Margin="6,4" Text="{StaticResource Text_NoMatchingFoldersAtThisLevel}" TextWrapping="Wrap"
                        Foreground="{ThemeResource TextSecondaryBrush}" IsHitTestVisible="False" />
-            <Button x:Name="UseSourceFolderButton" Grid.Row="4" Content="{StaticResource Text_UseCurrentCategory}" Height="34" MinHeight="34" CornerRadius="6"
+            <Button x:Name="UseSourceFolderButton" Grid.Row="4" Content="{StaticResource Text_UseCurrentCategory}" Height="36" MinHeight="36" CornerRadius="6"
                     HorizontalAlignment="Stretch" Style="{StaticResource GlassPrimaryButtonStyle}" Click="UseSourceFolder_Click"
                     ToolTipService.ToolTip="{StaticResource Text_SelectThisCategoryThenSetHowIts}" />
         </Grid>
@@ -357,7 +360,7 @@
             </Grid.RowDefinitions>
             <StackPanel Spacing="4">
                 <TextBlock Text="{StaticResource Text_ImportLevels}" FontSize="16" FontWeight="SemiBold" />
-                <TextBlock x:Name="ImportRulesSummary" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                <TextBlock x:Name="ImportRulesSummary" IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                            Foreground="{ThemeResource TextSecondaryBrush}" />
             </StackPanel>
             <ScrollViewer x:Name="ImportRulesScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -367,12 +370,12 @@
                                Foreground="{ThemeResource TextSecondaryBrush}" />
                 </StackPanel>
             </ScrollViewer>
-            <Button x:Name="ImportIntoSetButton" Grid.Row="2" Height="34" MinHeight="34" CornerRadius="6" HorizontalAlignment="Stretch"
+            <Button x:Name="ImportIntoSetButton" Grid.Row="2" Height="36" MinHeight="36" CornerRadius="6" HorizontalAlignment="Stretch"
                     Style="{StaticResource GlassPrimaryButtonStyle}" Click="ImportIntoSet_Click"
                     ToolTipService.ToolTip="{StaticResource Text_AddTheseWallpapersToTheSetUsing}" />
         </Grid>
 
-        <TextBlock x:Name="SetStatusText" Grid.Row="2" TextWrapping="Wrap" Visibility="Collapsed"
+        <TextBlock x:Name="SetStatusText" Grid.Row="2" IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" Visibility="Collapsed"
                    Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>

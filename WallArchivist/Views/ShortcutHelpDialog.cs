@@ -32,6 +32,8 @@ internal static class ShortcutHelpDialog
             if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip))
                 return;
 
+            var glassChrome = new DialogGlassChrome();
+            var shadowTargets = new List<TextBlock>(items.Count);
             var card = new Border
             {
                 Background = ThemeService.Brush("SurfaceBrush"),
@@ -48,6 +50,16 @@ internal static class ShortcutHelpDialog
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+                var keyText = new TextBlock
+                {
+                    Text = key,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
+                    Foreground = ThemeService.Brush("TextPrimaryBrush"),
+                    IsTextSelectionEnabled = true
+                };
+                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(keyText, FontNumeralAlignment.Tabular);
                 var keyBadge = new Border
                 {
                     Background = ThemeService.Brush("SideBrush"),
@@ -57,23 +69,20 @@ internal static class ShortcutHelpDialog
                     Padding = new Thickness(8, 3, 8, 3),
                     HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = key,
-                        FontSize = 12,
-                        FontWeight = FontWeights.SemiBold,
-                        FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
-                        Foreground = ThemeService.Brush("TextPrimaryBrush")
-                    }
+                    Child = keyText
                 };
                 var descText = new TextBlock
                 {
                     Text = UiText.Get(desc),
                     FontSize = 13,
+                    LineHeight = 19,
                     Foreground = ThemeService.Brush("TextPrimaryBrush"),
                     TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
                     VerticalAlignment = VerticalAlignment.Center
                 };
+                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(descText, FontNumeralAlignment.Tabular);
+                shadowTargets.Add(descText);
                 Grid.SetColumn(descText, 1);
                 row.Children.Add(keyBadge);
                 row.Children.Add(descText);
@@ -81,21 +90,29 @@ internal static class ShortcutHelpDialog
             }
             card.Child = list;
 
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = 420,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = card
+            };
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
                 RequestedTheme = ThemeService.Active.Mode,
                 Title = $"{UiText.Get(windowTitle)} · {UiText.Get("快捷键一览")}",
-                Content = new ScrollViewer
-                {
-                    MaxHeight = 420,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Content = card
-                },
                 CloseButtonText = UiText.Get("关闭"),
                 DefaultButton = ContentDialogButton.Close
             };
-            await dialog.ShowAsync();
+            dialog.Content = glassChrome.WrapDialogContent(dialog, scroll, shadowTargets, extraRimTarget: card);
+            try
+            {
+                await dialog.ShowAsync();
+            }
+            finally
+            {
+                glassChrome.Clear();
+            }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
