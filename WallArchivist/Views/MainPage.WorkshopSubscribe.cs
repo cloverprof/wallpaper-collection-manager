@@ -1,5 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
@@ -17,6 +18,7 @@ public sealed partial class MainPage
     };
 
     private WorkshopBrowserWindow? _workshopBrowserWindow;
+    private readonly SecondaryMaximizeCoordinator _workshopMaximizeCoordinator = new();
     private (Grid Root, SolidColorBrush Scrim, SolidColorBrush Card)? _imageDropOverlay;
 
     private void InitializeMainImageDropAndPaste()
@@ -198,12 +200,47 @@ public sealed partial class MainPage
 
     internal void ShutdownWorkshopBrowserWindow()
     {
+        _workshopMaximizeCoordinator.Reset();
         if (_workshopBrowserWindow is { } win)
         {
             _workshopBrowserWindow = null;
             try { win.ForceClose(); }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
+    }
+
+    private void OnWorkshopMaximizedStateChanged(bool isMaximized)
+    {
+        if (_workshopBrowserWindow is not { } win || App.Current.IsDockMode)
+            return;
+        try
+        {
+            if (App.Current.MainWindow.AppWindow.Presenter is OverlappedPresenter mainPresenter)
+            {
+                bool mainCanMinimize = mainPresenter.State != OverlappedPresenterState.Minimized;
+                if (_workshopMaximizeCoordinator.OnSecondaryMaximizedChanged(isMaximized, !win.IsHidden, mainCanMinimize))
+                    mainPresenter.Minimize();
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
+
+    private void RestoreMainWindowAfterWorkshop()
+    {
+        try
+        {
+            if (App.Current.MainWindow.AppWindow.Presenter is OverlappedPresenter mainPresenter)
+            {
+                bool mainIsMinimized = mainPresenter.State == OverlappedPresenterState.Minimized;
+                bool otherMaximizedVisible = _bilibiliHarvestWindow is { IsHidden: false };
+                if (_workshopMaximizeCoordinator.OnSecondaryHiddenOrClosed(mainIsMinimized, otherMaximizedVisible))
+                {
+                    mainPresenter.Restore();
+                    WindowMaterialHelper.BringToFront(App.Current.MainWindow);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 
     private void SubscribeWorkshopButton_Click(object sender, RoutedEventArgs e)
@@ -328,10 +365,15 @@ public sealed partial class MainPage
 
         var win = new WorkshopBrowserWindow(options);
         MemoryTrimHelper.RegisterWindowOpened();
+        win.MaximizedStateChanged += OnWorkshopMaximizedStateChanged;
+        win.HiddenForReuse += RestoreMainWindowAfterWorkshop;
         win.Closed += (_, _) =>
         {
+            win.MaximizedStateChanged -= OnWorkshopMaximizedStateChanged;
+            win.HiddenForReuse -= RestoreMainWindowAfterWorkshop;
             if (ReferenceEquals(_workshopBrowserWindow, win))
                 _workshopBrowserWindow = null;
+            RestoreMainWindowAfterWorkshop();
             if (!win.IsHidden)
                 MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };

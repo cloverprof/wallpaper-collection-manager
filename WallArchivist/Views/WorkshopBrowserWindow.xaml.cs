@@ -80,6 +80,7 @@ public sealed partial class WorkshopBrowserWindow : Window
     private const double FilterRailWidthDip = 220.0;
     private const double DetailDrawerWidthDip = 328.0;
     private const int SearchDebounceMs = 280;
+    private const string TaskbarAppUserModelId = "WallArchivist.WorkshopBrowser";
 
     private sealed record SortOption(WorkshopBrowseSort Sort, string Label)
     {
@@ -99,6 +100,10 @@ public sealed partial class WorkshopBrowserWindow : Window
     private readonly Dictionary<uint, string> _cursorByPage = [];
     private string _lastQuerySignature = "";
     private bool _hasSavedApiKey;
+    private string? _cachedApiKey;
+    private bool _apiKeyLoaded;
+    private bool _isMaximized;
+    private int _layoutSyncQueued;
 
     private WorkshopBrowserTab _activeTab = WorkshopBrowserTab.Explore;
     private WorkshopPreviewMotionMode _motionMode = WorkshopPreviewMotionMode.HoverOnly;
@@ -122,6 +127,9 @@ public sealed partial class WorkshopBrowserWindow : Window
     private bool _suppressUiEvents;
 
     internal bool IsHidden => _isHidden;
+    internal bool IsMaximized => _isMaximized;
+    internal event Action<bool>? MaximizedStateChanged;
+    internal event Action? HiddenForReuse;
     private bool IsClosingOrHidden => _isClosed || _isHidden;
     private int _requestEpoch;
     private int _hideEpoch;
@@ -222,6 +230,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ModeSwitchContainer.SizeChanged += TitleBarTourHost_SizeChanged;
         QueuePopoverButton.SizeChanged += TitleBarTourHost_SizeChanged;
         ThemeService.Active.ThemeChanged += OnThemeChanged;
+        AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += Window_Closed;
 
@@ -262,6 +271,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragArea);
+        // Independent taskbar identity (no Win32 owner binding) so Workshop & MainWindow minimize/restore cleanly.
+        WindowMaterialHelper.ApplyWindowAppUserModelId(WindowNative.GetWindowHandle(this), TaskbarAppUserModelId);
 
         WindowMaterialHelper.PositionSecondaryWindow(
             this, owner,
@@ -663,25 +674,104 @@ public sealed partial class WorkshopBrowserWindow : Window
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
+    private bool IsWindowMinimized()
+    {
+        try
+        {
+            return AppWindow?.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+        {
+            return false;
+        }
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (IsClosingOrHidden || (!args.DidPresenterChange && !args.DidVisibilityChange))
+            return;
+
+        bool nextMaximized;
+        try
+        {
+            nextMaximized = sender.IsVisible
+                && sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+        {
+            return;
+        }
+
+        if (nextMaximized == _isMaximized)
+            return;
+
+        _isMaximized = nextMaximized;
+        bool stateSnapshot = nextMaximized;
+        try
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsClosingOrHidden || _isMaximized != stateSnapshot) return;
+                try { MaximizedStateChanged?.Invoke(stateSnapshot); }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+    }
+
     private void Root_Loaded(object sender, RoutedEventArgs e)
     {
         if (IsClosingOrHidden) return;
         UpdateTitleBarPassthroughRects();
         UpdateResponsiveLayout(Root.ActualWidth);
+        if (CardsRepeater.ActualWidth >= 1)
+            UpdateCardGridLayout(CardsRepeater.ActualWidth);
         _tourChrome?.ScheduleFirstVisitHintIfUnseen();
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (IsClosingOrHidden) return;
-        UpdateTitleBarPassthroughRects();
-        UpdateResponsiveLayout(e.NewSize.Width);
+        ScheduleLayoutSync();
     }
 
     private void TitleBarTourHost_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (IsClosingOrHidden) return;
-        UpdateTitleBarPassthroughRects();
+        ScheduleLayoutSync();
+    }
+
+    private void ScheduleLayoutSync()
+    {
+        if (IsClosingOrHidden || Interlocked.Exchange(ref _layoutSyncQueued, 1) != 0)
+            return;
+
+        bool queued = false;
+        try
+        {
+            queued = DispatcherQueue.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref _layoutSyncQueued, 0);
+                if (IsClosingOrHidden || IsWindowMinimized() || !Root.IsLoaded)
+                    return;
+                try
+                {
+                    UpdateTitleBarPassthroughRects();
+                    if (Root.ActualWidth >= 1)
+                        UpdateResponsiveLayout(Root.ActualWidth);
+                    if (CardsRepeater.ActualWidth >= 1)
+                        UpdateCardGridLayout(CardsRepeater.ActualWidth);
+                }
+                catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+            });
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
+        {
+            queued = false;
+        }
+
+        if (!queued)
+            Interlocked.Exchange(ref _layoutSyncQueued, 0);
     }
 
     private void UpdateTitleBarPassthroughRects()
@@ -1039,6 +1129,13 @@ public sealed partial class WorkshopBrowserWindow : Window
             OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         AppWindow.Show();
         WindowMaterialHelper.BringToFront(this);
+        try
+        {
+            _isMaximized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+            if (_isMaximized)
+                MaximizedStateChanged?.Invoke(true);
+        }
+        catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         PushAndExecuteInitialBrowse();
     }
 
@@ -1077,9 +1174,11 @@ public sealed partial class WorkshopBrowserWindow : Window
         _textShadowHelper?.Clear();
         WindowMaterialHelper.SuspendForHide(this);
         _lastThemeSignature = null;
+        _isMaximized = false;
         try { AppWindow.Hide(); }
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
+        HiddenForReuse?.Invoke();
     }
 
     internal void ForceClose()
@@ -1107,7 +1206,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         try
         {
             WorkshopApiKeyVault.SaveApiKey(LocalDataPaths.ProfileDirectory, raw);
-            _hasSavedApiKey = true; _cursorByPage.Clear(); UpdateApiKeyStatusUi();
+            _hasSavedApiKey = true; _cachedApiKey = raw; _apiKeyLoaded = true; _cursorByPage.Clear(); UpdateApiKeyStatusUi();
             _options.ShowToast?.Invoke(UiText.Get("已保存个人 API Key"), UiText.Get("密钥已通过 Windows DPAPI 本机加密存储。"));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { _options.ShowToast?.Invoke(UiText.Get("保存密钥失败"), FormatFriendlyError(ex)); }
@@ -1118,7 +1217,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         try
         {
             WorkshopApiKeyVault.ClearApiKey(LocalDataPaths.ProfileDirectory);
-            _hasSavedApiKey = false; _cursorByPage.Clear(); ApiKeyPasswordBox.Password = ""; UpdateApiKeyStatusUi();
+            _hasSavedApiKey = false; _cachedApiKey = null; _apiKeyLoaded = true; _cursorByPage.Clear(); ApiKeyPasswordBox.Password = ""; UpdateApiKeyStatusUi();
             _options.ShowToast?.Invoke(UiText.Get("已清除个人 API Key"), UiText.Get("已切回免 Key Web SSR / Steam 本地通道。"));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { _options.ShowToast?.Invoke(UiText.Get("清除密钥失败"), FormatFriendlyError(ex)); }
@@ -1153,6 +1252,10 @@ public sealed partial class WorkshopBrowserWindow : Window
     {
         _isClosed = true;
         Closed -= Window_Closed;
+        MaximizedStateChanged = null;
+        HiddenForReuse = null;
+        _cachedApiKey = null;
+        _apiKeyLoaded = false;
         SaveLastBrowseStateOnClose();
         StopRateLimitCountdown();
         DisposeDebouncedSearch();
@@ -1194,6 +1297,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
 
         // Mandatory per-HWND liquid-glass teardown (never affects MainWindow)
+        AppWindow.Changed -= OnAppWindowChanged;
         AppWindow.Closing -= OnAppWindowClosing;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _windowCts.Dispose();

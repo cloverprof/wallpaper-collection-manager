@@ -31,6 +31,7 @@ public sealed partial class WorkshopBrowserWindow
         CancelDetailLoad();
         _authorResolver?.CancelPending();
         StopAllHoverGifs();
+        WindowMaterialHelper.ApplyWindowAppUserModelId(WinRT.Interop.WindowNative.GetWindowHandle(this), null);
         WindowMaterialHelper.ClearTitleBarSafely(this);
     }
 
@@ -60,7 +61,7 @@ public sealed partial class WorkshopBrowserWindow
     {
         if (_suppressUiEvents || IsClosingOrHidden) return;
         UpdateSmartPasteDetection(SearchInput.Text);
-        OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
+        ScheduleDebouncedAliasResolution(SearchInput.Text);
         ScheduleDebouncedSearch();
     }
 
@@ -69,6 +70,7 @@ public sealed partial class WorkshopBrowserWindow
         if (e.Key != VirtualKey.Enter || IsClosingOrHidden) return;
         e.Handled = true;
         CancelDebouncedSearch();
+        CancelLocalAliasDebounce();
         if (!TryHandleDirectPasteAction())
         {
             if (!string.Equals(_aliasResolvedForQuery, ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "").Terms, StringComparison.Ordinal))
@@ -80,6 +82,7 @@ public sealed partial class WorkshopBrowserWindow
     private void SearchSubmitButton_Click(object sender, RoutedEventArgs e)
     {
         CancelDebouncedSearch();
+        CancelLocalAliasDebounce();
         if (!TryHandleDirectPasteAction())
         {
             if (!string.Equals(_aliasResolvedForQuery, ParseSearchAndExcludedTerms(SearchInput.Text?.Trim() ?? "").Terms, StringComparison.Ordinal))
@@ -88,24 +91,41 @@ public sealed partial class WorkshopBrowserWindow
         }
     }
 
+    private static bool MayContainWorkshopIdOrUrl(string raw)
+    {
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (char.IsAsciiDigit(raw[i]))
+                return true;
+        }
+        return raw.Contains("steam", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("workshop:", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void UpdateSmartPasteDetection(string raw)
     {
         _lastDetectedPasteTarget = null;
         _lastDetectedPasteId = 0;
         _lastDetectedPasteIsCollection = false;
 
-        if (string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrWhiteSpace(raw) || !MayContainWorkshopIdOrUrl(raw))
         {
-            PasteHintBanner.Visibility = Visibility.Collapsed;
-            UpdateBreadcrumbRowVisibility();
+            if (PasteHintBanner.Visibility != Visibility.Collapsed)
+            {
+                PasteHintBanner.Visibility = Visibility.Collapsed;
+                UpdateBreadcrumbRowVisibility();
+            }
             return;
         }
 
         var parsed = WorkshopSubscriptions.ParseWorkshopIds(raw);
         if (parsed.Ids.Length == 0)
         {
-            PasteHintBanner.Visibility = Visibility.Collapsed;
-            UpdateBreadcrumbRowVisibility();
+            if (PasteHintBanner.Visibility != Visibility.Collapsed)
+            {
+                PasteHintBanner.Visibility = Visibility.Collapsed;
+                UpdateBreadcrumbRowVisibility();
+            }
             return;
         }
 
@@ -324,13 +344,35 @@ public sealed partial class WorkshopBrowserWindow
 
             if (query.NormalizedPage == 1) _submittedTerms = null;
 
-            if (pushHistory && !string.IsNullOrWhiteSpace(query.SearchText))
-                _presetsStore?.RecordRecentSearch(WorkshopSsrParser.BuildCombinedSearchText(query.SearchText, query.ExcludedTerms), query.Mode);
+            if (pushHistory && !string.IsNullOrWhiteSpace(query.SearchText) && _presetsStore is { } presetsStore)
+            {
+                string combined = WorkshopSsrParser.BuildCombinedSearchText(query.SearchText, query.ExcludedTerms);
+                var mode = query.Mode;
+                // Offload recent-search JSON persistence off the UI thread (zero synchronous disk write on search).
+                _ = Task.Run(() =>
+                {
+                    try { presetsStore.RecordRecentSearch(combined, mode); }
+                    catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                });
+            }
 
             var effectiveQuery = query;
             if (_hasSavedApiKey && query.Mode is WorkshopBrowseMode.Items or WorkshopBrowseMode.Collections)
             {
-                string? apiKey = WorkshopApiKeyVault.LoadApiKey(LocalDataPaths.ProfileDirectory);
+                string? apiKey;
+                if (_apiKeyLoaded)
+                {
+                    apiKey = _cachedApiKey;
+                }
+                else
+                {
+                    string profileDir = LocalDataPaths.ProfileDirectory;
+                    apiKey = await Task.Run(() => WorkshopApiKeyVault.LoadApiKey(profileDir), timeoutCts.Token);
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || cts.IsCancellationRequested || epoch != _requestEpoch) return;
+                    _cachedApiKey = apiKey;
+                    _apiKeyLoaded = true;
+                }
+
                 if (string.IsNullOrWhiteSpace(apiKey))
                 {
                     _hasSavedApiKey = false;
@@ -617,15 +659,31 @@ public sealed partial class WorkshopBrowserWindow
             : Visibility.Collapsed;
     }
 
+    private string? _lastBreadcrumbSignature;
+
     private void RenderBreadcrumbTrail()
     {
-        BreadcrumbTrailHost.Children.Clear();
         bool showTrail = _currentMode is WorkshopBrowseMode.AuthorPublished or WorkshopBrowseMode.CollectionChildren;
         if (!showTrail)
+        {
+            if (_lastBreadcrumbSignature is not null || BreadcrumbTrailHost.Children.Count > 0)
+            {
+                _lastBreadcrumbSignature = null;
+                BreadcrumbTrailHost.Children.Clear();
+            }
+            UpdateBreadcrumbRowVisibility();
+            return;
+        }
+
+        var childLabel = BuildBreadcrumbLabel(BuildCurrentQuery(page: 1));
+        string sig = $"{(int)_currentMode}|{_currentAuthorSteamId}|{_currentCollectionId}|{childLabel}";
+        if (string.Equals(_lastBreadcrumbSignature, sig, StringComparison.Ordinal) && BreadcrumbTrailHost.Children.Count > 0)
         {
             UpdateBreadcrumbRowVisibility();
             return;
         }
+        _lastBreadcrumbSignature = sig;
+        BreadcrumbTrailHost.Children.Clear();
 
         // Always render exactly one root crumb followed by the active author/collection crumb (never duplicate roots).
         var rootBtn = new Button
@@ -661,7 +719,6 @@ public sealed partial class WorkshopBrowserWindow
             Foreground = _textSecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center
         });
-        var childLabel = BuildBreadcrumbLabel(BuildCurrentQuery(page: 1));
         BreadcrumbTrailHost.Children.Add(new Border
         {
             Height = 22,

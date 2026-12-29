@@ -26,13 +26,11 @@ public sealed partial class WorkshopBrowserWindow
         public required long AccountedBytes { get; init; }
         private int _disposed;
         public InMemoryRandomAccessStream? BackingStream { get; private set; }
-        private SoftwareBitmapSource? _staticSurface;
         public bool IsDisposed => Volatile.Read(ref _disposed) != 0 || (IsAnimatedGif && BackingStream is null);
 
-        public BoundedPreviewEntry(InMemoryRandomAccessStream? stream, SoftwareBitmapSource? staticSurface = null)
+        public BoundedPreviewEntry(InMemoryRandomAccessStream? stream)
         {
             BackingStream = stream;
-            _staticSurface = staticSurface;
         }
 
         public void SetPlaying(bool play)
@@ -65,13 +63,6 @@ public sealed partial class WorkshopBrowserWindow
             {
                 try { stream.Dispose(); }
                 catch (ObjectDisposedException) { }
-            }
-            var surface = _staticSurface;
-            _staticSurface = null;
-            if (surface is not null)
-            {
-                try { surface.Dispose(); }
-                catch (Exception ex) when (ex is ObjectDisposedException or COMException or InvalidOperationException) { }
             }
         }
     }
@@ -115,6 +106,9 @@ public sealed partial class WorkshopBrowserWindow
         public DispatcherTimer? HoverGifTimer { get; set; }
         public EventHandler<object>? HoverGifTickHandler { get; set; }
         public int BindGeneration { get; set; }
+        public string? LastTitleTip { get; set; }
+        public string? LastSelectBoxName { get; set; }
+        public string? LastQuickActionName { get; set; }
 
         public void DetachBoundGifFailedHandler()
         {

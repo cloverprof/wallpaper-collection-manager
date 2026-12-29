@@ -460,12 +460,19 @@ internal static class DesktopGlassWatchPolicy
     /// <summary>
     /// Returns true when the <see cref="DesktopGlass"/> status watcher can safely stop ticking
     /// without losing responsiveness (e.g. minimized/hidden, unfocused while already Running,
-    /// or unfocused and fully occluded while Starting). Wakes immediately on window reactivation.
+    /// unfocused and fully occluded while Starting, or unfocused while a sibling glass window
+    /// owns foreground focus). Wakes immediately on window reactivation.
     /// </summary>
-    internal static bool ShouldParkTimer(int status, bool isActive, bool isMinimizedOrHidden, bool isOccluded) =>
+    internal static bool ShouldParkTimer(
+        int status,
+        bool isActive,
+        bool isMinimizedOrHidden,
+        bool isOccluded,
+        bool hasFocusedSibling = false) =>
         isMinimizedOrHidden
         || (!isActive && status > 0)
-        || (!isActive && isOccluded);
+        || (!isActive && isOccluded)
+        || (!isActive && hasFocusedSibling);
 
     /// <summary>
     /// Returns true only when a secondary window may write its LookParams to rf-glass during Sync().
@@ -513,6 +520,31 @@ internal sealed class SecondaryLiveGlassCoordinator
     internal bool ContainsVisible(nint hwnd) => hwnd != 0 && _visible.Contains(hwnd);
     internal bool Contains(nint hwnd) => ContainsVisible(hwnd);
 
+    /// <summary>
+    /// Returns true when another visible secondary live-glass window currently owns foreground focus,
+    /// signaling that <paramref name="hwnd"/> should immediately downclock/park its watcher.
+    /// </summary>
+    internal bool HasFocusedSibling(nint hwnd) =>
+        _focused != 0 && _focused != hwnd && _visible.Contains(_focused);
+
+    /// <summary>
+    /// Copies all visible secondary HWNDs other than <paramref name="focusedHwnd"/> into
+    /// <paramref name="destination"/> so they can be proactively downclocked on focus handoff.
+    /// </summary>
+    internal int CopyOtherVisibleHwnds(nint focusedHwnd, List<nint> destination)
+    {
+        destination.Clear();
+        foreach (nint hwnd in _visible)
+        {
+            if (hwnd != 0 && hwnd != focusedHwnd)
+                destination.Add(hwnd);
+        }
+        return destination.Count;
+    }
+
+    internal bool HasMultipleVisibleGlassWindows(bool mainWindowVisible) =>
+        _visible.Count >= 2 || (mainWindowVisible && _visible.Count >= 1);
+
     internal bool RegisterVisible(nint hwnd, bool isFocused)
     {
         if (hwnd == 0) return false;
@@ -556,6 +588,37 @@ internal sealed class SecondaryLiveGlassCoordinator
         if (_focused != 0 && !_visible.Contains(_focused))
             _focused = 0;
     }
+}
+
+/// <summary>
+/// Pure-.NET state machine coordinating MainWindow auto-minimize when a secondary window
+/// (e.g. WorkshopBrowserWindow) maximizes and clean MainWindow restore on hide/close,
+/// without double-minimizing, stealing focus, or restoring behind another active maximized workbench.
+/// </summary>
+internal sealed class SecondaryMaximizeCoordinator
+{
+    private bool _autoMinimizedMain;
+
+    internal bool HasAutoMinimizedMain => _autoMinimizedMain;
+
+    internal bool OnSecondaryMaximizedChanged(bool isMaximized, bool isSecondaryVisible, bool mainCanMinimize)
+    {
+        if (isMaximized && isSecondaryVisible && mainCanMinimize)
+        {
+            _autoMinimizedMain = true;
+            return true;
+        }
+        return false;
+    }
+
+    internal bool OnSecondaryHiddenOrClosed(bool mainIsMinimized, bool otherMaximizedSecondaryVisible)
+    {
+        if (!_autoMinimizedMain) return false;
+        _autoMinimizedMain = false;
+        return mainIsMinimized && !otherMaximizedSecondaryVisible;
+    }
+
+    internal void Reset() => _autoMinimizedMain = false;
 }
 
 /// <summary>

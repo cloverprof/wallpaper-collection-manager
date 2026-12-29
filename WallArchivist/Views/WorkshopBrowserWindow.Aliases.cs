@@ -12,11 +12,24 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
+    private const int LocalAliasDebounceMs = 120;
     private const int OnlineAliasDebounceMs = 450;
     private const int MaxRenderedAliasChips = 8;
     private const int MaxInlineWorkCharacters = 6;
     private const int MaxOverflowWorkCharacters = 24;
     private const int MaxEmptyRescueChips = 5;
+
+    private readonly record struct AliasStripRenderKey(
+        WorkshopAliasResolution? Resolution,
+        bool IsOnlineLoading,
+        bool OnlineAttempted,
+        bool AutoAliases,
+        bool EnableOnline,
+        IReadOnlyList<string>? SubmittedTerms,
+        WorkshopBrowserTab Tab,
+        WorkshopBrowseMode Mode,
+        string ResolvedQuery,
+        int TermLimit);
 
     private static string OnlineAliasPreferencePath =>
         System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, "workshop-online-alias.txt");
@@ -43,11 +56,17 @@ public sealed partial class WorkshopBrowserWindow
     private WorkshopMultiAliasPage? _lastMultiAliasPage;
     private CancellationTokenSource? _onlineAliasCts;
     private DispatcherTimer? _onlineAliasDebounceTimer;
+    private DispatcherTimer? _localAliasDebounceTimer;
+    private string? _pendingLocalAliasText;
+    private AliasStripRenderKey? _lastAliasStripRenderKey;
+    private WorkshopWorkCharacterSummary[]? _pendingOverflowCharacters;
+    private bool _overflowFlyoutPopulated;
 
     private void InitializeSmartAliasExpansion()
     {
         _enableOnlineAliasExpansion = LoadAliasPreference(OnlineAliasPreferencePath);
         _autoAliases = LoadAliasPreference(AutoAliasPreferencePath);
+        WorkCharactersOverflowFlyout.Opening += OnWorkCharactersOverflowFlyoutOpening;
         _suppressUiEvents = true;
         try
         {
@@ -163,9 +182,41 @@ public sealed partial class WorkshopBrowserWindow
     private WorkshopMultiAliasSearchCoordinator GetOrCreateMultiAliasCoordinator() =>
         _multiAliasCoordinator ??= new WorkshopMultiAliasSearchCoordinator(_options.Gateway);
 
+    private void ScheduleDebouncedAliasResolution(string? rawText)
+    {
+        if (IsClosingOrHidden) return;
+        _pendingLocalAliasText = rawText;
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            CancelLocalAliasDebounce();
+            OnSearchTextChangedForAliases(rawText, resetMultiAlias: true);
+            return;
+        }
+        if (_localAliasDebounceTimer is null)
+        {
+            _localAliasDebounceTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(LocalAliasDebounceMs)
+            };
+            _localAliasDebounceTimer.Tick += OnLocalAliasDebounceTick;
+        }
+        _localAliasDebounceTimer.Stop();
+        _localAliasDebounceTimer.Start();
+    }
+
+    private void OnLocalAliasDebounceTick(object? sender, object e)
+    {
+        _localAliasDebounceTimer?.Stop();
+        if (IsClosingOrHidden) return;
+        OnSearchTextChangedForAliases(_pendingLocalAliasText, resetMultiAlias: true);
+    }
+
+    private void CancelLocalAliasDebounce() => _localAliasDebounceTimer?.Stop();
+
     private void OnSearchTextChangedForAliases(string? rawText, bool resetMultiAlias = true)
     {
         if (_isClosed) return;
+        CancelLocalAliasDebounce();
 
         if (resetMultiAlias)
         {
@@ -184,7 +235,7 @@ public sealed partial class WorkshopBrowserWindow
 
         if (searchTerms.Length == 0
             || _currentMode != WorkshopBrowseMode.Items
-            || WorkshopSubscriptions.ParseWorkshopIds(trimmedRaw).Ids.Length > 0
+            || (MayContainWorkshopIdOrUrl(trimmedRaw) && WorkshopSubscriptions.ParseWorkshopIds(trimmedRaw).Ids.Length > 0)
             || (searchTerms.Length == 1 && char.IsAscii(searchTerms[0])))
         {
             _aliasResolvedForQuery = "";
@@ -198,16 +249,8 @@ public sealed partial class WorkshopBrowserWindow
 
         _aliasResolvedForQuery = searchTerms;
         var localRules = ResolveLocalClassificationRules();
-        bool warmPackReady = WorkshopAliasIndex.IsSharedCreated && WorkshopAliasIndex.Shared.IsOfflinePackLoaded;
-
-        if (warmPackReady)
-        {
-            var resolution = GetOrCreateAliasIndex().Resolve(searchTerms, localRules);
-            ApplyLocalAliasResolution(searchTerms, resolution, epoch);
-            return;
-        }
-
-        // First-ever search: decompress Assets/WorkshopAliasPack.json.gz on thread-pool (zero UI jank).
+        // Always resolve alias index off the UI thread (even when offline pack is warm)
+        // so typing and multi-word queries never stall the UI dispatcher.
         int hideEpoch = Volatile.Read(ref _hideEpoch);
         _currentAliasResolution = null;
         _pendingLocalLookup = ResolveLocalAliasOffThreadAsync(searchTerms, localRules, epoch, hideEpoch);
@@ -393,6 +436,23 @@ public sealed partial class WorkshopBrowserWindow
 
     private void RenderSmartAliasStrip()
     {
+        int limit = WorkshopSubscriptions.IsHttpRateLimited ? 1
+            : WorkshopSubscriptions.IsHttpBrowseCircuitOpen ? 2 : WorkshopAliasIndex.MaxSearchTerms;
+        var renderKey = new AliasStripRenderKey(
+            _currentAliasResolution,
+            _isOnlineAliasLoading,
+            _onlineAttemptedForCurrentQuery,
+            _autoAliases,
+            _enableOnlineAliasExpansion,
+            _submittedTerms,
+            _activeTab,
+            _currentMode,
+            _aliasResolvedForQuery,
+            limit);
+        if (_lastAliasStripRenderKey == renderKey)
+            return;
+        _lastAliasStripRenderKey = renderKey;
+
         ClearAliasChipVisualTrees();
 
         if (IsClosingOrHidden
@@ -428,8 +488,6 @@ public sealed partial class WorkshopBrowserWindow
         {
             bool canMulti = res is { CanMultiAliasSearch: true, HasScriptVariants: true };
             var preview = _submittedTerms ?? res?.SearchTerms(_autoAliases) ?? [];
-            int limit = WorkshopSubscriptions.IsHttpRateLimited ? 1
-                : WorkshopSubscriptions.IsHttpBrowseCircuitOpen ? 2 : WorkshopAliasIndex.MaxSearchTerms;
             AliasPreviewText.Visibility = preview.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             AliasPreviewText.Text = string.Join(" · ", preview.Take(limit));
             MultiAliasToggleButton.Visibility = canMulti ? Visibility.Visible : Visibility.Collapsed;
@@ -466,7 +524,7 @@ public sealed partial class WorkshopBrowserWindow
             OnlineAliasLookupButton.Visibility = showOnlineManualButton ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // Row B: Work -> Character quick-pick pills + overflow flyout (> 6 characters).
+        // Row B: Work -> Character quick-pick pills + lazy overflow flyout (> 6 characters).
         WorkCharactersRowGrid.Visibility = hasChars ? Visibility.Visible : Visibility.Collapsed;
         if (hasChars && res is not null)
         {
@@ -487,19 +545,30 @@ public sealed partial class WorkshopBrowserWindow
                 int overflowCount = totalChars - MaxInlineWorkCharacters;
                 WorkCharactersOverflowButton.Content = $"+{overflowCount}";
                 WorkCharactersOverflowButton.Visibility = Visibility.Visible;
-                for (int i = MaxInlineWorkCharacters; i < totalChars; i++)
-                {
-                    var ch = res.RelatedCharacters[i];
-                    WorkCharactersOverflowHost.Children.Add(BuildWorkCharacterOverflowRow(ch));
-                }
+                var overflow = new WorkshopWorkCharacterSummary[overflowCount];
+                for (int i = 0; i < overflowCount; i++)
+                    overflow[i] = res.RelatedCharacters[MaxInlineWorkCharacters + i];
+                _pendingOverflowCharacters = overflow;
+                _overflowFlyoutPopulated = false;
             }
             else
             {
                 WorkCharactersOverflowButton.Visibility = Visibility.Collapsed;
+                _pendingOverflowCharacters = null;
+                _overflowFlyoutPopulated = false;
             }
         }
 
         SmartAliasStrip.Visibility = Visibility.Visible;
+    }
+
+    private void OnWorkCharactersOverflowFlyoutOpening(object? sender, object e)
+    {
+        if (IsClosingOrHidden || _overflowFlyoutPopulated || _pendingOverflowCharacters is not { Length: > 0 } list)
+            return;
+        _overflowFlyoutPopulated = true;
+        for (int i = 0; i < list.Length; i++)
+            WorkCharactersOverflowHost.Children.Add(BuildWorkCharacterOverflowRow(list[i]));
     }
 
     private Button BuildAliasChipButton(string aliasText, bool isIncludedInMultiSearch)
@@ -830,6 +899,8 @@ public sealed partial class WorkshopBrowserWindow
         AliasChipsHost.Children.Clear();
         WorkCharacterChipsHost.Children.Clear();
         WorkCharactersOverflowHost.Children.Clear();
+        _pendingOverflowCharacters = null;
+        _overflowFlyoutPopulated = false;
     }
 
     private void DetachChipButtons(Panel host)
@@ -849,6 +920,7 @@ public sealed partial class WorkshopBrowserWindow
     private void CleanupAliasesForHide()
     {
         Interlocked.Increment(ref _aliasRequestEpoch);
+        CancelLocalAliasDebounce();
         CancelOnlineAliasLookup();
         _isOnlineAliasLoading = false;
         _onlineAttemptedForCurrentQuery = false;
@@ -856,6 +928,8 @@ public sealed partial class WorkshopBrowserWindow
         _aliasHistory.Clear();
         _currentAliasResolution = null;
         _lastMultiAliasPage = null;
+        _lastAliasStripRenderKey = null;
+        _pendingLocalAliasText = null;
         _aliasResolvedForQuery = "";
         _pendingOnlineAliasQuery = "";
         _pendingOnlineAliasEpoch = 0;
@@ -874,6 +948,13 @@ public sealed partial class WorkshopBrowserWindow
     private void DisposeAliasesOnClose()
     {
         CleanupAliasesForHide();
+        WorkCharactersOverflowFlyout.Opening -= OnWorkCharactersOverflowFlyoutOpening;
+        if (_localAliasDebounceTimer is not null)
+        {
+            _localAliasDebounceTimer.Stop();
+            _localAliasDebounceTimer.Tick -= OnLocalAliasDebounceTick;
+            _localAliasDebounceTimer = null;
+        }
         if (_onlineAliasDebounceTimer is not null)
         {
             _onlineAliasDebounceTimer.Stop();

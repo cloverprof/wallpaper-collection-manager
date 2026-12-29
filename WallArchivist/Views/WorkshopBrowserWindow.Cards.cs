@@ -466,9 +466,18 @@ public sealed partial class WorkshopBrowserWindow
 
         string? author = FriendlyAuthor(browseItem);
         holder.AuthorText.Text = author ?? (browseItem.OwnerSteamId == 0 ? UiText.Get("未知作者") : "");
-        AutomationProperties.SetName(holder.SelectBox, UiText.Format($"选择 {holder.TitleText.Text}"));
+        string selectName = UiText.Format($"选择 {holder.TitleText.Text}");
+        if (!string.Equals(holder.LastSelectBoxName, selectName, StringComparison.Ordinal))
+        {
+            holder.LastSelectBoxName = selectName;
+            AutomationProperties.SetName(holder.SelectBox, selectName);
+        }
         string tip = item.ApprovalPercent > 0 ? $"{holder.TitleText.Text} · {item.ApprovalPercent}%" : holder.TitleText.Text;
-        ToolTipService.SetToolTip(holder.TitleText, tip);
+        if (!string.Equals(holder.LastTitleTip, tip, StringComparison.Ordinal))
+        {
+            holder.LastTitleTip = tip;
+            ToolTipService.SetToolTip(holder.TitleText, tip);
+        }
 
         string typeText = LocalizedTypeName(item.WallpaperType);
         string sizeText = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : "";
@@ -510,7 +519,7 @@ public sealed partial class WorkshopBrowserWindow
             holder.QuickActionIcon.Visibility = Visibility.Visible;
             holder.QuickActionLabel.Text = UiText.Get("应用");
             holder.QuickActionButton.IsEnabled = hasPath;
-            NameAction(holder.QuickActionButton, hasPath ? UiText.Get("设为桌面壁纸") : UiText.Get("已入库"));
+            SetCardQuickActionName(holder, hasPath ? UiText.Get("设为桌面壁纸") : UiText.Get("已入库"));
         }
         else if (downloading)
         {
@@ -526,7 +535,7 @@ public sealed partial class WorkshopBrowserWindow
             holder.QuickActionIcon.Visibility = Visibility.Visible;
             holder.QuickActionLabel.Text = pctInt > 0 ? $"{pctInt}%" : UiText.Get("下载中");
             holder.QuickActionButton.IsEnabled = false;
-            NameAction(holder.QuickActionButton, UiText.Get("正在下载"));
+            SetCardQuickActionName(holder, UiText.Get("正在下载"));
         }
         else if (browseItem.IsCollection)
         {
@@ -543,7 +552,7 @@ public sealed partial class WorkshopBrowserWindow
             holder.QuickActionIcon.Visibility = Visibility.Visible;
             holder.QuickActionLabel.Text = UiText.Get("展开合集");
             holder.QuickActionButton.IsEnabled = true;
-            NameAction(holder.QuickActionButton, UiText.Get("展开合集"));
+            SetCardQuickActionName(holder, UiText.Get("展开合集"));
         }
         else if (queued)
         {
@@ -567,7 +576,7 @@ public sealed partial class WorkshopBrowserWindow
             holder.QuickActionIcon.Visibility = Visibility.Visible;
             holder.QuickActionLabel.Text = UiText.Get("订阅");
             holder.QuickActionButton.IsEnabled = true;
-            NameAction(holder.QuickActionButton, UiText.Get("订阅并下载"));
+            SetCardQuickActionName(holder, UiText.Get("订阅并下载"));
         }
 
         // Hide ubiquitous G badge; display non-G ratings on the same unified dark translucent chip.
@@ -598,6 +607,14 @@ public sealed partial class WorkshopBrowserWindow
         {
             _suppressUiEvents = false;
         }
+    }
+
+    private static void SetCardQuickActionName(CardHolder holder, string label)
+    {
+        if (string.Equals(holder.LastQuickActionName, label, StringComparison.Ordinal))
+            return;
+        holder.LastQuickActionName = label;
+        NameAction(holder.QuickActionButton, label);
     }
 
     private void OnCardSelectionChanged(CardHolder holder, bool isChecked)
