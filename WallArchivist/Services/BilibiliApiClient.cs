@@ -288,8 +288,6 @@ internal sealed class BilibiliSessionStore
     private static readonly byte[] SessionEntropy =
         Encoding.UTF8.GetBytes("WallArchivist.BilibiliSession.v1");
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     public string SessionFilePath { get; }
 
     public BilibiliSessionStore(string? profileDirectory = null)
@@ -312,7 +310,7 @@ internal sealed class BilibiliSessionStore
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        byte[] plain = JsonSerializer.SerializeToUtf8Bytes(session, JsonOptions);
+        byte[] plain = JsonSerializer.SerializeToUtf8Bytes(session, BilibiliWorkshopJsonContext.WebCompact.BilibiliSessionData);
         string? tempPath = null;
         try
         {
@@ -347,7 +345,7 @@ internal sealed class BilibiliSessionStore
             byte[] plain = WindowsDpapi.UnprotectCurrentUser(encrypted, SessionEntropy);
             try
             {
-                var session = JsonSerializer.Deserialize<BilibiliSessionData>(plain, JsonOptions);
+                var session = JsonSerializer.Deserialize(plain, BilibiliWorkshopJsonContext.WebCompact.BilibiliSessionData);
                 return session is { IsValid: true } ? session : null;
             }
             finally

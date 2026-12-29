@@ -32,7 +32,7 @@ public sealed class WallpaperUsageHistoryStore
     private const int MaxFileBytes = 4 * 1024 * 1024;
     private const int CurrentVersion = 1;
 
-    private sealed class PersistedPayload
+    internal sealed class PersistedPayload
     {
         [JsonPropertyName("version")]
         public int Version { get; set; } = CurrentVersion;
@@ -198,7 +198,7 @@ public sealed class WallpaperUsageHistoryStore
             if (!File.Exists(_filePath)) return;
             using var stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length is <= 0 or > MaxFileBytes) return;
-            var payload = JsonSerializer.Deserialize<PersistedPayload>(stream);
+            var payload = JsonSerializer.Deserialize(stream, AppStoresDefaultJsonContext.Default.PersistedPayload);
             if (payload?.Entries is not { Count: > 0 } loaded) return;
 
             foreach (var (rawKey, rawValue) in loaded)
@@ -232,7 +232,7 @@ public sealed class WallpaperUsageHistoryStore
                 Version = CurrentVersion,
                 Entries = _entries
             };
-            string json = JsonSerializer.Serialize(payload);
+            string json = JsonSerializer.Serialize(payload, AppStoresDefaultJsonContext.Default.PersistedPayload);
             ClassificationStore.WriteAtomic(_filePath, json);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException

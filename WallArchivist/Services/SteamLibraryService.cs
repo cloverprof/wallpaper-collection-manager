@@ -216,7 +216,7 @@ namespace WallArchivist.Services
             try
             {
                 using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                parsed = JsonSerializer.Deserialize<string[]>(fs);
+                parsed = JsonSerializer.Deserialize(fs, WallArchivist.Classification.DefaultCompactJsonContext.Default.StringArray);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
             {
@@ -260,7 +260,7 @@ namespace WallArchivist.Services
             try
             {
                 using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-                    JsonSerializer.Serialize(fs, paths, new JsonSerializerOptions { WriteIndented = true });
+                    JsonSerializer.Serialize(fs, paths, WallArchivist.Classification.DefaultCompactJsonContext.Indented.ListString);
                 File.Move(temp, file, overwrite: true);
                 return true;
             }

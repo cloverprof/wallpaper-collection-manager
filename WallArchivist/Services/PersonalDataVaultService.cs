@@ -1355,7 +1355,7 @@ public sealed class PersonalDataVaultService : IDisposable
             }
         }
 
-        return Encoding.UTF8.GetBytes(local.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        return Encoding.UTF8.GetBytes(local.ToJsonString(AppStoresDefaultJsonContext.Indented.Options));
     }
 
     private static string? TryGetPlaylistEntryCanonicalKey(JsonNode? node)

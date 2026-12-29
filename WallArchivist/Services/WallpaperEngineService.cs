@@ -199,6 +199,7 @@ namespace WallArchivist.Services
         }
 
         private const int MaxProjectJsonBytes = 2 * 1024 * 1024;
+        private static readonly string[] FallbackPreviewNames = ["preview.jpg", "preview.png", "preview.gif"];
 
         private static string? ResolveSafePreviewPath(string dir, string? relativePreview)
         {
@@ -285,12 +286,10 @@ namespace WallArchivist.Services
 
                 ProjectJson? projectJson;
                 using (var projectFs = new FileStream(projectJsonPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
-                    projectJson = JsonSerializer.Deserialize<ProjectJson>(projectFs);
+                    projectJson = JsonSerializer.Deserialize(projectFs, WallArchivist.Classification.DefaultCompactJsonContext.Default.ProjectJson);
                 if (projectJson is null) return null;
 
-                string[] workshopTags = InternWorkshopTags(projectJson.tags.ValueKind == JsonValueKind.Array
-                    ? projectJson.tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String)
-                        .Select(tag => tag.GetString()!).ToArray() : []);
+                string[] workshopTags = InternWorkshopTags(ExtractWorkshopTags(projectJson.tags));
                 string? wallpaperType = InternWallpaperType(projectJson.type.ValueKind == JsonValueKind.String
                     ? projectJson.type.GetString()
                     : projectJson.preset.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
@@ -303,7 +302,7 @@ namespace WallArchivist.Services
                 string? previewPath = ResolveSafePreviewPath(dir, projectJson.preview);
                 if (previewPath is null)
                 {
-                    foreach (string previewName in new[] { "preview.jpg", "preview.png", "preview.gif" })
+                    foreach (string previewName in FallbackPreviewNames)
                     {
                         previewPath = ResolveSafePreviewPath(dir, previewName);
                         if (previewPath is not null) break;
@@ -347,6 +346,32 @@ namespace WallArchivist.Services
                 Debug.WriteLine($"Error scanning wallpaper directory {dir}: {ex.Message}");
                 return null;
             }
+        }
+
+        private static string[] ExtractWorkshopTags(JsonElement tagsElement)
+        {
+            if (tagsElement.ValueKind != JsonValueKind.Array)
+                return [];
+            int total = tagsElement.GetArrayLength();
+            if (total == 0)
+                return [];
+
+            string[]? buffer = null;
+            int count = 0;
+            foreach (var tag in tagsElement.EnumerateArray())
+            {
+                if (tag.ValueKind == JsonValueKind.String)
+                {
+                    buffer ??= new string[total];
+                    buffer[count++] = tag.GetString()!;
+                }
+            }
+            if (count == 0 || buffer is null)
+                return [];
+            if (count == buffer.Length)
+                return buffer;
+            Array.Resize(ref buffer, count);
+            return buffer;
         }
 
         private static readonly ConcurrentDictionary<string, string> InternedTypes = new(StringComparer.Ordinal);

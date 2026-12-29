@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
+using System.IO.Enumeration;
 using WallArchivist.Services;
 
 namespace WallArchivist.Classification;
@@ -44,13 +45,16 @@ internal static class WallpaperDiskSize
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
             };
-            foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*", options))
+            var entries = new FileSystemEnumerable<long>(
+                directory,
+                static (ref FileSystemEntry entry) => entry.Length,
+                options)
             {
-                try { total += file.Length; }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Skipped unreadable file while measuring size ({file.FullName}): {error.Message}");
-                }
+                ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory
+            };
+            foreach (long len in entries)
+            {
+                if (len > 0) total += len;
             }
             return total;
         }

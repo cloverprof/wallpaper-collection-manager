@@ -454,13 +454,6 @@ internal sealed class BilibiliCandidatePreferencesStore
     public const string FileName = "bilibili-candidate-preferences.json";
     private const long MaxFileBytes = 256 * 1024;
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     private readonly object _ioLock = new();
 
     public string PreferencesFilePath { get; }
@@ -479,7 +472,7 @@ internal sealed class BilibiliCandidatePreferencesStore
     {
         ArgumentNullException.ThrowIfNull(preferences);
         var normalized = preferences.Normalize();
-        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, JsonOptions);
+        byte[] utf8 = JsonSerializer.SerializeToUtf8Bytes(normalized, BilibiliWorkshopJsonContext.CandidatePrefs.BilibiliCandidatePreferences);
 
         lock (_ioLock)
         {
@@ -512,7 +505,7 @@ internal sealed class BilibiliCandidatePreferencesStore
                     FileAccess.Read,
                     FileShare.Read | FileShare.Delete);
 
-                var loaded = JsonSerializer.Deserialize<BilibiliCandidatePreferences>(fs, JsonOptions);
+                var loaded = JsonSerializer.Deserialize(fs, BilibiliWorkshopJsonContext.CandidatePrefs.BilibiliCandidatePreferences);
                 if (loaded is null || loaded.Version <= 0 || loaded.Version > BilibiliCandidatePreferences.CurrentVersion)
                     return BilibiliCandidatePreferences.Default;
 

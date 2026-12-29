@@ -32,6 +32,7 @@ namespace WallArchivist.Services;
 [JsonSerializable(typeof(WallpaperHdExportPreferences))]
 [JsonSerializable(typeof(WallpaperNamingPresetsDocument))]
 [JsonSerializable(typeof(WallpaperFxStore.PersistedFxDocument))]
+[JsonSerializable(typeof(WallpaperFxProfile))]
 internal sealed partial class AppStoresJsonContext : JsonSerializerContext
 {
     private static JsonSerializerOptions CreateCamelCaseIndentedOptions() => new()
@@ -66,10 +67,37 @@ internal sealed partial class AppStoresJsonContext : JsonSerializerContext
 }
 
 /// <summary>
-/// Default PascalCase compact source-generated context for app-layer legacy sections (playback_config.json).
+/// Persisted playback configuration (playback_config.json) shared between MainViewModel and regression tests.
+/// </summary>
+internal sealed class PlaybackConfig
+{
+    public string? CurrentPlayingPlaylist { get; set; }
+    public int PlayInterval { get; set; } = 300;
+    public string PlayOrder { get; set; } = "Sequential";
+    public bool IsPlaying { get; set; } = false;
+    public int TargetMonitorIndex { get; set; } = -1;
+}
+
+/// <summary>
+/// Default PascalCase source-generated context for app-layer stores
+/// (playback_config.json, random-deck-history.json, wallpaper-config.json).
 /// </summary>
 [JsonSourceGenerationOptions]
 [JsonSerializable(typeof(LibraryBackupStore.PlaybackSettings))]
+[JsonSerializable(typeof(PlaybackConfig))]
+[JsonSerializable(typeof(WallpaperUsageHistoryStore.PersistedPayload))]
+[JsonSerializable(typeof(WallpaperConfigStore.PersistedState))]
 internal sealed partial class AppStoresDefaultJsonContext : JsonSerializerContext
 {
+    internal static readonly AppStoresDefaultJsonContext Indented = new(new JsonSerializerOptions
+    {
+        WriteIndented = true
+    });
+
+    internal static readonly AppStoresDefaultJsonContext ConfigStore = new(new JsonSerializerOptions
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
 }

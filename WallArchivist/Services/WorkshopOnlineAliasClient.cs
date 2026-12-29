@@ -234,6 +234,14 @@ internal sealed partial class WorkshopOnlineAliasClient : IDisposable
         }
     }
 
+    internal sealed record BangumiSubjectSearchFilter(int[] type);
+    internal sealed record BangumiSubjectSearchRequest(string keyword, string sort, BangumiSubjectSearchFilter filter);
+    internal sealed record BangumiCharacterSearchRequest(string keyword);
+    internal sealed record AniListGraphQlVariables(string search);
+    internal sealed record AniListGraphQlRequest(string query, AniListGraphQlVariables variables);
+
+    private static readonly int[] BangumiSubjectFilterTypes = [2, 4];
+
     private async Task<WorkshopAliasResolution?> LookupViaBangumiWithBridgeAsync(
         string rawQuery,
         string normalizedQuery,
@@ -243,12 +251,9 @@ internal sealed partial class WorkshopOnlineAliasClient : IDisposable
             return null;
 
         // 1. Try Subject (Anime [2] + Game [4]) search first.
-        string subjectBody = JsonSerializer.Serialize(new
-        {
-            keyword = rawQuery,
-            sort = "match",
-            filter = new { type = new[] { 2, 4 } }
-        });
+        string subjectBody = JsonSerializer.Serialize(
+            new BangumiSubjectSearchRequest(rawQuery, "match", new BangumiSubjectSearchFilter(BangumiSubjectFilterTypes)),
+            WorkshopApiRequestJsonContext.Default.BangumiSubjectSearchRequest);
 
         using var subjectDoc = await SendBangumiJsonAsync(
             HttpMethod.Post,
@@ -333,7 +338,9 @@ internal sealed partial class WorkshopOnlineAliasClient : IDisposable
         if (IsBangumiCircuitOpen)
             return null;
 
-        string charSearchBody = JsonSerializer.Serialize(new { keyword = rawQuery });
+        string charSearchBody = JsonSerializer.Serialize(
+            new BangumiCharacterSearchRequest(rawQuery),
+            WorkshopApiRequestJsonContext.Default.BangumiCharacterSearchRequest);
         using var charSearchDoc = await SendBangumiJsonAsync(
             HttpMethod.Post,
             $"{BangumiBaseUrl}/v0/search/characters?limit=3",
@@ -386,11 +393,9 @@ internal sealed partial class WorkshopOnlineAliasClient : IDisposable
         if (IsAniListCircuitOpen)
             return null;
 
-        string payload = JsonSerializer.Serialize(new
-        {
-            query = AniListCombinedQuery,
-            variables = new { search = rawQuery }
-        });
+        string payload = JsonSerializer.Serialize(
+            new AniListGraphQlRequest(AniListCombinedQuery, new AniListGraphQlVariables(rawQuery)),
+            WorkshopApiRequestJsonContext.Default.AniListGraphQlRequest);
 
         using var doc = await SendAniListGraphQlAsync(payload, ct).ConfigureAwait(false);
         if (doc is null)

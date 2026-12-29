@@ -635,7 +635,9 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                var playlists = Classification.ClassificationStore.ReadJsonWithPreviousFallback<List<string>>(_playlistsFilePath);
+                var playlists = Classification.ClassificationStore.ReadJsonWithPreviousFallback(
+                    _playlistsFilePath,
+                    Classification.DefaultCompactJsonContext.Default.ListString);
                 if (playlists != null)
                 {
                     _playlists = playlists;
@@ -652,7 +654,9 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                var playlistContents = Classification.ClassificationStore.ReadJsonWithPreviousFallback<Dictionary<string, List<WallpaperInfo>>>(_playlistContentsFilePath);
+                var playlistContents = Classification.ClassificationStore.ReadJsonWithPreviousFallback(
+                    _playlistContentsFilePath,
+                    Classification.DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo);
                 if (playlistContents != null)
                 {
                     _playlistContents = playlistContents;
@@ -668,7 +672,7 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                string json = JsonSerializer.Serialize(_playlists);
+                string json = JsonSerializer.Serialize(_playlists, Classification.DefaultCompactJsonContext.Default.ListString);
                 Classification.ClassificationStore.WriteAtomic(_playlistsFilePath, json, keepBackup: true);
             }
             catch (Exception ex)
@@ -681,7 +685,7 @@ namespace WallArchivist.ViewModels
         {
             try
             {
-                string json = JsonSerializer.Serialize(_playlistContents);
+                string json = JsonSerializer.Serialize(_playlistContents, Classification.DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo);
                 Classification.ClassificationStore.WriteAtomic(_playlistContentsFilePath, json, keepBackup: true);
             }
             catch (Exception ex)
@@ -716,11 +720,17 @@ namespace WallArchivist.ViewModels
             {
                 [playlistName] = [.. current, .. additions]
             };
-            Classification.ClassificationStore.WriteAtomic(_playlistContentsFilePath, JsonSerializer.Serialize(next), keepBackup: true);
+            Classification.ClassificationStore.WriteAtomic(
+                _playlistContentsFilePath,
+                JsonSerializer.Serialize(next, Classification.DefaultCompactJsonContext.Default.DictionaryStringListWallpaperInfo),
+                keepBackup: true);
             if (create)
             {
                 var names = new List<string>(_playlists) { playlistName };
-                Classification.ClassificationStore.WriteAtomic(_playlistsFilePath, JsonSerializer.Serialize(names), keepBackup: true);
+                Classification.ClassificationStore.WriteAtomic(
+                    _playlistsFilePath,
+                    JsonSerializer.Serialize(names, Classification.DefaultCompactJsonContext.Default.ListString),
+                    keepBackup: true);
                 _playlists = names;
             }
             _playlistContents = next;
@@ -1009,20 +1019,13 @@ namespace WallArchivist.ViewModels
         }
 
         // 播放配置相关
-        private class PlaybackConfig
-        {
-            public string? CurrentPlayingPlaylist { get; set; }
-            public int PlayInterval { get; set; } = 300;
-            public string PlayOrder { get; set; } = "Sequential";
-            public bool IsPlaying { get; set; } = false;
-            public int TargetMonitorIndex { get; set; } = -1;
-        }
-
         public void LoadPlaybackConfig()
         {
             try
             {
-                var config = Classification.ClassificationStore.ReadJsonWithPreviousFallback<PlaybackConfig>(_playbackConfigFilePath);
+                var config = Classification.ClassificationStore.ReadJsonWithPreviousFallback(
+                    _playbackConfigFilePath,
+                    AppStoresDefaultJsonContext.Default.PlaybackConfig);
                 if (config is null) return;
 
                 _currentPlayingPlaylist = config.CurrentPlayingPlaylist;
@@ -1053,7 +1056,7 @@ namespace WallArchivist.ViewModels
                     TargetMonitorIndex = _selectedMonitorIndex
                 };
 
-                string json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
+                string json = JsonSerializer.Serialize(config, AppStoresDefaultJsonContext.Indented.PlaybackConfig);
                 Classification.ClassificationStore.WriteAtomic(_playbackConfigFilePath, json, keepBackup: true);
             }
             catch (Exception ex)

@@ -139,12 +139,6 @@ internal static class CommunityClassification
     private static readonly Regex DirectJsonUrlPattern = new(
         @"https://[^\s""'<>]+?(?:\.json(?:\.gz)?)(?:\?[^\s""'<>]*)?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, RegexTimeout);
-    private static readonly JsonSerializerOptions MinifiedJsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = false,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
 
     private static readonly Regex ExplicitDlsiteIdPattern = new(@"\Arj\d{5,}\z", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex ExplicitAdultTermPattern = new(
@@ -197,8 +191,18 @@ internal static class CommunityClassification
     public static string SerializeCanonical(ClassificationRules rules) =>
         NormalizeNewLines(rules.ToJson());
 
-    public static string SerializeCanonical<T>(T value) =>
-        NormalizeNewLines(JsonSerializer.Serialize(value, ClassificationRules.JsonOptions));
+    public static string SerializeCanonical(CommunityPackManifest manifest) =>
+        NormalizeNewLines(JsonSerializer.Serialize(manifest, ClassificationJsonContext.WebIndented.CommunityPackManifest));
+
+    public static string SerializeCanonical(CommunitySubmissionEnvelope envelope) =>
+        NormalizeNewLines(JsonSerializer.Serialize(envelope, ClassificationJsonContext.WebIndented.CommunitySubmissionEnvelope));
+
+    public static string SerializeCanonical<T>(T value)
+    {
+        if (ClassificationJsonContext.WebIndented.GetTypeInfo(typeof(T)) is System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
+            return NormalizeNewLines(JsonSerializer.Serialize(value, typeInfo));
+        return NormalizeNewLines(JsonSerializer.Serialize(value, ClassificationRules.JsonOptions));
+    }
 
     private static string NormalizeNewLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
@@ -1016,7 +1020,7 @@ internal static class CommunityClassification
             try
             {
                 using var manifestStream = new FileStream(manifestPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                var prev = JsonSerializer.Deserialize<CommunityPackManifest>(manifestStream, ClassificationRules.JsonOptions);
+                var prev = JsonSerializer.Deserialize(manifestStream, ClassificationJsonContext.WebIndented.CommunityPackManifest);
                 if (prev is not null) existingRevision = prev.Revision;
             }
             catch (Exception ex) when (ex is IOException or JsonException)
@@ -1403,7 +1407,7 @@ internal static class CommunityClassification
                     byte[] manifestBytes = await ReadBoundedBytesAsync(
                         response.Content, MaxManifestBytes, UiText.Get("社区清单格式不受支持。"), timeoutCts.Token);
                     string manifestJson = Encoding.UTF8.GetString(manifestBytes).TrimStart('\uFEFF');
-                    var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(manifestJson, ClassificationRules.JsonOptions);
+                    var manifest = JsonSerializer.Deserialize(manifestJson, ClassificationJsonContext.WebIndented.CommunityPackManifest);
                     if (manifest is null
                         || !string.Equals(manifest.Format, CommunityPackManifest.CurrentFormat, StringComparison.OrdinalIgnoreCase)
                         || string.IsNullOrWhiteSpace(manifest.Sha256)
@@ -1455,7 +1459,7 @@ internal static class CommunityClassification
                     byte[] manifestBytes = await ReadBoundedBytesAsync(
                         response.Content, MaxManifestBytes, UiText.Get("社区清单格式不受支持。"), timeoutCts.Token);
                     string manifestJson = Encoding.UTF8.GetString(manifestBytes).TrimStart('\uFEFF');
-                    var manifest = JsonSerializer.Deserialize<CommunityPackManifest>(manifestJson, ClassificationRules.JsonOptions)
+                    var manifest = JsonSerializer.Deserialize(manifestJson, ClassificationJsonContext.WebIndented.CommunityPackManifest)
                         ?? throw new InvalidDataException(UiText.Get("社区清单文件为空。"));
 
                     if (!string.Equals(manifest.Format, CommunityPackManifest.CurrentFormat, StringComparison.OrdinalIgnoreCase)
@@ -1500,8 +1504,7 @@ internal static class CommunityClassification
 
     public static string EncodeCompactCode(ClassificationRules rules, bool isDelta = true)
     {
-        string minified = JsonSerializer.Serialize(rules, MinifiedJsonOptions);
-        byte[] rawBytes = Encoding.UTF8.GetBytes(minified);
+        byte[] rawBytes = JsonSerializer.SerializeToUtf8Bytes(rules, ClassificationJsonContext.WebCompact.ClassificationRules);
         using var ms = new MemoryStream();
         using (var gz = new GZipStream(ms, CompressionLevel.Optimal, leaveOpen: true))
             gz.Write(rawBytes, 0, rawBytes.Length);
