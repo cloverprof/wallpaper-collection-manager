@@ -77,18 +77,38 @@ internal static class GlobalWeRatingsChecks
                 && RatingLabels.FormatRotateMatureLabel().Contains("限制级/成人级（R-18）", StringComparison.Ordinal),
                 "W1: WE native mode switches all formatters, badges, organizer tiers, and rotation label live");
 
-            // ClassificationIndex relabels rating facets in place without rebuilding the index
+            // ClassificationIndex relabels rating facets in place and merges Nsfw+Adult into ONE R-18 facet in WE mode (P1 #7)
             var idx = new ClassificationIndex(
-                [new ClassificationInput("k1", "101", "Demo", null, "scene", [], [], null, null, ArchiveRating.Nsfw)],
+                [
+                    new ClassificationInput("k1", "101", "NsfwDemo", null, "scene", [], [], null, null, ArchiveRating.Nsfw),
+                    new ClassificationInput("k2", "102", "AdultDemo", null, "scene", [], [], null, null, ArchiveRating.Adult),
+                    new ClassificationInput("k3", "103", "SafeDemo", null, "scene", [], [], null, null, ArchiveRating.Safe)
+                ],
                 new ClassificationRules(1, [], [], null));
-            check(idx.GetTags("k1").First(t => t.Key.Kind == FacetKind.Rating).Name == "限制级/成人级（R-18）",
-                "W1: ClassificationIndex uses WE native rating facet label when WE mode is active");
+            var weRatingOptions = idx.Options(FacetKind.Rating, ["k1", "k2", "k3"], []);
+            var weR18Options = weRatingOptions.Where(o => o.Name == "限制级/成人级（R-18）").ToArray();
+            var weR18Key = new FacetKey(FacetKind.Rating, "adult");
+            check(idx.GetTags("k1").First(t => t.Key.Kind == FacetKind.Rating).Name == "限制级/成人级（R-18）"
+                && weRatingOptions.Count == 2
+                && weR18Options.Length == 1
+                && weR18Options[0].Key == weR18Key
+                && weR18Options[0].Count == 2
+                && idx.Matches("k1", [weR18Key])
+                && idx.Matches("k2", [weR18Key])
+                && !idx.Matches("k3", [weR18Key])
+                && idx.MatchesAnyOption("k1", FacetKind.Rating, new HashSet<FacetKey> { weR18Key }),
+                "W1/P1-7: ClassificationIndex merges Nsfw+Adult into a single R-18 facet option and matches both in WE mode");
 
             RatingLabels.SetMode(RatingLabelMode.Local4Tier);
             idx.RefreshRatingLabels();
+            var localRatingOptions = idx.Options(FacetKind.Rating, ["k1", "k2", "k3"], []);
             check(fired == 2
-                && idx.GetTags("k1").First(t => t.Key.Kind == FacetKind.Rating).Name == "大尺度",
-                "W1: ClassificationIndex.RefreshRatingLabels updates rating facet labels in place on mode toggle");
+                && idx.GetTags("k1").First(t => t.Key.Kind == FacetKind.Rating).Name == "大尺度"
+                && localRatingOptions.Count == 3
+                && localRatingOptions.Any(o => o.Key.Id == "nsfw" && o.Name == "大尺度" && o.Count == 1)
+                && localRatingOptions.Any(o => o.Key.Id == "adult" && o.Name == "R-18" && o.Count == 1)
+                && !idx.Matches("k1", [weR18Key]),
+                "W1/P1-7: Switching back to Local4Tier restores separate 大尺度 and R-18 facet options losslessly");
         }
         finally
         {
@@ -168,24 +188,31 @@ internal static class GlobalWeRatingsChecks
             && !weR18.Flags.Allows(ArchiveRating.Mild),
             "W3: WE mode exposes 4 filter tiers where R-18 toggles Nsfw|Mature and allows both");
 
-        // R-18 tier is ON only when BOTH Mature and Nsfw bits are set
+        // P1-6: Partial Nsfw|Mature masks never hide active sensitive items behind an unchecked box or omitted summary
         var onlyNsfw = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Nsfw;
         var onlyMature = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Mature;
         var bothMature = WallpaperRatingFilter.Everyone | WallpaperRatingFilter.Nsfw | WallpaperRatingFilter.Mature;
-        check(!RatingLabels.IsTierChecked(onlyNsfw, weR18)
-            && !RatingLabels.IsTierChecked(onlyMature, weR18)
+        check(RatingLabels.NormalizeFilter(onlyNsfw) == bothMature
+            && RatingLabels.NormalizeFilter(onlyMature) == bothMature
+            && RatingLabels.NormalizeFilter(WallpaperRatingFilter.Everyone) == WallpaperRatingFilter.Everyone
+            && ClassificationHierarchyLocator.RelaxRatingFilterFor(WallpaperRatingFilter.Everyone, ArchiveRating.Nsfw) == bothMature
+            && RatingLabels.IsTierChecked(onlyNsfw, weR18)
+            && RatingLabels.IsTierChecked(onlyMature, weR18)
             && RatingLabels.IsTierChecked(bothMature, weR18)
-            && RatingLabels.FormatFilterSummary(onlyNsfw) == "大众级（G）"
-            && RatingLabels.FormatFilterSummary(onlyMature) == "大众级（G）"
+            && !RatingLabels.IsTierChecked(WallpaperRatingFilter.Everyone, weR18)
+            && RatingLabels.FormatFilterSummary(onlyNsfw) == "大众级（G） / 限制级/成人级（R-18）"
+            && RatingLabels.FormatFilterSummary(onlyMature) == "大众级（G） / 限制级/成人级（R-18）"
             && RatingLabels.FormatFilterSummary(bothMature) == "大众级（G） / 限制级/成人级（R-18）"
             && RatingLabels.FormatFilterSummary(WallpaperRatingFilter.None) == "未选",
-            "W3: WE FormatFilterSummary and IsTierChecked require both Mature and Nsfw bits for R-18");
+            "W3/P1-6: WE mode normalizes partial Nsfw|Mature masks on relax/load and never leaves R-18 unchecked when items show");
 
         RatingLabels.SetMode(RatingLabelMode.Local4Tier, notify: false);
         var localTiers = RatingLabels.Tiers;
         check(localTiers.Count == 5
             && localTiers[2].Flags == WallpaperRatingFilter.Nsfw
             && localTiers[3].Flags == WallpaperRatingFilter.Mature
+            && RatingLabels.NormalizeFilter(onlyNsfw) == onlyNsfw
+            && ClassificationHierarchyLocator.RelaxRatingFilterFor(WallpaperRatingFilter.Everyone, ArchiveRating.Nsfw) == onlyNsfw
             && RatingLabels.FormatFilterSummary(onlyNsfw) == "全年龄 / 大尺度"
             && RatingLabels.FormatFilterSummary(onlyMature) == "全年龄 / R-18"
             && RatingLabels.FormatFilterSummary(bothMature) == "全年龄 / 大尺度 / R-18",
@@ -260,14 +287,20 @@ internal static class GlobalWeRatingsChecks
                 $"W5: {reusable} unsubscribes RatingLabels.ModeChanged inside HideForReuse()");
         }
 
-        // Deleted methods on WallpaperContentRatings stay deleted; WorkshopSubscribeDialog has no mapping disclaimer
+        // Deleted methods on WallpaperContentRatings stay deleted; WorkshopSubscribeDialog has no mapping disclaimer;
+        // P1-8: WallpaperShareDialogs.SetRunning keeps _rateR18 enabled for Nsfw-only packs in WE mode
         string ratingsCs = File.ReadAllText(Path.Combine(repoRoot.FullName, "WallArchivist", "Services", "WallpaperContentRatings.cs"));
         string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
+        string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
+        int setRunIdx = shareCs.IndexOf("private void SetRunning(", StringComparison.Ordinal);
+        int setRunEnd = setRunIdx >= 0 ? shareCs.IndexOf("private void ShowStatus(", setRunIdx, StringComparison.Ordinal) : -1;
+        string setRunSlice = setRunIdx >= 0 && setRunEnd > setRunIdx ? shareCs[setRunIdx..setRunEnd] : "";
         check(!ratingsCs.Contains("public static string DisplayName(", StringComparison.Ordinal)
             && !ratingsCs.Contains("public static string ShortBadge(", StringComparison.Ordinal)
             && !ratingsCs.Contains("public static string FormatCompactFilterSummary(", StringComparison.Ordinal)
-            && !subCs.Contains("本地「大尺度」在远程搜索中按 R-18 映射", StringComparison.Ordinal),
-            "W5: Old WallpaperContentRatings label methods removed and WorkshopSubscribeDialog has zero mapping disclaimer");
+            && !subCs.Contains("本地「大尺度」在远程搜索中按 R-18 映射", StringComparison.Ordinal)
+            && setRunSlice.Contains("weNative ? r is ArchiveRating.Nsfw or ArchiveRating.Adult : r == ArchiveRating.Adult", StringComparison.Ordinal),
+            "W5/P1-8: Old rating helpers removed, zero disclaimer, and ShareImport SetRunning enables _rateR18 for Nsfw in WE mode");
     }
 
     private static void CheckSearchAliasesAndWeModeMatching(Action<bool, string> check)

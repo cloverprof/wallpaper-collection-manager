@@ -383,7 +383,7 @@ internal static class ClassificationHierarchyLocator
     }
 
     internal static WallpaperRatingFilter RelaxRatingFilterFor(WallpaperRatingFilter current, ArchiveRating rating) =>
-        current | WallpaperContentRatings.ToFilterFlag(rating);
+        RatingLabels.NormalizeFilter(current | WallpaperContentRatings.ToFilterFlag(rating));
 
     internal static ClassificationLocatePlan ResolveStandardHierarchy(
         WallpaperInfo target,

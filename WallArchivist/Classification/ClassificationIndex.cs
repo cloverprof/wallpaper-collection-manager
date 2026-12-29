@@ -653,13 +653,19 @@ public sealed class ClassificationIndex
         return MatchesSearch(entry, normalizedSearch);
     }
 
+    private static readonly FacetKey WeMatureRatingFacet = new(FacetKind.Rating, "adult");
+    private static readonly FacetKey NsfwRatingFacet = new(FacetKind.Rating, "nsfw");
+
+    private static FacetKey ResolveDisplayFacetKey(FacetKey key) =>
+        Services.RatingLabels.IsWeNative && key == NsfwRatingFacet ? WeMatureRatingFacet : key;
+
     internal bool MatchesAnyOption(string key, FacetKind kind, IReadOnlySet<FacetKey> options)
     {
         if (!_entries.TryGetValue(key, out var entry)) return false;
         if (kind == FacetKind.TitleKeyword) return options.Any(option => Matches(entry, option));
         var tags = entry.Tags;
         for (int i = 0; i < tags.Length; i++)
-            if (options.Contains(tags[i].Key)) return true;
+            if (options.Contains(ResolveDisplayFacetKey(tags[i].Key))) return true;
         return kind == FacetKind.Work && options.Contains(UnconfirmedWork) && Matches(entry, UnconfirmedWork);
     }
 
@@ -688,7 +694,7 @@ public sealed class ClassificationIndex
              uint LatestSubscriptionTime, long TotalBytes, int KnownSizeCount,
              uint LatestCreationTime, uint LatestUpdateTime,
              ulong MaxSubscribers, ulong MaxFavorites, double BestScore, int ApprovedCount)>();
-        var selectedSet = selected.ToHashSet();
+        var selectedSet = selected.Select(ResolveDisplayFacetKey).ToHashSet();
         var work = kind == FacetKind.Character ? selected.LastOrDefault(filter => filter.Kind == FacetKind.Work) : default;
         string? workPrefix = string.IsNullOrEmpty(work.Id) ? null : work.Id + "/";
         foreach (var key in candidateKeys.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -719,7 +725,8 @@ public sealed class ClassificationIndex
                     !tag.Key.Id.Contains(normalizedQuery, StringComparison.Ordinal) &&
                     tag.SearchAliases?.Any(term => term.Contains(normalizedQuery, StringComparison.Ordinal)) != true)
                     continue;
-                Count(tag.Key, workPrefix is not null ? tag.NameInWork ?? tag.Name : tag.Name, key, metrics);
+                var displayKey = ResolveDisplayFacetKey(tag.Key);
+                Count(displayKey, workPrefix is not null ? tag.NameInWork ?? tag.Name : tag.Name, key, metrics);
             }
             // A missing work is filterable without assigning it a guessed name.
             if (kind == FacetKind.Work && "作品待确认".Contains(normalizedQuery, StringComparison.Ordinal)
@@ -786,6 +793,8 @@ public sealed class ClassificationIndex
             return TextKey.ContainsTerm(entry.Title, filter.Id) || TextKey.ContainsTerm(entry.Alias, filter.Id);
         if (filter == UnconfirmedWork)
             return !HasKind(entry.Tags, FacetKind.Work);
+        if (Services.RatingLabels.IsWeNative && filter == WeMatureRatingFacet)
+            return ContainsKey(entry.Tags, WeMatureRatingFacet) || ContainsKey(entry.Tags, NsfwRatingFacet);
         return ContainsKey(entry.Tags, filter);
     }
 

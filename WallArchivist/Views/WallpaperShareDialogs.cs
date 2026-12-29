@@ -814,10 +814,15 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _busyRing.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         if (message is not null) ShowStatus(message);
 
+        bool weNative = RatingLabels.IsWeNative;
         _rateG.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Safe);
         _ratePg13.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Mild);
-        _rateNsfw.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Nsfw);
-        _rateR18.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Adult);
+        _rateNsfw.IsEnabled = !running && !weNative && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Nsfw);
+        _rateR18.IsEnabled = !running && _pack.Items.Any(i =>
+        {
+            var r = WallpaperSharePack.ParseArchiveRating(i.Rating);
+            return weNative ? r is ArchiveRating.Nsfw or ArchiveRating.Adult : r == ArchiveRating.Adult;
+        });
         _rateUnknown.IsEnabled = !running && _pack.Items.Any(i => WallpaperSharePack.ParseArchiveRating(i.Rating) == ArchiveRating.Unknown);
         _selectAllWorksButton.IsEnabled = !running;
         _selectMissingWorksButton.IsEnabled = !running;

@@ -134,8 +134,16 @@ internal static class RatingLabels
     internal static bool MatchesTier(ArchiveRating rating, RatingTier tier) =>
         (tier.Flags & WallpaperContentRatings.ToFilterFlag(rating)) != 0;
 
+    internal static WallpaperRatingFilter NormalizeFilter(WallpaperRatingFilter ratings) =>
+        NormalizeFilter(ratings, Mode);
+
+    internal static WallpaperRatingFilter NormalizeFilter(WallpaperRatingFilter ratings, RatingLabelMode mode) =>
+        mode == RatingLabelMode.WeNative && (ratings & WeMatureFlags) != WallpaperRatingFilter.None
+            ? ratings | WeMatureFlags
+            : ratings;
+
     internal static bool IsTierChecked(WallpaperRatingFilter ratings, RatingTier tier) =>
-        tier.Flags != WallpaperRatingFilter.None && (ratings & tier.Flags) == tier.Flags;
+        tier.Flags != WallpaperRatingFilter.None && (ratings & tier.Flags) != WallpaperRatingFilter.None;
 
     internal static ArchiveRating ResolveAssignment(ArchiveRating current, RatingTier chosen) =>
         ResolveAssignment(current, chosen, Mode);
@@ -159,14 +167,15 @@ internal static class RatingLabels
         if (ratings == WallpaperRatingFilter.None)
             return UiText.Get("未选");
 
+        var normalized = NormalizeFilter(ratings, mode);
         var tiers = GetTiers(mode);
-        if (ratings == WallpaperRatingFilter.Everyone)
+        if (normalized == WallpaperRatingFilter.Everyone)
             return tiers[0].Label;
 
         var parts = new List<string>(tiers.Count);
         for (int i = 0; i < tiers.Count; i++)
         {
-            if (IsTierChecked(ratings, tiers[i]))
+            if (IsTierChecked(normalized, tiers[i]))
                 parts.Add(tiers[i].Label);
         }
         return parts.Count == 0 ? UiText.Get("未选") : string.Join(" / ", parts);

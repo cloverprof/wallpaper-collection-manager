@@ -454,8 +454,14 @@ namespace WallArchivist.ViewModels
             get => _ageRatings;
             set
             {
-                if (SetProperty(ref _ageRatings, value)) FilterWallpapers();
+                var normalized = RatingLabels.NormalizeFilter(value);
+                if (SetProperty(ref _ageRatings, normalized)) FilterWallpapers();
             }
+        }
+
+        internal void NormalizeAgeRatingsForCurrentMode()
+        {
+            AgeRatings = RatingLabels.NormalizeFilter(_ageRatings);
         }
 
         internal bool GeneralSceneryOnly
@@ -1165,68 +1171,55 @@ namespace WallArchivist.ViewModels
         {
             ArchiveRating? normalizedRating = refinedRating is { } r && r != ArchiveRating.Unknown && Enum.IsDefined(r) ? r : null;
             RatingSource? normalizedSource = normalizedRating is null ? null : (source ?? RatingSource.Manual);
-
-            var snapshot = new List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)>();
-            var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>();
-            foreach (var wallpaper in wallpapers)
-            {
-                if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
-                if (wallpaper.RefinedRating == normalizedRating && wallpaper.RatingSource == normalizedSource) continue;
-                snapshot.Add((wallpaper, wallpaper.RefinedRating, wallpaper.RatingSource));
-                changes.Add((wallpaper.ProjectJsonPath, normalizedRating, normalizedSource));
-            }
-            if (changes.Count == 0) return 0;
-
-            ApplyPersistedRatingChanges(changes, snapshot, normalizedRating, normalizedSource);
-
-            if (recordUndo)
-            {
-                var captured = snapshot.ToArray();
-                string desc = normalizedRating is { } target
-                    ? UiText.Format($"设置分级为「{RatingLabels.Name(target)}」（{captured.Length:N0} 张）")
-                    : UiText.Format($"恢复工坊原分级（{captured.Length:N0} 张）");
-                UndoManager.Push(desc, () => RestoreArchiveRatingSnapshot(captured));
-            }
-            return changes.Count;
+            return SetWallpapersArchiveRatingCore(
+                wallpapers,
+                _ => (normalizedRating, normalizedSource),
+                count => normalizedRating is { } target
+                    ? UiText.Format($"设置分级为「{RatingLabels.Name(target)}」（{count:N0} 张）")
+                    : UiText.Format($"恢复工坊原分级（{count:N0} 张）"),
+                recordUndo);
         }
 
         internal int SetWallpapersArchiveRatingTier(
             IEnumerable<WallpaperInfo> wallpapers,
             RatingTier tier,
             RatingSource source = RatingSource.Manual,
-            bool recordUndo = true)
+            bool recordUndo = true) =>
+            SetWallpapersArchiveRatingCore(
+                wallpapers,
+                wp =>
+                {
+                    var resolved = RatingLabels.ResolveAssignment(wp.EffectiveArchiveRating, tier);
+                    ArchiveRating? next = resolved != ArchiveRating.Unknown && Enum.IsDefined(resolved) ? resolved : null;
+                    return (next, next is null ? null : source);
+                },
+                count => UiText.Format($"设置分级为「{tier.Label}」（{count:N0} 张）"),
+                recordUndo);
+
+        private int SetWallpapersArchiveRatingCore(
+            IEnumerable<WallpaperInfo> wallpapers,
+            Func<WallpaperInfo, (ArchiveRating? Rating, RatingSource? Source)> resolveTarget,
+            Func<int, string> formatUndoDesc,
+            bool recordUndo)
         {
-            var snapshot = new List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)>();
+            var snapshot = new List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource, ArchiveRating? NextRating, RatingSource? NextSource)>();
             var changes = new List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)>();
-            var resolvedTargets = new List<(WallpaperInfo Wallpaper, ArchiveRating? NextRating, RatingSource? NextSource)>();
             foreach (var wallpaper in wallpapers)
             {
                 if (wallpaper is null || string.IsNullOrEmpty(wallpaper.ProjectJsonPath)) continue;
-                var resolved = RatingLabels.ResolveAssignment(wallpaper.EffectiveArchiveRating, tier);
-                ArchiveRating? nextRating = resolved != ArchiveRating.Unknown && Enum.IsDefined(resolved) ? resolved : null;
-                RatingSource? nextSource = nextRating is null ? null : source;
+                var (nextRating, nextSource) = resolveTarget(wallpaper);
                 if (wallpaper.RefinedRating == nextRating && wallpaper.RatingSource == nextSource) continue;
-                snapshot.Add((wallpaper, wallpaper.RefinedRating, wallpaper.RatingSource));
+                snapshot.Add((wallpaper, wallpaper.RefinedRating, wallpaper.RatingSource, nextRating, nextSource));
                 changes.Add((wallpaper.ProjectJsonPath, nextRating, nextSource));
-                resolvedTargets.Add((wallpaper, nextRating, nextSource));
             }
             if (changes.Count == 0) return 0;
 
-            _favoritesService.SetRefinedRatingBatch(changes);
-            foreach (var (wp, nextRating, nextSource) in resolvedTargets)
-            {
-                wp.RefinedRating = nextRating;
-                wp.RatingSource = nextSource;
-                UpdateHistoryRating(wp);
-                if (wp.ProjectJsonPath is { } path)
-                    _classificationIndex?.UpdateRatingTag(path, wp.EffectiveArchiveRating, WallpaperContentRatings.FormatOriginNote(wp));
-            }
-            FilterWallpapers(forceNotify: true);
+            ApplyPersistedRatingChanges(changes, snapshot);
 
             if (recordUndo)
             {
-                var captured = snapshot.ToArray();
-                string desc = UiText.Format($"设置分级为「{tier.Label}」（{captured.Length:N0} 张）");
+                var captured = snapshot.Select(static s => (s.Wallpaper, s.PreviousRating, s.PreviousSource)).ToArray();
+                string desc = formatUndoDesc(captured.Length);
                 UndoManager.Push(desc, () => RestoreArchiveRatingSnapshot(captured));
             }
             return changes.Count;
@@ -1262,12 +1255,10 @@ namespace WallArchivist.ViewModels
 
         private void ApplyPersistedRatingChanges(
             List<(string ProjectJsonPath, ArchiveRating? Rating, RatingSource? Source)> changes,
-            List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource)> snapshot,
-            ArchiveRating? newRating,
-            RatingSource? newSource)
+            List<(WallpaperInfo Wallpaper, ArchiveRating? PreviousRating, RatingSource? PreviousSource, ArchiveRating? NextRating, RatingSource? NextSource)> snapshot)
         {
             _favoritesService.SetRefinedRatingBatch(changes);
-            foreach (var (wp, _, _) in snapshot)
+            foreach (var (wp, _, _, newRating, newSource) in snapshot)
             {
                 wp.RefinedRating = newRating;
                 wp.RatingSource = newSource;

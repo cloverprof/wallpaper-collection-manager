@@ -1661,7 +1661,7 @@
     "实时调节壁纸滤镜、色彩与氛围": "Adjust wallpaper filters, color, and mood in real time",
     "实时预览": "Live preview",
     "家长指导级（PG-13）": "Questionable (PG-13)",
-    "家长指导级（PG-13）（{0:N0}）": "Parental Guidance (PG-13) ({0:N0})",
+    "家长指导级（PG-13）（{0:N0}）": "Questionable (PG-13) ({0:N0})",
     "宽": "W",
     "密钥不能为空": "Key Cannot Be Empty",
     "密钥已通过 Windows DPAPI 本机加密存储。": "Key encrypted and stored locally via Windows DPAPI.",

@@ -199,6 +199,7 @@ namespace WallArchivist.Views
         private void OnRatingModeChanged()
         {
             if (!CanTouchUi) return;
+            ViewModel.NormalizeAgeRatingsForCurrentMode();
             ViewModel.RefreshRatingFacetLabels();
             RefreshAgeRatingFilters();
             RefreshQuickLookRatingLabel();
