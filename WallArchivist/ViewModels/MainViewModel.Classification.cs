@@ -20,10 +20,13 @@ public partial class MainViewModel
     private bool _personalRulesLoaded;
     private ClassificationIndex? _classificationIndex;
     private readonly VisualStyleIndex _visualStyleIndex = new(LocalDataPaths.ProfileDirectory, deferLoad: true);
+    private readonly VisualObjectIndex _visualObjectIndex = new(LocalDataPaths.ProfileDirectory, deferLoad: true);
     private readonly PinnedItemsStore _pinnedItems = new(LocalDataPaths.ProfileDirectory);
     internal ClassificationIndex? CurrentClassificationIndex => _classificationIndex;
     internal bool HasVisualStyleIndex => _visualStyleIndex.Count > 0;
+    internal bool HasVisualObjectIndex => _visualObjectIndex.Count > 0;
     internal IReadOnlyDictionary<string, VisualStyleEntry> VisualStyleSnapshot() => _visualStyleIndex.Snapshot();
+    internal IReadOnlyDictionary<string, VisualObjectEntry> VisualObjectSnapshot() => _visualObjectIndex.Snapshot();
     private ClassificationHistory _history = new();
     private IReadOnlyList<FacetKey> _classificationFilters = [];
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);
@@ -91,6 +94,7 @@ public partial class MainViewModel
         LoadCategories();
         _themeOverrideStore.Reload();
         _visualStyleIndex.Reload();
+        _visualObjectIndex.Reload();
         FilterWallpapers(forceNotify: true);
     }
 
@@ -559,7 +563,8 @@ public partial class MainViewModel
         var wallpapers = _wallpapers.Where(wallpaper => wallpaper.ProjectJsonPath is not null).ToArray();
         var snapshot = wallpapers.Select(wallpaper => IndexInput(wallpaper, cache)).ToArray();
         var visualSnapshot = _visualStyleIndex.Count > 0 ? _visualStyleIndex.Snapshot() : null;
-        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules, visualSnapshot));
+        var visualObjectSnapshot = _visualObjectIndex.Count > 0 ? _visualObjectIndex.Snapshot() : null;
+        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules, visualSnapshot, visualObjectSnapshot));
         if (savePersonalRules is not null)
         {
             _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(savePersonalRules));
@@ -657,6 +662,7 @@ public partial class MainViewModel
         HashSet<string>? cachedKeys = null;
         HashSet<string>? overrideKeys = null;
         IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles = null;
+        IReadOnlyDictionary<string, VisualObjectEntry>? visualObjects = null;
 
         if (hasClassificationOrSearch)
         {
@@ -679,6 +685,9 @@ public partial class MainViewModel
             overrideKeys = query.NeedsThemeState && _themeOverrideStore.Count > 0 ? _themeOverrideStore.SnapshotKeys() : null;
             visualStyles = query.UsesVisualStyle && _visualStyleIndex.Count > 0
                 ? _visualStyleIndex.Snapshot()
+                : null;
+            visualObjects = query.UsesVisualObject && _visualObjectIndex.Count > 0
+                ? _visualObjectIndex.Snapshot()
                 : null;
         }
 
@@ -725,6 +734,9 @@ public partial class MainViewModel
                 VisualStyleEntry? visualEntry = null;
                 if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
                     visualStyles.TryGetValue(visualKey, out visualEntry);
+                VisualObjectEntry? visualObjectEntry = null;
+                if (visualObjects is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualObjKey)
+                    visualObjects.TryGetValue(visualObjKey, out visualObjectEntry);
 
                 if (index is not null && wallpaper.ProjectJsonPath is { } path)
                 {
@@ -752,7 +764,8 @@ public partial class MainViewModel
                             needDiskSize ? DiskSizeOf(wallpaper) : 0L,
                             hasCache,
                             hasOverride,
-                            visualEntry);
+                            visualEntry,
+                            visualObjectEntry);
                         if (!query.Matches(ctx)) continue;
                     }
                 }
@@ -779,7 +792,8 @@ public partial class MainViewModel
                             needDiskSize ? DiskSizeOf(wallpaper) : 0L,
                             hasCache,
                             hasOverride,
-                            visualEntry);
+                            visualEntry,
+                            visualObjectEntry);
                         if (!query.Matches(ctx)) continue;
                     }
                 }

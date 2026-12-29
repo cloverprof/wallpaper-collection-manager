@@ -64,6 +64,9 @@ public partial class MainViewModel
             case TagOrganizerDimension.Scenery:
                 return FacetLabelsOf(wallpaper, FacetKind.Scenery);
 
+            case TagOrganizerDimension.ObjectElement:
+                return FacetLabelsOf(wallpaper, FacetKind.ObjectElement);
+
             case TagOrganizerDimension.CustomTag:
                 return FacetLabelsOf(wallpaper, FacetKind.Custom);
 
@@ -133,6 +136,7 @@ public partial class MainViewModel
 
             case TagOrganizerDimension.WorkCharacter:
             case TagOrganizerDimension.Scenery:
+            case TagOrganizerDimension.ObjectElement:
             case TagOrganizerDimension.CustomTag:
                 return value.FacetKey is { } fk
                     && wallpaper.ProjectJsonPath is { Length: > 0 } path
@@ -212,6 +216,34 @@ public partial class MainViewModel
                 tag.Name,
                 FacetKey: tag.Key,
                 Count: counts.GetValueOrDefault(tag.Key)))
+            .OrderByDescending(v => v.Count)
+            .ThenBy(v => v.Label, StringComparer.CurrentCulture)
+            .ToArray();
+    }
+
+    internal TagOrganizerValue[] GetOrganizerObjectElementCandidates(IReadOnlyList<WallpaperInfo> scope)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (_classificationIndex is { } index)
+        {
+            foreach (var wp in scope)
+            {
+                if (wp.ProjectJsonPath is not { Length: > 0 } path) continue;
+                foreach (var tag in index.GetTags(path))
+                {
+                    if (tag.Key.Kind != FacetKind.ObjectElement || tag.Key.Id.Length == 0) continue;
+                    counts[tag.Key.Id] = counts.GetValueOrDefault(tag.Key.Id) + 1;
+                }
+            }
+        }
+
+        return ObjectElementTaxonomy.Objects
+            .Select(def => new TagOrganizerValue(
+                TagOrganizerDimension.ObjectElement,
+                def.Id,
+                UiText.Get(def.Name),
+                FacetKey: new FacetKey(FacetKind.ObjectElement, def.Id),
+                Count: counts.GetValueOrDefault(def.Id)))
             .OrderByDescending(v => v.Count)
             .ThenBy(v => v.Label, StringComparer.CurrentCulture)
             .ToArray();

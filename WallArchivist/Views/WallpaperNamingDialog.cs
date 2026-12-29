@@ -42,7 +42,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private static readonly TagChoice[] TagChoices =
     [
         new(FacetKind.Character), new(FacetKind.Work), new(FacetKind.Author), new(FacetKind.Type),
-        new(FacetKind.Scenery), new(FacetKind.Custom), new(FacetKind.WorkshopTag), new(FacetKind.Preference),
+        new(FacetKind.Scenery), new(FacetKind.ObjectElement), new(FacetKind.Custom), new(FacetKind.WorkshopTag), new(FacetKind.Preference),
         new(FacetKind.TitleKeyword), new(FacetKind.ColorTone), new(FacetKind.Brightness),
         new(FacetKind.Complexity), new(FacetKind.StyleScale), new(FacetKind.Rating)
     ];

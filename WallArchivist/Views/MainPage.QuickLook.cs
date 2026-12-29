@@ -821,7 +821,7 @@ public sealed partial class MainPage
 
             if (ViewModel.CurrentClassificationIndex is { } idxRules && !string.IsNullOrWhiteSpace(wallpaper.ProjectJsonPath))
             {
-                List<string>? works = null, chars = null, sceneries = null;
+                List<string>? works = null, chars = null, sceneries = null, objects = null;
                 foreach (var tag in idxRules.GetTags(wallpaper.ProjectJsonPath))
                 {
                     if (string.IsNullOrWhiteSpace(tag.Name)) continue;
@@ -839,11 +839,16 @@ public sealed partial class MainPage
                             sceneries ??= new List<string>(2);
                             if (!sceneries.Contains(tag.Name, StringComparer.Ordinal)) sceneries.Add(tag.Name);
                             break;
+                        case FacetKind.ObjectElement:
+                            objects ??= new List<string>(4);
+                            if (!objects.Contains(tag.Name, StringComparer.Ordinal)) objects.Add(tag.Name);
+                            break;
                     }
                 }
                 if (works is { Count: > 0 }) AddMeta("作品", string.Join(" · ", works));
                 if (chars is { Count: > 0 }) AddMeta("角色", string.Join(" · ", chars));
                 if (sceneries is { Count: > 0 }) AddMeta("景色", string.Join(" · ", sceneries));
+                if (objects is { Count: > 0 }) AddMeta("物体/元素", string.Join(" · ", objects));
             }
         }
 

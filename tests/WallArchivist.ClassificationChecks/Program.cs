@@ -687,6 +687,7 @@ WallArchivist.ClassificationChecks.RestoreFlashGuardChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3BiliMetricsRailChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3WorkshopDetailMetricsChecks.Run(Check);
 WallArchivist.ClassificationChecks.H3AppWideCohesionChecks.Run(Check);
+WallArchivist.ClassificationChecks.H4TaxonomyAndObjectVisionChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

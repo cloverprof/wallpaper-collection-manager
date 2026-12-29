@@ -59,6 +59,7 @@ public sealed partial class MainPage
 
             case TagOrganizerDimension.Style:
             case TagOrganizerDimension.Scenery:
+            case TagOrganizerDimension.ObjectElement:
             {
                 _organizerEnumSearchBox = new TextBox
                 {
@@ -73,7 +74,12 @@ public sealed partial class MainPage
                     BorderBrush = _organizerBrushes.Border,
                     Foreground = _organizerBrushes.TextPrimary,
                     PlaceholderForeground = _organizerBrushes.TextSecondary,
-                    PlaceholderText = dim == TagOrganizerDimension.Style ? UiText.Get("筛选画风…") : UiText.Get("筛选景色…"),
+                    PlaceholderText = dim switch
+                    {
+                        TagOrganizerDimension.Style => UiText.Get("筛选画风…"),
+                        TagOrganizerDimension.ObjectElement => UiText.Get("筛选物体/元素…"),
+                        _ => UiText.Get("筛选景色…")
+                    },
                     Text = _organizerEnumQuery,
                     VerticalAlignment = VerticalAlignment.Center,
                     VerticalContentAlignment = VerticalAlignment.Center
@@ -85,9 +91,12 @@ public sealed partial class MainPage
                     PopulateFilteredEnumChips();
                 };
                 _organizerLeadingInputHost.Children.Add(_organizerEnumSearchBox);
-                _organizerAllCandidates = (dim == TagOrganizerDimension.Style
-                    ? ViewModel.GetOrganizerStyleCandidates(scope)
-                    : ViewModel.GetOrganizerSceneryCandidates(scope)).ToList();
+                _organizerAllCandidates = (dim switch
+                {
+                    TagOrganizerDimension.Style => ViewModel.GetOrganizerStyleCandidates(scope),
+                    TagOrganizerDimension.ObjectElement => ViewModel.GetOrganizerObjectElementCandidates(scope),
+                    _ => ViewModel.GetOrganizerSceneryCandidates(scope)
+                }).ToList();
                 PopulateFilteredEnumChips();
                 _organizerMoreButton.Visibility = Visibility.Visible;
                 break;
@@ -143,10 +152,12 @@ public sealed partial class MainPage
         _organizerChipSlots.Clear();
         _organizerQuickValues.Clear();
         string q = (_organizerEnumQuery ?? "").Trim();
+        string normQ = TextKey.Normalize(q);
         var filtered = string.IsNullOrEmpty(q)
             ? _organizerAllCandidates.Take(8)
             : _organizerAllCandidates.Where(v => v.Label.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || v.Id.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(8);
+                || v.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (v.Dimension == TagOrganizerDimension.ObjectElement && ObjectElementTaxonomy.MatchesQuery(v.Id, q, normQ))).Take(8);
         _organizerQuickValues.AddRange(filtered);
         for (int i = 0; i < _organizerQuickValues.Count; i++)
             AddQuickChipButton(_organizerQuickValues[i], i + 1, isNeutralRating: false);

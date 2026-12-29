@@ -9,7 +9,8 @@ public enum TagOrganizerDimension
     WorkCharacter = 2,
     Scenery = 3,
     CustomTag = 4,
-    WallpaperSet = 5
+    WallpaperSet = 5,
+    ObjectElement = 6
 }
 
 public enum TagOrganizerMode
@@ -67,6 +68,7 @@ internal static class TagOrganizerTaxonomy
         TagOrganizerDimension.Style,
         TagOrganizerDimension.WorkCharacter,
         TagOrganizerDimension.Scenery,
+        TagOrganizerDimension.ObjectElement,
         TagOrganizerDimension.CustomTag,
         TagOrganizerDimension.WallpaperSet
     ];
@@ -117,6 +119,7 @@ internal static class TagOrganizerTaxonomy
         TagOrganizerDimension.Style => UiText.Get("画风"),
         TagOrganizerDimension.WorkCharacter => UiText.Get("作品与角色"),
         TagOrganizerDimension.Scenery => UiText.Get("景色"),
+        TagOrganizerDimension.ObjectElement => UiText.Get("物体/元素"),
         TagOrganizerDimension.CustomTag => UiText.Get("自定义标签"),
         TagOrganizerDimension.WallpaperSet => UiText.Get("壁纸集"),
         _ => dimension.ToString()
@@ -131,7 +134,9 @@ internal static class TagOrganizerTaxonomy
     internal static TagOrganizerDimension Cycle(TagOrganizerDimension current, int delta)
     {
         int len = AllDimensions.Length;
-        int idx = ((int)current + delta) % len;
+        int curIdx = Array.IndexOf(AllDimensions, current);
+        if (curIdx < 0) curIdx = 0;
+        int idx = (curIdx + delta) % len;
         if (idx < 0) idx += len;
         return AllDimensions[idx];
     }

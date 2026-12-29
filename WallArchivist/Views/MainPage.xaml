@@ -238,6 +238,7 @@
                                             </MenuFlyoutItem>
                                             <MenuFlyoutSubItem Text="{StaticResource Text_TagAndClassifyTools}">
                                                 <MenuFlyoutItem Text="{StaticResource Text_LocalSceneryPreClassify}" Click="LocalSceneryPreClassifyMenu_Click" />
+                                                <MenuFlyoutItem Text="{StaticResource Text_ScanVisualObjectsMenu}" Click="ScanVisualObjectsMenu_Click" />
                                                 <MenuFlyoutItem x:Name="ClassificationAuthorsAction" Text="{StaticResource Text_FetchWorkshopAuthorsFromSteam}" Click="ClassificationAuthors_Click" />
                                                 <MenuFlyoutItem x:Name="ClassificationRestoreHiddenAction" Text="{StaticResource Text_RestoreHiddenCategories}" IsEnabled="False" Click="ClassificationRestoreHidden_Click" />
                                                 <MenuFlyoutSeparator />

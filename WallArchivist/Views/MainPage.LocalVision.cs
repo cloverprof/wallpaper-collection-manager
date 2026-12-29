@@ -36,6 +36,15 @@ public sealed partial class MainPage
         }
     }
 
+    private async void ScanVisualObjectsMenu_Click(object sender, RoutedEventArgs e)
+    {
+        try { await OpenVisualObjectScanDialogAsync(); }
+        catch (Exception ex) when (IsLocalVisionError(ex))
+        {
+            ShowClassificationNotice(UiText.Format($"物体与元素识别失败。{FormatLocalVisionErrorDetail(ex)}"));
+        }
+    }
+
     private async Task OpenLocalVisualPreClassifyDialogAsync()
     {
         if (_runningLocalVision || _editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null)
@@ -462,6 +471,102 @@ public sealed partial class MainPage
         catch (Exception ex) when (IsLocalVisionError(ex))
         {
             ShowClassificationNotice(UiText.Format($"色调与画风扫描失败。{FormatLocalVisionErrorDetail(ex)}"));
+        }
+        finally
+        {
+            _runningLocalVision = false;
+        }
+    }
+
+    private async Task OpenVisualObjectScanDialogAsync()
+    {
+        if (_runningLocalVision || _editingClassification || _workshopLookup is not null || ViewModel.IsLoading || XamlRoot is null)
+            return;
+
+        _runningLocalVision = true;
+        try
+        {
+            if (!LocalObjectClassifier.Shared.IsAvailable)
+            {
+                ShowClassificationNotice(UiText.Get("未找到内置物体视觉向量库（Assets/Models），无法执行本地物体/元素识别。"));
+                return;
+            }
+
+            var (totalWithPreview, alreadyIndexed, pendingCount) = await ViewModel.CountVisualObjectStatusAsync();
+            if (totalWithPreview == 0)
+            {
+                ShowClassificationNotice(UiText.Get("当前壁纸库中没有可分析预览图的壁纸。"));
+                return;
+            }
+
+            var forceCheck = new CheckBox
+            {
+                Content = UiText.Format($"强制全量重新识别（全部 {totalWithPreview:N0} 张）"),
+                IsChecked = pendingCount == 0 && alreadyIndexed > 0
+            };
+
+            var body = new StackPanel { Spacing = 10 };
+            body.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("复用内置 TinyCLIP 模型以 5-crop 局部采样离线识别壁纸中的标志性物体与元素（天空、水面、花木、跑车、列车、建筑、乐器、机甲武器、时钟、雨伞、霓虹灯饰、翅膀光环、书桌窗景等）。结果写入独立本地索引，不覆盖手动标签，模型空闲 18 秒后自动释放内存。"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                LineHeight = 18,
+                Foreground = ThemeService.Brush("TextSecondaryBrush")
+            });
+            var countSummary = new TextBlock
+            {
+                Text = UiText.Format($"全库可识别 {totalWithPreview:N0} 张 · 已最新 {alreadyIndexed:N0} 张 · 待增量识别 {pendingCount:N0} 张"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13,
+                LineHeight = 19
+            };
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(countSummary, FontNumeralAlignment.Tabular);
+            body.Children.Add(countSummary);
+            if (alreadyIndexed > 0)
+                body.Children.Add(forceCheck);
+
+            var startDialog = new ContentDialog
+            {
+                Title = UiText.Get("本地物体/元素识别"),
+                XamlRoot = XamlRoot,
+                Content = body,
+                PrimaryButtonText = pendingCount > 0 ? UiText.Get("开始增量识别") : UiText.Get("重新识别"),
+                CloseButtonText = UiText.Get("取消"),
+                DefaultButton = ContentDialogButton.Primary
+            };
+            FitBatchDialog(startDialog);
+
+            if (await startDialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+
+            bool forceRescan = forceCheck.IsChecked == true;
+            var report = await RunVisionScanAsync<VisualObjectScanProgress, VisualObjectScanReport>(
+                totalWithPreview, UiText.Get("本地物体/元素识别"),
+                UiText.Format($"正在准备识别 0 / {totalWithPreview:N0} 张壁纸…"),
+                (progress, token) => ViewModel.ScanVisualObjectsAsync(forceRescan, progress, token),
+                static p => (p.Completed, p.Total, UiText.Format($"进度 {p.Completed:N0} / {p.Total:N0} · 新识别 {p.Scanned:N0} 张 · 命中 {p.MatchedItems:N0} 张")),
+                keepPartialResults: true);
+            if (report is null) return;
+
+            UpdateUI(resetScroll: true);
+
+            if (report.Canceled)
+            {
+                ShowClassificationNotice(UiText.Format($"已取消物体/元素识别，并保留本次新识别的 {report.ScannedCount:N0} 张结果（累计已索引 {report.IndexedTotalCount:N0} 张）。"));
+            }
+            else if (report.ScannedCount == 0 && report.SkippedUpToDateCount > 0)
+            {
+                ShowClassificationNotice(UiText.Format($"全部 {report.SkippedUpToDateCount:N0} 张壁纸物体/元素索引均已是最新，可在分类目录按「物体/元素」浏览或用 obj: 搜索。"));
+            }
+            else
+            {
+                ShowClassificationNotice(UiText.Format($"物体/元素识别完成：新识别 {report.ScannedCount:N0} 张（命中 {report.MatchedItemsCount:N0} 张）、跳过最新 {report.SkippedUpToDateCount:N0} 张（耗时 {report.ElapsedMilliseconds / 1000.0:F1}s），累计已索引 {report.IndexedTotalCount:N0} 张。"));
+            }
+        }
+        catch (Exception ex) when (IsLocalVisionError(ex))
+        {
+            ShowClassificationNotice(UiText.Format($"物体与元素识别失败。{FormatLocalVisionErrorDetail(ex)}"));
         }
         finally
         {

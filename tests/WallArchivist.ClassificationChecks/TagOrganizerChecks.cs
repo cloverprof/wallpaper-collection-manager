@@ -26,20 +26,23 @@ internal static class TagOrganizerChecks
 
     private static void CheckDimensionsAndCycling(Action<bool, string> check)
     {
-        check(TagOrganizerTaxonomy.AllDimensions.Length == 6,
-            "Tag organizer exposes exactly 6 dimensions");
+        check(TagOrganizerTaxonomy.AllDimensions.Length == 7,
+            "Tag organizer exposes 7 dimensions (including ObjectElement)");
         check(!TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Rating),
             "Rating dimension is single-value replace");
         check(TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Style)
             && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.WorkCharacter)
             && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.Scenery)
+            && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.ObjectElement)
             && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.CustomTag)
             && TagOrganizerTaxonomy.IsMultiValue(TagOrganizerDimension.WallpaperSet),
-            "Style, WorkCharacter, Scenery, CustomTag, and WallpaperSet are multi-value dimensions");
+            "Style, WorkCharacter, Scenery, ObjectElement, CustomTag, and WallpaperSet are multi-value dimensions");
         check(TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Rating, -1) == TagOrganizerDimension.WallpaperSet
             && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.WallpaperSet, 1) == TagOrganizerDimension.Rating
-            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Style, 1) == TagOrganizerDimension.WorkCharacter,
-            "Dimension cycling wraps cleanly in both directions");
+            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Style, 1) == TagOrganizerDimension.WorkCharacter
+            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.Scenery, 1) == TagOrganizerDimension.ObjectElement
+            && TagOrganizerTaxonomy.Cycle(TagOrganizerDimension.ObjectElement, 1) == TagOrganizerDimension.CustomTag,
+            "Dimension cycling wraps cleanly in both directions including ObjectElement");
         check(TagOrganizerTaxonomy.RatingValues().Length == 4
             && TagOrganizerTaxonomy.RatingValues()[0].Rating == ArchiveRating.Safe
             && TagOrganizerTaxonomy.RatingValues()[1].Rating == ArchiveRating.Mild

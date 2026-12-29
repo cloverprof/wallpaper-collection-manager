@@ -33,6 +33,40 @@ internal sealed record LocalVisualScanReport(
 public partial class MainViewModel
 {
     internal int VisualStyleIndexedCount => _visualStyleIndex.Count;
+    internal int VisualObjectIndexedCount => _visualObjectIndex.Count;
+
+    internal Task<(int TotalWithPreview, int AlreadyIndexed, int PendingCount)> CountVisualObjectStatusAsync()
+    {
+        var candidates = CollectVisualVibeCandidates();
+        return Task.Run(() => VisualObjectScanner.CountScanStatus(candidates, _visualObjectIndex));
+    }
+
+    internal async Task<VisualObjectScanReport> ScanVisualObjectsAsync(
+        bool forceRescan,
+        IProgress<VisualObjectScanProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var candidates = CollectVisualVibeCandidates();
+
+        var report = await Task.Run(() => VisualObjectScanner.ScanWithWicAsync(
+            candidates,
+            _visualObjectIndex,
+            LocalObjectClassifier.Shared,
+            forceRescan,
+            progress,
+            cancellationToken), cancellationToken);
+
+        if (report.ScannedCount > 0 || forceRescan)
+        {
+            await WithClassificationUpdateAsync(async () =>
+            {
+                await RebuildClassificationAsync(_classificationRules, _workshopCache);
+                FilterWallpapers(forceNotify: true);
+            });
+        }
+
+        return report;
+    }
 
     internal Task<(int TotalWithPreview, int AlreadyIndexed, int PendingCount)> CountVisualVibeStatusAsync()
     {
@@ -121,15 +155,16 @@ public partial class MainViewModel
         await Task.Run(async () =>
         {
             var classifier = LocalVisualClassifier.Shared;
-            await WicVisualFrameDecoder.RunBoundedPipelineAsync(
+            await WicVisualFrameDecoder.RunBoundedFullFramePipelineAsync(
                 candidates,
                 static wp => wp.PreviewPath,
+                maxSide: VisualObjectScanner.FiveCropDecodeMaxSide,
                 onDecoded: (wp, bgra, w, h) =>
                 {
                     completed++;
                     try
                     {
-                        var result = classifier.ClassifyBgra(bgra, w, h);
+                        var result = classifier.ClassifyBgraFiveCrop(bgra, w, h);
                         if (result.SuppressedByAnchor)
                             suppressedByAnchor++;
 
@@ -168,7 +203,7 @@ public partial class MainViewModel
                         progress?.Report(new LocalVisualScanProgress(completed, candidates.Count, suggestions.Count));
                 },
                 cancellationToken: cancellationToken,
-                maxBuffered: 6).ConfigureAwait(false);
+                maxBuffered: 4).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
 
         sw.Stop();
