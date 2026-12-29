@@ -565,7 +565,20 @@ internal static class StudioWorkspaceDots
 }
 
 /// <summary>
-/// Pure-C# color derivation for Studio V2 GlassControlBrushes (§2.0) and Specular Rim (§1.4).
+/// Pure-C# color derivation for the anti-glare Primary CTA (Dark translucent Fresnel tint,
+/// tactile dim-on-press, solid accessible Light/HighContrast surfaces).
+/// </summary>
+internal readonly record struct GlassPrimaryCtaTokens(
+    ArgbColor Background,
+    ArgbColor HoverBackground,
+    ArgbColor PressedBackground,
+    ArgbColor RimTop,
+    ArgbColor RimBottom,
+    ArgbColor Foreground);
+
+/// <summary>
+/// Pure-C# color derivation for Studio V2 GlassControlBrushes (§2.0), Specular Rim (§1.4),
+/// Rating inline ink tokens, MetricBest emphasis ink, and anti-glare Primary CTA.
 /// </summary>
 internal readonly record struct GlassControlTokens(
     ArgbColor Card,
@@ -584,8 +597,16 @@ internal readonly record struct GlassControlTokens(
     ArgbColor Track,
     ArgbColor Knob,
     ArgbColor KnobBorder,
-    ArgbColor Tick)
+    ArgbColor Tick,
+    ArgbColor RatingAdultInk,
+    ArgbColor RatingMatureInk,
+    ArgbColor MetricBestInk)
 {
+    public static readonly ArgbColor DarkRatingAdultInk = new(255, 0xFF, 0x8A, 0x80);
+    public static readonly ArgbColor DarkRatingMatureInk = new(255, 0xFF, 0xC8, 0x70);
+    public static readonly ArgbColor LightRatingAdultInk = new(255, 0xB3, 0x1B, 0x1B);
+    public static readonly ArgbColor LightRatingMatureInk = new(255, 0x8F, 0x4F, 0x00);
+
     public static GlassControlTokens Compute(
         SecondaryGlassSurfacePalette p,
         ArgbColor accent,
@@ -617,7 +638,10 @@ internal readonly record struct GlassControlTokens(
                 Track: bg,
                 Knob: fg,
                 KnobBorder: fg,
-                Tick: fg);
+                Tick: fg,
+                RatingAdultInk: ac,
+                RatingMatureInk: fg,
+                MetricBestInk: ac);
         }
 
         var card = p.Card;
@@ -649,6 +673,9 @@ internal readonly record struct GlassControlTokens(
         var knob = new ArgbColor(255, 255, 255, 255);
         var knobBorder = p.IsLight ? border : new ArgbColor(0, 0, 0, 0);
         var tick = new ArgbColor(90, p.TextSecondary.R, p.TextSecondary.G, p.TextSecondary.B);
+        var ratingAdult = p.IsLight ? LightRatingAdultInk : DarkRatingAdultInk;
+        var ratingMature = p.IsLight ? LightRatingMatureInk : DarkRatingMatureInk;
+        var metricBest = ComputeMetricBestInk(p.IsLight, accentSolid);
 
         return new GlassControlTokens(
             Card: card,
@@ -667,7 +694,117 @@ internal readonly record struct GlassControlTokens(
             Track: track,
             Knob: knob,
             KnobBorder: knobBorder,
-            Tick: tick);
+            Tick: tick,
+            RatingAdultInk: ratingAdult,
+            RatingMatureInk: ratingMature,
+            MetricBestInk: metricBest);
+    }
+
+    public static GlassPrimaryCtaTokens ComputePrimaryCta(
+        bool isLight,
+        bool isTranslucent,
+        ArgbColor accent,
+        bool isHighContrast = false,
+        ArgbColor? accentInk = null,
+        ArgbColor? hcBg = null,
+        ArgbColor? hcFg = null,
+        ArgbColor? hcAccent = null)
+    {
+        if (isHighContrast)
+        {
+            var bg = hcBg ?? new ArgbColor(255, 0, 0, 0);
+            var fg = hcFg ?? new ArgbColor(255, 255, 255, 255);
+            var ac = hcAccent ?? accent;
+            var onAc = accentInk ?? bg;
+            return new GlassPrimaryCtaTokens(
+                Background: new ArgbColor(255, ac.R, ac.G, ac.B),
+                HoverBackground: BlendArgb(ac, bg, 0.12, 255),
+                PressedBackground: BlendArgb(ac, bg, 0.24, 255),
+                RimTop: fg,
+                RimBottom: fg,
+                Foreground: onAc);
+        }
+
+        if (isLight)
+        {
+            var onAc = accentInk ?? (RelativeLuminance(accent) > 0.36
+                ? new ArgbColor(255, 0x11, 0x18, 0x20)
+                : new ArgbColor(255, 0xFF, 0xFF, 0xFF));
+            var shiftTarget = onAc.R < 64
+                ? new ArgbColor(255, 255, 255, 255)
+                : new ArgbColor(255, 0, 0, 0);
+            byte restA = isTranslucent ? (byte)0xEB : (byte)0xFF;
+            byte hoverA = isTranslucent ? (byte)0xF5 : (byte)0xFF;
+            return new GlassPrimaryCtaTokens(
+                Background: new ArgbColor(restA, accent.R, accent.G, accent.B),
+                HoverBackground: BlendArgb(accent, shiftTarget, 0.10, hoverA),
+                PressedBackground: BlendArgb(accent, shiftTarget, 0.20, 0xFF),
+                RimTop: new ArgbColor(0xD9, accent.R, accent.G, accent.B),
+                RimBottom: new ArgbColor(0xFF, accent.R, accent.G, accent.B),
+                Foreground: onAc);
+        }
+
+        // Dark glass: anti-glare translucent accent tint, Fresnel gradient rim (#66 -> #20),
+        // and tactile sink on press (#40 rest -> #55 hover -> #30 pressed).
+        return new GlassPrimaryCtaTokens(
+            Background: new ArgbColor(0x40, accent.R, accent.G, accent.B),
+            HoverBackground: new ArgbColor(0x55, accent.R, accent.G, accent.B),
+            PressedBackground: new ArgbColor(0x30, accent.R, accent.G, accent.B),
+            RimTop: new ArgbColor(0x66, accent.R, accent.G, accent.B),
+            RimBottom: new ArgbColor(0x20, accent.R, accent.G, accent.B),
+            Foreground: new ArgbColor(0xFF, 0xF4, 0xF8, 0xFF));
+    }
+
+    public static ArgbColor ComputeMetricBestInk(bool isLight, ArgbColor accent)
+    {
+        var opaque = new ArgbColor(255, accent.R, accent.G, accent.B);
+        double luma = RelativeLuminance(opaque);
+        if (isLight)
+        {
+            // Ensure WCAG >= 4.5:1 against light frosted porcelain (~#EFF2F8, L≈0.88).
+            if (luma <= 0.14)
+                return opaque;
+            var deepTarget = new ArgbColor(255, 0x0C, 0x24, 0x48);
+            for (int step = 1; step <= 20; step++)
+            {
+                var candidate = BlendArgb(opaque, deepTarget, step / 20.0, 255);
+                if (RelativeLuminance(candidate) <= 0.14)
+                    return candidate;
+            }
+            return new ArgbColor(255, 0x15, 0x55, 0xA0);
+        }
+
+        // Ensure WCAG >= 4.5:1 against dark glass (~#1B263B, L≈0.02).
+        if (luma >= 0.36)
+            return opaque;
+        var liftTarget = new ArgbColor(255, 0xE6, 0xF1, 0xFF);
+        for (int step = 1; step <= 20; step++)
+        {
+            var candidate = BlendArgb(opaque, liftTarget, step / 20.0, 255);
+            if (RelativeLuminance(candidate) >= 0.36)
+                return candidate;
+        }
+        return new ArgbColor(255, 0x9D, 0xC8, 0xFF);
+    }
+
+    private static double RelativeLuminance(ArgbColor c)
+    {
+        static double Linear(byte channel)
+        {
+            double s = channel / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+    }
+
+    private static ArgbColor BlendArgb(ArgbColor from, ArgbColor to, double t, byte alpha)
+    {
+        double clamped = Math.Clamp(t, 0.0, 1.0);
+        return new ArgbColor(
+            alpha,
+            (byte)Math.Clamp((int)Math.Round(from.R + (to.R - from.R) * clamped), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(from.G + (to.G - from.G) * clamped), 0, 255),
+            (byte)Math.Clamp((int)Math.Round(from.B + (to.B - from.B) * clamped), 0, 255));
     }
 
     public static (ArgbColor Top, ArgbColor Mid, ArgbColor Bottom) ComputeSpecularRimStops(
