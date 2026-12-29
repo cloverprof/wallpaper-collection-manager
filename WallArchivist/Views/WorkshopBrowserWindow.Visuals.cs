@@ -110,14 +110,6 @@ public sealed partial class WorkshopBrowserWindow
         ToolTipService.SetToolTip(control, label);
     }
 
-    private void UpdateDockLayout(double width)
-    {
-        bool wideEnough = width == 0 || width >= 1040;
-        DiskSpaceText.Visibility = wideEnough && !string.IsNullOrEmpty(DiskSpaceText.Text)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-    }
-
     // Comfortable: ~204 DIP (4-5 cols); Compact: ~160 DIP (5-6 cols). Slim 52 DIP caption keeps >=78% viewport for covers.
     private const double ComfortableCardWidth = 204;
     private const double CompactCardWidth = 160;
@@ -140,16 +132,8 @@ public sealed partial class WorkshopBrowserWindow
         double itemWidth = Math.Max(120, Math.Floor(cellWidth));
         double itemHeight = Math.Round(cellWidth - 2) + CardCaptionHeight + 2;
 
-        if (Math.Abs(CardsGridLayout.MinColumnSpacing - gap) >= 0.5)
-            CardsGridLayout.MinColumnSpacing = gap;
-        if (Math.Abs(CardsGridLayout.MinRowSpacing - gap) >= 0.5)
-            CardsGridLayout.MinRowSpacing = gap;
-        if (CardsGridLayout.MaximumRowsOrColumns != columns)
-            CardsGridLayout.MaximumRowsOrColumns = columns;
-        if (Math.Abs(CardsGridLayout.MinItemWidth - itemWidth) >= 0.5)
-            CardsGridLayout.MinItemWidth = itemWidth;
-        if (Math.Abs(CardsGridLayout.MinItemHeight - itemHeight) >= 0.5)
-            CardsGridLayout.MinItemHeight = itemHeight;
+        _cardsLayout.SetGeometry(columns, itemWidth, itemHeight, gap);
+        UpdateCreatorShelvesGeometry(columns, itemWidth, itemHeight, gap);
     }
 
     private void DensityToggleButton_Click(object sender, RoutedEventArgs e)
@@ -157,8 +141,9 @@ public sealed partial class WorkshopBrowserWindow
         UiSoundService.Shared.Play(UiSoundCue.Tap);
         _isCompactDensity = !_isCompactDensity;
         UpdateDensityToggleVisual();
-        if (CardsRepeater.ActualWidth >= 1)
-            UpdateCardGridLayout(CardsRepeater.ActualWidth);
+        double w = CardsRepeater.ActualWidth >= 1 ? CardsRepeater.ActualWidth : CreatorShelvesScroll.ActualWidth - 8;
+        if (w >= 1)
+            UpdateCardGridLayout(w);
     }
 
     private void UpdateDensityToggleVisual()

@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\WallArchivist\Services\WorkshopAliasIndex*.cs;..\..\WallArchivist\Services\WorkshopAliasModels.cs" Link="%(Filename)%(Extension)" />
-    <Compile Include="..\..\WallArchivist\Classification\*.cs" Exclude="..\..\WallArchivist\Classification\FolderCoverRotation.cs;..\..\WallArchivist\Classification\LibraryHealthScanner.cs" Link="Classification\%(Filename)%(Extension)" />
+    <Compile Include="..\..\WallArchivist\Classification\*.cs" Exclude="..\..\WallArchivist\Classification\FolderCoverRotation.cs;..\..\WallArchivist\Classification\LibraryHealthScanner.cs;..\..\WallArchivist\Classification\SteamWorkshopCatalog.Profiles.cs" Link="Classification\%(Filename)%(Extension)" />
     <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="Services\AppIdentity.cs" />
     <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="Services\FavoritesService.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="Services\LocalDataPaths.cs" />

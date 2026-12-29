@@ -11,7 +11,8 @@ internal enum WorkshopBrowseMode
     Items,
     Collections,
     AuthorPublished,
-    CollectionChildren
+    CollectionChildren,
+    MultiAuthor
 }
 
 /// <summary>
@@ -66,7 +67,8 @@ internal enum WorkshopDowngradeReason
     HttpCircuitFallbackToNative = 1 << 8,
     ClientSideFileSizeFilter = 1 << 9,
     ClientSideDateFilter = 1 << 10,
-    LegacyGatewayFallback = 1 << 11
+    LegacyGatewayFallback = 1 << 11,
+    AuthorPrivateProfile = 1 << 12
 }
 
 /// <summary>
@@ -316,6 +318,7 @@ internal sealed record WorkshopSearchQuery
     public WorkshopDateRange? UpdatedRange { get; init; }
     public WorkshopBrowseMode Mode { get; init; } = WorkshopBrowseMode.Items;
     public ulong AuthorSteamId { get; init; }
+    public IReadOnlyList<ulong> AuthorSteamIds { get; init; } = [];
     public ulong CollectionId { get; init; }
     public uint Page { get; init; } = 1;
     public string? Cursor { get; init; }

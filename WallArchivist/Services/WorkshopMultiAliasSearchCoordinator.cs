@@ -16,9 +16,9 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
     public const int MaxParallelAliases = WorkshopAliasIndex.MaxSearchTerms;
     public const int DefaultMaxDegreeOfParallelism = 3;
     public const int NativeCircuitMaxAliases = 2;
-    public const double RrfConstantK = 20.0;
-    public const double PrimaryQueryWeight = 1.2;
-    public const double AliasQueryWeight = 1.0;
+    public const double RrfConstantK = WorkshopResultMerge.RrfConstantK;
+    public const double PrimaryQueryWeight = WorkshopResultMerge.PrimaryQueryWeight;
+    public const double AliasQueryWeight = WorkshopResultMerge.SecondaryQueryWeight;
 
     private readonly IWorkshopBrowserGateway _gateway;
     private readonly Func<bool> _isHttpRateLimited;
@@ -95,7 +95,7 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
             string? cursor = cursorsByAlias is not null && cursorsByAlias.TryGetValue(term, out string? c) ? c : baseQuery.Cursor;
             var singleQuery = baseQuery with { SearchText = term, Cursor = cursor };
             var singlePage = await _gateway.BrowseAsync(singleQuery, ct).ConfigureAwait(false);
-            var filteredSingle = EnforceRatingFilter(singlePage, baseQuery.RatingFilter);
+            var filteredSingle = WorkshopResultMerge.EnforceRatingFilter(singlePage, baseQuery.RatingFilter);
             var matchedMap = new Dictionary<ulong, string[]>(filteredSingle.Items.Count);
             string[] termArr = [term];
             for (int i = 0; i < filteredSingle.Items.Count; i++)
@@ -268,13 +268,13 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
                 if (!ratingFilter.Allows(item.Item.Rating))
                     continue;
 
-                double contribution = weight / (RrfConstantK + rankIdx + 1);
+                double contribution = WorkshopResultMerge.ComputeRrfContribution(rankIdx, weight);
                 if (mergedById.TryGetValue(item.Id, out var existing))
                 {
                     existing.RrfScore += contribution;
                     if (!existing.MatchedAliases.Contains(outcome.AliasTerm, StringComparer.OrdinalIgnoreCase))
                         existing.MatchedAliases.Add(outcome.AliasTerm);
-                    if (IsRicherRecord(item, existing.Item))
+                    if (WorkshopResultMerge.IsRicherRecord(item, existing.Item))
                         existing.Item = item;
                 }
                 else
@@ -332,73 +332,9 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
         WorkshopBrowseSort sort)
     {
         var list = candidates.ToList();
-        list.Sort((a, b) =>
-        {
-            int cmp = sort switch
-            {
-                WorkshopBrowseSort.MostSubscribed => b.Item.Item.Subscriptions.CompareTo(a.Item.Item.Subscriptions),
-                WorkshopBrowseSort.MostFavorited => b.Item.Item.Favorites.CompareTo(a.Item.Item.Favorites),
-                WorkshopBrowseSort.TopRated => CompareTopRated(a.Item.Item, b.Item.Item),
-                WorkshopBrowseSort.MostRecent => b.Item.Item.CreatedUnix.CompareTo(a.Item.Item.CreatedUnix),
-                WorkshopBrowseSort.LastUpdated => b.Item.Item.UpdatedUnix.CompareTo(a.Item.Item.UpdatedUnix),
-                _ => b.RrfScore.CompareTo(a.RrfScore)
-            };
-            if (cmp != 0) return cmp;
-
-            int rrfCmp = b.RrfScore.CompareTo(a.RrfScore);
-            if (rrfCmp != 0) return rrfCmp;
-
-            int subCmp = b.Item.Item.Subscriptions.CompareTo(a.Item.Item.Subscriptions);
-            if (subCmp != 0) return subCmp;
-
-            return a.Item.Id.CompareTo(b.Item.Id);
-        });
+        list.Sort((a, b) => WorkshopResultMerge.CompareWithRrfTieBreak(
+            a.Item, a.RrfScore, b.Item, b.RrfScore, sort));
         return list;
-    }
-
-    private static int CompareTopRated(WorkshopRemoteItem a, WorkshopRemoteItem b)
-    {
-        int scoreCmp = b.Score.CompareTo(a.Score);
-        if (scoreCmp != 0) return scoreCmp;
-        return b.VotesUp.CompareTo(a.VotesUp);
-    }
-
-    private static bool IsRicherRecord(WorkshopBrowseItem candidate, WorkshopBrowseItem existing)
-    {
-        int candScore = HydrationScore(candidate);
-        int existScore = HydrationScore(existing);
-        return candScore > existScore;
-    }
-
-    private static int HydrationScore(WorkshopBrowseItem item)
-    {
-        int score = 0;
-        if (!string.IsNullOrWhiteSpace(item.Item.PreviewUrl)) score += 2;
-        if (!string.IsNullOrWhiteSpace(item.CreatorName)) score += 2;
-        if (item.Item.Tags is { Length: > 0 }) score += Math.Min(4, item.Item.Tags.Length);
-        if (!string.IsNullOrWhiteSpace(item.Item.CleanDescription)) score += 1;
-        if (item.Item.Subscriptions > 0) score += 1;
-        if (item.Item.Favorites > 0) score += 1;
-        if (item.Item.CreatedUnix > 0) score += 1;
-        return score;
-    }
-
-    private static WorkshopBrowsePage EnforceRatingFilter(WorkshopBrowsePage page, WallpaperRatingFilter filter)
-    {
-        if (page.Items.Count == 0) return page;
-        bool allAllowed = true;
-        for (int i = 0; i < page.Items.Count; i++)
-        {
-            if (!filter.Allows(page.Items[i].Item.Rating))
-            {
-                allAllowed = false;
-                break;
-            }
-        }
-        if (allAllowed) return page;
-
-        var filtered = page.Items.Where(i => filter.Allows(i.Item.Rating)).ToArray();
-        return page with { Items = filtered, IsClientFiltered = true };
     }
 
     private static string[] NormalizeTerms(string baseSearchText, IReadOnlyList<string>? aliasTerms)

@@ -1,12 +1,30 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Services;
 using Windows.Storage.Streams;
 
 namespace WallArchivist.Views;
+
+internal sealed class ResettableObservableCollection<T> : ObservableCollection<T>
+{
+    public void ReplaceAll(IReadOnlyList<T> items)
+    {
+        CheckReentrancy();
+        Items.Clear();
+        for (int i = 0; i < items.Count; i++)
+            Items.Add(items[i]);
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+}
 
 public sealed partial class WorkshopBrowserWindow
 {
@@ -92,6 +110,7 @@ public sealed partial class WorkshopBrowserWindow
         public required CheckBox SelectBox { get; init; }
         public required TextBlock TitleText { get; init; }
         public required TextBlock MetaText { get; init; }
+        public required Ellipse AuthorDot { get; init; }
         public required TextBlock AuthorText { get; init; }
         public WorkshopBrowseItem? BoundItem { get; set; }
         public BoundedPreviewEntry? BoundPreview { get; set; }
@@ -193,9 +212,14 @@ public sealed partial class WorkshopBrowserWindow
     private sealed class BrowserCardFactory : IElementFactory
     {
         private readonly WorkshopBrowserWindow _owner;
+        private readonly int _poolCap;
         private readonly Stack<UIElement> _pool = new();
 
-        public BrowserCardFactory(WorkshopBrowserWindow owner) => _owner = owner;
+        public BrowserCardFactory(WorkshopBrowserWindow owner, int poolCap = 24)
+        {
+            _owner = owner;
+            _poolCap = Math.Max(1, poolCap);
+        }
 
         public UIElement GetElement(ElementFactoryGetArgs args)
         {
@@ -213,7 +237,7 @@ public sealed partial class WorkshopBrowserWindow
             if (args.Element is not Border card || card.Tag is not CardHolder holder) return;
             _owner.DetachCardHolder(holder);
             _owner._realizedCards.Remove(holder);
-            if (!_owner._isClosed && _pool.Count < 24)
+            if (!_owner._isClosed && _pool.Count < _poolCap)
                 _pool.Push(card);
         }
 

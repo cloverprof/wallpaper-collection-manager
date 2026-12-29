@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
@@ -34,7 +35,11 @@ internal enum WorkshopPreviewMotionMode
     Off
 }
 
-internal sealed record WorkshopBrowserPresetEntry(string Id, string Name, WorkshopSearchQuery Query);
+internal sealed record WorkshopBrowserPresetEntry(
+    string Id,
+    string Name,
+    WorkshopSearchQuery Query,
+    WorkshopCreatorViewMode CreatorView = WorkshopCreatorViewMode.Folders);
 
 /// <summary>
 /// Options and integration seams passed to <see cref="WorkshopBrowserWindow"/>.
@@ -47,6 +52,7 @@ internal sealed class WorkshopBrowserWindowOptions
     public Func<ulong, bool>? IsLocallyInstalled { get; init; }
     public Func<ulong, string?>? ResolveLocalProjectPath { get; init; }
     public Func<ulong, string?>? GetCachedAuthorName { get; init; }
+    public Func<IReadOnlyList<(ulong Id, string Name, int LocalCount)>>? GetLocalCreators { get; init; }
     public Func<string, bool>? SwitchWallpaper { get; init; }
     public Action<string>? OpenWallpaperLocation { get; init; }
     public Action<IReadOnlyList<ulong>>? OnBeforeSubscribe { get; init; }
@@ -146,7 +152,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     private WorkshopBrowsePage? _currentPageData;
     private List<WorkshopBrowseItem> _rawPageItems = [];
-    private readonly ObservableCollection<WorkshopBrowseItem> _visibleItems = [];
+    private readonly ResettableObservableCollection<WorkshopBrowseItem> _visibleItems = [];
+    private readonly FixedSquareGridLayout _cardsLayout = new();
     private readonly Dictionary<ulong, WorkshopBrowseItem> _selectedItems = [];
     private string _lastSearchTextForSelection = "";
     private WorkshopBrowseItem? _activeDetailItem;
@@ -161,10 +168,13 @@ public sealed partial class WorkshopBrowserWindow : Window
     private bool _themeBindingsInitialized;
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _topScrimBrush;
-    private readonly SolidColorBrush _statusBarGlazeBrush = new(Colors.Transparent);
     private TextShadowHelper? _textShadowHelper;
 
     // Owned theme brushes mutated in-place (zero allocation churn on theme/live-glass updates)
+    private readonly GlassControlBrushes _glassControls = new();
+    private readonly SolidColorBrush _primaryActionBgBrush = new();
+    private readonly SolidColorBrush _primaryActionFgBrush = new();
+    private readonly SolidColorBrush _primaryActionBorderBrush = new();
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _panelBrush = new();
     private readonly SolidColorBrush _panelSubtleBrush = new();
@@ -213,9 +223,11 @@ public sealed partial class WorkshopBrowserWindow : Window
         ConfigureWindowChrome();
         InitializeInteractiveTour();
         InitializeCommandOptions();
+        InitializeRatingFlyout();
         InitializeSmartAliasExpansion();
         InitializeFiltersPanel();
-        SyncRatingCheckboxes();
+        InitializeCreatorsFeature();
+        SyncRatingTiles();
         InitializeCardsRepeater();
         InitializeDetailDrawer();
         InitializeQueueAndModes();
@@ -331,15 +343,6 @@ public sealed partial class WorkshopBrowserWindow : Window
                 _ => 0
             };
             SettingsMotionCombo.SelectedIndex = motionIdx;
-
-            FlyoutRatingEveryone.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, true);
-            FlyoutRatingEveryone.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingEveryone, WallpaperRatingFilter.Everyone, false);
-            FlyoutRatingQuestionable.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingQuestionable, WallpaperRatingFilter.Questionable, true);
-            FlyoutRatingQuestionable.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingQuestionable, WallpaperRatingFilter.Questionable, false);
-            FlyoutRatingMature.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingMature, WallpaperRatingFilter.Mature, true);
-            FlyoutRatingMature.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingMature, WallpaperRatingFilter.Mature, false);
-            FlyoutRatingUnknown.Checked += (_, _) => OnRatingCheckChanged(FlyoutRatingUnknown, WallpaperRatingFilter.Unknown, true);
-            FlyoutRatingUnknown.Unchecked += (_, _) => OnRatingCheckChanged(FlyoutRatingUnknown, WallpaperRatingFilter.Unknown, false);
         }
         finally
         {
@@ -358,16 +361,11 @@ public sealed partial class WorkshopBrowserWindow : Window
         SearchInput.PlaceholderText = UiText.Get("搜索关键词、-排除词，或粘贴工坊链接 / 合集 / ID");
         SearchSubmitLabel.Text = UiText.Get("搜索");
 
-        RatingFlyoutHeading.Text = UiText.Get("工坊分级（官方 3 档）");
-        FlyoutRatingEveryone.Content = UiText.Get("全年龄");
-        FlyoutRatingQuestionable.Content = UiText.Get("轻度");
-        FlyoutRatingMature.Content = "R-18";
-        FlyoutRatingUnknown.Content = UiText.Get("未分级");
-        ResetSafeGLabel.Text = UiText.Get("仅看全年龄（Ctrl+Shift+G）");
-        RatingFlyoutSafetyNote.Text = UiText.Get("Steam 创意工坊官方仅提供 3 档分级（全年龄 / 轻度 / R-18）。默认继承主库分级，本地「大尺度」按 R-18 映射；R-18 不会写入预设。");
-
         ShortcutsHeading.Text = UiText.Get("快捷键");
-        ShortcutsBody.Text = UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看全年龄\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进");
+        ShortcutsBody.Text = string.Join("\n",
+            UiText.Get("/  聚焦搜索框\nEsc  关闭详情或筛选抽屉\nCtrl+Shift+G  仅看全年龄\n[ / ]  上一页 / 下一页\nAlt+← / →  后退 / 前进"),
+            UiText.Get("Ctrl+A  全选本页"),
+            UiText.Get("@  按作者搜索"));
 
         SettingsFlyoutHeading.Text = UiText.Get("工坊设置");
         SettingsApiKeyHeading.Text = UiText.Get("个人 Steam Web API Key（可选）");
@@ -381,36 +379,16 @@ public sealed partial class WorkshopBrowserWindow : Window
         AutomationProperties.SetName(ApiKeyPasswordBox, UiText.Get("个人 Steam Web API Key（可选）"));
         AutomationProperties.SetName(SettingsMotionCombo, UiText.Get("预览动图模式"));
 
-        HideInstalledLabel.Text = UiText.Get("隐藏已在库中");
-        AutomationProperties.SetName(HideInstalledToggle, HideInstalledLabel.Text);
-        ToolTipService.SetToolTip(HideInstalledToggle, UiText.Get("隐藏本地已订阅或已在库中的工坊作品。"));
-        PrivacyBlurLabel.Text = UiText.Get("遮罩非全年龄");
-        AutomationProperties.SetName(PrivacyBlurToggle, PrivacyBlurLabel.Text);
-        ToolTipService.SetToolTip(PrivacyBlurToggle, UiText.Get("开启后非全年龄封面默认模糊锁住；允许 R-18 时若仍见遮罩，请关闭此开关。"));
-        PrivacyBlurToggle.IsChecked = _maskSensitive;
-
         EmptyResetFiltersButton.Content = UiText.Get("重置筛选");
         EmptyOpenBrowserButton.Content = UiText.Get("在浏览器打开");
         ApplyDiagnosticLocalizedText();
         ApplyAliasLocalizedText();
+        ApplyResultsHeaderLocalizedText();
+        ApplyCreatorsLocalizedText();
 
-        NameAction(PrevPageButton, UiText.Get("上一页"));
-        NameAction(NextPageButton, UiText.Get("下一页"));
-        ToolTipService.SetToolTip(PrevPageButton, UiText.Get("上一页"));
-        ToolTipService.SetToolTip(NextPageButton, UiText.Get("下一页"));
         ToolTipService.SetToolTip(ContextBack, UiText.Get("返回画廊"));
         NameAction(QueuePopoverButton, UiText.Get("下载队列"));
-        NameAction(QuickSelectPageButton, UiText.Get("全选本页可订阅"));
-        ToolTipService.SetToolTip(SubscribeSelectedButton, UiText.Get("订阅并让 Steam 开始下载已勾选的工坊作品。"));
-        PagePrefixText.Text = UiText.Get("第");
-        PageTotalText.Text = "/ —";
-
-        SelectAllEligibleButton.Content = UiText.Get("全选本页");
-        ToolTipService.SetToolTip(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
-        AutomationProperties.SetName(SelectAllEligibleButton, UiText.Get("全选本页可订阅"));
-        ClearSelectionButton.Content = UiText.Get("取消");
         AutoRefreshCheck.Content = UiText.Get("下载完自动刷新");
-        SubscribeSelectedLabel.Text = UiText.Get("批量订阅");
         QueueDrawerHeading.Text = UiText.Get("下载队列");
         QueueRetryAllButton.Content = UiText.Get("重试失败项");
         QueueClearDoneButton.Content = UiText.Get("清除已完成");
@@ -473,9 +451,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, darkLiveGlass && !theme.IsHighContrast
             ? Color.FromArgb(Math.Max(palette.BorderHairline.A, (byte)0x48), 0xFF, 0xFF, 0xFF)
             : WindowMaterialHelper.ToWinUiColor(palette.BorderHairline));
-        WindowMaterialHelper.SetBrushColor(_statusBarGlazeBrush, darkLiveGlass && !theme.IsHighContrast
-            ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle)
-            : Colors.Transparent);
         WindowMaterialHelper.SetBrushColor(_cardBrush, Surface(palette.Card, 150, 210, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_cardHoverBrush, Surface(palette.CardHover, 166, 226, darkLiveGlass));
         WindowMaterialHelper.SetBrushColor(_coverFallbackBrush, Surface(palette.CoverFallback, 120, 190, darkLiveGlass));
@@ -517,133 +492,34 @@ public sealed partial class WorkshopBrowserWindow : Window
             WindowMaterialHelper.SetBrushColor(_dangerRedBgBrush, light ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(44, 239, 68, 68));
             WindowMaterialHelper.SetBrushColor(_infoBlueBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
             WindowMaterialHelper.SetBrushColor(_infoBlueBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
-            if (darkLiveGlass)
-            {
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, palette.PanelSubtle);
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, Color.FromArgb(0xFF, 0xD8, 0xEC, 0xFF));
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, Color.FromArgb(0x4A, 0xBF, 0xDB, 0xFE));
-            }
-            else
-            {
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246));
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250));
-                WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, Colors.Transparent);
-            }
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeBgBrush, darkLiveGlass ? WindowMaterialHelper.ToWinUiColor(palette.PanelSubtle) : (light ? Color.FromArgb(30, 59, 130, 246) : Color.FromArgb(44, 59, 130, 246)));
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeFgBrush, darkLiveGlass ? Color.FromArgb(0xFF, 0xD8, 0xEC, 0xFF) : (light ? Color.FromArgb(255, 29, 78, 216) : Color.FromArgb(255, 96, 165, 250)));
+            WindowMaterialHelper.SetBrushColor(_localFilterBadgeBorderBrush, darkLiveGlass ? Color.FromArgb(0x4A, 0xBF, 0xDB, 0xFE) : Colors.Transparent);
         }
 
         var chromeRim = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _glassRimBrush, palette.IsTranslucent, light, _borderHairlineBrush);
         UpdateOptics(palette, darkLiveGlass);
-        ModeSwitchContainer.BorderBrush = chromeRim;
-        EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush = chromeRim;
-        FilterRailCard.BorderBrush = chromeRim;
-        DetailDrawerCard.BorderBrush = chromeRim;
-        FloatingSelectionBar.BorderBrush = chromeRim;
-        OverlayDrawerHost.BorderBrush = chromeRim;
-        ScreenshotPlaceholderPanel.BorderBrush = chromeRim;
+        ApplyStudioAndPrimaryBrushes(theme, palette, signature, light);
+
+        ModeSwitchContainer.BorderBrush = EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush =
+            FilterRailCard.BorderBrush = DetailDrawerCard.BorderBrush = OverlayDrawerHost.BorderBrush =
+            ScreenshotPlaceholderPanel.BorderBrush = chromeRim;
         TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
 
         if (!_themeBindingsInitialized)
         {
             _themeBindingsInitialized = true;
-            WindowTitleText.Foreground = _textPrimaryBrush;
-            TitleIcon.Foreground = _accentBrush;
-            ModeSwitchContainer.Background = _panelBrush;
-            QueuePopoverButton.Foreground = _textPrimaryBrush;
-            QueuePopoverIcon.Foreground = _textPrimaryBrush;
-            QueueCountBadge.Background = _accentBrush;
-            QueueCountText.Foreground = _badgeFgBrush;
-            QueueActiveDot.Fill = _safeGreenBrush;
-            QueueFlyoutFooter.BorderBrush = _borderHairlineBrush;
-            QueueHeaderStatusText.Foreground = _textSecondaryBrush;
-            QueueEmptyIcon.Foreground = _textSecondaryBrush;
-            QueueRetryAllButton.Foreground = _accentBrush;
-            QueueClearDoneButton.Foreground = _textSecondaryBrush;
-
-            OverlayScrim.Background = _veilBrush;
-            EmptyStatePanel.Background = _raisedBrush;
-            SearchProgress.Foreground = ContextIcon.Foreground = _accentBrush;
-            ContextHeader.BorderBrush = DiskBudgetBar.Background = _borderHairlineBrush;
-            ExploreStatusBar.Background = _statusBarGlazeBrush;
-            ExploreStatusBar.BorderBrush = _borderHairlineBrush;
-            FloatingBarSeparator.Background = _borderHairlineBrush;
-            ContextSeal.Background = _tabActiveBgBrush;
-            ContextCaption.Foreground = QueueEmpty.Foreground = _textSecondaryBrush;
-            ContextTitle.Foreground = ContextBack.Foreground = _textPrimaryBrush;
-            SearchBoxContainer.Background = _pillBgBrush;
-            SearchBoxContainer.BorderBrush = _pillBorderBrush;
-            SortCombo.Background = _pillBgBrush;
-            SortCombo.BorderBrush = _pillBorderBrush;
-            PageJumpInput.Background = _panelSubtleBrush;
-            PageJumpInput.BorderBrush = _borderHairlineBrush;
-            PageJumpInput.Foreground = _textPrimaryBrush;
-            SearchInput.Foreground = _textPrimaryBrush;
-            SearchInput.PlaceholderForeground = _textSecondaryBrush;
-            Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
-            FilterRailCard.Background = _panelBrush;
-            DetailDrawerCard.Background = _raisedBrush;
-            OverlayDrawerHost.Background = _raisedBrush;
-            FloatingSelectionBar.Background = _raisedBrush;
-            LinksModePanel.Background = _panelBrush;
-            LinksModePanel.BorderBrush = _borderHairlineBrush;
-            LinksModeInfoCard.Background = _panelSubtleBrush;
-            LinksModeInfoCard.BorderBrush = _borderHairlineBrush;
-            ScreenshotModePanel.Background = _panelBrush;
-            ScreenshotModePanel.BorderBrush = _borderHairlineBrush;
-            ScreenshotPlaceholderPanel.Background = _panelSubtleBrush;
-
-            ToggleFiltersButton.Foreground = _textPrimaryBrush;
-            NavBackButton.Foreground = _textPrimaryBrush;
-            NavForwardButton.Foreground = _textPrimaryBrush;
-            DensityToggleButton.Foreground = _textPrimaryBrush;
-            ShortcutsHelpButton.Foreground = _textPrimaryBrush;
-            SettingsButton.Foreground = _textPrimaryBrush;
-            QuickSelectPageButton.Foreground = _textSecondaryBrush;
-            PrevPageButton.Foreground = _textPrimaryBrush;
-            NextPageButton.Foreground = _textPrimaryBrush;
-            SelectAllEligibleButton.Foreground = _textPrimaryBrush;
-            ClearSelectionButton.Foreground = _textSecondaryBrush;
-            BackendBadgeBorder.Background = _panelSubtleBrush;
-            BackendBadgeBorder.BorderBrush = _borderHairlineBrush;
-            BackendBadgeText.Foreground = _textSecondaryBrush;
-            DowngradeNoticeBadge.Background = _warnAmberBgBrush;
-            DowngradeNoticeBadge.BorderBrush = _borderHairlineBrush;
-            DowngradeNoticeText.Foreground = _warnAmberBrush;
-            ApplyDiagnosticThemeResources();
-            ApplyAliasThemeResources();
-            PasteHintBanner.Background = _infoBlueBgBrush;
-            PasteHintBanner.BorderBrush = _borderHairlineBrush;
-            PasteHintText.Foreground = _textPrimaryBrush;
-
-            ResultSummaryText.Foreground = _textSecondaryBrush;
-            PagePrefixText.Foreground = _textSecondaryBrush;
-            PageTotalText.Foreground = _textPrimaryBrush;
-            EmptyStateIcon.Foreground = _textSecondaryBrush;
-            EmptyStateTitle.Foreground = _textPrimaryBrush;
-            EmptyStateSubtitle.Foreground = _textSecondaryBrush;
-            LinksModeHeading.Foreground = _textPrimaryBrush;
-            LinksModeHint.Foreground = _textSecondaryBrush;
-            BatchLinksCountText.Foreground = _textSecondaryBrush;
-            LinksModeInfoText.Foreground = _textSecondaryBrush;
-            ScreenshotIcon.Foreground = _accentBrush;
-            ScreenshotHeading.Foreground = _textPrimaryBrush;
-            ScreenshotDesc.Foreground = _textSecondaryBrush;
-            QueueDrawerHeading.Foreground = _textPrimaryBrush;
-            SelectionSummaryText.Foreground = _textPrimaryBrush;
-            DiskSpaceText.Foreground = _textSecondaryBrush;
+            BindInitialThemeBrushes();
         }
 
-        // Lift bottom status/pagination text foregrounds on bright desktop wallpapers in dark live glass
-        var statusInk = darkLiveGlass && !theme.IsHighContrast ? _textPrimaryBrush : _textSecondaryBrush;
-        QuickSelectPageButton.Foreground = statusInk;
-        PagePrefixText.Foreground = statusInk;
-        ResultSummaryText.Foreground = statusInk;
-        DiskSpaceText.Foreground = statusInk;
+        ApplyResultsHeaderTheme(darkLiveGlass, theme.IsHighContrast);
+        ApplyCreatorsThemeResources();
 
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         WindowMaterialHelper.ApplyReadabilityTextShadows(
             ref _textShadowHelper, Root, "WorkshopTextShadowHost", readability,
-            [WindowTitleText, ResultSummaryText, PagePrefixText, PageTotalText, SelectionSummaryText, DiskSpaceText, ContextTitle, ContextCaption]);
+            [WindowTitleText, ResultSummaryText, PageTotalText, SelectionSummaryText, PageEndSummaryText, ContextTitle, ContextCaption]);
         if (Root.Children.OfType<Canvas>().FirstOrDefault(c => c.Name == "WorkshopTextShadowHost") is { } shadowHost)
             Grid.SetRowSpan(shadowHost, 3);
 
@@ -827,7 +703,6 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         CenterWorkspaceHost.Margin = new Thickness(
             !narrow && _filterRailExpanded ? 10 : 0, 0, !narrow && _detailDrawerOpen ? 10 : 0, 0);
-        UpdateDockLayout(width);
     }
 
     private void StartInteractiveTour()
@@ -1035,6 +910,8 @@ public sealed partial class WorkshopBrowserWindow : Window
             { e.Handled = true; CloseDetailDrawer(); CloseOverlayDrawer(); }
             else if (_queuePopoverOpen)
             { e.Handled = true; QueueFlyout.Hide(); }
+            else if (_selectedItems.Count > 0)
+            { e.Handled = true; ClearSelectionButton_Click(this, new RoutedEventArgs()); }
             else if (IsTextInputFocused() && _activeTab == WorkshopBrowserTab.Explore)
             { e.Handled = true; CardsScrollViewer.Focus(FocusState.Programmatic); }
             return;
@@ -1042,6 +919,10 @@ public sealed partial class WorkshopBrowserWindow : Window
         if (alt && e.Key == VirtualKey.Left) { e.Handled = true; NavigateHistory(-1); return; }
         if (alt && e.Key == VirtualKey.Right) { e.Handled = true; NavigateHistory(1); return; }
         if (IsTextInputFocused() || _activeTab != WorkshopBrowserTab.Explore) return;
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.A)
+        {
+            e.Handled = true; SelectAllEligibleButton_Click(this, new RoutedEventArgs()); return;
+        }
         // '/' key focuses omni-search box
         if ((int)e.Key == 191 && !ctrl && !shift && !alt)
         {
@@ -1091,9 +972,8 @@ public sealed partial class WorkshopBrowserWindow : Window
             _suppressUiEvents = true;
             try
             {
-                PrivacyBlurToggle.IsChecked = true;
                 _ratingFilter = WallpaperRatingFilter.Everyone;
-                SyncRatingCheckboxes();
+                SyncRatingTiles();
             }
             finally { _suppressUiEvents = false; }
             UpdateRatingSafetyPill();
@@ -1104,7 +984,7 @@ public sealed partial class WorkshopBrowserWindow : Window
             try
             {
                 _ratingFilter = syncedRatingFilter;
-                SyncRatingCheckboxes();
+                SyncRatingTiles();
             }
             finally { _suppressUiEvents = false; }
             UpdateRatingSafetyPill();
@@ -1112,6 +992,8 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         if (CardsRepeater.ItemsSource is null)
             CardsRepeater.ItemsSource = _visibleItems;
+        if (CreatorShelvesRepeater.ItemsSource is null)
+            CreatorShelvesRepeater.ItemsSource = _creatorShelves;
         if (QueueListHost.ItemsSource is null)
             QueueListHost.ItemsSource = _queueEntries;
         if (_queueEntries.Count > 0)
@@ -1157,6 +1039,7 @@ public sealed partial class WorkshopBrowserWindow : Window
 
         SaveLastBrowseStateOnClose();
         CleanupAliasesForHide();
+        CleanupCreatorsForHide();
         CloseDetailDrawer();
         CloseOverlayDrawer();
         TryHideFlyout(QueueFlyout);
@@ -1261,6 +1144,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         DisposeDebouncedSearch();
         CancelActiveSearch();
         DisposeAliasesOnClose();
+        DisposeCreatorsOnClose();
         StopQueuePolling();
         StopAllHoverGifs();
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }

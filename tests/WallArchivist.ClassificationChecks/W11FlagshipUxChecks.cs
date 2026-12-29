@@ -258,10 +258,10 @@ internal static class W11FlagshipUxChecks
         var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
         var biliXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
 
-        var exploreStatusBar = CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar");
+        var resultsHeaderHost = CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost");
         var pageJumpInput = CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput");
-        check(exploreStatusBar is not null && pageJumpInput is not null,
-            "W13.2 P1-6: Workshop bottom pagination bar and PageJumpInput are present");
+        check(resultsHeaderHost is not null && pageJumpInput is not null,
+            "W13.2/v15 P1-6: Workshop ResultsHeaderHost and PageJumpInput are present");
 
         // W14.1 long-tail race, allocation & shortcut guards
         string biliCmds = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Commands.cs"));

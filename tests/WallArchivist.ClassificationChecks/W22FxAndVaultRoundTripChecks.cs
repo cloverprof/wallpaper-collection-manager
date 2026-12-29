@@ -223,11 +223,12 @@ internal static class W22FxAndVaultRoundTripChecks
 
         string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
         string wsCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
+        string wsHeaderCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.ResultsHeader.cs"));
         check(wsCs.Contains("(\"Ctrl + F, /\",", StringComparison.Ordinal)
             && !wsCs.Contains("(\"Ctrl + F / /\",", StringComparison.Ordinal)
-            && wsCs.Contains("_statusBarGlazeBrush", StringComparison.Ordinal)
-            && wsCs.Contains("ExploreStatusBar.Background = _statusBarGlazeBrush;", StringComparison.Ordinal),
-            "W22A #1/#3: WorkshopBrowserWindow uses Ctrl + F, / keycap and protective status-bar glass glaze");
+            && wsCs.Contains("ApplyResultsHeaderTheme(", StringComparison.Ordinal)
+            && wsHeaderCs.Contains("ResultSummaryText.Foreground = ink;", StringComparison.Ordinal),
+            "W22A/v15 #1/#3: WorkshopBrowserWindow uses Ctrl + F, / keycap and adaptive dark-live-glass ResultsHeader contrast");
 
         string updaterCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Updater.cs"));
         check(updaterCs.Contains("点击“检查更新”查看 GitHub 最新版本。", StringComparison.Ordinal)

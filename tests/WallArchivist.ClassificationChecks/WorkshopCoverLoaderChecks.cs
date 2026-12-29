@@ -562,10 +562,10 @@ internal static class WorkshopCoverLoaderChecks
         // 5. Semantic chrome wiring checks in WorkshopBrowserWindow.xaml (attribute-order and pixel-literal independent).
         check(CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsCompactPagerTextBoxStyle") is not null
             && CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsSearchSubmitButtonStyle") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "HideInstalledLabel") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PrivacyBlurLabel") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost") is not null
+            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "RatingFlyoutHost") is not null
             && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput") is not null,
-            "v1.3 ChromePolish: Pill toggles, compact PageJumpInput, and glass-accent SearchSubmitButton styles are wired");
+            "v1.3/v15 ChromePolish: ResultsHeader, single RatingFlyoutHost, 32-DIP PageJumpInput, and high-contrast SearchSubmitButton styles are wired");
 
         // 6. (s6-023 required invariant) Clear SystemBackdrop BEFORE glass.Stop() inside WindowMaterialHelper.Detach + cover starvation guards.
         string desktopGlassSrc = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));

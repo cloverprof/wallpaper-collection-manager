@@ -234,7 +234,7 @@ public sealed partial class WorkshopBrowserWindow
         _onlineAttemptedForCurrentQuery = false;
 
         if (searchTerms.Length == 0
-            || _currentMode != WorkshopBrowseMode.Items
+            || _currentMode is WorkshopBrowseMode.Collections or WorkshopBrowseMode.CollectionChildren
             || (MayContainWorkshopIdOrUrl(trimmedRaw) && WorkshopSubscriptions.ParseWorkshopIds(trimmedRaw).Ids.Length > 0)
             || (searchTerms.Length == 1 && char.IsAscii(searchTerms[0])))
         {
@@ -457,9 +457,10 @@ public sealed partial class WorkshopBrowserWindow
 
         if (IsClosingOrHidden
             || _activeTab != WorkshopBrowserTab.Explore
-            || _currentMode != WorkshopBrowseMode.Items)
+            || _currentMode is WorkshopBrowseMode.Collections or WorkshopBrowseMode.CollectionChildren)
         {
             SmartAliasStrip.Visibility = Visibility.Collapsed;
+            UpdateWorkScopeToggleVisibility();
             return;
         }
 
@@ -560,6 +561,7 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         SmartAliasStrip.Visibility = Visibility.Visible;
+        UpdateWorkScopeToggleVisibility();
     }
 
     private void OnWorkCharactersOverflowFlyoutOpening(object? sender, object e)
@@ -774,7 +776,8 @@ public sealed partial class WorkshopBrowserWindow
     private bool TryGetActiveMultiAliasTerms(string? querySearchText, out IReadOnlyList<string> terms)
     {
         terms = [];
-        if (_currentMode != WorkshopBrowseMode.Items || _currentAliasResolution is not { } res
+        if (_currentMode is WorkshopBrowseMode.Collections or WorkshopBrowseMode.CollectionChildren
+            || _currentAliasResolution is not { } res
             || !string.Equals(res.RawQuery, querySearchText?.Trim(), StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -835,7 +838,7 @@ public sealed partial class WorkshopBrowserWindow
         ClearEmptyStateAliasRescue();
         if (_isClosed
             || _lastEmptyDiagnostic is not null
-            || _currentMode != WorkshopBrowseMode.Items
+            || _currentMode is WorkshopBrowseMode.Collections or WorkshopBrowseMode.CollectionChildren
             || _currentAliasResolution is not { HasSuggestions: true } res)
         {
             return;

@@ -232,6 +232,7 @@ internal static partial class WorkshopSubscriptions
 
         public WorkshopBrowsePage BrowseWorkshopExtended(WorkshopSearchQuery query, CancellationToken cancellation)
         {
+            System.Diagnostics.Debug.Assert(query.Mode != WorkshopBrowseMode.MultiAuthor, "MultiAuthor mode must be fanned out by WorkshopMultiCreatorSearchCoordinator.");
             var plan = BuildNativeRequestPlan(query);
             uint safePage = query.NormalizedPage;
 

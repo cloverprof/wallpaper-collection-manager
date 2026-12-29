@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 using Windows.System;
@@ -65,6 +66,7 @@ public sealed partial class WorkshopBrowserWindow
     private void InitializeCardsRepeater()
     {
         _cardFactory = new BrowserCardFactory(this);
+        CardsRepeater.Layout = _cardsLayout;
         CardsRepeater.ItemTemplate = _cardFactory;
         CardsRepeater.ItemsSource = _visibleItems;
     }
@@ -301,13 +303,29 @@ public sealed partial class WorkshopBrowserWindow
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textPrimaryBrush
         };
+        var authorDot = new Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 5, 0),
+            Visibility = Visibility.Collapsed
+        };
         var authorText = new TextBlock
         {
             FontSize = 12,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = _textSecondaryBrush
+            Foreground = _textSecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center
         };
+        var authorCluster = new Grid();
+        authorCluster.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        authorCluster.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        authorCluster.Children.Add(authorDot);
+        Grid.SetColumn(authorText, 1);
+        authorCluster.Children.Add(authorText);
+
         var metaText = new TextBlock
         {
             FontSize = 12,
@@ -321,7 +339,7 @@ public sealed partial class WorkshopBrowserWindow
         var infoBottom = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
         infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        infoBottom.Children.Add(authorText);
+        infoBottom.Children.Add(authorCluster);
         Grid.SetColumn(metaText, 1);
         infoBottom.Children.Add(metaText);
 
@@ -380,6 +398,7 @@ public sealed partial class WorkshopBrowserWindow
             SelectPlate = selectPlate,
             TitleText = titleText,
             MetaText = metaText,
+            AuthorDot = authorDot,
             AuthorText = authorText
         };
         cardBorder.Tag = holder;
@@ -417,6 +436,12 @@ public sealed partial class WorkshopBrowserWindow
                 holder.CancelAndDisposeHoverGif(restoreStaticCover: true);
                 holder.BoundPreview?.SetPlaying(false);
             }
+        };
+        cardBorder.RightTapped += (_, args) =>
+        {
+            if (IsClosingOrHidden || !cardBorder.IsLoaded || holder.BoundItem is not { OwnerSteamId: > 0 } bi) return;
+            args.Handled = true;
+            ShowCardContextMenu(cardBorder, bi);
         };
         cardBorder.Tapped += (_, args) =>
         {
@@ -466,6 +491,12 @@ public sealed partial class WorkshopBrowserWindow
 
         string? author = FriendlyAuthor(browseItem);
         holder.AuthorText.Text = author ?? (browseItem.OwnerSteamId == 0 ? UiText.Get("未知作者") : "");
+        bool showCreatorDot = _currentMode == WorkshopBrowseMode.MultiAuthor
+            && _creatorViewMode == WorkshopCreatorViewMode.Combined
+            && browseItem.OwnerSteamId != 0;
+        holder.AuthorDot.Visibility = showCreatorDot ? Visibility.Visible : Visibility.Collapsed;
+        if (showCreatorDot)
+            holder.AuthorDot.Fill = GetCreatorHueBrush(browseItem.OwnerSteamId);
         string selectName = UiText.Format($"选择 {holder.TitleText.Text}");
         if (!string.Equals(holder.LastSelectBoxName, selectName, StringComparison.Ordinal))
         {
@@ -652,7 +683,7 @@ public sealed partial class WorkshopBrowserWindow
         try { holder.Cover.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
-    private void RebuildVisibleItems()
+    private void RebuildVisibleItems(bool forceReset = false)
     {
         var sizeFilter = BuildFileSizeFilter();
         var filtered = WorkshopBrowseSessionHelper.FilterVisibleItems(
@@ -668,27 +699,34 @@ public sealed partial class WorkshopBrowserWindow
         // Cancel stale off-page downloads immediately so fresh searches never queue behind abandoned Explore/previous-page fetches.
         _previewCache?.CancelInFlightExcept(activeIds);
 
-        // Sync _visibleItems incrementally via LIS-guided diff so local filter toggles
-        // (HideInstalled, rating, size) keep surviving realized cards & decoded covers intact.
-        var sync = GalleryCollectionSync.Sync(
-            _visibleItems,
-            _visibleItemStamps,
-            filtered,
-            BuildVisibleCardKey,
-            CaptureVisibleCardStamp);
-        if (sync.RequiresReset)
+        if (forceReset)
         {
-            _visibleItems.Clear();
+            _visibleItems.ReplaceAll(filtered);
             _visibleItemStamps.Clear();
             _visibleItemStamps.EnsureCapacity(filtered.Count);
-            foreach (var item in filtered)
+            for (int i = 0; i < filtered.Count; i++)
+                _visibleItemStamps.Add(CaptureVisibleCardStamp(filtered[i]));
+        }
+        else
+        {
+            // Incremental LIS-guided diff is kept ONLY for same-page local-filter toggles (§1.1).
+            var sync = GalleryCollectionSync.Sync(
+                _visibleItems,
+                _visibleItemStamps,
+                filtered,
+                BuildVisibleCardKey,
+                CaptureVisibleCardStamp);
+            if (sync.RequiresReset)
             {
-                _visibleItems.Add(item);
-                _visibleItemStamps.Add(CaptureVisibleCardStamp(item));
+                _visibleItems.ReplaceAll(filtered);
+                _visibleItemStamps.Clear();
+                _visibleItemStamps.EnsureCapacity(filtered.Count);
+                for (int i = 0; i < filtered.Count; i++)
+                    _visibleItemStamps.Add(CaptureVisibleCardStamp(filtered[i]));
             }
         }
 
-        if (_visibleItems.Count == 0)
+        if (_visibleItems.Count == 0 && _currentMode != WorkshopBrowseMode.MultiAuthor)
         {
             ClearErrorEmptyState();
             ShowEmptyState(
@@ -696,64 +734,17 @@ public sealed partial class WorkshopBrowserWindow
                 UiText.Get("可尝试放宽左侧筛选、切换排序，或检查年龄分级过滤。"),
                 showBrowserFallback: false);
         }
-        else
+        else if (_visibleItems.Count > 0)
         {
             ClearErrorEmptyState();
+            EmptyCreatorRescueRow.Visibility = Visibility.Collapsed;
             EmptyStatePanel.Visibility = Visibility.Collapsed;
             CardsScrollViewer.Visibility = Visibility.Visible;
         }
 
-        if (_currentPageData is not null)
+        if (_currentPageData is not null && _currentMode != WorkshopBrowseMode.MultiAuthor)
             UpdateStatusAndPagination(_currentPageData);
         UpdateSelectionSummary();
-    }
-
-    private void UpdateStatusAndPagination(WorkshopBrowsePage page)
-    {
-        bool isFallback = page.BackendSource == WorkshopSearchBackend.NativeSteamUgc
-            || (page.DowngradeReasons & WorkshopDowngradeReason.HttpCircuitFallbackToNative) != 0;
-        BackendBadgeBorder.Visibility = isFallback ? Visibility.Visible : Visibility.Collapsed;
-        if (isFallback) BackendBadgeText.Text = UiText.Get("已回退本地接口");
-
-        string backendLabel = page.BackendSource switch
-        {
-            WorkshopSearchBackend.HttpSsr => UiText.Get("Web SSR"),
-            WorkshopSearchBackend.HttpDetailsApi => UiText.Get("详情 API"),
-            WorkshopSearchBackend.NativeSteamUgc => UiText.Get("Steam 本地"),
-            WorkshopSearchBackend.UserWebApi => UiText.Get("个人 API Key"),
-            WorkshopSearchBackend.SessionCache => UiText.Get("会话缓存"),
-            _ => UiText.Get("工坊接口")
-        };
-
-        RenderContextHeader(page);
-        int visible = _visibleItems.Count;
-        int rawCount = _rawPageItems.Count;
-        uint totalMatching = page.TotalMatching;
-        bool hasLocalFilter = visible != rawCount || page.IsClientFiltered || (_minSizeBytes is > 0) || (_maxSizeBytes is > 0);
-        ResultSummaryText.Text = hasLocalFilter
-            ? UiText.Format($"显示 {visible} / 本页 {rawCount} · 共 {totalMatching:N0}")
-            : UiText.Format($"共 {totalMatching:N0} 项");
-        uint effectiveSize = page.EffectivePageSize;
-        string pageSizeLabel = UiText.Format($"{effectiveSize} 条/页");
-        ToolTipService.SetToolTip(ResultSummaryText, $"{backendLabel} · {pageSizeLabel}");
-
-        if (page.DowngradeReasons != WorkshopDowngradeReason.None || !string.IsNullOrWhiteSpace(page.DowngradeNotice))
-        {
-            DowngradeNoticeBadge.Visibility = Visibility.Visible;
-            DowngradeNoticeText.Text = UiText.Get("已降级");
-            ToolTipService.SetToolTip(DowngradeNoticeBadge, FormatDowngradeNotice(page.DowngradeReasons));
-        }
-        else
-        {
-            DowngradeNoticeBadge.Visibility = Visibility.Collapsed;
-        }
-
-        uint totalPages = page.TotalPages;
-        PrevPageButton.IsEnabled = page.HasPreviousPage;
-        NextPageButton.IsEnabled = page.HasNextPage;
-        PageJumpInput.Text = page.Page.ToString(CultureInfo.InvariantCulture);
-        PageTotalText.Text = totalPages > 0 ? $"/ {totalPages:N0}" : "/ —";
-        ToolTipService.SetToolTip(PageTotalText, pageSizeLabel);
     }
 
     private void RefreshRealizedCardStates()
@@ -763,34 +754,6 @@ public sealed partial class WorkshopBrowserWindow
         {
             if (!IsClosingOrHidden && holder.Root.IsLoaded && holder.BoundItem is { } bi)
                 ApplyCardStateVisuals(holder, bi);
-        }
-    }
-
-    private void PrevPageButton_Click(object sender, RoutedEventArgs e) => GoToRelativePage(-1);
-    private void NextPageButton_Click(object sender, RoutedEventArgs e) => GoToRelativePage(1);
-
-    private void GoToRelativePage(int delta)
-    {
-        if (_currentPageData is null || _isSearching) return;
-        if (delta < 0 && !_currentPageData.HasPreviousPage) return;
-        if (delta > 0 && !_currentPageData.HasNextPage) return;
-        uint target = delta < 0 ? Math.Max(1u, _currentPageData.Page - 1u) : _currentPageData.Page + 1u;
-        _ = ExecuteBrowseAsync(BuildCurrentQuery(target), pushHistory: false);
-    }
-
-    private void PageJumpInput_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.Enter || _currentPageData is null) return;
-        e.Handled = true;
-        if (uint.TryParse(PageJumpInput.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out uint target))
-        {
-            uint maxPage = Math.Max(1u, _currentPageData.TotalPages);
-            target = Math.Clamp(target, 1u, Math.Min(maxPage, WorkshopPagination.MaxPageNumber));
-            _ = ExecuteBrowseAsync(BuildCurrentQuery(target), pushHistory: false);
-        }
-        else
-        {
-            PageJumpInput.Text = _currentPageData.Page.ToString(CultureInfo.InvariantCulture);
         }
     }
 

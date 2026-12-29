@@ -251,6 +251,7 @@ internal static class SimilarWallpaperChecks
             "Secondary windows use palette.TextSecondary without stacked opacity double-dimming");
 
         string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
+        string wsRating = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Rating.cs"));
         string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
         string wsSub = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
         string simWin = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.xaml.cs"));
@@ -262,7 +263,7 @@ internal static class SimilarWallpaperChecks
         string facetCat = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "WorkshopFacetCatalog.cs"));
         check(!wsFilters.Contains("仅显示大众级（G）壁纸", StringComparison.Ordinal)
             && !wsMain.Contains("默认仅显示 G 级，按 Ctrl+Shift+G 秒回安全模式。", StringComparison.Ordinal)
-            && wsMain.Contains("遮罩非全年龄", StringComparison.Ordinal)
+            && wsRating.Contains("非大众级封面", StringComparison.Ordinal)
             && !wsMain.Contains("遮罩非 G", StringComparison.Ordinal)
             && simWin.Contains("Rating: wallpaper.EffectiveArchiveRating", StringComparison.Ordinal)
             && simCards.Contains("FormatArchiveRating(snapshot.Rating)", StringComparison.Ordinal)

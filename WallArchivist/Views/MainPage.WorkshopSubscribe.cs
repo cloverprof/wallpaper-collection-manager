@@ -275,6 +275,7 @@ public sealed partial class MainPage
             IsLocallyInstalled = id => ViewModel.FindInstalledWallpaperByWorkshopId(id) is not null,
             ResolveLocalProjectPath = id => ViewModel.FindInstalledWallpaperByWorkshopId(id)?.ProjectJsonPath,
             GetCachedAuthorName = ownerId => ViewModel.CachedWorkshopAuthorName(ownerId),
+            GetLocalCreators = () => ViewModel.EnumerateWorkshopCreators(),
             SwitchWallpaper = path =>
             {
                 if (wallpaperService is null || string.IsNullOrEmpty(path) || !File.Exists(path))

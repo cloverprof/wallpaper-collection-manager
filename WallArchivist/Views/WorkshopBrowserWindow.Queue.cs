@@ -115,14 +115,14 @@ public sealed partial class WorkshopBrowserWindow
         if (count > 0 && _freeBytes is { } freeBytes)
         {
             string freeStr = WallpaperDiskSize.FormatCompact(freeBytes);
-            summaryText = UiText.Format($"已选 {count} 项 · 预计 {estimate}（剩余 {freeStr}）");
+            summaryText = UiText.Format($"已选 {count} 项 · 约 {estimate} / 可用 {freeStr}");
         }
         SelectionSummaryText.Text = summaryText;
 
-        bool wasVisible = FloatingSelectionBar.Visibility == Visibility.Visible;
-        bool showBar = count > 0;
-        FloatingSelectionBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
-        if (showBar && !wasVisible) SlideIn(FloatingSelectionBar, 0, 14);
+        // §2.3: ResultsHeader <=> SelectionHeader swap in place (same 36 DIP slot, zero shift).
+        bool showSelection = count > 0;
+        ResultsHeaderRow.Visibility = showSelection ? Visibility.Collapsed : Visibility.Visible;
+        SelectionHeaderRow.Visibility = showSelection ? Visibility.Visible : Visibility.Collapsed;
 
         SubscribeSelectedButton.IsEnabled = count > 0;
         ToolTipService.SetToolTip(SubscribeSelectedButton, count > 0
@@ -133,14 +133,12 @@ public sealed partial class WorkshopBrowserWindow
             ? UiText.Get("清空当前已勾选的所有工坊壁纸。")
             : UiText.Get("当前未勾选任何项。"));
         DiskBudgetBar.Visibility = count > 0 && _freeBytes.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        UpdateDockLayout(Root.ActualWidth);
-        ToolTipService.SetToolTip(BudgetHost, count > 0 ? summaryText : DiskSpaceText.Text);
+        ToolTipService.SetToolTip(BudgetHost, count > 0 ? summaryText : QueueDiskSpaceText.Text);
         if (_freeBytes is not { } free) return;
 
         double ratio = budget.UsageRatio;
         var tint = ratio >= 1 ? _dangerRedBrush : ratio >= 0.8 || unknown ? _warnAmberBrush : _safeGreenBrush;
         DiskBudgetBar.Foreground = tint;
-        DiskSpaceText.Foreground = count > 0 ? tint : _textSecondaryBrush;
         DiskBudgetBar.Value = Math.Clamp(ratio * 100, 0, 100);
         AutomationProperties.SetName(DiskBudgetBar, summaryText);
         if (budget.ExceedsFreeSpace)
@@ -172,7 +170,8 @@ public sealed partial class WorkshopBrowserWindow
         if (string.IsNullOrWhiteSpace(root))
         {
             _freeBytes = null;
-            DiskSpaceText.Text = "";
+            QueueDiskSpaceText.Text = "";
+            QueueDiskSpaceText.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -202,13 +201,16 @@ public sealed partial class WorkshopBrowserWindow
                 if (available is { } bytes)
                 {
                     string free = WallpaperDiskSize.FormatCompact(bytes);
-                    DiskSpaceText.Text = UiText.Format($"可用空间 {free}");
+                    QueueDiskSpaceText.Text = UiText.Format($"可用空间 {free}");
+                    QueueDiskSpaceText.Visibility = Visibility.Visible;
                 }
                 else
                 {
-                    DiskSpaceText.Text = "";
+                    QueueDiskSpaceText.Text = "";
+                    QueueDiskSpaceText.Visibility = Visibility.Collapsed;
                 }
-                UpdateDockLayout(Root.ActualWidth);
+                if (_selectedItems.Count > 0)
+                    UpdateSelectionSummary();
             });
         });
     }
