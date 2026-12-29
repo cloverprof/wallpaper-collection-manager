@@ -16,6 +16,7 @@ public sealed partial class InputDialog : Window
     private LinearGradientBrush? _topScrimBrush;
     private TextShadowHelper? _textShadowHelper;
     private SecondaryThemeSignature? _lastThemeSignature;
+    private bool _shadowsSynced;
     private bool _shown;
     private bool _closed;
 
@@ -44,7 +45,8 @@ public sealed partial class InputDialog : Window
         if (_closed) return;
         var theme = ThemeService.Active;
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
-        if (_lastThemeSignature == signature)
+        bool needsShadowSync = RootGrid.XamlRoot is not null && !_shadowsSynced;
+        if (_lastThemeSignature == signature && !needsShadowSync)
             return;
         WindowMaterialHelper.Sync(this, RootGrid, ref _backdrop, ApplyMaterial, enableLiveGlass: false);
         signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
@@ -58,13 +60,17 @@ public sealed partial class InputDialog : Window
         TopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
             ref _topScrimBrush,
             palette);
-        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
-        WindowMaterialHelper.ApplyReadabilityTextShadows(
-            ref _textShadowHelper,
-            RootGrid,
-            "InputDialogTextShadowHost",
-            readability,
-            [DialogTitle, ErrorText]);
+        if (RootGrid.XamlRoot is not null)
+        {
+            var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+            WindowMaterialHelper.ApplyReadabilityTextShadows(
+                ref _textShadowHelper,
+                RootGrid,
+                "InputDialogTextShadowHost",
+                readability,
+                [DialogTitle, ErrorText]);
+            _shadowsSynced = true;
+        }
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -101,6 +107,7 @@ public sealed partial class InputDialog : Window
         InputBox.TextChanged -= OnInputTextChanged;
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Closed -= OnClosed;
+        _shadowsSynced = false;
         _textShadowHelper?.Clear();
         _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);

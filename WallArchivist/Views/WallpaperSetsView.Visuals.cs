@@ -449,12 +449,15 @@ public sealed partial class WallpaperSetsView
             ref _setsTopScrimBrush,
             palette);
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
-        WindowMaterialHelper.ApplyReadabilityTextShadows(
-            ref _setsTextShadowHelper,
-            SetsRootGrid,
-            "WallpaperSetsTextShadowHost",
-            readability,
-            [ImportSourceLocation, ImportRulesSummary, PickedCount, SetStatusText]);
+        if (SetsRootGrid.XamlRoot is not null)
+        {
+            WindowMaterialHelper.ApplyReadabilityTextShadows(
+                ref _setsTextShadowHelper,
+                SetsRootGrid,
+                "WallpaperSetsTextShadowHost",
+                readability,
+                [ImportSourceLocation, ImportRulesSummary, PickedCount, SetStatusText]);
+        }
     }
 
     private void WireSetSearchChrome(Border host, TextBox box, FontIcon icon)

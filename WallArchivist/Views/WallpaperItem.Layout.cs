@@ -850,12 +850,28 @@ public sealed partial class WallpaperItem
         return _cachedViewModel?.IsSortedByDiskSize == true;
     }
 
+    private Brush ResolveDefaultMetaBrush()
+    {
+        if (CardLayoutSpec.IsCleanOverlay(_currentInfoLayout))
+            return GetCleanBrushHost().MetaBrush;
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+            return ThemeService.Active.Mode == ElementTheme.Light ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
+        return ThemeService.Active.IsLightAdaptiveSurface() ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
+    }
+
+    private void ResetMetaRightToDefaultInk(Windows.UI.Text.FontWeight? weightOverride = null)
+    {
+        _rightShowsRatingToken = false;
+        MetaRightText.Foreground = ResolveDefaultMetaBrush();
+        MetaRightText.FontWeight = weightOverride ?? (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout) ? FontWeights.Medium : FontWeights.Normal);
+    }
+
     private void UpdateMetadataRow(WallpaperInfo? cover)
     {
         var entry = Entry;
         if (_organizerDisplay is { } org)
         {
-            _rightShowsRatingToken = false;
+            ResetMetaRightToDefaultInk();
             string orgText = org.IsPendingRemoval
                 ? TagOrganizerState.FormatPendingRemovalMeta(org.PendingRemovalLabel ?? "", org.PendingRemovalWasRemoved)
                 : (org.IsBrushHovered && !string.IsNullOrEmpty(org.BrushHoverLabel)
@@ -872,7 +888,7 @@ public sealed partial class WallpaperItem
         bool isClean = CardLayoutSpec.IsCleanOverlay(_currentInfoLayout);
         if (entry?.Folder is { } folder)
         {
-            _rightShowsRatingToken = false;
+            ResetMetaRightToDefaultInk();
             if (isClean)
             {
                 string inline = CardLayoutSpec.FormatFolderMetaInline(folder.ShortCountLabel, _showSizeBadge, entry.DiskSizeLabel, entry.SortBadge);
@@ -953,7 +969,7 @@ public sealed partial class WallpaperItem
             ? (slots.SizeToken.Length > 0 ? $"{slots.TypeToken} · " : slots.TypeToken)
             : "";
         _metaLeftSizeRun.Text = slots.SizeToken;
-        _metaLeftSizeRun.FontWeight = slots.BoldSize ? FontWeights.SemiBold : FontWeights.Normal;
+        _metaLeftSizeRun.FontWeight = slots.BoldSize ? FontWeights.SemiBold : MetaLeftText.FontWeight;
 
         if (slots.TrailingLeftRating.HasValue)
         {
@@ -984,15 +1000,15 @@ public sealed partial class WallpaperItem
             return;
         }
 
-        _rightShowsRatingToken = false;
         if (slots.RightSortBadge.Length > 0)
         {
+            ResetMetaRightToDefaultInk(FontWeights.SemiBold);
             MetaRightText.Text = slots.RightSortBadge;
-            MetaRightText.FontWeight = FontWeights.SemiBold;
             MetaRightText.Visibility = Visibility.Visible;
             return;
         }
 
+        ResetMetaRightToDefaultInk();
         MetaRightText.Text = "";
         MetaRightText.Visibility = Visibility.Collapsed;
     }

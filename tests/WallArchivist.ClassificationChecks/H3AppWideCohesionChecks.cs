@@ -206,8 +206,25 @@ internal static class H3AppWideCohesionChecks
         check(!dialogGlassCs.Contains("static readonly", StringComparison.Ordinal)
               && dialogGlassCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(", StringComparison.Ordinal)
               && dialogGlassCs.Contains("WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(", StringComparison.Ordinal)
-              && dialogGlassCs.Contains("WindowMaterialHelper.ApplyReadabilityTextShadows(", StringComparison.Ordinal),
-            "H3-C Glass Parity: DialogGlassChrome delegates Rim/Scrim/TextShadow to WindowMaterialHelper with zero static DependencyObjects");
+              && dialogGlassCs.Contains("WindowMaterialHelper.ApplyReadabilityTextShadows(", StringComparison.Ordinal)
+              && dialogGlassCs.Contains("_shadowHost.Loaded += ShadowHost_Loaded;", StringComparison.Ordinal)
+              && dialogGlassCs.Contains("scrolledTargets: _scrolledTargets", StringComparison.Ordinal),
+            "H3-C Glass Parity: DialogGlassChrome delegates Rim/Scrim/TextShadow, re-syncs shadows on Loaded (XamlRoot!=null), and supports scrolledTargets");
+
+        string setsCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.xaml.cs"));
+        check(playlistXaml.Contains("x:Name=\"DialogRootGrid\"", StringComparison.Ordinal)
+              && playlistXaml.Contains("x:Name=\"TopScrim\"", StringComparison.Ordinal)
+              && !playlistCs.Contains("WrapDialogContent(", StringComparison.Ordinal)
+              && playlistCs.Contains("_glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
+              && shortcutCs.Contains("scrollViewer: scroll", StringComparison.Ordinal)
+              && shortcutCs.Contains("scrolledTargets: shadowTargets", StringComparison.Ordinal)
+              && inputCs.Contains("bool needsShadowSync = RootGrid.XamlRoot is not null && !_shadowsSynced;", StringComparison.Ordinal)
+              && configWindowCs.Contains("_root.Loaded += OnRootLoaded;", StringComparison.Ordinal)
+              && configWindowCs.Contains("bool needsShadowSync = _root.XamlRoot is not null && !_shadowsSynced;", StringComparison.Ordinal)
+              && setsCs.Contains("ApplySetsChromeTheme();", StringComparison.Ordinal)
+              && wpLayoutCs.Contains("private void ResetMetaRightToDefaultInk(", StringComparison.Ordinal)
+              && wpLayoutCs.Contains("ResetMetaRightToDefaultInk(FontWeights.SemiBold);", StringComparison.Ordinal),
+            "H3-C P0/P1 Guards: PlaylistEditorDialog avoids live-Content reparent crash; Loaded shadow re-sync + scrolledTargets wired; WallpaperItem resets MetaRightText.Foreground on recycle");
 
         check(configWindowCs.Contains("UpdateGlassRimBrush(", StringComparison.Ordinal)
               && configWindowCs.Contains("UpdateAdaptiveTextScrimBrush(", StringComparison.Ordinal)

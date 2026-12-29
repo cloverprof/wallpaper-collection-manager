@@ -104,7 +104,13 @@ internal static class ShortcutHelpDialog
                 CloseButtonText = UiText.Get("关闭"),
                 DefaultButton = ContentDialogButton.Close
             };
-            dialog.Content = glassChrome.WrapDialogContent(dialog, scroll, shadowTargets, extraRimTarget: card);
+            dialog.Content = glassChrome.WrapDialogContent(
+                dialog,
+                scroll,
+                shadowTargets: null,
+                extraRimTarget: card,
+                scrollViewer: scroll,
+                scrolledTargets: shadowTargets);
             try
             {
                 await dialog.ShowAsync();

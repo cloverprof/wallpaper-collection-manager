@@ -53,6 +53,7 @@ internal sealed class WallpaperConfigWindow : Window
     private LinearGradientBrush? _collapsedRimBrush;
     private LinearGradientBrush? _topScrimBrush;
     private TextShadowHelper? _textShadowHelper;
+    private bool _shadowsSynced;
     private DispatcherTimer? _opacitySaveTimer;
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
@@ -179,6 +180,7 @@ internal sealed class WallpaperConfigWindow : Window
         _collapsedBar.DoubleTapped += CollapsedBar_DoubleTapped;
 
         _root = new Grid();
+        _root.Loaded += OnRootLoaded;
         _root.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.F1)
@@ -377,6 +379,7 @@ internal sealed class WallpaperConfigWindow : Window
             _opacitySaveTimer = null;
         }
         _expandButton.Click -= ExpandButton_Click;
+        _root.Loaded -= OnRootLoaded;
         _collapsedBar.PointerPressed -= CollapsedBar_PointerPressed;
         _collapsedBar.PointerMoved -= Drag_PointerMoved;
         _collapsedBar.PointerReleased -= Drag_PointerReleased;
@@ -389,6 +392,7 @@ internal sealed class WallpaperConfigWindow : Window
         Closed -= OnWindowClosed;
         DetachPanel();
         SetPeek(null);
+        _shadowsSynced = false;
         _textShadowHelper?.Clear();
         _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
@@ -429,11 +433,18 @@ internal sealed class WallpaperConfigWindow : Window
         ApplyThemeSurface();
     }
 
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_isCleanedUp) return;
+        ApplyThemeSurface();
+    }
+
     private void ApplyThemeSurface()
     {
         var theme = ThemeService.Active;
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
-        if (_lastThemeSignature == signature)
+        bool needsShadowSync = _root.XamlRoot is not null && !_shadowsSynced;
+        if (_lastThemeSignature == signature && !needsShadowSync)
             return;
 
         WindowMaterialHelper.Sync(this, _root, ref _backdrop, OnLiveGlassChanged);
@@ -455,13 +466,17 @@ internal sealed class WallpaperConfigWindow : Window
         _expandedTopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
             ref _topScrimBrush,
             palette);
-        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
-        WindowMaterialHelper.ApplyReadabilityTextShadows(
-            ref _textShadowHelper,
-            _root,
-            "WallpaperConfigTextShadowHost",
-            readability,
-            [_collapsedTitleText]);
+        if (_root.XamlRoot is not null)
+        {
+            var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+            WindowMaterialHelper.ApplyReadabilityTextShadows(
+                ref _textShadowHelper,
+                _root,
+                "WallpaperConfigTextShadowHost",
+                readability,
+                [_collapsedTitleText]);
+            _shadowsSynced = true;
+        }
         WindowMaterialHelper.ApplyTitleBarColors(this, WindowMaterialHelper.ToWinUiColor(palette.TextPrimary));
         _attachedPanel?.NotifyHostMaterialChanged();
     }

@@ -9,7 +9,9 @@
     Title="{StaticResource Text_PlaylistEditor}"
     CloseButtonText="{StaticResource Text_Close}"
     DefaultButton="Close">
-    <StackPanel Spacing="12" MinWidth="460">
+    <Grid x:Name="DialogRootGrid">
+        <Border x:Name="TopScrim" Height="36" VerticalAlignment="Top" IsHitTestVisible="False" />
+        <StackPanel Spacing="12" MinWidth="460">
         <!-- Unified Dual-Tab Switcher (replaces nested EnginePlaylistEditorDialog popup) -->
         <SelectorBar x:Name="ModeSelectorBar" SelectionChanged="ModeSelectorBar_SelectionChanged" Margin="-4,-4,-4,0">
             <SelectorBarItem x:Name="WaTabItem" IsSelected="True">
@@ -271,5 +273,6 @@
             <TextBlock x:Name="WeStatusText" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                        Foreground="{ThemeResource TextSecondaryBrush}" />
         </StackPanel>
-    </StackPanel>
+        </StackPanel>
+    </Grid>
 </ContentDialog>

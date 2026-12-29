@@ -1213,7 +1213,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = UiText.Get("重搜"),
             Height = 30,
-            Padding = new Thickness(10, 0, 10, 0),
+            Padding = new Thickness(12, 0, 12, 0),
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
             IsEnabled = !_isBusy && !card.IsSkipped
@@ -1227,7 +1227,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Content = card.IsSkipped ? UiText.Get("恢复") : UiText.Get("跳过"),
             Height = 30,
-            Padding = new Thickness(10, 0, 10, 0),
+            Padding = new Thickness(12, 0, 12, 0),
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
             IsEnabled = !_isBusy
@@ -1249,10 +1249,10 @@ internal sealed partial class WorkshopSubscribeDialog
             {
                 Content = UiText.Get("比对本地库"),
                 Height = 30,
-                Padding = new Thickness(10, 0, 10, 0),
+                Padding = new Thickness(12, 0, 12, 0),
                 FontSize = 12,
                 Style = compactBtnStyle,
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 IsEnabled = !_isBusy
             };
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));

@@ -8,7 +8,8 @@ namespace WallArchivist.Views;
 /// <summary>
 /// Per-instance 4-piece liquid-glass chrome helper (Palette + Rim + TopScrim + TextShadow)
 /// built exclusively on existing <see cref="WindowMaterialHelper"/> APIs.
-/// Holds zero static DependencyObjects so every dialog/view owns its own brushes cleanly.
+/// Re-syncs text shadows automatically on host Loaded (once XamlRoot != null) and
+/// holds zero static DependencyObjects so every dialog/view owns its own brushes cleanly.
 /// </summary>
 internal sealed class DialogGlassChrome
 {
@@ -16,25 +17,44 @@ internal sealed class DialogGlassChrome
     private LinearGradientBrush? _topScrimBrush;
     private TextShadowHelper? _textShadowHelper;
     private Border? _topScrimBorder;
+    private ContentDialog? _dialog;
+    private Grid? _shadowHost;
+    private Border? _extraRimTarget;
+    private ScrollViewer? _scrollViewer;
+    private IReadOnlyList<TextBlock>? _shadowTargets;
+    private IReadOnlyList<TextBlock>? _scrolledTargets;
+    private bool _loadedHooked;
 
     internal Grid WrapDialogContent(
         ContentDialog dialog,
         UIElement content,
         IReadOnlyList<TextBlock>? shadowTargets = null,
-        Border? extraRimTarget = null)
+        Border? extraRimTarget = null,
+        ScrollViewer? scrollViewer = null,
+        IReadOnlyList<TextBlock>? scrolledTargets = null)
     {
+        if (ReferenceEquals(dialog.Content, content))
+            dialog.Content = null;
+
         var host = new Grid();
-        _topScrimBorder = new Border
+        var topScrim = new Border
         {
             Height = 36,
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsHitTestVisible = false
         };
-        host.Children.Add(_topScrimBorder);
+        host.Children.Add(topScrim);
         host.Children.Add(content);
 
-        ApplyToContentDialog(dialog, host, shadowTargets, extraRimTarget);
+        ApplyToContentDialog(
+            dialog,
+            host,
+            shadowTargets,
+            extraRimTarget,
+            topScrimTarget: topScrim,
+            scrollViewer: scrollViewer,
+            scrolledTargets: scrolledTargets);
         return host;
     }
 
@@ -42,8 +62,30 @@ internal sealed class DialogGlassChrome
         ContentDialog dialog,
         Grid? shadowHost = null,
         IReadOnlyList<TextBlock>? shadowTargets = null,
-        Border? extraRimTarget = null)
+        Border? extraRimTarget = null,
+        Border? topScrimTarget = null,
+        ScrollViewer? scrollViewer = null,
+        IReadOnlyList<TextBlock>? scrolledTargets = null)
     {
+        _dialog = dialog;
+        if (topScrimTarget is not null)
+            _topScrimBorder = topScrimTarget;
+        _extraRimTarget = extraRimTarget;
+        _shadowTargets = shadowTargets;
+        _scrollViewer = scrollViewer;
+        _scrolledTargets = scrolledTargets;
+
+        if (!ReferenceEquals(_shadowHost, shadowHost))
+        {
+            DetachLoadedHook();
+            _shadowHost = shadowHost;
+        }
+        if (_shadowHost is not null && !_loadedHooked)
+        {
+            _shadowHost.Loaded += ShadowHost_Loaded;
+            _loadedHooked = true;
+        }
+
         var theme = ThemeService.Active;
         dialog.RequestedTheme = theme.Mode;
 
@@ -88,22 +130,57 @@ internal sealed class DialogGlassChrome
             }
         }
 
-        if (shadowHost is not null && shadowTargets is { Count: > 0 })
-        {
-            var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
-            WindowMaterialHelper.ApplyReadabilityTextShadows(
-                ref _textShadowHelper,
-                shadowHost,
-                "DialogGlassTextShadowHost",
-                readability,
-                shadowTargets);
-        }
-
+        SyncShadows(theme, palette);
         return palette;
+    }
+
+    private void ShadowHost_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_dialog is null || _shadowHost is null || _shadowHost.XamlRoot is null)
+            return;
+        var theme = ThemeService.Active;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
+        SyncShadows(theme, palette);
+    }
+
+    private void SyncShadows(ThemeService theme, SecondaryGlassSurfacePalette palette)
+    {
+        if (_shadowHost is null || _shadowHost.XamlRoot is null)
+            return;
+        bool hasFixed = _shadowTargets is { Count: > 0 };
+        bool hasScrolled = _scrolledTargets is { Count: > 0 };
+        if (!hasFixed && !hasScrolled)
+            return;
+
+        var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
+        WindowMaterialHelper.ApplyReadabilityTextShadows(
+            ref _textShadowHelper,
+            _shadowHost,
+            "DialogGlassTextShadowHost",
+            readability,
+            _shadowTargets ?? [],
+            scrollViewer: _scrollViewer,
+            scrolledTargets: _scrolledTargets);
+    }
+
+    private void DetachLoadedHook()
+    {
+        if (_loadedHooked && _shadowHost is not null)
+            _shadowHost.Loaded -= ShadowHost_Loaded;
+        _loadedHooked = false;
     }
 
     internal void Clear()
     {
+        DetachLoadedHook();
         _textShadowHelper?.Clear();
+        _textShadowHelper = null;
+        _dialog = null;
+        _shadowHost = null;
+        _extraRimTarget = null;
+        _scrollViewer = null;
+        _shadowTargets = null;
+        _scrolledTargets = null;
     }
 }

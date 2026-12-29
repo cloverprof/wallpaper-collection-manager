@@ -111,6 +111,7 @@ public sealed partial class WallpaperSetsView : UserControl
         RatingLabels.ModeChanged += OnRatingModeChanged;
         RefreshSetRatingControls();
         ApplyEmptyCardTheme();
+        ApplySetsChromeTheme();
         EnsureScrollViewersAttached();
         EnsureTourInitialized();
         if (_tourHintRequested && Visibility == Visibility.Visible)

@@ -182,10 +182,11 @@ namespace WallArchivist.Views
             _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
             PlaylistEmptyHint.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
             WeStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
-            if (Content is UIElement body && Content is not Grid)
-                Content = _glassChrome.WrapDialogContent(this, body, [PlaybackStatusText, WeStatusText, UndoBannerText]);
-            else
-                _glassChrome.ApplyToContentDialog(this, Content as Grid, [PlaybackStatusText, WeStatusText, UndoBannerText]);
+            _glassChrome.ApplyToContentDialog(
+                this,
+                DialogRootGrid,
+                [PlaybackStatusText, WeStatusText, UndoBannerText],
+                topScrimTarget: TopScrim);
 
             if (_viewModel != null)
             {
