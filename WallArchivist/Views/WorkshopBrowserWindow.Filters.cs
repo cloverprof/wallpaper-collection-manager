@@ -177,7 +177,8 @@ public sealed partial class WorkshopBrowserWindow
             Content = headerGrid,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Height = 28,
+            Height = 32,
+            MinHeight = 30,
             Padding = new Thickness(4, 0, 4, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(0),
@@ -251,7 +252,10 @@ public sealed partial class WorkshopBrowserWindow
                 Content = UiText.Format($"适配主屏（{primaryCompact}）"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 12,
-                Height = 28,
+                Height = 32,
+                MinHeight = 30,
+                Padding = new Thickness(10, 0, 10, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
                 BorderBrush = _borderHairlineBrush,
@@ -296,8 +300,10 @@ public sealed partial class WorkshopBrowserWindow
                 Content = opt.GetCompactDisplayName(!UiText.IsEnglish),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 FontSize = 11,
-                Height = 26,
-                Padding = new Thickness(4, 0, 4, 0),
+                Height = 30,
+                MinHeight = 30,
+                Padding = new Thickness(6, 0, 6, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1),
                 BorderBrush = _borderHairlineBrush,
@@ -403,8 +409,27 @@ public sealed partial class WorkshopBrowserWindow
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rangeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _customMinMbBox = new TextBox { PlaceholderText = UiText.Get("最小 MB"), FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
-        _customMaxMbBox = new TextBox { PlaceholderText = UiText.Get("最大 MB"), FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(8, 5, 6, 5) };
+        var compactTextBoxStyle = (Style)Application.Current.Resources["GlassCompactTextBoxStyle"];
+        _customMinMbBox = new TextBox
+        {
+            Style = compactTextBoxStyle,
+            PlaceholderText = UiText.Get("最小 MB"),
+            FontSize = 12,
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(8, 0, 8, 0)
+        };
+        _customMaxMbBox = new TextBox
+        {
+            Style = compactTextBoxStyle,
+            PlaceholderText = UiText.Get("最大 MB"),
+            FontSize = 12,
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(8, 0, 8, 0)
+        };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_customMinMbBox, FontNumeralAlignment.Tabular);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_customMaxMbBox, FontNumeralAlignment.Tabular);
         _customMinMbBox.KeyDown += CustomSizeBox_KeyDown;
         _customMaxMbBox.KeyDown += CustomSizeBox_KeyDown;
 
@@ -538,8 +563,10 @@ public sealed partial class WorkshopBrowserWindow
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 11,
-                Height = 25,
+                Height = 30,
+                MinHeight = 30,
                 Padding = new Thickness(6, 0, 6, 0),
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = new Thickness(1)

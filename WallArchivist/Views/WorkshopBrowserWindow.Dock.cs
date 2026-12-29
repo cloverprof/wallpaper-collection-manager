@@ -82,12 +82,13 @@ public sealed partial class WorkshopBrowserWindow
         };
         public readonly Button ApplyBtn = new()
         {
-            Height = 24,
-            MinHeight = 24,
+            Height = 30,
+            MinHeight = 30,
             MinWidth = 0,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(5),
-            FontSize = 11,
+            Padding = new Thickness(10, 0, 10, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Visibility = Visibility.Collapsed
         };
@@ -314,7 +315,7 @@ public sealed partial class WorkshopBrowserWindow
                 _ => rowErrorKey is { Length: > 0 } fc ? UiText.Format($"失败 · {fc}") : UiText.Get("失败")
             };
         long bytes = entry.BytesTotal is > 0 and <= long.MaxValue ? (long)entry.BytesTotal : entry.EstimatedBytes;
-        row.Size.Text = bytes > 0 ? WallpaperDiskSize.FormatCompact(bytes) : "—";
+        row.Size.Text = bytes > 0 ? MetricFormat.Size(bytes).FullText : "—";
 
         bool showBar = entry.State is WorkshopQueueEntryState.Subscribing or WorkshopQueueEntryState.Downloading or WorkshopQueueEntryState.Pending;
         row.Bar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;

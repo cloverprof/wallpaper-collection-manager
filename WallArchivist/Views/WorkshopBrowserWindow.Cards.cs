@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using WallArchivist.Classification;
+using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.System;
 
@@ -21,8 +22,12 @@ public sealed partial class WorkshopBrowserWindow
         string? Title,
         string? PreviewUrl,
         string? WallpaperType,
+        string? Resolution,
         long FileSizeBytes,
         WallpaperContentRating Rating,
+        ulong Subscriptions,
+        uint VotesUp,
+        uint VotesDown,
         int ApprovalPercent,
         bool IsInstalledOnSteam,
         bool IsSubscribedOnSteam,
@@ -46,8 +51,12 @@ public sealed partial class WorkshopBrowserWindow
             item.Title,
             item.PreviewUrl,
             item.WallpaperType,
+            item.Resolution,
             item.FileSizeBytes,
             item.Rating,
+            item.Subscriptions,
+            item.VotesUp,
+            item.VotesDown,
             item.ApprovalPercent,
             item.IsInstalledOnSteam,
             item.IsSubscribedOnSteam,
@@ -120,16 +129,17 @@ public sealed partial class WorkshopBrowserWindow
         };
         var coverRetryButton = new Button
         {
-            Height = 24,
-            MinHeight = 24,
+            Height = 30,
+            MinHeight = 30,
             MinWidth = 0,
-            Padding = new Thickness(8, 0, 8, 0),
+            Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Background = _panelSubtleBrush,
             BorderBrush = _borderHairlineBrush,
             Foreground = _textPrimaryBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -208,10 +218,10 @@ public sealed partial class WorkshopBrowserWindow
         };
         var quickActionButton = new Button
         {
-            Height = 26,
-            MinHeight = 26,
+            Height = 30,
+            MinHeight = 30,
             MinWidth = 0,
-            Padding = new Thickness(8, 0, 8, 0),
+            Padding = new Thickness(10, 0, 10, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Background = QuickActionBgBrush,
@@ -219,6 +229,7 @@ public sealed partial class WorkshopBrowserWindow
             Foreground = CoverBadgeTextBrush,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 7, 7),
             Opacity = 0,
             IsHitTestVisible = false,
@@ -242,39 +253,23 @@ public sealed partial class WorkshopBrowserWindow
             Visibility = Visibility.Collapsed
         };
 
-        var ratingText = new TextBlock
-        {
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = CoverBadgeTextBrush
-        };
-        var ratingBadge = new Border
-        {
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 6, 2),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 6, 6, 0),
-            Background = CoverBadgeBgBrush,
-            Visibility = Visibility.Collapsed,
-            Child = ratingText
-        };
-
+        // 30x30 transparent hit wrapper with centered 18x18 visual checkbox inside (no cover rating chip).
         var selectBox = new CheckBox
         {
-            MinWidth = 0,
-            MinHeight = 0, Width = 20, Height = 20, Padding = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Center
+            Style = (Style)Root.Resources["WsCardSelectCheckBoxStyle"]
         };
         var selectPlate = new Border
         {
+            Width = 30,
+            Height = 30,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(6),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(2),
+            Margin = new Thickness(4),
+            Background = _transparentBrush,
+            BorderThickness = CardZeroThickness,
+            Padding = CardZeroThickness,
             Opacity = 0,
+            IsHitTestVisible = false,
             Child = selectBox
         };
 
@@ -288,7 +283,7 @@ public sealed partial class WorkshopBrowserWindow
                 Children =
                 {
                     coverLoadingPlate, coverFallbackIcon, cover, coverRetryOverlay, privacyScrim,
-                    downloadProgressBar, statusBadge, quickActionButton, ratingBadge, selectPlate
+                    downloadProgressBar, statusBadge, quickActionButton, selectPlate
                 }
             }
         };
@@ -296,11 +291,12 @@ public sealed partial class WorkshopBrowserWindow
         var titleText = new TextBlock
         {
             FontSize = 13,
-            LineHeight = 17,
+            LineHeight = 18,
             FontWeight = FontWeights.SemiBold,
-            MaxLines = 1,
-            TextWrapping = TextWrapping.NoWrap,
+            MaxLines = 2,
+            TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Top,
             Foreground = _textPrimaryBrush
         };
         var authorDot = new Ellipse
@@ -314,41 +310,85 @@ public sealed partial class WorkshopBrowserWindow
         var authorText = new TextBlock
         {
             FontSize = 12,
+            LineHeight = 17,
             MaxLines = 1,
+            TextWrapping = TextWrapping.NoWrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = _textSecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var authorCluster = new Grid();
+        var authorCluster = new Grid { VerticalAlignment = VerticalAlignment.Center };
         authorCluster.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         authorCluster.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         authorCluster.Children.Add(authorDot);
         Grid.SetColumn(authorText, 1);
         authorCluster.Children.Add(authorText);
 
-        var metaText = new TextBlock
+        var specText = new TextBlock
         {
             FontSize = 12,
+            LineHeight = 17,
             MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
             Foreground = _textSecondaryBrush,
-            HorizontalAlignment = HorizontalAlignment.Right
+            VerticalAlignment = VerticalAlignment.Center
         };
-        Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
+        Typography.SetNumeralAlignment(specText, FontNumeralAlignment.Tabular);
 
-        var infoBottom = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Bottom };
-        infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        infoBottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        infoBottom.Children.Add(authorCluster);
-        Grid.SetColumn(metaText, 1);
-        infoBottom.Children.Add(metaText);
+        var ratingTokenText = new TextBlock
+        {
+            FontSize = 12,
+            LineHeight = 17,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.NoWrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+
+        var line1Trailing = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { specText, ratingTokenText }
+        };
+
+        // Line 1 (identity): {Author} left (CharacterEllipsis) · {Type Res} right + trailing non-G inline rating ink token.
+        var line1Grid = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        line1Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line1Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line1Grid.Children.Add(authorCluster);
+        Grid.SetColumn(line1Trailing, 1);
+        line1Grid.Children.Add(line1Trailing);
+
+        // Line 2 (metrics): 2 fixed Tabular slots (1*:Auto) via MetricFormat / CardMetricSlot.
+        // Slot 0: "3.6万 订阅  94%" (approval in its own Run after 8px gap, VoteCount>=10 gate, no dot).
+        // Slot 1: "21.0 MB" (right-aligned). No group-best highlight ink and no 3px bars on browser grid cards.
+        var subsSlot = new CardMetricSlot(TextAlignment.Left, fontSize: 12, lineHeight: 17);
+        var approvalGapRun = new Run { FontSize = 12 };
+        var approvalRun = new Run { FontSize = 12, FontWeight = FontWeights.Normal, Foreground = _textPrimaryBrush };
+        subsSlot.TextBlock.Inlines.Add(approvalGapRun);
+        subsSlot.TextBlock.Inlines.Add(approvalRun);
+
+        var sizeSlot = new CardMetricSlot(TextAlignment.Right, fontSize: 12, lineHeight: 17);
+
+        var line2Grid = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        line2Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        line2Grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        line2Grid.Children.Add(subsSlot.TextBlock);
+        Grid.SetColumn(sizeSlot.TextBlock, 1);
+        line2Grid.Children.Add(sizeSlot.TextBlock);
 
         var infoGrid = new Grid { RowSpacing = 3 };
-        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         infoGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        infoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         infoGrid.Children.Add(titleText);
-        Grid.SetRow(infoBottom, 1);
-        infoGrid.Children.Add(infoBottom);
+        Grid.SetRow(line1Grid, 1);
+        infoGrid.Children.Add(line1Grid);
+        Grid.SetRow(line2Grid, 2);
+        infoGrid.Children.Add(line2Grid);
 
         var infoArea = new Border
         {
@@ -392,12 +432,15 @@ public sealed partial class WorkshopBrowserWindow
             QuickActionIcon = quickActionIcon,
             QuickActionLabel = quickActionLabel,
             DownloadProgressBar = downloadProgressBar,
-            RatingBadge = ratingBadge,
-            RatingText = ratingText,
             SelectBox = selectBox,
             SelectPlate = selectPlate,
             TitleText = titleText,
-            MetaText = metaText,
+            SpecText = specText,
+            RatingTokenText = ratingTokenText,
+            SubsSlot = subsSlot,
+            ApprovalGapRun = approvalGapRun,
+            ApprovalRun = approvalRun,
+            SizeSlot = sizeSlot,
             AuthorDot = authorDot,
             AuthorText = authorText
         };
@@ -503,18 +546,35 @@ public sealed partial class WorkshopBrowserWindow
             holder.LastSelectBoxName = selectName;
             AutomationProperties.SetName(holder.SelectBox, selectName);
         }
-        string tip = item.ApprovalPercent > 0 ? $"{holder.TitleText.Text} · {item.ApprovalPercent}%" : holder.TitleText.Text;
+        var subs = MetricFormat.Subs(item.Subscriptions, item.HasSubscriptionCount);
+        var approval = MetricFormat.Approval(item.VotesUp, item.VotesDown, item.HasVoteCounts);
+        var size = MetricFormat.Size(item.FileSizeBytes);
+
+        string tip = approval.HasValue
+            ? $"{holder.TitleText.Text} · {approval.Tooltip}"
+            : (!string.IsNullOrEmpty(approval.Tooltip) ? $"{holder.TitleText.Text} ({approval.Tooltip})" : holder.TitleText.Text);
         if (!string.Equals(holder.LastTitleTip, tip, StringComparison.Ordinal))
         {
             holder.LastTitleTip = tip;
             ToolTipService.SetToolTip(holder.TitleText, tip);
         }
 
-        string typeText = LocalizedTypeName(item.WallpaperType);
-        string sizeText = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : "";
-        holder.MetaText.Text = typeText.Length > 0 && sizeText.Length > 0
-            ? $"{typeText} · {sizeText}"
-            : (typeText.Length > 0 ? typeText : sizeText);
+        // Line 1 right: "{Type} {CompactRes}" (e.g. "场景 4K", space-separated, no dot).
+        string specText = FormatCardSpec(item);
+        holder.SpecText.Text = specText;
+        holder.SpecText.Visibility = specText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Line 2 Slot 0 (1*): "3.6万 订阅  94%" (approval in its own Run after 8px gap, VoteCount>=10 gate, no dot).
+        string? subsAndApprovalTip = !string.IsNullOrEmpty(subs.Tooltip) && !string.IsNullOrEmpty(approval.Tooltip)
+            ? $"{subs.Tooltip} · {approval.Tooltip}"
+            : (!string.IsNullOrEmpty(subs.Tooltip) ? subs.Tooltip : (!string.IsNullOrEmpty(approval.Tooltip) ? approval.Tooltip : null));
+        holder.SubsSlot.Apply(subs, _textPrimaryBrush, _textSecondaryBrush, tooltipOverride: subsAndApprovalTip);
+        holder.ApprovalGapRun.Text = subs.HasValue && approval.HasValue ? "  " : "";
+        holder.ApprovalRun.Text = approval.HasValue ? approval.Number : "";
+        holder.ApprovalRun.Foreground = _textPrimaryBrush;
+
+        // Line 2 Slot 1 (Auto, right-aligned): "21.0 MB" (no group-best highlight ink, no 3px bars).
+        holder.SizeSlot.Apply(size, _textPrimaryBrush, _textSecondaryBrush);
 
         ApplyCardStateVisuals(holder, browseItem);
 
@@ -523,6 +583,40 @@ public sealed partial class WorkshopBrowserWindow
             StartCardPreview(holder, browseItem);
             if (author is null) StartAuthorResolve(holder, browseItem, holder.BindGeneration);
         }
+    }
+
+    private static string FormatCardSpec(WorkshopRemoteItem item)
+    {
+        string typeText = LocalizedTypeName(item.WallpaperType);
+        string? rawRes = item.Resolution;
+        if (string.IsNullOrWhiteSpace(rawRes) && item.Tags is { Length: > 0 })
+            rawRes = WorkshopSubscriptions.ExtractTypeAndResolution(item.Tags).Resolution;
+        string resText = FormatCardResolution(rawRes);
+        if (typeText.Length > 0 && resText.Length > 0) return $"{typeText} {resText}";
+        return typeText.Length > 0 ? typeText : resText;
+    }
+
+    private static string FormatCardResolution(string? rawResolution)
+    {
+        if (string.IsNullOrWhiteSpace(rawResolution)) return "";
+        string trimmed = rawResolution.Trim();
+        string compact = trimmed.Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant();
+        if (compact is "3840x2160" or "2160p" or "4k" or "uhd") return "4K";
+        if (compact is "2560x1440" or "1440p" or "2k" or "qhd") return "2K";
+        if (compact is "1920x1080" or "1080p" or "fhd") return "1080p";
+        if (compact is "1280x720" or "720p" or "hd") return "720p";
+        if (compact.Contains("otherresolution", StringComparison.Ordinal)) return "";
+        if (compact.Contains("dynamic", StringComparison.Ordinal)) return UiText.IsEnglish ? "Dynamic" : "动态";
+        if (compact.Contains("ultrawide", StringComparison.Ordinal) || compact is "2560x1080" or "3440x1440") return "21:9";
+        if (compact.Contains("triple", StringComparison.Ordinal)) return UiText.IsEnglish ? "Triple" : "三屏";
+        if (compact.Contains("dual", StringComparison.Ordinal)) return UiText.IsEnglish ? "Dual" : "双屏";
+        if (compact.Contains("portrait", StringComparison.Ordinal) || compact is "1080x1920" or "1440x2560" or "2160x3840")
+        {
+            if (compact.Contains("2160", StringComparison.Ordinal)) return UiText.IsEnglish ? "9:16 4K" : "竖屏 4K";
+            if (compact.Contains("1440", StringComparison.Ordinal)) return UiText.IsEnglish ? "9:16 2K" : "竖屏 2K";
+            return UiText.IsEnglish ? "Portrait" : "竖屏";
+        }
+        return trimmed;
     }
 
     private void ApplyCardStateVisuals(CardHolder holder, WorkshopBrowseItem browseItem)
@@ -610,19 +704,13 @@ public sealed partial class WorkshopBrowserWindow
             SetCardQuickActionName(holder, UiText.Get("订阅并下载"));
         }
 
-        // Hide ubiquitous G badge; display non-G ratings on the same unified dark translucent chip.
-        if (item.Rating == WallpaperContentRating.Everyone)
-        {
-            holder.RatingBadge.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            holder.RatingText.Text = RatingLabel(item.Rating);
-            holder.RatingText.Foreground = CoverBadgeTextBrush;
-            holder.RatingBadge.Visibility = Visibility.Visible;
-        }
+        // Inline non-G rating ink token at the end of Line 1 (no cover rating chip; G hidden).
+        CardMetricSlot.ApplyRatingToken(
+            holder.RatingTokenText,
+            MetricFormat.WorkshopRatingToken(item.Rating),
+            _glassControls.RatingAdultInk,
+            _glassControls.RatingMatureInk);
 
-        PaintCard(holder);
         holder.PrivacyScrim.Visibility = !canPreview
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -638,6 +726,8 @@ public sealed partial class WorkshopBrowserWindow
         {
             _suppressUiEvents = false;
         }
+
+        PaintCard(holder);
     }
 
     private static void SetCardQuickActionName(CardHolder holder, string label)

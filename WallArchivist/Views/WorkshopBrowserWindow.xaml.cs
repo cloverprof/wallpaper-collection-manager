@@ -172,9 +172,6 @@ public sealed partial class WorkshopBrowserWindow : Window
 
     // Owned theme brushes mutated in-place (zero allocation churn on theme/live-glass updates)
     private readonly GlassControlBrushes _glassControls = new();
-    private readonly SolidColorBrush _primaryActionBgBrush = new();
-    private readonly SolidColorBrush _primaryActionFgBrush = new();
-    private readonly SolidColorBrush _primaryActionBorderBrush = new();
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
     private readonly SolidColorBrush _panelBrush = new();
     private readonly SolidColorBrush _panelSubtleBrush = new();

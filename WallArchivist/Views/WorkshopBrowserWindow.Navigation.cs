@@ -796,9 +796,11 @@ public sealed partial class WorkshopBrowserWindow
         var rootBtn = new Button
         {
             Content = new TextBlock { Text = UiText.Get("工坊探索"), MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis },
-            Height = 24,
-            Padding = new Thickness(7, 0, 7, 0),
-            CornerRadius = new CornerRadius(5),
+            Height = 30,
+            MinHeight = 30,
+            Padding = new Thickness(8, 0, 8, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
             FontSize = 12,
             Background = _transparentBrush,
             Foreground = _textSecondaryBrush,
@@ -824,9 +826,11 @@ public sealed partial class WorkshopBrowserWindow
                     MaxWidth = 140,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 },
-                Height = 24,
-                Padding = new Thickness(7, 0, 7, 0),
-                CornerRadius = new CornerRadius(5),
+                Height = 30,
+                MinHeight = 30,
+                Padding = new Thickness(8, 0, 8, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(6),
                 FontSize = 12,
                 Background = _transparentBrush,
                 Foreground = _textSecondaryBrush,
@@ -851,9 +855,9 @@ public sealed partial class WorkshopBrowserWindow
 
         BreadcrumbTrailHost.Children.Add(new Border
         {
-            Height = 24,
-            Padding = new Thickness(7, 0, 7, 0),
-            CornerRadius = new CornerRadius(5),
+            Height = 30,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(6),
             Background = _tabActiveBgBrush,
             Child = new TextBlock
             {

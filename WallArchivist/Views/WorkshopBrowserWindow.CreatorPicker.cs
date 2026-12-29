@@ -251,7 +251,7 @@ public sealed partial class WorkshopBrowserWindow
 
         _pickerDoneButton = new Button
         {
-            Style = (Style)Root.Resources["WsSearchSubmitButtonStyle"],
+            Style = (Style)Application.Current.Resources["GlassPrimaryButtonStyle"],
             Height = 32,
             Padding = new Thickness(16, 0, 16, 0),
             Content = UiText.Get("完成")
@@ -277,7 +277,6 @@ public sealed partial class WorkshopBrowserWindow
         if (_pickerCountText is not null) _pickerCountText.Foreground = _textSecondaryBrush;
         if (_pickerViewLabel is not null) _pickerViewLabel.Foreground = _textSecondaryBrush;
         if (_pickerDiscoverButton is not null) _pickerDiscoverButton.Foreground = _accentBrush;
-        ApplyPrimaryActionStyleBrushes(_pickerDoneButton);
         UiFlyouts.RefreshTheme(CreatorPickerFlyout);
     }
 

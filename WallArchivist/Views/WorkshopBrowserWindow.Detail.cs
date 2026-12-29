@@ -76,8 +76,10 @@ public sealed partial class WorkshopBrowserWindow
         var closeBtn = new Button
         {
             Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
-            Width = 28,
-            Height = 28,
+            Width = 30,
+            Height = 30,
+            MinWidth = 30,
+            MinHeight = 30,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             Background = _transparentBrush,
@@ -133,10 +135,12 @@ public sealed partial class WorkshopBrowserWindow
 
         _detailAuthorButton = new Button
         {
+            MinHeight = 30,
             Padding = new Thickness(0, 2, 6, 2),
             Background = _transparentBrush,
             BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Foreground = _accentBrush,
             FontSize = 12
         };
@@ -198,9 +202,7 @@ public sealed partial class WorkshopBrowserWindow
         };
         _detailRetryBtn = new Button
         {
-            Height = 28,
-            Padding = new Thickness(12, 0, 12, 0),
-            CornerRadius = new CornerRadius(6),
+            Style = (Style)Application.Current.Resources["GlassCompactButtonStyle"],
             Content = UiText.Get("重试"),
             Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Left
@@ -292,35 +294,24 @@ public sealed partial class WorkshopBrowserWindow
         Grid.SetRow(scroller, 1);
         root.Children.Add(scroller);
 
-        // Bottom actions footer
+        // Verb-grouped symmetric 3-row footer (all gaps 8px, footer padding 12):
+        // Row 1: Hero primary CTA (H=36, full width, translucent glass accent with Fresnel rim).
+        // Row 2 (1*:1*, navigate): 打开工坊页 | 本地目录 (打开工坊页 spans full width when not installed).
+        // Row 3 (1*:1*, copy): 复制链接 | 复制名称 + 工坊号.
+        var heroPrimaryStyle = (Style)Application.Current.Resources["GlassHeroPrimaryButtonStyle"];
+        var compactButtonStyle = (Style)Application.Current.Resources["GlassCompactButtonStyle"];
+
         _detailPrimaryActionBtn = new Button
         {
-            Height = 34,
-            CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Style = (Style)Root.Resources["WsSearchSubmitButtonStyle"],
+            Style = heroPrimaryStyle,
             Content = UiText.Get("订阅并下载")
         };
-        ApplyPrimaryActionStyleBrushes(_detailPrimaryActionBtn);
         _detailPrimaryActionBtn.Click += (_, _) => OnDetailPrimaryAction();
-
-        _detailSecondaryLocalBtn = new Button
-        {
-            Height = 30,
-            CornerRadius = new CornerRadius(6),
-            Content = UiText.Get("本地目录"),
-            Visibility = Visibility.Collapsed
-        };
-        _detailSecondaryLocalBtn.Click += (_, _) =>
-        {
-            if (_activeDetailItem is { } bi && _options.ResolveLocalProjectPath?.Invoke(bi.Id) is { Length: > 0 } path)
-                (_options.OpenWallpaperLocation ?? WallpaperItem.OpenWallpaperLocation)(path);
-        };
 
         _detailOpenPageBtn = new Button
         {
-            Height = 30,
-            CornerRadius = new CornerRadius(6),
+            Style = compactButtonStyle,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Content = UiText.Get("打开工坊页")
         };
@@ -330,10 +321,22 @@ public sealed partial class WorkshopBrowserWindow
                 _ = Launcher.LaunchUriAsync(new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={bi.Id}"));
         };
 
+        _detailSecondaryLocalBtn = new Button
+        {
+            Style = compactButtonStyle,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = UiText.Get("本地目录"),
+            Visibility = Visibility.Collapsed
+        };
+        _detailSecondaryLocalBtn.Click += (_, _) =>
+        {
+            if (_activeDetailItem is { } bi && _options.ResolveLocalProjectPath?.Invoke(bi.Id) is { Length: > 0 } path)
+                (_options.OpenWallpaperLocation ?? WallpaperItem.OpenWallpaperLocation)(path);
+        };
+
         _detailCopyLinkBtn = new Button
         {
-            Height = 30,
-            CornerRadius = new CornerRadius(6),
+            Style = compactButtonStyle,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Content = UiText.Get("复制链接")
         };
@@ -346,10 +349,9 @@ public sealed partial class WorkshopBrowserWindow
 
         _detailCopyShareBtn = new Button
         {
-            Height = 30,
-            CornerRadius = new CornerRadius(6),
+            Style = compactButtonStyle,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Content = UiText.Get("复制壁纸名 + 工坊号")
+            Content = UiText.Get("复制名称 + 工坊号")
         };
         _detailCopyShareBtn.Click += (_, _) =>
         {
@@ -358,23 +360,33 @@ public sealed partial class WorkshopBrowserWindow
                 _options.ShowToast?.Invoke(UiText.Get("已复制"), copied);
         };
 
-        var secondaryRow = new Grid { ColumnSpacing = 6 };
-        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        secondaryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        secondaryRow.Children.Add(_detailOpenPageBtn);
-        Grid.SetColumn(_detailCopyLinkBtn, 1);
-        secondaryRow.Children.Add(_detailCopyLinkBtn);
+        var navigateRow = new Grid { ColumnSpacing = 8 };
+        navigateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        navigateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_detailOpenPageBtn, 0);
+        Grid.SetColumnSpan(_detailOpenPageBtn, 2);
+        navigateRow.Children.Add(_detailOpenPageBtn);
+        Grid.SetColumn(_detailSecondaryLocalBtn, 1);
+        navigateRow.Children.Add(_detailSecondaryLocalBtn);
+
+        var copyRow = new Grid { ColumnSpacing = 8 };
+        copyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        copyRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_detailCopyLinkBtn, 0);
+        copyRow.Children.Add(_detailCopyLinkBtn);
+        Grid.SetColumn(_detailCopyShareBtn, 1);
+        copyRow.Children.Add(_detailCopyShareBtn);
 
         var footer = new Border
         {
             Background = _panelSubtleBrush,
-            Padding = new Thickness(12, 9, 12, 11),
+            Padding = new Thickness(12),
             BorderThickness = new Thickness(0, 1, 0, 0),
             BorderBrush = _borderHairlineBrush,
             Child = new StackPanel
             {
-                Spacing = 6,
-                Children = { _detailPrimaryActionBtn, _detailSecondaryLocalBtn, _detailCopyShareBtn, secondaryRow }
+                Spacing = 8,
+                Children = { _detailPrimaryActionBtn, navigateRow, copyRow }
             }
         };
         Grid.SetRow(footer, 2);
@@ -393,7 +405,6 @@ public sealed partial class WorkshopBrowserWindow
             _detailAddCreatorButton.BorderBrush = _borderHairlineBrush;
             _detailAddCreatorButton.Foreground = _textPrimaryBrush;
         }
-        ApplyPrimaryActionStyleBrushes(_detailPrimaryActionBtn);
         if (_detailDescText is not null) _detailDescText.Foreground = _textSecondaryBrush;
     }
 
@@ -571,7 +582,7 @@ public sealed partial class WorkshopBrowserWindow
         {
             _detailStatsHost.Children.Clear();
             _detailStatsHost.RowDefinitions.Clear();
-            string sizeStr = item.FileSizeBytes > 0 ? WallpaperDiskSize.FormatCompact(item.FileSizeBytes) : UiText.Get("大小未知");
+            string sizeStr = item.FileSizeBytes > 0 ? MetricFormat.Size(item.FileSizeBytes).FullText : UiText.Get("大小未知");
             string updated = detail.UpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "—";
             AddStatRow(UiText.Get("工坊号"), item.Id.ToString(CultureInfo.InvariantCulture));
             AddStatRow(UiText.Get("规格"), string.Join(" · ", new[] { LocalizedTypeName(item.WallpaperType), item.Resolution ?? "" }.Where(s => s.Length > 0)));
@@ -579,7 +590,7 @@ public sealed partial class WorkshopBrowserWindow
             AddStatRow(UiText.Get("口碑"), UiText.Format($"{item.ApprovalPercent}% 好评（+{item.VotesUp:N0} / -{item.VotesDown:N0}）"));
             AddStatRow(UiText.Get("热度"), UiText.Format($"{item.Subscriptions:N0} 订阅 · {item.Favorites:N0} 收藏"));
             AddStatRow(UiText.Get("更新"), updated);
-            AddStatRow(UiText.Get("年龄分级过滤"), RatingLabel(item.Rating));
+            AddStatRow(UiText.Get("年龄分级"), RatingLabel(item.Rating));
         }
 
         if (_detailDescText is not null)
@@ -606,8 +617,11 @@ public sealed partial class WorkshopBrowserWindow
                             Text = DisplayName(known?.Title) ?? $"#{child}",
                             FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis
                         },
+                        MinHeight = 32,
+                        Padding = new Thickness(10, 4, 10, 4),
                         HorizontalAlignment = HorizontalAlignment.Stretch,
                         HorizontalContentAlignment = HorizontalAlignment.Left,
+                        VerticalContentAlignment = VerticalAlignment.Center,
                         Background = _panelSubtleBrush, BorderBrush = _borderHairlineBrush, CornerRadius = new CornerRadius(8)
                     };
                     jump.Click += (_, _) => _ = OpenDetailByIdAsync(child);
@@ -615,10 +629,8 @@ public sealed partial class WorkshopBrowserWindow
                 }
                 var openCollectionBtn = new Button
                 {
-                    Height = 28,
+                    Style = (Style)Application.Current.Resources["GlassCompactButtonStyle"],
                     HorizontalAlignment = HorizontalAlignment.Stretch,
-                    CornerRadius = new CornerRadius(6),
-                    FontSize = 12,
                     Content = count > 0 ? UiText.Format($"浏览全部 {count} 个子项") : UiText.Get("展开合集子项")
                 };
                 openCollectionBtn.Click += (_, _) => OpenCollectionView(detail.Id, item.Title);
@@ -671,6 +683,7 @@ public sealed partial class WorkshopBrowserWindow
                 _detailPrimaryActionBtn.Content = UiText.Get("设为壁纸");
                 _detailPrimaryActionBtn.IsEnabled = _options.ResolveLocalProjectPath?.Invoke(item.Id) is { Length: > 0 };
                 _detailSecondaryLocalBtn.Visibility = Visibility.Visible;
+                if (_detailOpenPageBtn is not null) Grid.SetColumnSpan(_detailOpenPageBtn, 1);
             }
             else
             {
@@ -678,6 +691,7 @@ public sealed partial class WorkshopBrowserWindow
                 _detailPrimaryActionBtn.Content = queued ? UiText.Get("已加入队列") : UiText.Get("订阅并下载");
                 _detailPrimaryActionBtn.IsEnabled = !queued;
                 _detailSecondaryLocalBtn.Visibility = Visibility.Collapsed;
+                if (_detailOpenPageBtn is not null) Grid.SetColumnSpan(_detailOpenPageBtn, 2);
             }
         }
     }
@@ -693,6 +707,7 @@ public sealed partial class WorkshopBrowserWindow
         if (_detailPrimaryActionBtn is not null) _detailPrimaryActionBtn.IsEnabled = false;
         if (_detailCopyShareBtn is not null) _detailCopyShareBtn.IsEnabled = false;
         if (_detailSecondaryLocalBtn is not null) _detailSecondaryLocalBtn.Visibility = Visibility.Collapsed;
+        if (_detailOpenPageBtn is not null) Grid.SetColumnSpan(_detailOpenPageBtn, 2);
         _detailStatsHost?.Children.Clear();
         _detailTagButtons.Clear();
         _detailTagsHost?.Children.Clear();
