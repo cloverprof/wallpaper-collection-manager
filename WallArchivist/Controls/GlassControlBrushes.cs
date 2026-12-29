@@ -30,6 +30,9 @@ internal sealed class GlassControlBrushes
     public SolidColorBrush Knob { get; } = new();
     public SolidColorBrush KnobBorder { get; } = new();
     public SolidColorBrush Tick { get; } = new();
+    public SolidColorBrush RatingAdultInk { get; } = new();
+    public SolidColorBrush RatingMatureInk { get; } = new();
+    public SolidColorBrush MetricBestInk { get; } = new();
     public SolidColorBrush Transparent { get; } = new(Colors.Transparent);
 
     public bool IsLight { get; private set; }
@@ -73,5 +76,8 @@ internal sealed class GlassControlBrushes
         WindowMaterialHelper.SetBrushColor(Knob, tokens.Knob);
         WindowMaterialHelper.SetBrushColor(KnobBorder, tokens.KnobBorder);
         WindowMaterialHelper.SetBrushColor(Tick, tokens.Tick);
+        WindowMaterialHelper.SetBrushColor(RatingAdultInk, tokens.RatingAdultInk);
+        WindowMaterialHelper.SetBrushColor(RatingMatureInk, tokens.RatingMatureInk);
+        WindowMaterialHelper.SetBrushColor(MetricBestInk, tokens.MetricBestInk);
     }
 }

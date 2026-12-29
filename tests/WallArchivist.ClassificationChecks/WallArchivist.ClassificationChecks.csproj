@@ -101,6 +101,7 @@
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidatePolicy.cs" Link="BilibiliCandidatePolicy.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidateDecision.cs" Link="BilibiliCandidateDecision.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliMetricHighlights.cs" Link="BilibiliMetricHighlights.cs" />
+    <Compile Include="..\..\WallArchivist\Services\MetricFormat.cs" Link="MetricFormat.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliComparisonPlan.cs" Link="BilibiliComparisonPlan.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliComparisonLayout.cs" Link="BilibiliComparisonLayout.cs" />
     <Compile Include="..\..\WallArchivist\Services\BilibiliCandidateRanker.cs" Link="BilibiliCandidateRanker.cs" />
