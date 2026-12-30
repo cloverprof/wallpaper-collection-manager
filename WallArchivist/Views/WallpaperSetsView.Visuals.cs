@@ -337,8 +337,10 @@ public sealed partial class WallpaperSetsView
     private readonly SolidColorBrush _setToolbarBtnBorderBrush = new();
     private LinearGradientBrush? _setsGlassRimBrush;
     private LinearGradientBrush? _setsTopScrimBrush;
+    private LinearGradientBrush? _setsBottomScrimBrush;
     private TextShadowHelper? _setsTextShadowHelper;
     private bool _setChromeWired;
+    private bool _setsPaletteTranslucent;
     private Border? _focusedSearchBorder;
 
     private string[] ResolveFolderCollagePaths(Guid folderId)
@@ -445,6 +447,7 @@ public sealed partial class WallpaperSetsView
             WireSetToolbarControl(ChooseImportButton);
             WireSetToolbarControl(NewSetFolderButton);
             WireSetToolbarControl(SelectSetRowsButton);
+            WireSetToolbarControl(NewSetButton);
             WireSetToolbarControl(SetRatingButton);
             WireSetToolbarControl(SetRandomButton);
             WireSetToolbarControl(SelectAllSetRowsButton);
@@ -462,9 +465,13 @@ public sealed partial class WallpaperSetsView
             palette.IsTranslucent,
             palette.IsLight,
             _setControlBorderBrush);
-        SetsTopScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
-            ref _setsTopScrimBrush,
-            palette);
+        _setsPaletteTranslucent = palette.IsTranslucent;
+        SetsTopScrim.Background = UpdateFeatheredHeroScrimBrush(ref _setsTopScrimBrush, palette);
+        SetsBottomScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(
+            ref _setsBottomScrimBrush,
+            palette,
+            bottomToTop: true);
+        UpdateSetsBottomScrimVisibility();
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
         if (!_isUnloaded && SetsRootGrid.XamlRoot is not null)
         {
@@ -475,6 +482,70 @@ public sealed partial class WallpaperSetsView
                 readability,
                 [ImportSourceLocation, ImportRulesSummary, PickedCount, SetStatusText]);
         }
+    }
+
+    private void UpdateSetsBottomScrimVisibility()
+    {
+        if (SetsBottomScrim is null) return;
+        bool needBottomScrim = _setsPaletteTranslucent
+            && (SetStatusText.Visibility == Visibility.Visible || _page != Page.Directory);
+        SetsBottomScrim.Visibility = needBottomScrim ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Smooth 64px eased alpha-feathered transition gradient (α=0 at top edge and α=0 at bottom edge)
+    /// so the hero photo melts cleanly into the translucent glass backdrop with zero hard horizontal seam at y≈190.
+    /// </summary>
+    private static Brush? UpdateFeatheredHeroScrimBrush(
+        ref LinearGradientBrush? cached,
+        SecondaryGlassSurfacePalette palette)
+    {
+        if (!palette.IsTranslucent)
+            return null;
+
+        byte peak = palette.IsLight ? (byte)24 : (byte)36;
+        byte r = palette.IsLight ? (byte)248 : (byte)10;
+        byte g = palette.IsLight ? (byte)250 : (byte)14;
+        byte b = palette.IsLight ? (byte)253 : (byte)22;
+
+        ReadOnlySpan<(double Offset, double Weight)> stops =
+        [
+            (0.00, 0.00),
+            (0.18, 0.35),
+            (0.38, 1.00),
+            (0.64, 0.52),
+            (0.84, 0.14),
+            (1.00, 0.00)
+        ];
+
+        if (cached is null || cached.GradientStops.Count != stops.Length)
+        {
+            cached = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1)
+            };
+            for (int i = 0; i < stops.Length; i++)
+            {
+                byte alpha = (byte)Math.Round(peak * stops[i].Weight);
+                cached.GradientStops.Add(new GradientStop
+                {
+                    Offset = stops[i].Offset,
+                    Color = Color.FromArgb(alpha, r, g, b)
+                });
+            }
+            return cached;
+        }
+
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var stop = cached.GradientStops[i];
+            byte alpha = (byte)Math.Round(peak * stops[i].Weight);
+            var nextColor = Color.FromArgb(alpha, r, g, b);
+            if (stop.Offset != stops[i].Offset) stop.Offset = stops[i].Offset;
+            if (stop.Color != nextColor) stop.Color = nextColor;
+        }
+        return cached;
     }
 
     private void WireSetSearchChrome(Border host, TextBox box, FontIcon icon)

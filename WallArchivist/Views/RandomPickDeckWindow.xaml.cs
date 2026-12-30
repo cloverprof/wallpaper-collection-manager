@@ -67,12 +67,13 @@ public sealed partial class RandomPickDeckWindow : Window
     private readonly List<Image> _activeImages = [];
     private readonly List<(Grid Frame, double Ratio)> _aspectFrames = [];
     private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
-    // Unified cover corner badge spec: #B30A0F18, radius 4, white 11 SemiBold.
+    // Unified pin / key badge brushes (#B30A0F18, white ink) & theme-aware inline rating ink brushes.
     private readonly SolidColorBrush _pillDarkBg = new(Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
     private readonly SolidColorBrush _pillHairlineBorder = new(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
     private readonly SolidColorBrush _pillR18Bg = new(Color.FromArgb(0xD9, 0xB2, 0x2A, 0x3E));
-    private readonly SolidColorBrush _pillUnplayedBg = new(Color.FromArgb(0xD9, 0x26, 0x80, 0x5C));
     private readonly SolidColorBrush _pillWhiteFg = new(Colors.White);
+    private readonly SolidColorBrush _ratingAdultInkBrush = new(Color.FromArgb(0xFF, 0xFF, 0x8A, 0x80));
+    private readonly SolidColorBrush _ratingMatureInkBrush = new(Color.FromArgb(0xFF, 0xFF, 0xC8, 0x70));
     private SystemBackdrop? _backdrop;
     private SecondaryThemeSignature? _lastThemeSignature;
     private TextShadowHelper? _textShadowHelper;
@@ -491,17 +492,23 @@ public sealed partial class RandomPickDeckWindow : Window
             var hcAccent = ThemeService.Brush("PrimaryBrush").Color;
             _pillDarkBg.Color = hcBg;
             _pillR18Bg.Color = hcAccent;
-            _pillUnplayedBg.Color = hcAccent;
             _pillWhiteFg.Color = hcFg;
             _pillHairlineBorder.Color = hcFg;
+            WindowMaterialHelper.SetBrushColor(_ratingAdultInkBrush, hcAccent);
+            WindowMaterialHelper.SetBrushColor(_ratingMatureInkBrush, hcFg);
         }
         else
         {
             _pillDarkBg.Color = Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
             _pillR18Bg.Color = Color.FromArgb(0xD9, 0xB2, 0x2A, 0x3E);
-            _pillUnplayedBg.Color = Color.FromArgb(0xD9, 0x26, 0x80, 0x5C);
             _pillWhiteFg.Color = Colors.White;
             _pillHairlineBorder.Color = Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF);
+            WindowMaterialHelper.SetBrushColor(
+                _ratingAdultInkBrush,
+                palette.IsLight ? Color.FromArgb(0xFF, 0xB3, 0x1B, 0x1B) : Color.FromArgb(0xFF, 0xFF, 0x8A, 0x80));
+            WindowMaterialHelper.SetBrushColor(
+                _ratingMatureInkBrush,
+                palette.IsLight ? Color.FromArgb(0xFF, 0x8F, 0x4F, 0x00) : Color.FromArgb(0xFF, 0xFF, 0xC8, 0x70));
         }
 
         Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
@@ -928,30 +935,37 @@ public sealed partial class RandomPickDeckWindow : Window
         artHost.Children.Add(image);
         RegisterBoundedImage(image, placeholder, wp.PreviewPath, DeckDecodeWidth, generation, token);
 
-        var topLeftBadges = BuildBadgeStrip(wp);
-        topLeftBadges.HorizontalAlignment = HorizontalAlignment.Left;
-        topLeftBadges.VerticalAlignment = VerticalAlignment.Top;
-        topLeftBadges.Margin = new Thickness(8, 8, 8, 0);
-        artHost.Children.Add(topLeftBadges);
-
-        // Pin / Lock Toggle Button (top-right, unified #B30A0F18 radius 4 badge)
+        // Pin / Lock Toggle Button ONLY on top-right (>= 30x30 hit target; cover stays clean of duplicate badges)
         var pinButton = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 8, 8, 0),
-            Padding = isPinned ? new Thickness(8, 3, 8, 3) : new Thickness(6, 4, 6, 4),
-            CornerRadius = new CornerRadius(4),
+            MinWidth = 30,
+            MinHeight = 30,
+            Height = 30,
+            Padding = isPinned ? new Thickness(9, 0, 9, 0) : new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Background = isPinned ? ThemeService.Brush("SelectionBrush") : _pillDarkBg,
             BorderBrush = isPinned ? ThemeService.Brush("PrimaryBrush") : _pillHairlineBorder
         };
+        if (!isPinned)
+            pinButton.Width = 30;
         var pinForeground = isPinned ? ThemeService.Brush("PrimaryBrush") : _pillWhiteFg;
-        var pinContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var pinContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         pinContent.Children.Add(new FontIcon
         {
             Glyph = isPinned ? "\uE718" : "\uE840",
-            FontSize = 11,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
             Foreground = pinForeground
         });
         if (isPinned)
@@ -961,6 +975,7 @@ public sealed partial class RandomPickDeckWindow : Window
                 Text = UiText.Get("已锁定"),
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
                 Foreground = pinForeground
             });
         }
@@ -1209,12 +1224,6 @@ public sealed partial class RandomPickDeckWindow : Window
         artHost.Children.Add(image);
         RegisterBoundedImage(image, placeholder, wp.PreviewPath, PkDecodeWidth, generation, token);
 
-        var badges = BuildBadgeStrip(wp);
-        badges.HorizontalAlignment = HorizontalAlignment.Left;
-        badges.VerticalAlignment = VerticalAlignment.Top;
-        badges.Margin = new Thickness(10, 10, 10, 0);
-        artHost.Children.Add(badges);
-
         // Unified corner badge key hint (#B30A0F18, radius 4, white 11 SemiBold)
         var keyPill = new Border
         {
@@ -1306,12 +1315,6 @@ public sealed partial class RandomPickDeckWindow : Window
         image.ImageFailed += (_, _) => placeholder.Visibility = Visibility.Visible;
         artHost.Children.Add(image);
         RegisterBoundedImage(image, placeholder, winner.PreviewPath, PkDecodeWidth, generation, token);
-
-        var badges = BuildBadgeStrip(winner);
-        badges.HorizontalAlignment = HorizontalAlignment.Left;
-        badges.VerticalAlignment = VerticalAlignment.Top;
-        badges.Margin = new Thickness(12, 12, 12, 0);
-        artHost.Children.Add(badges);
 
         Grid.SetRow(artHost, 0);
         stack.Children.Add(artHost);
@@ -1500,44 +1503,6 @@ public sealed partial class RandomPickDeckWindow : Window
         menu.ShowAt(anchor);
     }
 
-    private StackPanel BuildBadgeStrip(WallpaperInfo wp)
-    {
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-
-        string typeLabel = FormatTypeBadge(wp.WallpaperType);
-        if (!string.IsNullOrEmpty(typeLabel))
-            strip.Children.Add(MakePill(typeLabel, _pillDarkBg, _pillWhiteFg));
-
-        if (CardLayoutSpec.FormatRatingText(wp.EffectiveArchiveRating) is { Length: > 0 } ratingBadge)
-        {
-            bool isMatureBadge = wp.EffectiveArchiveRating == ArchiveRating.Adult
-                || (RatingLabels.IsWeNative && wp.EffectiveArchiveRating == ArchiveRating.Nsfw);
-            strip.Children.Add(MakePill(ratingBadge, isMatureBadge ? _pillR18Bg : _pillDarkBg, _pillWhiteFg));
-        }
-
-        if (_options.FormatSizeBadge(wp) is { Length: > 0 } sizeBadge)
-            strip.Children.Add(MakePill(sizeBadge, _pillDarkBg, _pillWhiteFg));
-
-        if (_unplayedFirst && _options.DeckService.IsNeverApplied(wp))
-            strip.Children.Add(MakePill(UiText.Get("未用过"), _pillUnplayedBg, _pillWhiteFg));
-
-        return strip;
-    }
-
-    private static Border MakePill(string text, Brush bg, Brush fg) => new()
-    {
-        Background = bg,
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 2, 6, 2),
-        Child = new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = fg
-        }
-    };
-
     private static string FormatTypeBadge(string? rawType) => rawType?.Trim().ToLowerInvariant() switch
     {
         "video" => UiText.Get("视频"),
@@ -1551,11 +1516,11 @@ public sealed partial class RandomPickDeckWindow : Window
     {
         string type = FormatTypeBadge(wp.WallpaperType);
         string author = wp.ProjectAuthor?.Trim() ?? "";
-        string size = wp.CachedDiskBytes > 0
-            ? MetricFormat.Size(wp.CachedDiskBytes).FullText
-            : (_options.FormatSizeBadge(wp) ?? "");
+        bool hasCachedBytes = wp.CachedDiskBytes > 0;
+        var sizeParts = hasCachedBytes ? MetricFormat.Size(wp.CachedDiskBytes) : MetricParts.Empty;
+        string fallbackSize = !hasCachedBytes ? (_options.FormatSizeBadge(wp) ?? "") : "";
         var ratingToken = MetricFormat.RatingToken(wp.EffectiveArchiveRating);
-        if (type.Length == 0 && author.Length == 0 && size.Length == 0 && !ratingToken.HasValue)
+        if (type.Length == 0 && author.Length == 0 && !sizeParts.HasValue && fallbackSize.Length == 0 && !ratingToken.HasValue)
             return null;
 
         var row = new Grid { ColumnSpacing = 10 };
@@ -1594,14 +1559,24 @@ public sealed partial class RandomPickDeckWindow : Window
             row.Children.Add(authorBlock);
         }
 
-        if (size.Length > 0)
+        if (sizeParts.HasValue)
+        {
+            var sizeSlot = new Controls.CardMetricSlot(TextAlignment.Right, fontSize: 12, lineHeight: 17);
+            sizeSlot.Apply(sizeParts, _textPrimaryBrush, _textSecondaryBrush);
+            sizeSlot.TextBlock.HorizontalAlignment = HorizontalAlignment.Right;
+            Grid.SetColumn(sizeSlot.TextBlock, 2);
+            row.Children.Add(sizeSlot.TextBlock);
+        }
+        else if (fallbackSize.Length > 0)
         {
             var sizeBlock = new TextBlock
             {
-                Text = size,
+                Text = fallbackSize,
                 FontSize = 12,
                 LineHeight = 17,
                 Foreground = _textSecondaryBrush,
+                TextAlignment = TextAlignment.Right,
+                HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
             Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(sizeBlock, FontNumeralAlignment.Tabular);
@@ -1612,9 +1587,7 @@ public sealed partial class RandomPickDeckWindow : Window
         if (ratingToken.HasValue)
         {
             var ratingBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
-            Brush adultBrush = ThemeService.Brush("RatingAdultInkBrush");
-            Brush matureBrush = ThemeService.Brush("RatingMatureInkBrush");
-            Controls.CardMetricSlot.ApplyRatingToken(ratingBlock, ratingToken, adultBrush, matureBrush);
+            Controls.CardMetricSlot.ApplyRatingToken(ratingBlock, ratingToken, _ratingAdultInkBrush, _ratingMatureInkBrush);
             Grid.SetColumn(ratingBlock, 3);
             row.Children.Add(ratingBlock);
         }
