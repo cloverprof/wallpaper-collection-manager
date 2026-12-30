@@ -707,6 +707,7 @@ WallArchivist.ClassificationChecks.H9OverlayFeedbackChecks.Run(Check);
 WallArchivist.ClassificationChecks.H10DeckSetsChecks.Run(Check);
 WallArchivist.ClassificationChecks.H10BiliUnauthChecks.Run(Check);
 WallArchivist.ClassificationChecks.H10WorkshopDetailChecks.Run(Check);
+WallArchivist.ClassificationChecks.H10UsageStatsAndMinorChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)

@@ -95,9 +95,9 @@
                                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Foreground="{StaticResource TextPrimaryBrush}" />
                         </Grid>
                         <Grid Grid.Row="1">
-                            <ScrollViewer x:Name="RailScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            <ScrollViewer x:Name="RailScrollViewer" Margin="0,0,-12,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                           ViewChanged="RailScrollViewer_OverflowChanged" SizeChanged="RailScrollViewer_OverflowChanged">
-                                <StackPanel x:Name="RailScrollContent" Spacing="2" Padding="0,0,0,2" SizeChanged="RailScrollViewer_OverflowChanged">
+                                <StackPanel x:Name="RailScrollContent" Spacing="2" Padding="0,0,12,2" SizeChanged="RailScrollViewer_OverflowChanged">
                                 <TextBlock Text="{StaticResource Text_Browse}" Style="{StaticResource RailSection}" />
                                 <ToggleButton x:Name="ClassificationToggle" Style="{StaticResource NavTab}" Click="ClassificationToggle_Click"
                                         AutomationProperties.Name="{StaticResource Text_Folders}">
@@ -393,6 +393,7 @@
                              softly dissolves scrolling cards underneath with zero opaque slab and zero 1px divider. -->
                         <Border x:Name="CollapsedSurface" Grid.RowSpan="3" VerticalAlignment="Top" IsHitTestVisible="False"
                                 BorderThickness="0" Canvas.ZIndex="2" Visibility="Collapsed" />
+                        <Border x:Name="LightToolbarScrim" Grid.Row="1" VerticalAlignment="Stretch" IsHitTestVisible="False" Canvas.ZIndex="2" Visibility="Collapsed" />
                         <Grid x:Name="Masthead" ColumnSpacing="0" Padding="22,12" Height="132" Canvas.ZIndex="3">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

@@ -28,6 +28,7 @@ internal static class LiveGlassOverlayExclusion
     private const int ChildIdSelf = 0;
     private const int GwlStyle = -16;
     private const long WsChild = 0x40000000L;
+    private const uint GaRoot = 2;
 
     private delegate void WinEventDelegate(
         nint hWinEventHook,
@@ -224,8 +225,14 @@ internal static class LiveGlassOverlayExclusion
 
         if (eventType == EventObjectDestroy)
         {
+            bool wasActiveHost;
             lock (SyncLock)
+            {
+                wasActiveHost = State.IsActiveGlassHost(hwnd);
                 State.OnWindowDestroyed(hwnd);
+            }
+            if (wasActiveHost)
+                SetGlassHostActive(hwnd, active: false);
             return;
         }
 
@@ -256,7 +263,7 @@ internal static class LiveGlassOverlayExclusion
             return;
 
         bool isChild = (GetWindowLongPtr(hwnd, GwlStyle) & WsChild) != 0;
-        if (isChild)
+        if (isChild || GetAncestor(hwnd, GaRoot) != hwnd)
             return;
 
         var buffer = s_classNameBuffer ??= new char[64];
@@ -330,6 +337,9 @@ internal static class LiveGlassOverlayExclusion
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hwnd, uint gaFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(nint hWnd, [Out] char[] lpClassName, int nMaxCount);

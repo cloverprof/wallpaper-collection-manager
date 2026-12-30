@@ -14,9 +14,12 @@ namespace WallArchivist.Views;
 
 internal sealed partial class UsageStatsWindow
 {
+    private const double LeaderboardMetricColWidth = 108;
+
     private Grid? _kpiGrid;
     private Border[]? _kpiCards;
     private bool? _kpiTwoByTwo;
+    private bool? _leaderboardWide;
 
     private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -24,6 +27,16 @@ internal sealed partial class UsageStatsWindow
         ApplyKpiGridLayout(e.NewSize.Width);
         UpdateHeaderActionsRightMargin();
         _tourChrome.UpdateCompactMode(e.NewSize.Width < 820);
+        double wideBreakpoint = UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(
+            UiText.IsEnglish,
+            _monitors.Count > 1,
+            LeaderboardMetricColWidth);
+        if (_activeTab == UsageStatsTab.Overview
+            && _leaderboardWide is bool prevWide
+            && (e.NewSize.Width >= wideBreakpoint) != prevWide)
+        {
+            RenderActiveTab(keepScroll: true);
+        }
     }
 
     private void ApplyKpiGridLayout(double windowWidth)
@@ -219,10 +232,21 @@ internal sealed partial class UsageStatsWindow
         }
 
         double maxMetric = ranked.Max(item => MetricValue(item, _rankBy));
+        bool multiMonitor = _monitors.Count > 1;
+        double wideBreakpoint = UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(
+            UiText.IsEnglish,
+            multiMonitor,
+            LeaderboardMetricColWidth);
+        bool wideCols = (_root.ActualWidth > 0 ? _root.ActualWidth : DefaultWidthDip) >= wideBreakpoint;
+        _leaderboardWide = wideCols;
+        double actionsColWidth = UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(UiText.IsEnglish, multiMonitor);
+        if (wideCols)
+            _contentHost.Children.Add(BuildLeaderboardColumnHeaderRow(actionsColWidth));
+
         int limit = Math.Min(30, ranked.Count);
         for (int i = 0; i < limit; i++)
         {
-            _contentHost.Children.Add(BuildLeaderboardRow(ranked[i], i + 1, maxMetric, gen, token));
+            _contentHost.Children.Add(BuildLeaderboardRow(ranked[i], i + 1, maxMetric, gen, token, wideCols, actionsColWidth));
         }
 
         if (ranked.Count > limit)
@@ -428,13 +452,96 @@ internal sealed partial class UsageStatsWindow
         return CreateCard(stack, new Thickness(14, 10, 14, 10), subtle: true);
     }
 
-    private Border BuildLeaderboardRow(WallpaperUsageRankItem item, int rank, double maxMetric, int gen, CancellationToken token)
+    private Grid BuildLeaderboardColumnHeaderRow(double actionsColWidth)
     {
-        var row = new Grid { ColumnSpacing = 12 };
+        var header = new Grid
+        {
+            ColumnSpacing = 10,
+            Padding = new Thickness(12, 0, 12, 0),
+            Margin = new Thickness(0, -4, 0, -4)
+        };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(actionsColWidth) });
+
+        TextBlock MakeHeader(string text) => new()
+        {
+            Text = text,
+            FontSize = 12,
+            Foreground = _textSecondaryBrush,
+            TextAlignment = TextAlignment.Right,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var activeHeader = MakeHeader(UiText.IsEnglish ? "Active" : "亮屏");
+        Grid.SetColumn(activeHeader, 3);
+        header.Children.Add(activeHeader);
+
+        var spanHeader = MakeHeader(UiText.IsEnglish ? "Total" : "显示");
+        Grid.SetColumn(spanHeader, 4);
+        header.Children.Add(spanHeader);
+
+        var switchHeader = MakeHeader(UiText.IsEnglish ? "Switches" : "切换");
+        Grid.SetColumn(switchHeader, 5);
+        header.Children.Add(switchHeader);
+
+        return header;
+    }
+
+    private TextBlock BuildMetricRunTextBlock(UsageStatsFormatters.MetricPart[] parts, TextAlignment alignment = TextAlignment.Right)
+    {
+        var tb = new TextBlock
+        {
+            FontSize = 13,
+            TextAlignment = alignment,
+            HorizontalAlignment = alignment == TextAlignment.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.Clip
+        };
+        Typography.SetNumeralAlignment(tb, FontNumeralAlignment.Tabular);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            tb.Inlines.Add(new Run
+            {
+                Text = part.Text,
+                Foreground = part.IsNumber ? _textPrimaryBrush : _textSecondaryBrush,
+                FontWeight = part.IsNumber ? FontWeights.Medium : FontWeights.Normal
+            });
+        }
+        return tb;
+    }
+
+    private Border BuildLeaderboardRow(
+        WallpaperUsageRankItem item,
+        int rank,
+        double maxMetric,
+        int gen,
+        CancellationToken token,
+        bool wideCols,
+        double actionsColWidth)
+    {
+        var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) }); // Rank medal
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Thumbnail
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) }); // Thumbnail
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Details
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Actions
+        if (wideCols)
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) }); // Active
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) }); // Total span
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeaderboardMetricColWidth) }); // Switches
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(actionsColWidth) }); // Actions
+        }
+        else
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Actions
+        }
 
         // Rank badge
         var (badgeBg, badgeFg) = rank switch
@@ -472,9 +579,11 @@ internal sealed partial class UsageStatsWindow
         Grid.SetColumn(thumb, 1);
         row.Children.Add(thumb);
 
-        // Title + meta + progress bar
+        // Title + attribution (line 2) + progress bar
         var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var titleRow = new Grid { ColumnSpacing = 7 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleRow.Children.Add(new TextBlock
         {
             Text = item.Title,
@@ -482,12 +591,12 @@ internal sealed partial class UsageStatsWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 360,
+            VerticalAlignment = VerticalAlignment.Center,
             IsTextSelectionEnabled = true
         });
         if (item.IsCurrentlyActive)
         {
-            titleRow.Children.Add(new Border
+            var activeBadge = new Border
             {
                 CornerRadius = new CornerRadius(4),
                 BorderBrush = _borderBrush,
@@ -496,23 +605,37 @@ internal sealed partial class UsageStatsWindow
                 Background = _cardSubtleBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 12, Foreground = _textSecondaryBrush, FontWeight = FontWeights.Medium }
-            });
+            };
+            Grid.SetColumn(activeBadge, 1);
+            titleRow.Children.Add(activeBadge);
         }
         details.Children.Add(titleRow);
 
         string tagsLine = UsageStatsFormatters.FormatLeaderboardTags(item.Works, item.Characters);
-        string statsLine = UsageStatsFormatters.FormatLeaderboardStatsLine(
-            item.ActiveScreenSeconds, item.CalendarSpanSeconds, item.SwitchCount);
-        var statsText = new TextBlock
+        if (!string.IsNullOrWhiteSpace(tagsLine))
         {
-            Text = string.IsNullOrWhiteSpace(tagsLine) ? statsLine : $"{statsLine}  |  {tagsLine}",
-            FontSize = 12,
-            Foreground = _textSecondaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            IsTextSelectionEnabled = true
-        };
-        Typography.SetNumeralAlignment(statsText, FontNumeralAlignment.Tabular);
-        details.Children.Add(statsText);
+            details.Children.Add(new TextBlock
+            {
+                Text = tagsLine,
+                FontSize = 12,
+                Foreground = _textSecondaryBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsTextSelectionEnabled = true
+            });
+        }
+
+        var activeParts = UsageStatsFormatters.BuildDurationParts(item.ActiveScreenSeconds);
+        var spanParts = UsageStatsFormatters.BuildDurationParts(item.CalendarSpanSeconds);
+        var switchParts = UsageStatsFormatters.BuildSwitchCountParts(item.SwitchCount);
+
+        if (!wideCols)
+        {
+            var compactMetrics = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            compactMetrics.Children.Add(BuildMetricRunTextBlock(activeParts, TextAlignment.Left));
+            compactMetrics.Children.Add(BuildMetricRunTextBlock(spanParts, TextAlignment.Left));
+            compactMetrics.Children.Add(BuildMetricRunTextBlock(switchParts, TextAlignment.Left));
+            details.Children.Add(compactMetrics);
+        }
 
         double ratio = maxMetric > 0 ? Math.Clamp(MetricValue(item, _rankBy) / maxMetric, 0.02, 1.0) : 0.02;
         details.Children.Add(BuildProgressBar(ratio, rank == 1 ? _goldBrush : _accentBrush));
@@ -520,11 +643,27 @@ internal sealed partial class UsageStatsWindow
         Grid.SetColumn(details, 2);
         row.Children.Add(details);
 
+        if (wideCols)
+        {
+            var activeText = BuildMetricRunTextBlock(activeParts);
+            Grid.SetColumn(activeText, 3);
+            row.Children.Add(activeText);
+
+            var spanText = BuildMetricRunTextBlock(spanParts);
+            Grid.SetColumn(spanText, 4);
+            row.Children.Add(spanText);
+
+            var switchText = BuildMetricRunTextBlock(switchParts);
+            Grid.SetColumn(switchText, 5);
+            row.Children.Add(switchText);
+        }
+
         // Actions
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
         };
         if (item.Wallpaper is { } wp)
@@ -542,7 +681,7 @@ internal sealed partial class UsageStatsWindow
                 VerticalAlignment = VerticalAlignment.Center
             });
         }
-        Grid.SetColumn(actions, 3);
+        Grid.SetColumn(actions, wideCols ? 6 : 3);
         row.Children.Add(actions);
 
         return CreateCard(row, new Thickness(12, 9, 12, 9), borderOverride: rank == 1 ? _goldBorderBrush : null);

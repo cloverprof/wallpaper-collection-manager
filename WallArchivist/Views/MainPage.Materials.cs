@@ -33,6 +33,7 @@ public sealed partial class MainPage
     private LinearGradientBrush? _searchGlassBorderBrush;
     private LinearGradientBrush? _washTailBrush;
     private LinearGradientBrush? _horizonBrush;
+    private LinearGradientBrush? _lightToolbarScrimBrush;
 
     private static LinearGradientBrush UpdateGlaze(
         ref LinearGradientBrush? cached,
@@ -220,6 +221,23 @@ public sealed partial class MainPage
         bool sidebarDocked = WallpaperConfigSidebarHost?.Visibility == Visibility.Visible;
         CaptionShade.Visibility = extended && theme.ShowScene && !_headerCollapse.IsCollapsed && !sidebarDocked
             ? Visibility.Visible : Visibility.Collapsed;
+        bool showLightToolbarScrim = light && theme.ShowScene && !theme.IsHighContrast;
+        if (LightToolbarScrim is not null)
+        {
+            if (showLightToolbarScrim)
+            {
+                LightToolbarScrim.Background = UpdateGlaze(
+                    ref _lightToolbarScrimBrush,
+                    Microsoft.UI.Colors.White,
+                    diagonal: false,
+                    (0.0, 0x73), (0.65, 0x2E), (1.0, 0));
+                LightToolbarScrim.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                LightToolbarScrim.Visibility = Visibility.Collapsed;
+            }
+        }
         RefreshFolderChromeWash(theme);
         if (theme.Translucent)
         {
