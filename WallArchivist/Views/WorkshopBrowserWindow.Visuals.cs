@@ -12,13 +12,12 @@ namespace WallArchivist.Views;
 
 public sealed partial class WorkshopBrowserWindow
 {
-    private static readonly SolidColorBrush HoverBorderDarkBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderDark));
-    private static readonly SolidColorBrush HoverBorderLightBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderLight));
+    private readonly SolidColorBrush _hoverBorderBrush = new(WindowMaterialHelper.ToWinUiColor(CardLayoutSpec.HoverBorderDark));
     private readonly SolidColorBrush CoverBadgeBgBrush = new(Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
     private readonly SolidColorBrush CoverBadgeTextBrush = new(Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
     private readonly SolidColorBrush QuickActionBgBrush = new(Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A));
     private readonly SolidColorBrush QuickActionBorderBrush = new(Windows.UI.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush InstalledCheckBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
+    private readonly SolidColorBrush InstalledCheckBrush = new(Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
     private static readonly Thickness CardZeroThickness = new(0);
     private static readonly Thickness CardOneThickness = new(1);
     private static readonly Thickness CardTwoThickness = new(2);
@@ -36,7 +35,6 @@ public sealed partial class WorkshopBrowserWindow
             new GradientStop { Offset = 1, Color = Windows.UI.Color.FromArgb(0xB8, 0x08, 0x0D, 0x16) }
         }
     };
-    private bool _isLightPalette;
     private bool _isCompactDensity;
     private readonly LinearGradientBrush _frost = new()
     {
@@ -55,7 +53,6 @@ public sealed partial class WorkshopBrowserWindow
 
     private void UpdateOptics(SecondaryGlassSurfacePalette palette, bool darkLiveGlass)
     {
-        _isLightPalette = palette.IsLight;
         bool smoothDarkGlass = darkLiveGlass && !palette.IsLight && palette.IsTranslucent;
         WindowMaterialHelper.SetBrushColor(_raisedBrush, Surface(palette.Panel, 162, 224, smoothDarkGlass));
         WindowMaterialHelper.SetBrushColor(_veilBrush, palette.BadgeOverlay with { A = 110 });
@@ -72,6 +69,8 @@ public sealed partial class WorkshopBrowserWindow
         {
             var hcBg = ThemeService.Brush("BackgroundBrush").Color;
             var hcFg = ThemeService.Brush("TextPrimaryBrush").Color;
+            WindowMaterialHelper.SetBrushColor(_hoverBorderBrush, hcFg);
+            WindowMaterialHelper.SetBrushColor(InstalledCheckBrush, hcFg);
             CoverBadgeBgBrush.Color = hcBg;
             CoverBadgeTextBrush.Color = hcFg;
             QuickActionBgBrush.Color = hcBg;
@@ -79,6 +78,10 @@ public sealed partial class WorkshopBrowserWindow
         }
         else
         {
+            WindowMaterialHelper.SetBrushColor(_hoverBorderBrush,
+                palette.IsLight ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
+            WindowMaterialHelper.SetBrushColor(InstalledCheckBrush,
+                Windows.UI.Color.FromArgb(0xFF, 0x6C, 0xCB, 0x5F));
             CoverBadgeBgBrush.Color = Windows.UI.Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
             CoverBadgeTextBrush.Color = Windows.UI.Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC);
             QuickActionBgBrush.Color = Windows.UI.Color.FromArgb(0xCC, 0x0B, 0x10, 0x1A);
@@ -203,7 +206,7 @@ public sealed partial class WorkshopBrowserWindow
         holder.Root.BorderBrush = selected
             ? _accentBrush
             : holder.Hovered
-                ? (_isLightPalette ? HoverBorderLightBrush : HoverBorderDarkBrush)
+                ? _hoverBorderBrush
                 : _borderHairlineBrush;
         // Compensate 1px <-> 2px border delta with Padding so total card geometry never shifts.
         holder.Root.BorderThickness = selected ? CardTwoThickness : CardOneThickness;

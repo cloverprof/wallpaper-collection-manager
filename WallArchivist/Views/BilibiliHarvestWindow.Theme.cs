@@ -330,40 +330,53 @@ public sealed partial class BilibiliHarvestWindow
         BodyGrid.IsHitTestVisible = !hideBodyForOverlay;
     }
 
+    private void RefreshTopBarButtonContrast()
+    {
+        if (_lastThemeSignature is { } sig)
+            ApplyTopBarButtonContrast(sig.Material.IsLight, ThemeService.Active.IsHighContrast);
+    }
+
     private void ApplyTopBarButtonContrast(bool light, bool highContrast)
     {
-        if (light && !highContrast)
+        bool compactRescanIsPrimary = Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out var primaryStyleObj)
+            && ReferenceEquals(CompactRescanButton.Style, primaryStyleObj);
+
+        if (light && !highContrast && !compactRescanIsPrimary)
         {
             CompactRescanButton.Background = _cardHoverBrush;
             CompactRescanButton.Foreground = _textPrimaryBrush;
             CompactRescanButton.BorderBrush = _borderHairlineBrush;
             CompactRescanButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
             CompactRescanLabel.Foreground = _textPrimaryBrush;
-            if (_tourChrome is not null)
+        }
+        else
+        {
+            CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BackgroundProperty);
+            CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.ForegroundProperty);
+            CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderBrushProperty);
+            CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderThicknessProperty);
+            CompactRescanLabel.ClearValue(Microsoft.UI.Xaml.Controls.TextBlock.ForegroundProperty);
+        }
+
+        if (_tourChrome is null)
+            return;
+
+        if (light && !highContrast)
+        {
+            _tourChrome.HelpButton.Background = _cardHoverBrush;
+            _tourChrome.HelpButton.BorderBrush = _borderHairlineBrush;
+            _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
+            if (_tourChrome.HelpButton.Content is Microsoft.UI.Xaml.Controls.Grid g
+                && g.Children.Count > 0
+                && g.Children[0] is Microsoft.UI.Xaml.Controls.FontIcon fi)
             {
-                _tourChrome.HelpButton.Background = _cardHoverBrush;
-                _tourChrome.HelpButton.BorderBrush = _borderHairlineBrush;
-                _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
-                if (_tourChrome.HelpButton.Content is Microsoft.UI.Xaml.Controls.Grid g
-                    && g.Children.Count > 0
-                    && g.Children[0] is Microsoft.UI.Xaml.Controls.FontIcon fi)
-                {
-                    fi.Opacity = 1.0;
-                }
+                fi.Opacity = 1.0;
             }
             return;
         }
 
-        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BackgroundProperty);
-        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.ForegroundProperty);
-        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderBrushProperty);
-        CompactRescanButton.ClearValue(Microsoft.UI.Xaml.Controls.Control.BorderThicknessProperty);
-        CompactRescanLabel.ClearValue(Microsoft.UI.Xaml.Controls.TextBlock.ForegroundProperty);
-        if (_tourChrome is not null)
-        {
-            _tourChrome.HelpButton.Background = _transparentBrush;
-            _tourChrome.HelpButton.BorderBrush = _transparentBrush;
-            _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
-        }
+        _tourChrome.HelpButton.Background = _transparentBrush;
+        _tourChrome.HelpButton.BorderBrush = _transparentBrush;
+        _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
     }
 }

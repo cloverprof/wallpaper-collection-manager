@@ -436,6 +436,9 @@ public sealed partial class BilibiliHarvestWindow : Window
         AutomationProperties.SetName(AiBridgeModeButton, AiBridgeModeLabel.Text);
         AutomationProperties.SetName(ImportAiFileButton, UiText.Get("从文件导入 JSON"));
         AutomationProperties.SetName(ToggleSourcePanelButton, UiText.Get("展开或收起来源设置"));
+        string narrowRailTip = UiText.Get("展开或收起左侧视频列表");
+        ToolTipService.SetToolTip(NarrowRailToggleButton, narrowRailTip);
+        AutomationProperties.SetName(NarrowRailToggleButton, narrowRailTip);
         UpdateBucketLabels();
     }
 

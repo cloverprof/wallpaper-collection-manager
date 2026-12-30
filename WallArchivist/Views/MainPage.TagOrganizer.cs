@@ -36,6 +36,7 @@ public sealed partial class MainPage
     private StackPanel? _organizerChipsHost;
     private Button? _organizerMoreButton;
     private TextBox? _organizerEnumSearchBox;
+    private Button? _organizerObjectScanButton;
     private AutoSuggestBox? _organizerSuggestBox;
     private readonly List<(Button Button, TagOrganizerValue Value)> _organizerChipSlots = [];
     private double[] _organizerChipWidths = [];
@@ -255,6 +256,7 @@ public sealed partial class MainPage
         _organizerPendingCreateLabel = null;
         _organizerPendingCreateRawName = null;
         _organizerEnumSearchBox = null;
+        _organizerObjectScanButton = null;
         _organizerSuggestBox = null;
         _organizerLeadingInputHost?.Children.Clear();
         _organizerChipsHost?.Children.Clear();
@@ -455,7 +457,7 @@ public sealed partial class MainPage
 
         _organizerShadowTargets.Clear();
 
-        // Row 1 (36 DIP): 6 text dimensions (or dropdown <720) + mode strip + status + undo + refresh + Done.
+        // Row 1 (36 DIP): 7 text dimensions (or dropdown below breakpoint) + mode strip + status + undo + refresh + Done.
         var row1 = new Grid { MinHeight = 36, ColumnSpacing = 8 };
         row1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

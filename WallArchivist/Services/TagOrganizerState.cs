@@ -164,11 +164,13 @@ internal static class TagOrganizerTaxonomy
 
 internal static class TagOrganizerLayout
 {
-    internal const double CollapseDimensionsBreakpoint = 720.0;
+    // Tuned for 7 dimensions (with ObjectElement) so every dimension tab + right controls remain unclipped.
+    internal const double CollapseDimensionsBreakpoint = 860.0;
+    internal const double CollapseDimensionsBreakpointEnglish = 1020.0;
     internal const double HideStatusTextBreakpoint = 560.0;
 
-    internal static bool ShouldCollapseDimensions(double width) =>
-        width is > 0 and < CollapseDimensionsBreakpoint;
+    internal static bool ShouldCollapseDimensions(double width, bool isEnglish = false) =>
+        width > 0 && width < (isEnglish ? CollapseDimensionsBreakpointEnglish : CollapseDimensionsBreakpoint);
 
     internal static bool ShouldHideStatusText(double width) =>
         width is > 0 and < HideStatusTextBreakpoint;
