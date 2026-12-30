@@ -279,14 +279,23 @@ namespace WallArchivist.ViewModels
                     return RefreshClassificationReviews(includeNewSubscriptions: true);
                 IsLoading = true;
 
-                // 批量加载收藏/分类/元数据，避免在循环内逐项调用 IsFavorite/GetCategory/GetAlias 等
-                // 这些方法每次都会重新读取 favorites.json / categories.json / metadata.json，
-                // 1000 张壁纸原会触发 5000 次磁盘 I/O
-                var favoritesSet = _favoritesService.GetFavoritesSet();
-                var categoryMap = _favoritesService.GetAllCategoryMap();
-                var metadataMap = _favoritesService.GetAllMetadataMap();
+                // 批量加载收藏/分类/元数据与去重全部放在后台线程执行，避免在 UI 线程同步读盘解析 JSON
+                // （favorites.json / categories.json / metadata.json）或执行 2000+ 项去重。
+                var (favoritesSet, categoryMap, metadataMap, deduped) = await Task.Run(() =>
+                {
+                    var favs = _favoritesService.GetFavoritesSet();
+                    var cats = _favoritesService.GetAllCategoryMap();
+                    var metas = _favoritesService.GetAllMetadataMap();
+                    var unique = WallpaperEngineService.DeduplicateWallpapers(allWallpapers);
+                    return (favs, cats, metas, unique);
+                });
 
-                foreach (var wallpaper in allWallpapers)
+                if (deduped.Count < allWallpapers.Count)
+                {
+                    Console.WriteLine($"ScanWallpapers: removed {allWallpapers.Count - deduped.Count} duplicate wallpaper entries.");
+                }
+
+                foreach (var wallpaper in deduped)
                 {
                     if (wallpaper.ProjectJsonPath is not { Length: > 0 } path)
                     {
@@ -314,41 +323,6 @@ namespace WallArchivist.ViewModels
                         wallpaper.Groups = null;
                     }
                 }
-
-                // Deduplicate wallpapers by ProjectJsonPath, prefer entries that have a PreviewPath set
-                var deduped = allWallpapers
-                    .Where(w => !string.IsNullOrEmpty(w.ProjectJsonPath))
-                    .GroupBy(w => System.IO.Path.GetFullPath(w.ProjectJsonPath!).TrimEnd(System.IO.Path.DirectorySeparatorChar).ToLowerInvariant())
-                    .Select(g =>
-                    {
-                        // Choose the best candidate from the group using multiple heuristics:
-                        // 1) has PreviewPath (preferred)
-                        // 2) has ThemeColor
-                        // 3) longer Title
-                        var best = g
-                            .OrderByDescending(w => !string.IsNullOrEmpty(w.PreviewPath) ? 1 : 0)
-                            .ThenByDescending(w => !string.IsNullOrEmpty(w.ThemeColor) ? 1 : 0)
-                            .ThenByDescending(w => (w.Title?.Length ?? 0))
-                            .First();
-
-                        if (g.Count() > 1)
-                        {
-                            var fullPath = System.IO.Path.GetFullPath(best.ProjectJsonPath!);
-                            Console.WriteLine($"ScanWallpapers: merged {g.Count()} entries for {fullPath}; chosen hasPreview={( !string.IsNullOrEmpty(best.PreviewPath) ? "yes" : "no" )}");
-                        }
-
-                        return best;
-                    })
-                    .ToList();
-
-                // Log if duplicates were removed to help diagnose machines with duplicate entries
-                if (deduped.Count < allWallpapers.Count)
-                {
-                    Console.WriteLine($"ScanWallpapers: removed {allWallpapers.Count - deduped.Count} duplicate wallpaper entries.");
-                }
-
-                // Include any wallpapers that somehow lack a ProjectJsonPath (preserve original order)
-                deduped.AddRange(allWallpapers.Where(w => string.IsNullOrEmpty(w.ProjectJsonPath)));
 
                 _wallpapers = deduped;
                 _wallpapersSnapshot = deduped.ToArray();

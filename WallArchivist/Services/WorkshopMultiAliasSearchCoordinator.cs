@@ -28,6 +28,7 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
     {
         public WorkshopBrowseItem Item;
         public double RrfScore;
+        public int PrimarySucceededIndex;
         public readonly List<string> MatchedAliases;
 
         public MergedCandidate(WorkshopBrowseItem item, double initialScore, string alias)
@@ -254,11 +255,23 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
         }
 
         var mergedById = new Dictionary<ulong, MergedCandidate>(estimatedCapacity);
+        var singleAliasArrays = new string[succeeded.Count][];
         var ratingFilter = baseQuery.RatingFilter;
+        string? firstNextCursor = null;
+
+        if (nextCursors is { Count: > 0 })
+        {
+            foreach (var v in nextCursors.Values)
+            {
+                firstNextCursor = v;
+                break;
+            }
+        }
 
         for (int s = 0; s < succeeded.Count; s++)
         {
             var outcome = succeeded[s];
+            singleAliasArrays[s] = [outcome.AliasTerm];
             var items = outcome.Page!.Items;
             double weight = outcome.AliasIndex == 0 ? PrimaryQueryWeight : AliasQueryWeight;
 
@@ -272,25 +285,28 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
                 if (mergedById.TryGetValue(item.Id, out var existing))
                 {
                     existing.RrfScore += contribution;
-                    if (!existing.MatchedAliases.Contains(outcome.AliasTerm, StringComparer.OrdinalIgnoreCase))
+                    if (!ContainsIgnoreCase(existing.MatchedAliases, outcome.AliasTerm))
                         existing.MatchedAliases.Add(outcome.AliasTerm);
                     if (WorkshopResultMerge.IsRicherRecord(item, existing.Item))
                         existing.Item = item;
                 }
                 else
                 {
-                    mergedById[item.Id] = new MergedCandidate(item, contribution, outcome.AliasTerm);
+                    mergedById[item.Id] = new MergedCandidate(item, contribution, outcome.AliasTerm) { PrimarySucceededIndex = s };
                 }
             }
         }
 
-        var ordered = SortMergedCandidates(mergedById.Values, baseQuery.Sort);
+        var ordered = SortMergedCandidates(mergedById, baseQuery.Sort);
         var finalItems = new WorkshopBrowseItem[ordered.Count];
         var matchedMap = new Dictionary<ulong, string[]>(ordered.Count);
         for (int i = 0; i < ordered.Count; i++)
         {
-            finalItems[i] = ordered[i].Item;
-            matchedMap[ordered[i].Item.Id] = ordered[i].MatchedAliases.ToArray();
+            var candidate = ordered[i];
+            finalItems[i] = candidate.Item;
+            matchedMap[candidate.Item.Id] = candidate.MatchedAliases.Count == 1
+                ? singleAliasArrays[candidate.PrimarySucceededIndex]
+                : candidate.MatchedAliases.ToArray();
         }
 
         uint effectivePageSize = maxSubPageSize > 0
@@ -309,7 +325,7 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
             TotalMatching: reportedTotal,
             Page: baseQuery.NormalizedPage,
             PageSize: effectivePageSize,
-            NextCursor: nextCursors is { Count: > 0 } ? nextCursors.Values.First() : null,
+            NextCursor: firstNextCursor,
             BackendSource: backend,
             DowngradeNotice: downgradeNotice,
             DowngradeReasons: combinedReasons,
@@ -327,11 +343,23 @@ internal sealed class WorkshopMultiAliasSearchCoordinator
             HitRateLimitMidFlight: false);
     }
 
+    private static bool ContainsIgnoreCase(List<string> items, string target)
+    {
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], target, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
     private static List<MergedCandidate> SortMergedCandidates(
-        IEnumerable<MergedCandidate> candidates,
+        Dictionary<ulong, MergedCandidate> candidates,
         WorkshopBrowseSort sort)
     {
-        var list = candidates.ToList();
+        var list = new List<MergedCandidate>(candidates.Count);
+        foreach (var candidate in candidates.Values)
+            list.Add(candidate);
         list.Sort((a, b) => WorkshopResultMerge.CompareWithRrfTieBreak(
             a.Item, a.RrfScore, b.Item, b.RrfScore, sort));
         return list;

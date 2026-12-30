@@ -102,13 +102,21 @@ internal sealed partial class WorkshopAliasIndex
         return length;
     }
 
+    private static readonly WorkshopAliasScript[] RewriteScripts =
+    [
+        WorkshopAliasScript.Latin,
+        WorkshopAliasScript.Han,
+        WorkshopAliasScript.Kana
+    ];
+
     // Align all entity spans to the same target script. Never take a Cartesian product.
     private static string[] Rewrite(List<Part> parts)
     {
-        List<string> result = [];
+        List<string> result = new(RewriteScripts.Length);
         var words = new string[parts.Count];
-        foreach (var script in new[] { WorkshopAliasScript.Latin, WorkshopAliasScript.Han, WorkshopAliasScript.Kana })
+        for (int s = 0; s < RewriteScripts.Length; s++)
         {
+            var script = RewriteScripts[s];
             bool changed = false;
             for (int i = 0; i < words.Length; i++)
             {
@@ -117,17 +125,52 @@ internal sealed partial class WorkshopAliasIndex
                 if (part.Entity is not { } entity) continue;
 
                 var originalScript = ClassifyScript(part.Text);
-                var alias = entity.Aliases.FirstOrDefault(a => a.Script == script);
+                if (originalScript == script) continue;
+
+                WorkshopAliasTerm? alias = FindFirstByScript(entity.Aliases, script);
                 // Prefer the written Japanese name to an all-hiragana reading for Han names.
                 if (script == WorkshopAliasScript.Kana && originalScript == WorkshopAliasScript.Han
-                    && (alias is null || alias.DisplayText.All(ch => ch is >= 'ぁ' and <= 'ゖ')))
-                    alias = entity.Aliases.FirstOrDefault(a => a.NormalizedKey == entity.NormalizedQuery);
-                if (alias is null || originalScript == script) continue;
+                    && (alias is null || IsAllHiragana(alias.DisplayText)))
+                {
+                    alias = FindFirstByNormalizedKey(entity.Aliases, entity.NormalizedQuery);
+                }
+                if (alias is null) continue;
                 words[i] = part.Quoted ? $"\"{alias.DisplayText}\"" : alias.DisplayText;
                 changed = true;
             }
             if (changed) result.Add(string.Join(' ', words));
         }
         return result.ToArray();
+    }
+
+    private static WorkshopAliasTerm? FindFirstByScript(IReadOnlyList<WorkshopAliasTerm> aliases, WorkshopAliasScript script)
+    {
+        for (int i = 0; i < aliases.Count; i++)
+        {
+            if (aliases[i].Script == script)
+                return aliases[i];
+        }
+        return null;
+    }
+
+    private static WorkshopAliasTerm? FindFirstByNormalizedKey(IReadOnlyList<WorkshopAliasTerm> aliases, string normalizedKey)
+    {
+        for (int i = 0; i < aliases.Count; i++)
+        {
+            if (string.Equals(aliases[i].NormalizedKey, normalizedKey, StringComparison.Ordinal))
+                return aliases[i];
+        }
+        return null;
+    }
+
+    private static bool IsAllHiragana(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            char ch = text[i];
+            if (ch < 'ぁ' || ch > 'ゖ')
+                return false;
+        }
+        return true;
     }
 }

@@ -108,7 +108,7 @@ public sealed partial class InputDialog : Window
         ThemeService.Active.ThemeChanged -= OnThemeChanged;
         Closed -= OnClosed;
         _shadowsSynced = false;
-        _textShadowHelper?.Clear();
+        _textShadowHelper?.Dispose();
         _textShadowHelper = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _result.TrySetResult(false);

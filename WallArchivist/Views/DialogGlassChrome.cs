@@ -174,8 +174,11 @@ internal sealed class DialogGlassChrome
     internal void Clear()
     {
         DetachLoadedHook();
-        _textShadowHelper?.Clear();
+        _textShadowHelper?.Dispose();
         _textShadowHelper = null;
+        _topScrimBorder = null;
+        _topScrimBrush = null;
+        _glassRimBrush = null;
         _dialog = null;
         _shadowHost = null;
         _extraRimTarget = null;

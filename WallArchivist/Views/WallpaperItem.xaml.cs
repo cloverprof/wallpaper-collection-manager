@@ -263,7 +263,7 @@ public sealed partial class WallpaperItem : UserControl
             Cover = Entry?.Wallpaper;
             _coverIndex = 0;
         }
-        ApplyCardLayoutAndBadges(prefs);
+        ApplyCardLayoutAndBadges(prefs, deferCoverBandToPreview: true);
         RefreshPreview();
     }
 
@@ -566,6 +566,8 @@ public sealed partial class WallpaperItem : UserControl
             ClearLayer(PreviewImage, zIndex: 0);
             ClearLayer(StandbyImage, zIndex: 1);
             ClearFrostedBand();
+            if (CanMutateVisuals && CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+                ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
             // Show placeholder icon only when preview path is genuinely missing; stay blank during pause/recycle.
             PreviewPlaceholder.Visibility = CanMutateVisuals && _imageCache is not null && !_imageCache.IsPaused && string.IsNullOrWhiteSpace(path)
                 ? Visibility.Visible
@@ -617,6 +619,8 @@ public sealed partial class WallpaperItem : UserControl
         ClearLayer(PreviewImage, zIndex: 0);
         ClearLayer(StandbyImage, zIndex: 1);
         ClearFrostedBand();
+        if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
+            ApplyOverlaySurfaceBrushes(ThemeService.Active.Current);
 
         if (ImageCachePathHelper.IsGifPath(path))
         {

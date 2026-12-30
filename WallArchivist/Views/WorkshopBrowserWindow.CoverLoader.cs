@@ -863,11 +863,14 @@ public sealed partial class WorkshopBrowserWindow
         }
 
         // HoverOnly decodes static covers off-thread via BitmapDecoder + non-blank GIF frame picker -> WriteableBitmap.
-        // Only All mode eagerly retains animated GIF streams, strictly capped below MaxActiveGifStreams.
+        // Only All mode eagerly retains animated GIF streams, atomically capped at MaxActiveGifStreams before UI hop.
         bool wantAnimatedGif = isGif
             && !lowMem
             && _motionMode == WorkshopPreviewMotionMode.All
-            && (_inFlightGifDecodes + (_previewCache?.GetSnapshot().ActiveGifCount ?? 0)) < WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams;
+            && WorkshopPreviewCachePolicy.TryReserveGifDecodeSlot(
+                ref _inFlightGifDecodes,
+                _previewCache?.GetSnapshot().ActiveGifCount ?? 0,
+                WorkshopPreviewCacheLimits.DefaultMaxActiveGifStreams);
 
         if (wantAnimatedGif)
         {
@@ -1233,6 +1236,14 @@ public sealed partial class WorkshopBrowserWindow
         bool fromDiskCache,
         CancellationToken ct)
     {
+        // Caller reserved one slot in _inFlightGifDecodes via TryReserveGifDecodeSlot; release exactly once.
+        int slotReleased = 0;
+        void ReleaseReservedSlot()
+        {
+            if (Interlocked.Exchange(ref slotReleased, 1) == 0)
+                Interlocked.Decrement(ref _inFlightGifDecodes);
+        }
+
         var tcs = new TaskCompletionSource<WorkshopPreviewLoadResult<BoundedPreviewEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationTokenRegistration ctRegistration = default;
         if (ct.CanBeCanceled)
@@ -1243,30 +1254,33 @@ public sealed partial class WorkshopBrowserWindow
             }
             catch (ObjectDisposedException)
             {
+                ReleaseReservedSlot();
                 return null;
             }
         }
         using var ctReg = ctRegistration;
         if (_isClosed || _isHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
+        {
+            ReleaseReservedSlot();
             return null;
+        }
 
         bool enqueued = false;
         try
         {
             enqueued = DispatcherQueue.TryEnqueue(async () =>
             {
-                if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
-                    || ct.IsCancellationRequested || !CanPreview(item.Rating)
-                    || _motionMode != WorkshopPreviewMotionMode.All)
-                {
-                    tcs.TrySetResult(null);
-                    return;
-                }
-
-                Interlocked.Increment(ref _inFlightGifDecodes);
                 InMemoryRandomAccessStream? retainedStream = null;
                 try
                 {
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch
+                        || ct.IsCancellationRequested || !CanPreview(item.Rating)
+                        || _motionMode != WorkshopPreviewMotionMode.All)
+                    {
+                        tcs.TrySetResult(null);
+                        return;
+                    }
+
                     var bmp = new BitmapImage
                     {
                         DecodePixelHeight = decodeHeight,
@@ -1334,7 +1348,7 @@ public sealed partial class WorkshopBrowserWindow
                 }
                 finally
                 {
-                    Interlocked.Decrement(ref _inFlightGifDecodes);
+                    ReleaseReservedSlot();
                 }
             });
         }
@@ -1342,7 +1356,11 @@ public sealed partial class WorkshopBrowserWindow
         {
             enqueued = false;
         }
-        if (!enqueued) return null;
+        if (!enqueued)
+        {
+            ReleaseReservedSlot();
+            return null;
+        }
         return await tcs.Task.ConfigureAwait(false);
     }
 }

@@ -192,52 +192,70 @@ public sealed partial class ThemeCropperDialog : Window
             interactionDismissScope: Root,
             compact: false);
         TourEntryHost.Child = _tourChrome.Root;
-        TitleBarArea.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
-        TourEntryHost.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+        TitleBarArea.SizeChanged += OnTitleBarChromeSizeChanged;
+        TourEntryHost.SizeChanged += OnTitleBarChromeSizeChanged;
         _tourChrome.Root.LayoutUpdated += TourChromeRoot_LayoutUpdated;
 
-        Root.Loaded += (_, _) =>
-        {
-            Stage.Focus(FocusState.Programmatic);
-            UpdateTitleBarPassthrough();
-            _tourChrome?.ScheduleFirstVisitHintIfUnseen();
-        };
-        AppWindow.Changed += (_, args) =>
-        {
-            if (args.DidSizeChange || args.DidPositionChange)
-                UpdateTitleBarPassthrough();
-        };
-        AppWindow.Closing += (_, args) =>
-        {
-            if (args.Cancel) return;
-            // Ensure X-button close marks finished and re-enables owner BEFORE HWND destruction
-            // so MainWindow retains z-order and queued ThemeChanged callbacks never touch a closed window.
-            _finished = true;
-            _result.TrySetResult(null);
-            WindowMaterialHelper.ClearTitleBarSafely(this);
-            RestoreOwner();
-        };
-        Closed += (_, _) =>
-        {
-            _finished = true;
-            ThemeService.Active.ThemeChanged -= OnThemeChanged;
-            _tourController?.Dispose();
-            _tourController = null;
-            if (_tourChrome is not null)
-            {
-                _tourChrome.Root.LayoutUpdated -= TourChromeRoot_LayoutUpdated;
-                _tourChrome.Dispose();
-                _tourChrome = null;
-            }
-            _result.TrySetResult(null);
-            RestoreOwner();
-            try { _textShadowHelper?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
-            _textShadowHelper = null;
-            Stage.ReleaseCursor();
-            FullImage.Source = RailImage.Source = BannerImage.Source = null;
-            WindowMaterialHelper.Detach(this, ref _backdrop);
-        };
+        Root.Loaded += OnRootLoaded;
+        AppWindow.Changed += OnAppWindowChanged;
+        AppWindow.Closing += OnAppWindowClosing;
+        Closed += OnWindowClosed;
         SelectTarget(request.StartWithRail ? RailIndex : BannerIndex);
+    }
+
+    private void OnTitleBarChromeSizeChanged(object sender, SizeChangedEventArgs e) => UpdateTitleBarPassthrough();
+
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_finished) return;
+        Stage.Focus(FocusState.Programmatic);
+        UpdateTitleBarPassthrough();
+        _tourChrome?.ScheduleFirstVisitHintIfUnseen();
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_finished) return;
+        if (args.DidSizeChange || args.DidPositionChange)
+            UpdateTitleBarPassthrough();
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel) return;
+        // Ensure X-button close marks finished and re-enables owner BEFORE HWND destruction
+        // so MainWindow retains z-order and queued ThemeChanged callbacks never touch a closed window.
+        _finished = true;
+        _result.TrySetResult(null);
+        WindowMaterialHelper.ClearTitleBarSafely(this);
+        RestoreOwner();
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _finished = true;
+        Closed -= OnWindowClosed;
+        AppWindow.Closing -= OnAppWindowClosing;
+        AppWindow.Changed -= OnAppWindowChanged;
+        Root.Loaded -= OnRootLoaded;
+        TitleBarArea.SizeChanged -= OnTitleBarChromeSizeChanged;
+        TourEntryHost.SizeChanged -= OnTitleBarChromeSizeChanged;
+        ThemeService.Active.ThemeChanged -= OnThemeChanged;
+        _tourController?.Dispose();
+        _tourController = null;
+        if (_tourChrome is not null)
+        {
+            _tourChrome.Root.LayoutUpdated -= TourChromeRoot_LayoutUpdated;
+            _tourChrome.Dispose();
+            _tourChrome = null;
+        }
+        _result.TrySetResult(null);
+        RestoreOwner();
+        try { _textShadowHelper?.Dispose(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+        _textShadowHelper = null;
+        Stage.ReleaseCursor();
+        FullImage.Source = RailImage.Source = BannerImage.Source = null;
+        WindowMaterialHelper.Detach(this, ref _backdrop);
     }
 
     private void TourChromeRoot_LayoutUpdated(object? sender, object e) => UpdateTitleBarPassthrough();

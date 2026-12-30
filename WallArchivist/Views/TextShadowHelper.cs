@@ -265,13 +265,14 @@ internal sealed class TextShadowHelper : IDisposable
         entry.LoadedHandler = (_, _) => SyncEntry(entry, refreshMask: true);
         target.SizeChanged += entry.SizeHandler;
         target.Loaded += entry.LoadedHandler;
+        DependencyPropertyChangedCallback contentChanged = (_, _) => OnTargetContentChanged(entry);
         entry.VisibilityToken = target.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncEntry(entry, refreshMask: false));
-        entry.TextToken = target.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => OnTargetContentChanged(entry));
-        entry.FontSizeToken = target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, (_, _) => OnTargetContentChanged(entry));
-        entry.FontWeightToken = target.RegisterPropertyChangedCallback(TextBlock.FontWeightProperty, (_, _) => OnTargetContentChanged(entry));
-        entry.LineHeightToken = target.RegisterPropertyChangedCallback(TextBlock.LineHeightProperty, (_, _) => OnTargetContentChanged(entry));
-        entry.MaxLinesToken = target.RegisterPropertyChangedCallback(TextBlock.MaxLinesProperty, (_, _) => OnTargetContentChanged(entry));
-        entry.TextWrappingToken = target.RegisterPropertyChangedCallback(TextBlock.TextWrappingProperty, (_, _) => OnTargetContentChanged(entry));
+        entry.TextToken = target.RegisterPropertyChangedCallback(TextBlock.TextProperty, contentChanged);
+        entry.FontSizeToken = target.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, contentChanged);
+        entry.FontWeightToken = target.RegisterPropertyChangedCallback(TextBlock.FontWeightProperty, contentChanged);
+        entry.LineHeightToken = target.RegisterPropertyChangedCallback(TextBlock.LineHeightProperty, contentChanged);
+        entry.MaxLinesToken = target.RegisterPropertyChangedCallback(TextBlock.MaxLinesProperty, contentChanged);
+        entry.TextWrappingToken = target.RegisterPropertyChangedCallback(TextBlock.TextWrappingProperty, contentChanged);
         entry.EventsHooked = true;
 
         parent.Children.InsertAtTop(entryRoot);
@@ -449,6 +450,7 @@ internal sealed class TextShadowHelper : IDisposable
     {
         var seenVisibility = new HashSet<DependencyObject>();
         var seenSize = new HashSet<FrameworkElement>();
+        DependencyPropertyChangedCallback? ancestorVisibilityChanged = null;
         foreach (var entry in _entries)
         {
             DependencyObject? current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(entry.Target);
@@ -456,7 +458,8 @@ internal sealed class TextShadowHelper : IDisposable
             {
                 if (current is UIElement ui && seenVisibility.Add(ui))
                 {
-                    long token = ui.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => ScheduleLayoutResync());
+                    ancestorVisibilityChanged ??= (_, _) => ScheduleLayoutResync();
+                    long token = ui.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, ancestorVisibilityChanged);
                     _ancestorVisibilityHooks.Add((ui, token));
                 }
 
@@ -652,7 +655,7 @@ internal sealed class TextShadowHelper : IDisposable
         _root?.Children.RemoveAll();
 
         try { ElementCompositionPreview.SetElementChildVisual(_host, null); }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
 
         if (_scrollClipRoot is not null) _scrollClipRoot.Clip = null;
         _scrollClip?.Dispose();
