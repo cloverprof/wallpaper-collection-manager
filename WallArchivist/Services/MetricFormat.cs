@@ -413,6 +413,11 @@ internal sealed record MetricComparisonGroup(
         if (!hasAny || CompareRatio(minUp, minTotal, maxUp, maxTotal) == 0)
             return result;
 
+        int minPct = FormatRoundedApprovalPercent(minUp, minTotal);
+        int maxPct = FormatRoundedApprovalPercent(maxUp, maxTotal);
+        if (minPct == maxPct)
+            return result;
+
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
@@ -421,11 +426,14 @@ internal sealed record MetricComparisonGroup(
             ulong total = (ulong)item.VotesUp + item.VotesDown;
             if (total < MetricFormat.MinApprovalVotes)
                 continue;
-            if (CompareRatio(item.VotesUp, total, maxUp, maxTotal) == 0)
+            if (FormatRoundedApprovalPercent(item.VotesUp, total) == maxPct)
                 result.Add(item.Key);
         }
         return result;
     }
+
+    private static int FormatRoundedApprovalPercent(uint votesUp, ulong total) =>
+        Math.Clamp((int)Math.Round(votesUp * 100.0 / total, MidpointRounding.AwayFromZero), 0, 100);
 
     private static (HashSet<string> BestKeys, SizeHighlightMode Mode, ulong MinBytes, ulong MaxBytes) ComputeBestSize(
         IReadOnlyList<MetricComparisonItem> items,
@@ -456,6 +464,11 @@ internal sealed record MetricComparisonGroup(
         if (!hasAny || min == max)
             return (result, SizeHighlightMode.None, min, max);
 
+        string minFormatted = MetricFormat.Size(min).FullText;
+        string maxFormatted = MetricFormat.Size(max).FullText;
+        if (string.Equals(minFormatted, maxFormatted, StringComparison.Ordinal))
+            return (result, SizeHighlightMode.None, min, max);
+
         SizeHighlightMode mode = policy switch
         {
             SizeComparisonPolicy.PreferLarger => SizeHighlightMode.PreferLargerSmallGap,
@@ -465,12 +478,15 @@ internal sealed record MetricComparisonGroup(
             _ => SizeHighlightMode.PreferSmallerLargeGap
         };
 
-        ulong target = mode == SizeHighlightMode.PreferLargerSmallGap ? max : min;
+        string targetFormatted = mode == SizeHighlightMode.PreferLargerSmallGap ? maxFormatted : minFormatted;
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            if (!string.IsNullOrEmpty(item.Key) && item.FileSizeBytes == target)
+            if (!string.IsNullOrEmpty(item.Key) && item.FileSizeBytes is { } b && b > 0
+                && string.Equals(MetricFormat.Size(b).FullText, targetFormatted, StringComparison.Ordinal))
+            {
                 result.Add(item.Key);
+            }
         }
         return (result, mode, min, max);
     }

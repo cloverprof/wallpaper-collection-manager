@@ -273,15 +273,23 @@ internal sealed record GroupMetricHighlights(
         if (!hasAny || min == max)
             return (result, SizeHighlightMode.None, min, max);
 
+        string minFormatted = MetricFormat.Size(min).FullText;
+        string maxFormatted = MetricFormat.Size(max).FullText;
+        if (string.Equals(minFormatted, maxFormatted, StringComparison.Ordinal))
+            return (result, SizeHighlightMode.None, min, max);
+
         bool smallGap = IsSmallSizeGap(min, max);
         var mode = smallGap ? SizeHighlightMode.PreferLargerSmallGap : SizeHighlightMode.PreferSmallerLargeGap;
-        ulong target = smallGap ? max : min;
+        string targetFormatted = smallGap ? maxFormatted : minFormatted;
 
         for (int i = 0; i < candidates.Count; i++)
         {
             var ws = candidates[i].Item;
-            if (ws.Id != 0 && ws.FileSizeBytes > 0 && (ulong)ws.FileSizeBytes == target)
+            if (ws.Id != 0 && ws.FileSizeBytes > 0
+                && string.Equals(MetricFormat.Size((ulong)ws.FileSizeBytes).FullText, targetFormatted, StringComparison.Ordinal))
+            {
                 result.Add(ws.Id);
+            }
         }
         return (result, mode, min, max);
     }

@@ -22,8 +22,7 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
 
     private sealed class GridState
     {
-        public int First = -1;
-        public readonly List<UIElement> Realized = [];
+        public readonly SquareGridRealizationWindow<UIElement> Window = new();
     }
 
     public int Columns => _columns;
@@ -65,7 +64,7 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
     {
         if (context.LayoutState is GridState state)
         {
-            RecycleAll(context, state);
+            state.Window.RecycleAll(context, static (ctx, elem) => ctx.RecycleElement(elem));
             context.LayoutState = null;
         }
     }
@@ -75,8 +74,11 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
         object source,
         NotifyCollectionChangedEventArgs args)
     {
+        // With ElementRealizationOptions.None, ItemsRepeater's ViewManager already clears/recycles
+        // removed or reset containers and shifts surviving indices before calling OnItemsChangedCore.
+        // Clearing our local index window avoids double-recycling and prevents stale-index mismatch.
         if (context.LayoutState is GridState state)
-            RecycleAll(context, state);
+            state.Window.Reset();
         InvalidateMeasure();
     }
 
@@ -97,7 +99,7 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
 
         if (itemCount <= 0)
         {
-            RecycleAll(context, state);
+            state.Window.RecycleAll(context, static (ctx, elem) => ctx.RecycleElement(elem));
             return new Size(totalWidth, 0.0);
         }
 
@@ -111,45 +113,20 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
             out int first,
             out int last);
 
-        if (state.First >= 0 && state.Realized.Count > 0)
-        {
-            if (!hasRange)
-            {
-                RecycleAll(context, state);
-            }
-            else
-            {
-                for (int k = 0; k < state.Realized.Count; k++)
-                {
-                    int idx = state.First + k;
-                    if (idx < first || idx > last)
-                        context.RecycleElement(state.Realized[k]);
-                }
-                state.Realized.Clear();
-            }
-        }
-
-        if (hasRange)
-        {
-            state.First = first;
-            int needed = last - first + 1;
-            if (state.Realized.Capacity < needed)
-                state.Realized.Capacity = needed;
-
-            var childConstraint = new Size(_itemWidth, _itemHeight);
-            for (int i = first; i <= last; i++)
-            {
-                var elem = context.GetOrCreateElementAt(
-                    i,
-                    ElementRealizationOptions.ForceCreate | ElementRealizationOptions.SuppressAutoRecycle);
-                elem.Measure(childConstraint);
-                state.Realized.Add(elem);
-            }
-        }
-        else
-        {
-            state.First = -1;
-        }
+        // CRITICAL: Never pass ElementRealizationOptions.ForceCreate | SuppressAutoRecycle here!
+        // ForceCreate bypasses ItemsRepeater's ViewManager lookup for already-realized elements and
+        // instantiates a brand-new card subtree on EVERY MeasureOverride pass (infinite UI hang +
+        // +43 MB/s leaked XAML trees + 0 covers painted). ElementRealizationOptions.None reuses
+        // realized elements in O(1) and keeps WinUI auto-recycle active as a leak-proof safety net.
+        var childConstraint = new Size(_itemWidth, _itemHeight);
+        state.Window.Reconcile(
+            hasRange,
+            first,
+            last,
+            (Context: context, Constraint: childConstraint),
+            static (s, index) => s.Context.GetOrCreateElementAt(index, ElementRealizationOptions.None),
+            static (s, elem) => s.Context.RecycleElement(elem),
+            static (s, elem) => elem.Measure(s.Constraint));
 
         double extentHeight = SquareGridMath.ComputeExtentHeight(itemCount, _columns, _itemHeight, _gap);
         return new Size(totalWidth, extentHeight);
@@ -157,27 +134,21 @@ internal sealed class FixedSquareGridLayout : VirtualizingLayout
 
     protected override Size ArrangeOverride(VirtualizingLayoutContext context, Size finalSize)
     {
-        if (context.LayoutState is GridState state && state.First >= 0 && state.Realized.Count > 0)
+        if (context.LayoutState is GridState state && state.Window.First >= 0 && state.Window.Realized.Count > 0)
         {
             double colStride = _itemWidth + _gap;
             double rowStride = _itemHeight + _gap;
-            for (int k = 0; k < state.Realized.Count; k++)
+            int first = state.Window.First;
+            var realized = state.Window.Realized;
+            for (int k = 0; k < realized.Count; k++)
             {
-                int index = state.First + k;
+                int index = first + k;
                 int col = index % _columns;
                 int row = index / _columns;
-                state.Realized[k].Arrange(new Rect(col * colStride, row * rowStride, _itemWidth, _itemHeight));
+                realized[k].Arrange(new Rect(col * colStride, row * rowStride, _itemWidth, _itemHeight));
             }
         }
 
         return finalSize;
-    }
-
-    private static void RecycleAll(VirtualizingLayoutContext context, GridState state)
-    {
-        for (int i = 0; i < state.Realized.Count; i++)
-            context.RecycleElement(state.Realized[i]);
-        state.Realized.Clear();
-        state.First = -1;
     }
 }
