@@ -207,7 +207,7 @@ internal static class PreReleaseVaultShareChecks
             "A4: Vault Replace restores unsaved personal appearance artwork");
 
         string vaultCs = string.Concat(Directory.GetFiles(Path.Combine(LocateRepoRoot(), "WallArchivist", "Services"), "PersonalDataVaultService*.cs").OrderBy(p => p).Select(File.ReadAllText));
-        int rollbackStart = vaultCs.IndexOf("TryRestoreFromRollbackArchive", StringComparison.Ordinal);
+        int rollbackStart = vaultCs.IndexOf("private void TryRestoreFromRollbackArchive(", StringComparison.Ordinal);
         int rollbackEnd = rollbackStart >= 0 ? vaultCs.IndexOf("internal void RequestDebouncedAutoBackup", rollbackStart, StringComparison.Ordinal) : -1;
         string rollbackBody = rollbackStart >= 0 && rollbackEnd > rollbackStart ? vaultCs[rollbackStart..rollbackEnd] : "";
         check(rollbackBody.Contains("CleanupStalePresetArtwork(targetProfile, restoredSet)", StringComparison.Ordinal),

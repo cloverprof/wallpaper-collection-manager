@@ -90,10 +90,10 @@ internal static class V14DialogsAndBiliUxChecks
         check(shotCount >= 11, $"V14DialogsAndBili: WorkshopSubscribeDialog.Screenshot.cs enables selectable text (count={shotCount})");
 
         // Never enable IsTextSelectionEnabled inside MakeScreenshotButtonContent (preserves button click hit-testing)
-        int helperIdx = shotCs.IndexOf("MakeScreenshotButtonContent", StringComparison.Ordinal);
-        int endIdx = helperIdx >= 0 ? shotCs.IndexOf("ApplyGlassToolbarButtonStyle", helperIdx, StringComparison.Ordinal) : -1;
+        int helperIdx = shotCs.IndexOf("private static StackPanel MakeScreenshotButtonContent(", StringComparison.Ordinal);
+        int endIdx = helperIdx >= 0 ? shotCs.IndexOf("private static void ApplyGlassToolbarButtonStyle(", helperIdx, StringComparison.Ordinal) : -1;
         string helperBody = helperIdx >= 0 && endIdx > helperIdx ? shotCs[helperIdx..endIdx] : "";
-        check(!helperBody.Contains("IsTextSelectionEnabled", StringComparison.Ordinal),
+        check(helperBody.Length > 0 && !helperBody.Contains("IsTextSelectionEnabled", StringComparison.Ordinal),
             "V14DialogsAndBili: WorkshopSubscribeDialog button labels keep IsTextSelectionEnabled off for hit-testing");
     }
 
