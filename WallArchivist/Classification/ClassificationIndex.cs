@@ -54,8 +54,9 @@ public sealed class ClassificationIndex
         public TagSearchMeta[] Meta { get; } = meta;
     }
 
-    private sealed class Entry(string rawTitle, string? rawAlias, string title, string alias, ClassificationTag[] automaticTags, TagBundle activeTags)
+    private sealed class Entry(string? workshopId, string rawTitle, string? rawAlias, string title, string alias, ClassificationTag[] automaticTags, TagBundle activeTags)
     {
+        public string? WorkshopId { get; } = workshopId;
         public string RawTitle { get; } = rawTitle;
         public string? RawAlias { get; } = rawAlias;
         public string Title { get; } = title;
@@ -151,6 +152,7 @@ public sealed class ClassificationIndex
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<FacetKey, ClassificationTag> _namedTags = [];
     private readonly Dictionary<string, TagSearchMeta> _tagNameMeta = new(StringComparer.Ordinal);
+    private readonly Services.CommunityObjectPack? _communityObjects;
     private static readonly FacetKey UnconfirmedWork = new(FacetKind.Work, "");
     public IReadOnlyList<string> FrequentKeywords { get; }
 
@@ -172,14 +174,16 @@ public sealed class ClassificationIndex
     }
 
     public ClassificationIndex(IEnumerable<ClassificationInput> inputs, ClassificationRules rules)
-        : this(inputs, rules, visualStyles: null, visualObjects: null) { }
+        : this(inputs, rules, visualStyles: null, visualObjects: null, communityObjects: null) { }
 
     internal ClassificationIndex(
         IEnumerable<ClassificationInput> inputs,
         ClassificationRules rules,
         IReadOnlyDictionary<string, Services.VisualStyleEntry>? visualStyles,
-        IReadOnlyDictionary<string, Services.VisualObjectEntry>? visualObjects = null)
+        IReadOnlyDictionary<string, Services.VisualObjectEntry>? visualObjects = null,
+        Services.CommunityObjectPack? communityObjects = null)
     {
+        _communityObjects = communityObjects;
         var works = (rules.Works ?? []).Select(work => (
             Rule: work,
             Key: new FacetKey(FacetKind.Work, work.Id),
@@ -369,15 +373,19 @@ public sealed class ClassificationIndex
                 AddVisualStyleTags(visual, Add);
             }
 
-            if (visualObjects is { Count: > 0 }
-                && Services.VisualStyleIndex.KeyOf(input.WorkshopId, input.Key) is { } objKey
-                && visualObjects.TryGetValue(objKey, out var visualObj))
+            if (visualObjects is { Count: > 0 } || communityObjects is { Count: > 0 })
             {
-                AddVisualObjectTags(visualObj, Add);
+                string? objKey = visualObjects is { Count: > 0 }
+                    ? Services.VisualStyleIndex.KeyOf(input.WorkshopId, input.Key)
+                    : null;
+                var resolvedObj = Services.CommunityObjectPack.ResolveEffective(
+                    input.WorkshopId, objKey, visualObjects, communityObjects, out bool objFromCommunity);
+                if (resolvedObj is not null)
+                    AddVisualObjectTags(resolvedObj, objFromCommunity, Add);
             }
 
             var tagArray = tagBuf.ToArray();
-            _entries[input.Key] = new Entry(input.Title, input.Alias, title, alias, tagArray, BuildTagBundle(tagArray));
+            _entries[input.Key] = new Entry(input.WorkshopId, input.Title, input.Alias, title, alias, tagArray, BuildTagBundle(tagArray));
         }
 
         FrequentKeywords = TitleKeywords.Collect(_entries.Values.Select(entry => entry.Title));
@@ -516,10 +524,27 @@ public sealed class ClassificationIndex
     internal void UpdateVisualObjectTags(string key, Services.VisualObjectEntry? visualObj, WallpaperTagOverrides? edits = null)
     {
         if (!_entries.TryGetValue(key, out var entry)) return;
-        var replacements = new List<ClassificationTag>(5);
-        if (visualObj is not null)
+        Services.VisualObjectEntry? effectiveObj;
+        bool fromCommunity = false;
+        if (visualObj is { Locked: true })
         {
-            AddVisualObjectTags(visualObj, (kind, id, name, evidence, aliases, nameInWork) =>
+            effectiveObj = visualObj;
+        }
+        else if (_communityObjects is { Count: > 0 }
+            && _communityObjects.TryGetEntry(entry.WorkshopId, out var communityObj))
+        {
+            effectiveObj = communityObj;
+            fromCommunity = true;
+        }
+        else
+        {
+            effectiveObj = visualObj;
+        }
+
+        var replacements = new List<ClassificationTag>(5);
+        if (effectiveObj is not null)
+        {
+            AddVisualObjectTags(effectiveObj, fromCommunity, (kind, id, name, evidence, aliases, nameInWork) =>
             {
                 var facetKey = new FacetKey(kind, id);
                 var tag = new ClassificationTag(facetKey, name, evidence, aliases, nameInWork);
@@ -882,9 +907,10 @@ public sealed class ClassificationIndex
 
     private static void AddVisualObjectTags(
         Services.VisualObjectEntry visualObj,
+        bool fromCommunity,
         Action<FacetKind, string, string, string, string[]?, string?> add)
     {
-        const string objectEvidence = "本地视觉物体识别";
+        string objectEvidence = fromCommunity ? Services.UiText.Get("社区分类库") : "本地视觉物体识别";
         for (int i = 0; i < visualObj.ObjectIds.Length; i++)
         {
             if (Services.ObjectElementTaxonomy.TryGet(visualObj.ObjectIds[i], out var def))

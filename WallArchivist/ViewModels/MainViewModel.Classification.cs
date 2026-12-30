@@ -562,7 +562,8 @@ public partial class MainViewModel
         var snapshot = wallpapers.Select(wallpaper => IndexInput(wallpaper, cache)).ToArray();
         var visualSnapshot = _visualStyleIndex.Count > 0 ? _visualStyleIndex.Snapshot() : null;
         var visualObjectSnapshot = _visualObjectIndex.Count > 0 ? _visualObjectIndex.Snapshot() : null;
-        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules, visualSnapshot, visualObjectSnapshot));
+        var communityObjects = _communityState.Enabled ? CommunityObjectPack.Shared : null;
+        var index = await Task.Run(() => new ClassificationIndex(snapshot, effectiveRules, visualSnapshot, visualObjectSnapshot, communityObjects));
         if (savePersonalRules is not null)
         {
             _classificationRevision = await Task.Run(() => _classificationStore.SaveRules(savePersonalRules));
@@ -661,6 +662,7 @@ public partial class MainViewModel
         HashSet<string>? overrideKeys = null;
         IReadOnlyDictionary<string, VisualStyleEntry>? visualStyles = null;
         IReadOnlyDictionary<string, VisualObjectEntry>? visualObjects = null;
+        CommunityObjectPack? communityObjects = null;
 
         if (hasClassificationOrSearch)
         {
@@ -686,6 +688,9 @@ public partial class MainViewModel
                 : null;
             visualObjects = query.UsesVisualObject && _visualObjectIndex.Count > 0
                 ? _visualObjectIndex.Snapshot()
+                : null;
+            communityObjects = query.UsesVisualObject && _communityState.Enabled
+                ? CommunityObjectPack.Shared
                 : null;
         }
 
@@ -733,8 +738,12 @@ public partial class MainViewModel
                 if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
                     visualStyles.TryGetValue(visualKey, out visualEntry);
                 VisualObjectEntry? visualObjectEntry = null;
-                if (visualObjects is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualObjKey)
-                    visualObjects.TryGetValue(visualObjKey, out visualObjectEntry);
+                if (visualObjects is not null || communityObjects is not null)
+                {
+                    string? visualObjKey = visualObjects is not null ? VisualStyleIndex.KeyOf(wallpaper) : null;
+                    visualObjectEntry = CommunityObjectPack.ResolveEffective(
+                        wallpaper.WorkshopId, visualObjKey, visualObjects, communityObjects, out _);
+                }
 
                 if (index is not null && wallpaper.ProjectJsonPath is { } path)
                 {

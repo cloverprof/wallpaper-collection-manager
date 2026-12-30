@@ -33,7 +33,8 @@ internal static class VisualObjectScanner
 
     internal static (int TotalWithPreview, int AlreadyIndexed, int PendingCount) CountScanStatus(
         IReadOnlyList<VisualVibeCandidate> candidates,
-        VisualObjectIndex index)
+        VisualObjectIndex index,
+        CommunityObjectPack? communityObjects = null)
     {
         int totalWithPreview = candidates.Count;
         int alreadyIndexed = 0;
@@ -41,6 +42,11 @@ internal static class VisualObjectScanner
         for (int i = 0; i < candidates.Count; i++)
         {
             var c = candidates[i];
+            if (communityObjects is { Count: > 0 } && communityObjects.Contains(c.IdentityKey))
+            {
+                alreadyIndexed++;
+                continue;
+            }
             var stamp = DesktopWallpaperResolver.ReadFileStamp(c.PreviewPath);
             if (stamp.Exists && index.IsUpToDate(c.IdentityKey, stamp.WriteTicks, stamp.Length))
                 alreadyIndexed++;
@@ -55,7 +61,8 @@ internal static class VisualObjectScanner
         LocalObjectClassifier classifier,
         bool forceRescan = false,
         IProgress<VisualObjectScanProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CommunityObjectPack? communityObjects = null)
     {
         var sw = Stopwatch.StartNew();
 
@@ -93,7 +100,9 @@ internal static class VisualObjectScanner
                 continue;
             }
 
-            if (!forceRescan && index.IsUpToDate(candidate.IdentityKey, stamp.WriteTicks, stamp.Length))
+            if (!forceRescan
+                && ((communityObjects is { Count: > 0 } && communityObjects.Contains(candidate.IdentityKey))
+                    || index.IsUpToDate(candidate.IdentityKey, stamp.WriteTicks, stamp.Length)))
             {
                 completed++;
                 skippedUpToDate++;

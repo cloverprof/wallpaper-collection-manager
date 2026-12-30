@@ -37,7 +37,8 @@ public partial class MainViewModel
     internal Task<(int TotalWithPreview, int AlreadyIndexed, int PendingCount)> CountVisualObjectStatusAsync()
     {
         var candidates = CollectVisualVibeCandidates();
-        return Task.Run(() => VisualObjectScanner.CountScanStatus(candidates, _visualObjectIndex));
+        var communityObjects = _communityState.Enabled ? CommunityObjectPack.Shared : null;
+        return Task.Run(() => VisualObjectScanner.CountScanStatus(candidates, _visualObjectIndex, communityObjects));
     }
 
     internal async Task<VisualObjectScanReport> ScanVisualObjectsAsync(
@@ -46,6 +47,7 @@ public partial class MainViewModel
         CancellationToken cancellationToken)
     {
         var candidates = CollectVisualVibeCandidates();
+        var communityObjects = _communityState.Enabled ? CommunityObjectPack.Shared : null;
 
         var report = await Task.Run(() => VisualObjectScanner.ScanWithWicAsync(
             candidates,
@@ -53,7 +55,8 @@ public partial class MainViewModel
             LocalObjectClassifier.Shared,
             forceRescan,
             progress,
-            cancellationToken), cancellationToken);
+            cancellationToken,
+            communityObjects), cancellationToken);
 
         if (report.ScannedCount > 0 || forceRescan)
         {
