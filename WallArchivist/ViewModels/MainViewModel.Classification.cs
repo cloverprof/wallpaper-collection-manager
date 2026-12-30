@@ -737,13 +737,6 @@ public partial class MainViewModel
                 VisualStyleEntry? visualEntry = null;
                 if (visualStyles is not null && VisualStyleIndex.KeyOf(wallpaper) is { } visualKey)
                     visualStyles.TryGetValue(visualKey, out visualEntry);
-                VisualObjectEntry? visualObjectEntry = null;
-                if (visualObjects is not null || communityObjects is not null)
-                {
-                    string? visualObjKey = visualObjects is not null ? VisualStyleIndex.KeyOf(wallpaper) : null;
-                    visualObjectEntry = CommunityObjectPack.ResolveEffective(
-                        wallpaper.WorkshopId, visualObjKey, visualObjects, communityObjects, out _);
-                }
 
                 if (index is not null && wallpaper.ProjectJsonPath is { } path)
                 {
@@ -771,8 +764,7 @@ public partial class MainViewModel
                             needDiskSize ? DiskSizeOf(wallpaper) : 0L,
                             hasCache,
                             hasOverride,
-                            visualEntry,
-                            visualObjectEntry);
+                            visualEntry);
                         if (!query.Matches(ctx)) continue;
                     }
                 }
@@ -781,6 +773,13 @@ public partial class MainViewModel
                     if (missingCharacter || indexedFilters.Length > 0 || preferences.Length > 0) continue;
                     if (!query.IsEmpty)
                     {
+                        VisualObjectEntry? visualObjectEntry = null;
+                        if (visualObjects is not null || communityObjects is not null)
+                        {
+                            string? visualObjKey = visualObjects is not null ? VisualStyleIndex.KeyOf(wallpaper) : null;
+                            visualObjectEntry = CommunityObjectPack.ResolveEffective(
+                                wallpaper.WorkshopId, visualObjKey, visualObjects, communityObjects, out _);
+                        }
                         IReadOnlyList<string> prefs = emptyPrefs;
                         if (needPreferences)
                         {

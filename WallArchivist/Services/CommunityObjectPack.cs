@@ -53,17 +53,6 @@ internal sealed class CommunityObjectPack
         return false;
     }
 
-    internal bool TryGetObjectIds(string? workshopIdOrIdentityKey, out string[] objectIds)
-    {
-        if (TryGetEntry(workshopIdOrIdentityKey, out var entry))
-        {
-            objectIds = entry.ObjectIds;
-            return true;
-        }
-        objectIds = [];
-        return false;
-    }
-
     /// <summary>
     /// Resolves the effective automatic <see cref="VisualObjectEntry"/> for a wallpaper before
     /// <see cref="WallpaperTagOverrides"/> (Manual Override) is applied on top:
@@ -111,7 +100,9 @@ internal sealed class CommunityObjectPack
         if (span.Length == 0 || span.Length > 20) return false;
         if (!ulong.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out ulong parsed) || parsed == 0)
             return false;
-        numericId = parsed.ToString(CultureInfo.InvariantCulture);
+        numericId = span.Length == raw.Length && span[0] != '0'
+            ? raw
+            : parsed.ToString(CultureInfo.InvariantCulture);
         return true;
     }
 

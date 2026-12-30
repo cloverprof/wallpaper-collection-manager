@@ -182,7 +182,35 @@ $communityRulesHash = (Get-FileHash -Path $communityRulesPath -Algorithm SHA256)
 if ($publishedRulesHash -ne $communityRulesHash) {
     throw "Payload validation failed: Assets\ClassificationRules.json SHA-256 ($publishedRulesHash) does not match community\community-classification.json ($communityRulesHash)."
 }
-Write-Host "[WallArchivist] Payload checks passed (Debugger.IsSupported=false, DirectML trimmed, 6 model files, 16 theme PNGs, ClassificationRules SHA-256 verified)." -ForegroundColor Green
+
+$publishedObjectPackPath = Join-Path $StagingDir "Assets\CommunityObjectPack.json"
+$repoObjectPackPath = Join-Path $RepoRoot "WallArchivist\Assets\CommunityObjectPack.json"
+if (-not (Test-Path $publishedObjectPackPath)) {
+    throw "Payload validation failed: missing Assets\CommunityObjectPack.json at $publishedObjectPackPath"
+}
+if ((Get-Item -Path $publishedObjectPackPath).Length -le 0) {
+    throw "Payload validation failed: Assets\CommunityObjectPack.json is empty at $publishedObjectPackPath"
+}
+try {
+    $objectPackJson = Get-Content -Path $publishedObjectPackPath -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+catch {
+    throw "Payload validation failed: Assets\CommunityObjectPack.json is not valid JSON ($publishedObjectPackPath): $($_.Exception.Message)"
+}
+$objectPackFormatProp = if ($null -ne $objectPackJson) { $objectPackJson.PSObject.Properties["format"] } else { $null }
+$objectPackItemsProp = if ($null -ne $objectPackJson) { $objectPackJson.PSObject.Properties["items"] } else { $null }
+if (-not $objectPackFormatProp -or $objectPackFormatProp.Value -ne "wallarchivist-community-objects-v1" -or -not $objectPackItemsProp -or $null -eq $objectPackItemsProp.Value -or @($objectPackItemsProp.Value.PSObject.Properties).Count -eq 0) {
+    throw "Payload validation failed: Assets\CommunityObjectPack.json must contain format 'wallarchivist-community-objects-v1' and a non-empty 'items' object."
+}
+if (-not (Test-Path $repoObjectPackPath)) {
+    throw "Payload validation failed: missing reference WallArchivist\Assets\CommunityObjectPack.json at $repoObjectPackPath"
+}
+$publishedObjectPackHash = (Get-FileHash -Path $publishedObjectPackPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$repoObjectPackHash = (Get-FileHash -Path $repoObjectPackPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($publishedObjectPackHash -ne $repoObjectPackHash) {
+    throw "Payload validation failed: Assets\CommunityObjectPack.json SHA-256 ($publishedObjectPackHash) does not match WallArchivist\Assets\CommunityObjectPack.json ($repoObjectPackHash)."
+}
+Write-Host "[WallArchivist] Payload checks passed (Debugger.IsSupported=false, DirectML trimmed, 6 model files, 16 theme PNGs, ClassificationRules & CommunityObjectPack SHA-256 verified)." -ForegroundColor Green
 
 # 5. Preserve / bundle wall_glass.dll if present
 $wallGlassCandidates = @()
