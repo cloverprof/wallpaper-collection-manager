@@ -42,13 +42,24 @@ internal static class H6RemainingUiP2Checks
             "H6-B Workshop Visuals: Zero static SolidColorBrush/DependencyObject fields; owned brushes updated in-place in UpdateOptics");
 
         // 2. WorkshopBrowserWindow.Queue.cs uses MetricFormat.Size and removes WallpaperDiskSize.FormatCompact.
+        string formatQueueSizeBody = CheckTestHelpers.ExtractMethodBody(queueSrc, "private static string FormatQueueSize(");
         check(queueSrc.Contains("MetricFormat.Size(", StringComparison.Ordinal)
-            && !queueSrc.Contains("WallpaperDiskSize.FormatCompact", StringComparison.Ordinal),
+            && !queueSrc.Contains("WallpaperDiskSize.FormatCompact", StringComparison.Ordinal)
+            && formatQueueSizeBody.Contains("MetricFormat.Size(bytes)", StringComparison.Ordinal)
+            && formatQueueSizeBody.Contains("size.HasValue ? size.FullText : \"0.0 MB\"", StringComparison.Ordinal),
             "H6-B Workshop Queue: Disk-space display unified on MetricFormat.Size (zero WallpaperDiskSize.FormatCompact)");
 
+        var zeroBytes = MetricFormat.Size(0L);
+        var negativeBytes = MetricFormat.Size(-4096L);
         var sevenMb = MetricFormat.Size(7L * 1024 * 1024);
-        check(sevenMb.HasValue && sevenMb.FullText == "7.0 MB",
-            $"H6-B Workshop Queue: MetricFormat.Size renders 7 MiB as '7.0 MB' (got '{sevenMb.FullText}')");
+        var oneGb = MetricFormat.Size(1024L * 1024 * 1024);
+        var oneHalfGb = MetricFormat.Size(1536L * 1024 * 1024);
+        check(!zeroBytes.HasValue
+            && !negativeBytes.HasValue
+            && sevenMb.HasValue && sevenMb.FullText == "7.0 MB"
+            && oneGb.HasValue && oneGb.FullText == "1.00 GB"
+            && oneHalfGb.HasValue && oneHalfGb.FullText == "1.50 GB",
+            $"H6-B Workshop Queue: MetricFormat.Size boundary cases (0/neg empty, 7 MiB='{sevenMb.FullText}', 1 GiB='{oneGb.FullText}', 1.5 GiB='{oneHalfGb.FullText}')");
     }
 
     private static void CheckBilibiliA11yPluralHeightAndLightContrast(string viewsDir, Action<bool, string> check)
@@ -71,13 +82,23 @@ internal static class H6RemainingUiP2Checks
         string zhPlural = BilibiliCompareViewModel.FormatAlternativeVersionsLink(4, isOwned: false, englishOverride: false);
         string ownedEmpty = BilibiliCompareViewModel.FormatAlternativeVersionsLink(2, isOwned: true, englishOverride: true);
         string singleEmpty = BilibiliCompareViewModel.FormatAlternativeVersionsLink(1, isOwned: false, englishOverride: true);
+        string defaultSingular = BilibiliCompareViewModel.FormatAlternativeVersionsLink(2, isOwned: false, englishOverride: null);
+        string defaultPlural = BilibiliCompareViewModel.FormatAlternativeVersionsLink(3, isOwned: false, englishOverride: null);
+        string defaultOwnedEmpty = BilibiliCompareViewModel.FormatAlternativeVersionsLink(2, isOwned: true, englishOverride: null);
+        string defaultSingleEmpty = BilibiliCompareViewModel.FormatAlternativeVersionsLink(1, isOwned: false, englishOverride: null);
+        string expectedDefaultSingular = UiText.IsEnglish ? "1 other version ▾" : "另有 1 个版本 ▾";
+        string expectedDefaultPlural = UiText.IsEnglish ? "2 other versions ▾" : "另有 2 个版本 ▾";
         check(enSingular == "1 other version ▾"
             && enPlural == "2 other versions ▾"
             && zhSingular == "另有 1 个版本 ▾"
             && zhPlural == "另有 3 个版本 ▾"
             && ownedEmpty == ""
-            && singleEmpty == "",
-            $"H6-B Bilibili plural: EN singular='{enSingular}', EN plural='{enPlural}', ZH singular='{zhSingular}', ZH plural='{zhPlural}'");
+            && singleEmpty == ""
+            && defaultSingular == expectedDefaultSingular
+            && defaultPlural == expectedDefaultPlural
+            && defaultOwnedEmpty == ""
+            && defaultSingleEmpty == "",
+            $"H6-B Bilibili plural: EN singular='{enSingular}', EN plural='{enPlural}', ZH singular='{zhSingular}', ZH plural='{zhPlural}', default(null)='{defaultSingular}'/'{defaultPlural}'");
 
         // 3. Zero off-grid Height="34" in BilibiliHarvestWindow.xaml.
         check(!xamlSrc.Contains("Height=\"34\"", StringComparison.Ordinal),
@@ -97,6 +118,11 @@ internal static class H6RemainingUiP2Checks
         string actionsCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.TagOrganizer.Actions.cs"));
 
         // 1. Inline empty-state ObjectElement scan CTA (zero stacked chrome bars, uses GlassPrimaryButtonStyle / GlassCompactButtonStyle).
+        string scanBtnBody = CheckTestHelpers.ExtractMethodBody(actionsCs, "private Button CreateOrganizerObjectScanButton()");
+        string scanRunBody = CheckTestHelpers.ExtractMethodBody(actionsCs, "private async Task RunOrganizerObjectElementScanAsync()");
+        int awaitIdx = scanRunBody.IndexOf("await OpenVisualObjectScanDialogAsync();", StringComparison.Ordinal);
+        string beforeAwait = awaitIdx >= 0 ? scanRunBody[..awaitIdx] : "";
+        string afterAwait = awaitIdx >= 0 ? scanRunBody[awaitIdx..] : "";
         check(actionsCs.Contains("TagOrganizerDimension.ObjectElement", StringComparison.Ordinal)
             && actionsCs.Contains("CreateOrganizerObjectScanButton()", StringComparison.Ordinal)
             && actionsCs.Contains("OpenVisualObjectScanDialogAsync()", StringComparison.Ordinal)
@@ -105,12 +131,28 @@ internal static class H6RemainingUiP2Checks
             && actionsCs.Contains("UiText.Get(\"识别物体/元素\")", StringComparison.Ordinal),
             "H6-B TagOrganizer: Inline empty-state ObjectElement scan CTA wired via GlassPrimary/Compact button style");
 
+        // 1b. Lifecycle guards before & after await + try/catch on async void click lambda.
+        bool hasLifecycleGuard(string segment) =>
+            segment.Contains("!CanTouchUi", StringComparison.Ordinal)
+            && segment.Contains("!IsLoaded", StringComparison.Ordinal)
+            && segment.Contains("App.Current.IsExiting", StringComparison.Ordinal)
+            && segment.Contains("XamlRoot is null", StringComparison.Ordinal);
+        check(awaitIdx >= 0
+            && hasLifecycleGuard(beforeAwait)
+            && hasLifecycleGuard(afterAwait)
+            && afterAwait.Contains("if (_tagOrganizer.IsActive)", StringComparison.Ordinal)
+            && scanBtnBody.Contains("try", StringComparison.Ordinal)
+            && scanBtnBody.Contains("COMException", StringComparison.Ordinal)
+            && scanBtnBody.Contains("ObjectDisposedException", StringComparison.Ordinal)
+            && scanBtnBody.Contains("catch (Exception ex)", StringComparison.Ordinal),
+            "H6-B TagOrganizer: RunOrganizerObjectElementScanAsync guards before/after await and click lambda wraps async void in try/catch");
+
         // 2. Narrow-width breakpoint tuned above 720 DIP for 7 dimensions (ZH + EN).
         check(TagOrganizerLayout.CollapseDimensionsBreakpoint >= 840.0
-            && TagOrganizerLayout.CollapseDimensionsBreakpointEnglish >= 980.0
+            && TagOrganizerLayout.CollapseDimensionsBreakpointEnglish >= 1080.0
             && TagOrganizerLayout.ShouldCollapseDimensions(800.0, isEnglish: false)
             && !TagOrganizerLayout.ShouldCollapseDimensions(TagOrganizerLayout.CollapseDimensionsBreakpoint, isEnglish: false)
-            && TagOrganizerLayout.ShouldCollapseDimensions(960.0, isEnglish: true)
+            && TagOrganizerLayout.ShouldCollapseDimensions(1079.0, isEnglish: true)
             && !TagOrganizerLayout.ShouldCollapseDimensions(TagOrganizerLayout.CollapseDimensionsBreakpointEnglish, isEnglish: true)
             && actionsCs.Contains("TagOrganizerLayout.ShouldCollapseDimensions(width, UiText.IsEnglish)", StringComparison.Ordinal),
             $"H6-B TagOrganizer breakpoint: Tuned for 7 dimensions (ZH={TagOrganizerLayout.CollapseDimensionsBreakpoint}, EN={TagOrganizerLayout.CollapseDimensionsBreakpointEnglish})");

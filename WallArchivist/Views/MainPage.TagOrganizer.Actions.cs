@@ -344,14 +344,42 @@ public sealed partial class MainPage
         };
         ToolTipService.SetToolTip(btn, tip);
         AutomationProperties.SetName(btn, label);
-        btn.Click += async (_, _) => await RunOrganizerObjectElementScanAsync();
+        btn.Click += async (_, _) =>
+        {
+            try
+            {
+                await RunOrganizerObjectElementScanAsync();
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Organizer object scan skipped during teardown: 0x{ex.HResult:X8} {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Organizer object scan failed: {ex}");
+                if (CanTouchUi && IsLoaded && !App.Current.IsExiting && XamlRoot is not null)
+                {
+                    try
+                    {
+                        ShowClassificationNotice(UiText.Format($"物体与元素识别失败。{FormatLocalVisionErrorDetail(ex)}"));
+                    }
+                    catch (Exception notifyEx) when (notifyEx is System.Runtime.InteropServices.COMException or ObjectDisposedException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Organizer object scan notice skipped: 0x{notifyEx.HResult:X8} {notifyEx.Message}");
+                    }
+                }
+            }
+        };
         return btn;
     }
 
     private async Task RunOrganizerObjectElementScanAsync()
     {
-        if (_runningLocalVision || _organizerOperationRunning) return;
+        if (_runningLocalVision || _organizerOperationRunning || !CanTouchUi || !IsLoaded || App.Current.IsExiting || XamlRoot is null)
+            return;
         await OpenVisualObjectScanDialogAsync();
+        if (!CanTouchUi || !IsLoaded || App.Current.IsExiting || XamlRoot is null)
+            return;
         if (_tagOrganizer.IsActive)
         {
             RefreshTagOrganizerBar();

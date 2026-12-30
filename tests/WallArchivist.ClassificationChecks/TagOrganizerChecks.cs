@@ -187,9 +187,9 @@ internal static class TagOrganizerChecks
         check(TagOrganizerLayout.ShouldCollapseDimensions(859)
             && !TagOrganizerLayout.ShouldCollapseDimensions(860)
             && !TagOrganizerLayout.ShouldCollapseDimensions(0)
-            && TagOrganizerLayout.ShouldCollapseDimensions(1019, isEnglish: true)
-            && !TagOrganizerLayout.ShouldCollapseDimensions(1020, isEnglish: true),
-            "Dimensions collapse into dropdown strictly below 860 DIP (ZH) / 1020 DIP (EN) for 7 dimensions");
+            && TagOrganizerLayout.ShouldCollapseDimensions(1079, isEnglish: true)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(1080, isEnglish: true),
+            "Dimensions collapse into dropdown strictly below 860 DIP (ZH) / 1080 DIP (EN) for 7 dimensions");
         check(TagOrganizerLayout.ShouldHideStatusText(559)
             && !TagOrganizerLayout.ShouldHideStatusText(560)
             && !TagOrganizerLayout.ShouldHideStatusText(0),

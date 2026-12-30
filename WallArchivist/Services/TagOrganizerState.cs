@@ -166,7 +166,7 @@ internal static class TagOrganizerLayout
 {
     // Tuned for 7 dimensions (with ObjectElement) so every dimension tab + right controls remain unclipped.
     internal const double CollapseDimensionsBreakpoint = 860.0;
-    internal const double CollapseDimensionsBreakpointEnglish = 1020.0;
+    internal const double CollapseDimensionsBreakpointEnglish = 1080.0;
     internal const double HideStatusTextBreakpoint = 560.0;
 
     internal static bool ShouldCollapseDimensions(double width, bool isEnglish = false) =>
