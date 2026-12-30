@@ -16,7 +16,7 @@
 
 <br />
 
-![WallArchivist v1.3.0: Open-source Wallpaper Engine workbench with Search v2 cross-language Workshop browser, 1:1 liquid-glass gallery, Bilibili V3 import, and Desktop GPU Atmosphere FX](media/v10-hero-concept-en.png)
+![WallArchivist v1.4.0: Open-source Wallpaper Engine workbench with Search v2 cross-language Workshop browser, 1:1 liquid-glass gallery, Bilibili V3 import, and Desktop GPU Atmosphere FX](media/v10-hero-concept-en.png)
 
 </div>
 
@@ -26,7 +26,7 @@ Once a Steam Workshop library grows to hundreds or thousands of Wallpaper Engine
 
 It brings everyday wallpaper curation into one lightweight glass workspace:
 
-- **13-Facet Organization & Search v2**: Composable 13-facet folders, 1,827 out-of-the-box community rules, local ONNX visual filtering, and Search v2 multi-keyword queries with automatic CN/EN/JP/Romaji alias expansion.
+- **14-Facet Organization & Search v2**: Composable 14-facet folders (including 14-class offline Object Element detection), 2,195 out-of-the-box community rules + 1,720 object annotations, local ONNX visual filtering, and Search v2 multi-keyword queries with automatic CN/EN/JP/Romaji alias expansion.
 - **Discovery & Batch Import**: Built-in 3-channel Steam Workshop browser, Bilibili Watch-Later & Favorites concurrent importer, and `Ctrl+V` offline OCR screenshot batch search.
 - **Framing Studio & Desktop GPU FX**: 4-tab liquid-glass tuning studio paired with a native D3D11 desktop atmosphere filter engine (0% steady-state GPU on static filters).
 - **4K Export, Stats & Vault**: 4-type HD composite export, zero-dependency pure C# PKG/TEX unpacker, dual-clock usage stats, library health checks, and a 3-layer personal data vault.
@@ -37,8 +37,8 @@ It brings everyday wallpaper curation into one lightweight glass workspace:
 
 | Package | Filename | Highlights |
 | --- | --- | --- |
-| **Standard Installer (Recommended)** | `WallArchivist-Setup-1.3.0-win-x64.exe` | Built with Inno Setup 6. Installs per-user with **no UAC elevation required**; upgrades and uninstalls preserve personal profiles and automatic backups. |
-| **Portable Archive** | `WallArchivist-1.3.0-win-x64.zip` | Extract to any writable folder and run `WallArchivist.exe`; supports `--windowed`, `--fullscreen`, `--tray-start`, and `--profile "<dir>"`. |
+| **Standard Installer (Recommended)** | `WallArchivist-Setup-1.4.0-win-x64.exe` | Built with Inno Setup 6. Installs per-user with **no UAC elevation required**; upgrades and uninstalls preserve personal profiles and automatic backups. |
+| **Portable Archive** | `WallArchivist-1.4.0-win-x64.zip` | Extract to any writable folder and run `WallArchivist.exe`; supports `--windowed`, `--fullscreen`, `--tray-start`, and `--profile "<dir>"`. |
 
 - **GitHub Releases (Primary)**: [Latest Release](https://github.com/cloverprof/wallpaper-collection-manager/releases/latest)
 - **Quark Cloud Drive Mirror (No extract code)**: [https://pan.quark.cn/s/12e0425b6c56](https://pan.quark.cn/s/12e0425b6c56)
@@ -48,41 +48,42 @@ Fresh installs launch with a curated liquid-glass preset and desktop wallpaper s
 
 ## Companion Overview
 
-| Capability | Stock Wallpaper Engine | WallArchivist v1.3.0 |
+| Capability | Stock Wallpaper Engine | WallArchivist v1.4.0 |
 | --- | --- | --- |
-| **Organization & Cross-Language Search** | Workshop titles and manual folders | **13 composable facets** + Search v2 multi-keyword & CN/EN/JP/Romaji alias recall, 1,827 community rules, scoped multi-pin & 4-tier local ratings |
-| **Workshop Browsing** | Paginated browsing inside Steam | **Built-in 3-channel Workshop browser** with cross-language search, tri-state include/exclude tags, hover 1-click subscribe & 380 DIP queue popover |
+| **Organization & Cross-Language Search** | Workshop titles and manual folders | **14 composable facets** + Search v2 multi-keyword & CN/EN/JP/Romaji alias recall, 2,195 community rules + 1,720 object annotations, scoped multi-pin & 4-tier local ratings |
+| **Workshop Browsing** | Paginated browsing inside Steam | **Built-in 3-channel Workshop browser** with cross-language search, tri-state include/exclude tags, hover 1-click subscribe, hidden-in-library counts & 380 DIP queue popover |
 | **Framing & Desktop FX** | Per-wallpaper native properties | **4-tab glass Studio V2** with 3.5px precision scrubbers, 25 annotated LUTs & zero-dependency D3D11 desktop GPU FX (0% static GPU) |
 | **External Discovery & Import** | Manual link-by-link subscribing | **Bilibili V3 concurrent importer** (checkpoint resume, cover diff, compilation grids) + `Ctrl+V` offline OCR screenshot batch search |
-| **Offline Visual Filtering** | Metadata and manual tags | **5 bundled local visual assets** (~36.7 MB) for color tone, brightness, complexity & style, auto-unloading after 18s idle |
+| **Offline Visual Filtering** | Metadata and manual tags | **6 bundled local visual assets** (~35.0 MB, incl. `TinyCLIP-ViT-8M`) for color tone, brightness, complexity, style & 14-class objects, auto-unloading after 18s idle |
 | **HD Export & Unpacking** | Desktop rendering; unpacking via RePKG | **Image / Video / Scene / Web 4K export** + zero-dependency pure C# PKG/TEX unpacker |
-| **Stats, Health & Vault** | Basic list and playlists | **Dual-clock stats + fast parallel health checks**, similar-wallpaper dedup, dual-tab playlists & 38-file 3-layer vault |
+| **Stats, Health & Vault** | Basic list and playlists | **Dual-clock stats + fast parallel health checks**, similar-wallpaper dedup, dual-tab playlists & 39-file 3-layer vault |
 | **Privacy & Footprint** | Standard desktop playback | **100% local & offline by default**, DPAPI credentials, 6 reused secondary windows; W9 soak **7/7 green** (`16.65 MB` cold, `-5.5` handles/rnd, `0` crashes) |
 
 ## Core Features
 
-### 1. 13-Facet Classification, Search v2 & Tag Organizer
+### 1. 14-Facet Classification, Search v2 & Tag Organizer
 
-- **13 Composable Classification Facets**: A two-column no-scrollbar picker pairs **9 semantic facets** (Work, Character, Workshop Author, Type, Scenery, Workshop Tag, Favorites, Title Keyword, Custom Tag) with **4 offline visual facets** (Color Tone, Brightness, Complexity, Style & Scale). Stack facets in any order with single-child flattening and zero file duplication.
+- **14 Composable Classification Facets**: A two-column no-scrollbar picker pairs **9 semantic facets** (Work, Character, Workshop Author, Type, Scenery, Workshop Tag, Favorites, Title Keyword, Custom Tag) with **5 offline visual facets** (Color Tone, Brightness, Complexity, Style & Scale, Object Elements). Stack facets in any order with single-child flattening and zero file duplication.
 - **Search v2 Multi-Keyword & Cross-Language Recall**: Works across both the **built-in Workshop browser** and your **local library**. Supports space-separated `AND`, `OR` (`|`), `"exact phrases"`, and `-exclude` filters. A bundled `258 KB` compressed offline alias pack covers `1,800` works and `6,500` characters (zero-allocation local span matching), expanding CN/EN/JP/Romaji variants automatically alongside the Workshop's persistent **Auto-search aliases** toggle and alias suggestion strip.
-- **Bundled Community Catalog (`v2026.12.25.2`)**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) under strict priority layering (**Manual Edits > Personal Rules > Community Catalog**), upgrade-only online updates, and desensitized contribution packs. The 7 generic `topic-*` folders can be hidden or shown in **By Work** without affecting search:
+- **Bundled Community Catalog (`v2026.12.30.8`)**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) plus `CommunityObjectPack.json` (1,720 curated 14-class object entries) under strict priority layering (**Manual Edits > Local Index > Community Pack > Offline ONNX**), upgrade-only online updates, and desensitized contribution packs. The 7 generic `topic-*` folders can be hidden or shown in **By Work** without affecting search:
 
-  | Works | Characters | Scenery Themes | Curated Workshop IDs |
-  | :---: | :---: | :---: | :---: |
-  | **179** (incl. 7 `topic-*`) | **988** | **21** | **1,827** |
+  | Works | Characters | Scenery Themes | Curated Workshop IDs | Curated Object Entries |
+  | :---: | :---: | :---: | :---: | :---: |
+  | **179** (incl. 7 `topic-*`) | **988** | **31** | **2,195** | **1,720** (14 classes) |
 
 - **1:1 Full-Cover Cards & 4 Scrim-Free Layouts**: Defaults to `1:1` full-cover cards with customizable aspect ratio (`1:1` / `4:3` / `16:9`), density (`Compact` / `Standard` / `Large`), and 4 scrim-free layouts (**Caption**, **Frosted Overlay**, **Clean Overlay**, **Minimal**). **Clean Overlay** renders crisp white ink with hardware glyph shadows instead of dark bars; folder cover rotation offers 6 matrix patterns and 5 transition speeds, pausing automatically in Low-Memory Mode.
-- **Local ONNX Visual Classification & Face Framing**: Bundles 3 CPU ONNX models and 2 precomputed FP16 embedding banks (~36.7 MB total, zero Python runtime), auto-unloading after **18 seconds** idle:
+- **Local ONNX Visual Classification, 14-Class Object Detection & Face Framing**: Bundles 3 CPU ONNX models (incl. `TinyCLIP-ViT-8M`) and 3 precomputed embedding banks (~35.0 MB total, no `DirectML.dll`, zero Python runtime), auto-unloading after **18 seconds** idle:
   - **Color Tone (12)**: blue, cyan, red, pink, orange, yellow, green, purple, monochrome, ivory, multicolor, unclassified
   - **Brightness (3)**: dark, balanced, bright
   - **Complexity (3)**: minimal, moderate, intricate
   - **Style & Scale (14 + unclassified)**: grand-epic, character-closeup, duo-group, ornate-painterly, anime-fresh, scifi-mecha, chinese-ink, high-fantasy, photorealistic, minimal-abstract, pixel-retro, dark-gothic, urban-city, nature-ecology, unclassified
+  - **Object Elements (14 classes)**: buildings, sky, plants, umbrellas, vehicles, animals, and more, searchable across facets and scannable inline from Tag Organizer
 - **Unified Wallpaper Sets & Scoped Ordered Multi-Pin**: Sidebar flows cleanly from **Pinned (`Ctrl+1..9`) -> nested Manual Sets -> dynamic Smart Sets**. Save active filters as a smart set or freeze a smart set into a manual set with one click. Every view and subfolder supports isolated ordered multi-pinning with a clean pill-free pin glyph.
 - **4-Tier Local Ratings & Public Mode**: Unifies filtering across **Everyone / Mild / NSFW / R-18** (plus Unrated). Press `Ctrl+Shift+G` or use the system tray menu to toggle **Public Mode** (Everyone-only) across the main gallery, playlists, Workshop browser, and Random Pick Deck simultaneously; manual ratings always take precedence and Workshop `Mature` items are never silently downgraded from covers alone.
-- **Dual-Mode Tag Organizer**: Open **Tag organizer** from the left rail to tag across 6 facets (Rating, Style, Work & Character, Scenery, Custom Tags, Wallpaper Sets) in **Multi-select** or **Brush** mode (`1–9` hotkeys). Items modified out of the active filter stay dimmed in place to prevent scroll jumps and share the 20-step `Ctrl+Z` undo stack.
+- **Dual-Mode Tag Organizer**: Open **Tag organizer** from the left rail to tag across 7 facets (Rating, Style, Work & Character, Scenery, Object Elements, Custom Tags, Wallpaper Sets) in **Multi-select** or **Brush** mode (`1–9` hotkeys). Items modified out of the active filter stay dimmed in place to prevent scroll jumps and share the 20-step `Ctrl+Z` undo stack.
 - **Quick Look, Previous Wallpaper & AI Tagging**: Hover any card and press `Space` for a full-ratio liquid-glass Quick Look lightbox, press `Ctrl+Shift+B` to step back to your previous wallpaper, or hand local multimodal AI agents our read-only protocol (see [AI Classification Protocol](AI-Classification.md)).
 
-![WallArchivist v1.3.0 main gallery in dark live liquid glass with 1:1 full-cover cards, integer typography, and left-rail Wallpaper Engine shortcut](media/v10-main-gallery.png)
+![WallArchivist v1.4.0 main gallery in dark live liquid glass with 1:1 full-cover cards, integer typography, and left-rail Wallpaper Engine shortcut](media/v10-main-gallery.png)
 
 <details>
 <summary>Query syntax & keyboard shortcuts reference</summary>
@@ -159,7 +160,7 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
 - **Dual-Clock Usage Statistics**: Keyed permanently by Steam Workshop ID, recording both **Active Screen Time** (auto-pauses on lock or display off) and **Calendar Span** across restarts, with tabular KPI cards and multi-metric leaderboards.
 - **3-Layer Personal Data Vault**:
   - **Local Rolling Auto-Backup**: Keeps `latest.wallarchivist-backup.zip` and 7 daily snapshots under `%LOCALAPPDATA%\WallArchivist\AutoBackup\`.
-  - **Verified Single-File Archive**: Bundles 38 curated personal configs, rules, sets, pins, FX recipes, and preset artwork (excluding caches and DPAPI credentials) with SHA-256 verification, pre-import rollback snapshots, and Smart Merge / Replace modes.
+  - **Verified Single-File Archive**: Bundles 39 curated personal configs, rules, object vision index, sets, pins, FX recipes, and preset artwork (excluding caches and DPAPI credentials) with SHA-256 verification, pre-import rollback snapshots, and Smart Merge / Replace modes.
   - **Cloud Sync Folder Mirror**: Mirrors backups automatically into local OneDrive, Quark, Nutstore, or iCloud Drive folders.
 - **Library Maintenance Suite**: Includes the standalone **Similar Wallpapers Comparison** window (WIC/SIMD fast dedup with resolution/size highlights), integrated **Health & Maintenance** tab inside Usage Stats (parallel scan and safe orphan cleanup), unified dual-tab playlists, and share packs.
 
@@ -194,7 +195,7 @@ See [Classification & Advanced Query Syntax](library-classification.md) for the 
 
 ## Architecture & Privacy Guarantees
 
-- **Offline-First by Default**: Browsing, 13-facet classification, Search v2 local alias expansion, Visual V2 indexing, face framing, Desktop GPU FX, screenshot OCR, and PKG/TEX unpacking run 100% locally; network traffic occurs only on explicit user actions.
+- **Offline-First by Default**: Browsing, 14-facet classification, Search v2 local alias expansion, Visual V2 indexing, face framing, Desktop GPU FX, screenshot OCR, and PKG/TEX unpacking run 100% locally; network traffic occurs only on explicit user actions.
 - **Credential Isolation & Sanitized Diagnostics**: Bilibili session cookies and Steam Web API keys are encrypted via Windows DPAPI (`CurrentUser`) and excluded from backups, contribution packs, and logs. Exported diagnostic reports redact usernames and local profile paths automatically.
 - **Atomic Writes & Zero Workshop Mutation**: Personal JSON stores and diff-only Wallpaper Engine config updates use atomic replacement with `.previous` backups; regular organizing never moves or alters original Workshop files.
 - **7/7 Live Soak & Non-Destructive DComp Reuse**: Uses parallel cold start, streaming JSON parsing, active working-set trimming, 18s ONNX idle unload, 12s audio handle release, and non-destructive `SuspendForHide` DComp/LiveGlass reuse across all 6 heavy secondary windows. Passed **7/7 live soak gates** across 3 full cycles: `16.65 MB` cold WS, `60.63 MB` settled reuse WS, `-2.68 MB/rnd` private memory, **`-5.5 H/rnd`** handles (`Composition 63->63`, zero permanent DComp/Mutant/ALPC/Section growth), `0.55 s` clean exit, and `0` crashes.
