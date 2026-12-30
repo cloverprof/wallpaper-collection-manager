@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Controls;
@@ -141,6 +142,7 @@ internal sealed class WallpaperConfigWindow : Window
             MaxLines = 1,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Typography.SetNumeralAlignment(_collapsedTitleText, FontNumeralAlignment.Tabular);
         Grid.SetColumn(_collapsedTitleText, 1);
         barGrid.Children.Add(_collapsedTitleText);
 

@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
@@ -136,7 +137,8 @@ internal sealed partial class WallpaperConfigPanel
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 248, 113, 113)),
-            Visibility = Visibility.Collapsed
+            Visibility = Visibility.Collapsed,
+            IsTextSelectionEnabled = true
         };
         var body = new StackPanel { Spacing = 8 };
         body.Children.Add(nameBox);
@@ -203,10 +205,19 @@ internal sealed partial class WallpaperConfigPanel
         };
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
 
-        var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed };
+        var feedback = new TextBlock { FontSize = 12, Opacity = 0.85, Visibility = Visibility.Collapsed, IsTextSelectionEnabled = true };
         var copyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
-        var copyJsonBtn = new Button { Content = UiText.Get("复制 JSON"), Height = 30, FontSize = 12 };
+        var compactBtnStyle = TryGetAppStyle("GlassCompactButtonStyle");
+        var copyJsonBtn = new Button
+        {
+            Style = compactBtnStyle,
+            Content = UiText.Get("复制 JSON"),
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 12
+        };
         copyJsonBtn.Click += (_, _) =>
         {
             bool copied = CopyToClipboard(WallpaperPropertySerializer.ExportShareJson(valuesSnapshot));
@@ -215,7 +226,15 @@ internal sealed partial class WallpaperConfigPanel
         };
         copyRow.Children.Add(copyJsonBtn);
 
-        var copyBase64Btn = new Button { Content = UiText.Get("复制 Base64"), Height = 30, FontSize = 12 };
+        var copyBase64Btn = new Button
+        {
+            Style = compactBtnStyle,
+            Content = UiText.Get("复制 Base64"),
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 12
+        };
         copyBase64Btn.Click += (_, _) =>
         {
             bool copied = CopyToClipboard(WallpaperPropertySerializer.ExportShareBase64(valuesSnapshot));
@@ -224,7 +243,15 @@ internal sealed partial class WallpaperConfigPanel
         };
         copyRow.Children.Add(copyBase64Btn);
 
-        var pasteBtn = new Button { Content = UiText.Get("从剪贴板粘贴"), Height = 30, FontSize = 12 };
+        var pasteBtn = new Button
+        {
+            Style = compactBtnStyle,
+            Content = UiText.Get("从剪贴板粘贴"),
+            Height = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 12
+        };
         pasteBtn.Click += async (_, _) => await SafeRunAsync(async () =>
         {
             try
@@ -513,14 +540,17 @@ internal sealed partial class WallpaperConfigPanel
         {
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            IsTextSelectionEnabled = true
         };
+        Typography.SetNumeralAlignment(previewText, FontNumeralAlignment.Tabular);
         var backupNotice = new TextBlock
         {
             Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。"),
             FontSize = 12,
             Opacity = 0.80,
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
         };
         var summaryCard = new Border
         {
