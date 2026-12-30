@@ -23,6 +23,7 @@ internal static class H10WorkshopDetailChecks
         CheckPreviewUrlAssetMatching(check);
         CheckDetailBlackPreviewFix(detailCs, mediaCs, coverCs, check);
         CheckOpusV4DetailAndFiltersPolish(detailCs, filtersCs, check);
+        CheckWorkshopPageSummaryFormatting(check);
         CheckZeroStaticDependencyObjects(detailCs, mediaCs, coverCs, filtersCs, check);
     }
 
@@ -149,6 +150,48 @@ internal static class H10WorkshopDetailChecks
         check(resBody.Contains("if (i == items.Length - 1 && items.Length % 2 == 1)", StringComparison.Ordinal)
             && resBody.Contains("Grid.SetColumnSpan(tb, 2);", StringComparison.Ordinal),
             "H10 V4 Filters: Trailing odd resolution chip (动态分辨率) spans 2 columns symmetrically (zero orphan half-row chip)");
+    }
+
+    private static void CheckWorkshopPageSummaryFormatting(Action<bool, string> check)
+    {
+        static WorkshopBrowseItem MakeItem(ulong id, string title, long bytes, bool installed = false) =>
+            WorkshopBrowseItem.FromRemoteItem(new WorkshopRemoteItem(
+                id, title, "", 76561198000000001UL, 1700000000, 1700000100, bytes,
+                10, 1, 0.9f, 100, 50, ["scene"], "", WallpaperContentRating.Everyone, "scene", "1920 x 1080", null,
+                installed, installed));
+
+        var items = new[]
+        {
+            MakeItem(1, "A", 10_000_000),
+            MakeItem(2, "B", 10_000_000, installed: true),
+            MakeItem(3, "C", 10_000_000),
+            MakeItem(4, "D", 500_000_000)
+        };
+
+        var resInstalled = WorkshopBrowseSessionHelper.FilterVisibleItemsWithCounts(
+            items, WallpaperRatingFilter.All, hideLocallyInstalled: true, id => id == 3, sizeFilter: null);
+        check(resInstalled.Visible.Count == 2 && resInstalled.HiddenInstalledCount == 2 && resInstalled.HiddenOtherCount == 0,
+            "Workshop Page Summary: FilterVisibleItemsWithCounts counts hidden locally/Steam-installed items separately");
+
+        var resBoth = WorkshopBrowseSessionHelper.FilterVisibleItemsWithCounts(
+            items, WallpaperRatingFilter.All, hideLocallyInstalled: true, id => id == 3,
+            new WorkshopFileSizeFilter(null, 100L * 1024 * 1024));
+        check(resBoth.Visible.Count == 1 && resBoth.HiddenInstalledCount == 2 && resBoth.HiddenOtherCount == 1,
+            "Workshop Page Summary: FilterVisibleItemsWithCounts separates hidden installed vs size/rating filtered counts");
+
+        string headerInstalled = WorkshopBrowseSessionHelper.FormatResultSummary(28, 30, 123456, 2, 0, "Web SSR", 30, hasLocalFilter: true);
+        string footerInstalled = WorkshopBrowseSessionHelper.FormatPageEndSummary(1, "1000+", 28, 2, 0, "Web SSR", 30);
+        string footerCleanNative = WorkshopBrowseSessionHelper.FormatPageEndSummary(2, "50", 50, 0, 0, "Steam 本地", 50);
+        string tooltipInstalled = WorkshopBrowseSessionHelper.FormatResultSummaryTooltip("Web SSR", 30, 2, 0);
+
+        check(headerInstalled.Contains("本页 28 项", StringComparison.Ordinal)
+            && headerInstalled.Contains("已隐藏 2 项库中已有", StringComparison.Ordinal)
+            && headerInstalled.Contains("每页最多 30 项", StringComparison.Ordinal)
+            && footerInstalled.Contains("已隐藏 2 项库中已有", StringComparison.Ordinal)
+            && footerInstalled.Contains("Web SSR 每页最多 30 项", StringComparison.Ordinal)
+            && footerCleanNative.Contains("Steam 本地 每页最多 50 项", StringComparison.Ordinal)
+            && tooltipInstalled.Contains("当前通道每页最多拉取 30 项", StringComparison.Ordinal),
+            "Workshop Page Summary: Header, footer, and tooltip explicitly display hidden-in-library count and channel max per page");
     }
 
     private static void CheckZeroStaticDependencyObjects(

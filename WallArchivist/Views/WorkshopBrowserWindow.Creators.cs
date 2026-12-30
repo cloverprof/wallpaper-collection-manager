@@ -812,7 +812,8 @@ public sealed partial class WorkshopBrowserWindow
                     pageItemCount: _visibleItems.Count,
                     pageSizeLabel: null,
                     showPager: true,
-                    libraryScanMore: false);
+                    libraryScanMore: false,
+                    hiddenInstalledCount: _lastHiddenInstalledCount);
             }
 
             if (_visibleItems.Count == 0)

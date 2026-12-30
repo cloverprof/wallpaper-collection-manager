@@ -39,6 +39,8 @@ public sealed partial class WorkshopBrowserWindow
     private readonly HashSet<CardHolder> _realizedCards = [];
     private readonly List<WorkshopVisibleCardStamp> _visibleItemStamps = [];
     private BrowserCardFactory? _cardFactory;
+    private int _lastHiddenInstalledCount;
+    private int _lastHiddenLocalOtherCount;
 
     private static string BuildVisibleCardKey(WorkshopBrowseItem item) =>
         item.Id.ToString(CultureInfo.InvariantCulture);
@@ -70,6 +72,8 @@ public sealed partial class WorkshopBrowserWindow
     {
         _visibleItems.Clear();
         _visibleItemStamps.Clear();
+        _lastHiddenInstalledCount = 0;
+        _lastHiddenLocalOtherCount = 0;
     }
 
     private void InitializeCardsRepeater()
@@ -776,12 +780,15 @@ public sealed partial class WorkshopBrowserWindow
     private void RebuildVisibleItems(bool forceReset = false)
     {
         var sizeFilter = BuildFileSizeFilter();
-        var filtered = WorkshopBrowseSessionHelper.FilterVisibleItems(
+        var filterResult = WorkshopBrowseSessionHelper.FilterVisibleItemsWithCounts(
             _rawPageItems,
             _ratingFilter,
             _hideLocallyInstalled,
             _options.IsLocallyInstalled,
             sizeFilter);
+        var filtered = filterResult.Visible;
+        _lastHiddenInstalledCount = filterResult.HiddenInstalledCount;
+        _lastHiddenLocalOtherCount = filterResult.HiddenOtherCount;
 
         var activeIds = new HashSet<ulong>(filtered.Count);
         foreach (var item in filtered)

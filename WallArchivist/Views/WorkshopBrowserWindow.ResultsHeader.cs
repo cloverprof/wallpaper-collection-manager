@@ -147,15 +147,27 @@ public sealed partial class WorkshopBrowserWindow
 
         RenderContextHeader(page);
         int visible = _visibleItems.Count;
-        int rawCount = _rawPageItems.Count;
+        int unfilteredCount = page.UnfilteredPageItemCount is > 0
+            ? Math.Max((int)page.UnfilteredPageItemCount.Value, Math.Max(page.Items.Count, _rawPageItems.Count))
+            : Math.Max(page.Items.Count, _rawPageItems.Count);
+        int hiddenInstalled = _lastHiddenInstalledCount;
+        int hiddenOther = Math.Max(_lastHiddenLocalOtherCount, Math.Max(0, unfilteredCount - visible - hiddenInstalled));
         uint totalMatching = page.TotalMatching;
-        bool hasLocalFilter = visible != rawCount || page.IsClientFiltered || (_minSizeBytes is > 0) || (_maxSizeBytes is > 0);
-        ResultSummaryText.Text = hasLocalFilter
-            ? UiText.Format($"显示 {visible} / 本页 {rawCount} · 共 {totalMatching:N0}")
-            : UiText.Format($"共 {totalMatching:N0} 项");
+        bool hasLocalFilter = hiddenInstalled > 0 || hiddenOther > 0 || page.IsClientFiltered || (_minSizeBytes is > 0) || (_maxSizeBytes is > 0);
         uint effectiveSize = page.EffectivePageSize;
         string pageSizeLabel = UiText.Format($"{effectiveSize} 条/页");
-        ToolTipService.SetToolTip(ResultSummaryText, $"{backendLabel} · {pageSizeLabel}");
+        ResultSummaryText.Text = WorkshopBrowseSessionHelper.FormatResultSummary(
+            visible,
+            unfilteredCount,
+            totalMatching,
+            hiddenInstalled,
+            hiddenOther,
+            backendLabel,
+            effectiveSize,
+            hasLocalFilter);
+        ToolTipService.SetToolTip(
+            ResultSummaryText,
+            WorkshopBrowseSessionHelper.FormatResultSummaryTooltip(backendLabel, effectiveSize, hiddenInstalled, hiddenOther));
 
         if (page.DowngradeReasons != WorkshopDowngradeReason.None || !string.IsNullOrWhiteSpace(page.DowngradeNotice))
         {
@@ -176,7 +188,11 @@ public sealed partial class WorkshopBrowserWindow
             pageItemCount: visible,
             pageSizeLabel: pageSizeLabel,
             showPager: true,
-            libraryScanMore: false);
+            libraryScanMore: false,
+            hiddenInstalledCount: hiddenInstalled,
+            hiddenOtherCount: hiddenOther,
+            backendLabel: backendLabel,
+            channelMaxPageSize: effectiveSize);
     }
 
     private void UpdatePaginationControls(
@@ -189,7 +205,11 @@ public sealed partial class WorkshopBrowserWindow
         bool showPager,
         bool libraryScanMore,
         uint scannedCount = 0,
-        uint catalogTotal = 0)
+        uint catalogTotal = 0,
+        int hiddenInstalledCount = 0,
+        int hiddenOtherCount = 0,
+        string? backendLabel = null,
+        uint channelMaxPageSize = 0)
     {
         PagerControlsHost.Visibility = showPager ? Visibility.Visible : Visibility.Collapsed;
 
@@ -227,7 +247,14 @@ public sealed partial class WorkshopBrowserWindow
             FooterPagedButtonsRow.Visibility = Visibility.Visible;
             FooterContinueScanButton.Visibility = Visibility.Collapsed;
 
-            PageEndSummaryText.Text = UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {pageItemCount} 项");
+            PageEndSummaryText.Text = WorkshopBrowseSessionHelper.FormatPageEndSummary(
+                page,
+                totalPagesDisplay,
+                pageItemCount,
+                hiddenInstalledCount,
+                hiddenOtherCount,
+                backendLabel,
+                channelMaxPageSize);
             Typography.SetNumeralAlignment(PageEndSummaryText, FontNumeralAlignment.Tabular);
             FooterPrevPageButton.IsEnabled = hasPrev;
             FooterNextPageButton.IsEnabled = hasNext;

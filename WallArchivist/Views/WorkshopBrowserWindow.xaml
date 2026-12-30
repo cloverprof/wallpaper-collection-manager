@@ -911,7 +911,8 @@
                                 <ItemsRepeater x:Name="CardsRepeater" SizeChanged="CardsRepeater_SizeChanged" VerticalCacheLength="0.5" />
                                 <StackPanel x:Name="PageEndFooter" Margin="0,24,0,32" Spacing="10"
                                             HorizontalAlignment="Center" Visibility="Collapsed">
-                                    <TextBlock x:Name="PageEndSummaryText" FontSize="13" HorizontalAlignment="Center"
+                                    <TextBlock x:Name="PageEndSummaryText" FontSize="13" LineHeight="19" HorizontalAlignment="Center"
+                                               TextAlignment="Center" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                                Typography.NumeralAlignment="Tabular" />
                                     <StackPanel x:Name="FooterPagedButtonsRow" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
                                         <Button x:Name="FooterPrevPageButton" Height="36" Padding="16,0" CornerRadius="8"

@@ -22,6 +22,11 @@ internal readonly record struct WorkshopBrowseExecutionOutcome(
     List<WorkshopBrowseItem>? RatingFilteredItems,
     WorkshopDiagnostic? Diagnostic);
 
+internal readonly record struct WorkshopVisibleFilterResult(
+    List<WorkshopBrowseItem> Visible,
+    int HiddenInstalledCount,
+    int HiddenOtherCount);
+
 /// <summary>
 /// Bounded back/forward navigation stack used live by <c>WorkshopBrowserWindow</c>.
 /// Preserves scroll offsets, deduplicates in-place updates for the same browse context,
@@ -207,22 +212,101 @@ internal static class WorkshopBrowseSessionHelper
         WallpaperRatingFilter ratingFilter,
         bool hideLocallyInstalled,
         Func<ulong, bool>? isLocallyInstalled,
+        WorkshopFileSizeFilter? sizeFilter) =>
+        FilterVisibleItemsWithCounts(rawPageItems, ratingFilter, hideLocallyInstalled, isLocallyInstalled, sizeFilter).Visible;
+
+    public static WorkshopVisibleFilterResult FilterVisibleItemsWithCounts(
+        IReadOnlyList<WorkshopBrowseItem> rawPageItems,
+        WallpaperRatingFilter ratingFilter,
+        bool hideLocallyInstalled,
+        Func<ulong, bool>? isLocallyInstalled,
         WorkshopFileSizeFilter? sizeFilter)
     {
         var filtered = new List<WorkshopBrowseItem>(rawPageItems.Count);
+        int hiddenInstalled = 0;
+        int hiddenOther = 0;
         foreach (var browseItem in rawPageItems)
         {
-            if (!ratingFilter.Allows(browseItem.Item.Rating)) continue;
+            if (!ratingFilter.Allows(browseItem.Item.Rating))
+            {
+                hiddenOther++;
+                continue;
+            }
             if (hideLocallyInstalled
                 && (isLocallyInstalled?.Invoke(browseItem.Id) == true || browseItem.Item.IsInstalledOnSteam))
+            {
+                hiddenInstalled++;
                 continue;
+            }
             if (sizeFilter is { IsRestricted: true }
                 && browseItem.Item.FileSizeBytes > 0
                 && !sizeFilter.Matches(browseItem.Item.FileSizeBytes))
+            {
+                hiddenOther++;
                 continue;
+            }
             filtered.Add(browseItem);
         }
-        return filtered;
+        return new WorkshopVisibleFilterResult(filtered, hiddenInstalled, hiddenOther);
+    }
+
+    public static string FormatResultSummary(
+        int visible,
+        int unfilteredCount,
+        uint totalMatching,
+        int hiddenInstalled,
+        int hiddenOther,
+        string backendLabel,
+        uint channelMax,
+        bool hasLocalFilter)
+    {
+        if (hiddenInstalled > 0 && hiddenOther > 0)
+            return UiText.Format($"本页 {visible} 项（已隐藏 {hiddenInstalled} 项库中已有，另过滤 {hiddenOther} 项）· 每页最多 {channelMax} 项 · 共 {totalMatching:N0}");
+        if (hiddenInstalled > 0)
+            return UiText.Format($"本页 {visible} 项（已隐藏 {hiddenInstalled} 项库中已有）· 每页最多 {channelMax} 项 · 共 {totalMatching:N0}");
+        if (hasLocalFilter)
+            return UiText.Format($"显示 {visible} / 本页 {unfilteredCount} · 每页最多 {channelMax} 项 · 共 {totalMatching:N0}");
+        return UiText.Format($"共 {totalMatching:N0} 项 · {backendLabel} 每页最多 {channelMax} 项");
+    }
+
+    public static string FormatResultSummaryTooltip(
+        string backendLabel,
+        uint channelMax,
+        int hiddenInstalled,
+        int hiddenOther)
+    {
+        if (hiddenInstalled > 0 && hiddenOther > 0)
+            return UiText.Format($"{backendLabel} · 当前通道每页最多拉取 {channelMax} 项 · 已隐藏 {hiddenInstalled} 项库中已有，另过滤 {hiddenOther} 项");
+        if (hiddenInstalled > 0)
+            return UiText.Format($"{backendLabel} · 当前通道每页最多拉取 {channelMax} 项 · 已隐藏 {hiddenInstalled} 项库中已有");
+        if (hiddenOther > 0)
+            return UiText.Format($"{backendLabel} · 当前通道每页最多拉取 {channelMax} 项 · 已过滤 {hiddenOther} 项");
+        return UiText.Format($"{backendLabel} · 当前通道每页最多拉取 {channelMax} 项");
+    }
+
+    public static string FormatPageEndSummary(
+        uint page,
+        string totalPagesDisplay,
+        int visible,
+        int hiddenInstalled,
+        int hiddenOther,
+        string? backendLabel,
+        uint channelMax)
+    {
+        if (!string.IsNullOrWhiteSpace(backendLabel) && channelMax > 0)
+        {
+            if (hiddenInstalled > 0 && hiddenOther > 0)
+                return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项（已隐藏 {hiddenInstalled} 项库中已有，另过滤 {hiddenOther} 项）· {backendLabel} 每页最多 {channelMax} 项");
+            if (hiddenInstalled > 0)
+                return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项（已隐藏 {hiddenInstalled} 项库中已有）· {backendLabel} 每页最多 {channelMax} 项");
+            if (hiddenOther > 0)
+                return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项（已过滤 {hiddenOther} 项）· {backendLabel} 每页最多 {channelMax} 项");
+            return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项 · {backendLabel} 每页最多 {channelMax} 项");
+        }
+
+        if (hiddenInstalled > 0)
+            return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项（已隐藏 {hiddenInstalled} 项库中已有）");
+        return UiText.Format($"第 {page} / {totalPagesDisplay} 页 · 本页 {visible} 项");
     }
 
     public static string BuildQuerySignature(WorkshopSearchQuery q, bool autoAliases) => string.Join("|",
