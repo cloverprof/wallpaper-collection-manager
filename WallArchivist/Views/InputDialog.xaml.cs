@@ -110,6 +110,8 @@ public sealed partial class InputDialog : Window
         _shadowsSynced = false;
         _textShadowHelper?.Dispose();
         _textShadowHelper = null;
+        _glassRimBrush = null;
+        _topScrimBrush = null;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         _result.TrySetResult(false);
     }

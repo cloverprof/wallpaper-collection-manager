@@ -74,6 +74,11 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private readonly TextBlock _feedbackText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
 
     private readonly DialogGlassChrome _glassChrome = new();
+    private readonly SolidColorBrush _secondaryBrush = new();
+    private Grid? _glassHostGrid;
+    private ScrollViewer? _contentScrollViewer;
+    private bool _themeSubscribed;
+    private bool _dialogClosed;
     private bool _titleTouched;
     private bool _updatingTitle;
 
@@ -96,13 +101,66 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         ShareDialogLayout.ConfigureSizing(Resources, root, 480, 600);
         InitializeControls();
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_summaryText, FontNumeralAlignment.Tabular);
-        Content = _glassChrome.WrapDialogContent(this, BuildContent(root), [_summaryText, _feedbackText]);
-        Closed += (_, _) => _glassChrome.Clear();
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_feedbackText, FontNumeralAlignment.Tabular);
+        _contentScrollViewer = BuildContent(root);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            _contentScrollViewer,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_summaryText, _feedbackText]);
+        Content = _glassHostGrid;
+        ApplyGlassTheme();
+        Opened += (_, _) =>
+        {
+            if (!_themeSubscribed && !_dialogClosed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+                ApplyGlassTheme();
+            }
+        };
+        Closed += (_, _) =>
+        {
+            _dialogClosed = true;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
+            _glassChrome.Clear();
+        };
         WireEvents();
 
         _scopeBox.ItemsSource = _scopes;
         _scopeBox.SelectedIndex = 0;
         OnScopeChanged();
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_dialogClosed) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnThemeChanged(sender, e));
+            return;
+        }
+        ApplyGlassTheme();
+    }
+
+    private void ApplyGlassTheme()
+    {
+        if (_dialogClosed || _glassHostGrid is null) return;
+        var palette = _glassChrome.ApplyToContentDialog(
+            this,
+            _glassHostGrid,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_summaryText, _feedbackText]);
+        WindowMaterialHelper.SetBrushColor(_secondaryBrush, ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
+        _summaryText.Foreground = _secondaryBrush;
+        if (Application.Current.Resources.TryGetValue("ErrorBrush", out var err) && err is Brush errBrush)
+            _feedbackText.Foreground = errBrush;
     }
 
     private void InitializeControls()
@@ -127,7 +185,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             _feedbackText.Foreground = errBrush;
     }
 
-    private UIElement BuildContent(XamlRoot root)
+    private ScrollViewer BuildContent(XamlRoot root)
     {
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(_scopeBox);
@@ -410,9 +468,9 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly CheckBox _rateR18 = new();
     private readonly CheckBox _rateUnknown = new();
 
-    private readonly Button _selectAllWorksButton = new() { Content = UiText.Get("全选"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _selectMissingWorksButton = new() { Content = UiText.Get("仅选含未入库项"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _clearWorksButton = new() { Content = UiText.Get("清空"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _selectAllWorksButton = new() { Content = UiText.Get("全选"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _selectMissingWorksButton = new() { Content = UiText.Get("仅选含未入库项"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearWorksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly StackPanel _workListPanel = new() { Spacing = 4 };
     private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
 
@@ -436,6 +494,14 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private readonly CancellationTokenSource _dialogLifetimeCts = new();
     private CancellationTokenSource? _opCts;
     private readonly DialogGlassChrome _glassChrome = new();
+    private readonly SolidColorBrush _workListBgBrush = new();
+    private readonly SolidColorBrush _workListBorderBrush = new();
+    private readonly SolidColorBrush _secondaryBrush = new();
+    private LinearGradientBrush? _workListRimBrush;
+    private Border? _workListBorder;
+    private Grid? _glassHostGrid;
+    private ScrollViewer? _contentScrollViewer;
+    private bool _themeSubscribed;
     private bool _isRunning;
     private bool _polling;
     private bool _dialogClosed;
@@ -469,10 +535,54 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         InitializeControls();
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_headerInfoText, FontNumeralAlignment.Tabular);
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_selectionSummaryText, FontNumeralAlignment.Tabular);
-        Content = _glassChrome.WrapDialogContent(this, BuildContent(root), [_headerInfoText, _selectionSummaryText, _statusText]);
-        Closed += (_, _) => _glassChrome.Clear();
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_statusText, FontNumeralAlignment.Tabular);
+        _contentScrollViewer = BuildContent(root);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            _contentScrollViewer,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
+        Content = _glassHostGrid;
+        ApplyGlassTheme();
         WireEvents();
         RebuildWorkChecklist(selectAll: true);
+    }
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_dialogClosed) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnThemeChanged(sender, e));
+            return;
+        }
+        ApplyGlassTheme();
+    }
+
+    private void ApplyGlassTheme()
+    {
+        if (_dialogClosed || _glassHostGrid is null) return;
+        var palette = _glassChrome.ApplyToContentDialog(
+            this,
+            _glassHostGrid,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
+        WindowMaterialHelper.SetBrushColor(_workListBgBrush, palette.PanelSubtle);
+        WindowMaterialHelper.SetBrushColor(_workListBorderBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_secondaryBrush, ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
+        if (_workListBorder is not null)
+        {
+            _workListBorder.Background = _workListBgBrush;
+            _workListBorder.BorderBrush = ThemeService.Active.IsHighContrast
+                ? _workListBorderBrush
+                : WindowMaterialHelper.UpdateGlassRimBrush(ref _workListRimBrush, palette.IsTranslucent, palette.IsLight, _workListBorderBrush);
+        }
+        _headerInfoText.Foreground = _secondaryBrush;
+        _noteText.Foreground = _secondaryBrush;
+        _selectionSummaryText.Foreground = _secondaryBrush;
+        _statusText.Foreground = _secondaryBrush;
     }
 
     private void RefreshInstalledSet()
@@ -538,19 +648,16 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         ToolTipService.SetToolTip(_applyNamesCheck, UiText.Get("写入分享包里对方整理好的自定义显示名称；你本地已经改过名字的壁纸不会被覆盖。"));
         ToolTipService.SetToolTip(_autoRefreshCheck, UiText.Get("Steam 下载完成后自动扫描入库，让新壁纸立即出现在分类目录和壁纸集里。"));
 
-        if (Application.Current.Resources.TryGetValue("GlassGhostButtonStyle", out var ghostObj) && ghostObj is Style ghostStyle)
+        if (Application.Current.Resources.TryGetValue("GlassCompactButtonStyle", out var compactObj) && compactObj is Style compactStyle)
         {
-            _selectAllWorksButton.Style = ghostStyle;
-            _selectMissingWorksButton.Style = ghostStyle;
-            _clearWorksButton.Style = ghostStyle;
+            _selectAllWorksButton.Style = compactStyle;
+            _selectMissingWorksButton.Style = compactStyle;
+            _clearWorksButton.Style = compactStyle;
         }
-        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) && sec is Brush secBrush)
-        {
-            _headerInfoText.Foreground = secBrush;
-            _noteText.Foreground = secBrush;
-            _selectionSummaryText.Foreground = secBrush;
-            _statusText.Foreground = secBrush;
-        }
+        _headerInfoText.Foreground = _secondaryBrush;
+        _noteText.Foreground = _secondaryBrush;
+        _selectionSummaryText.Foreground = _secondaryBrush;
+        _statusText.Foreground = _secondaryBrush;
     }
 
     private static void SetupRatingCheck(CheckBox box, string text, int count, bool defaultChecked, string tooltip)
@@ -561,7 +668,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         ToolTipService.SetToolTip(box, tooltip);
     }
 
-    private UIElement BuildContent(XamlRoot root)
+    private ScrollViewer BuildContent(XamlRoot root)
     {
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(_headerInfoText);
@@ -597,11 +704,13 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         worksHeaderRow.Children.Add(_clearWorksButton);
         panel.Children.Add(worksHeaderRow);
 
-        var workListBorder = new Border
+        _workListBorder = new Border
         {
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 6, 8, 6),
+            Background = _workListBgBrush,
+            BorderBrush = _workListBorderBrush,
             Child = new ScrollViewer
             {
                 Content = _workListPanel,
@@ -609,15 +718,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
                 MaxHeight = 168
             }
         };
-        if (Application.Current.Resources.TryGetValue("GlassInputBgBrush", out var glassBg) && glassBg is Brush glassBgBrush)
-            workListBorder.Background = glassBgBrush;
-        else if (Application.Current.Resources.TryGetValue("SurfaceBrush", out var surf) && surf is Brush surfBrush)
-            workListBorder.Background = surfBrush;
-        if (Application.Current.Resources.TryGetValue("GlassInputBorderBrush", out var glassBrd) && glassBrd is Brush glassBorderBrush)
-            workListBorder.BorderBrush = glassBorderBrush;
-        else if (Application.Current.Resources.TryGetValue("BorderBrush", out var brd) && brd is Brush borderBrush)
-            workListBorder.BorderBrush = borderBrush;
-        panel.Children.Add(workListBorder);
+        panel.Children.Add(_workListBorder);
 
         var optionsPanel = new StackPanel { Spacing = 4 };
         optionsPanel.Children.Add(_subscribeMissingCheck);
@@ -671,9 +772,25 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             _ = ExecuteImportSafeAsync();
         };
         _pollTimer.Tick += OnPollTimerTick;
+        Opened += (_, _) =>
+        {
+            if (!_themeSubscribed && !_dialogClosed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+                ApplyGlassTheme();
+            }
+        };
         Closed += (_, _) =>
         {
             _dialogClosed = true;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
+            _workListRimBrush = null;
+            _glassChrome.Clear();
             _pollTimer.Stop();
             _pollTimer.Tick -= OnPollTimerTick;
             try { _opCts?.Cancel(); }
@@ -732,9 +849,15 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         _visibleGroups = _pack.SummarizeWorkGroups(_installedIds, SelectedRatings());
         if (_visibleGroups.Length == 0)
         {
-            var empty = new TextBlock { Text = UiText.Get("当前勾选的分级下没有匹配的壁纸。"), FontSize = 12 };
-            if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) && sec is Brush secBrush)
-                empty.Foreground = secBrush;
+            var empty = new TextBlock
+            {
+                Text = UiText.Get("当前勾选的分级下没有匹配的壁纸。"),
+                FontSize = 12,
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Foreground = _secondaryBrush
+            };
             _workListPanel.Children.Add(empty);
             UpdateSelectionSummary();
             return;

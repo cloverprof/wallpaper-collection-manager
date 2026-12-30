@@ -12,6 +12,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using WallArchivist.Services;
 using WallArchivist.ViewModels;
 using Windows.System;
@@ -65,6 +66,10 @@ namespace WallArchivist.Views
         private DispatcherTimer? _deleteConfirmTimer;
         private readonly List<(string Description, Action Undo, bool IsWeTab)> _undoStack = [];
         private readonly DialogGlassChrome _glassChrome = new();
+        private readonly SolidColorBrush _undoBannerBgBrush = new();
+        private readonly SolidColorBrush _undoBannerBorderBrush = new();
+        private readonly SolidColorBrush _secondaryMetaBrush = new();
+        private bool _themeSubscribed;
         private bool _closed;
 
         // Tab 2 (Wallpaper Engine native playlists — merged directly into this dialog)
@@ -152,6 +157,11 @@ namespace WallArchivist.Views
                 return;
             }
             _closed = true;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
             _glassChrome.Clear();
             _weSaveCancellation?.Cancel();
             ResetDeleteConfirmation();
@@ -180,13 +190,14 @@ namespace WallArchivist.Views
             _closed = false;
             _viewModel = App.Current.Services.GetService(typeof(MainViewModel)) as MainViewModel;
             _imageCache = App.Current.Services.GetService(typeof(IImageCacheService)) as IImageCacheService;
-            PlaylistEmptyHint.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
-            WeStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
-            _glassChrome.ApplyToContentDialog(
-                this,
-                DialogRootGrid,
-                [PlaybackStatusText, WeStatusText, UndoBannerText],
-                topScrimTarget: TopScrim);
+            UndoBanner.Background = _undoBannerBgBrush;
+            UndoBanner.BorderBrush = _undoBannerBorderBrush;
+            ApplyGlassTheme();
+            if (!_themeSubscribed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+            }
 
             if (_viewModel != null)
             {
@@ -207,6 +218,35 @@ namespace WallArchivist.Views
 
             UpdatePlaybackStatusDisplay();
             UpdateUndoBanner();
+        }
+
+        private void OnThemeChanged(object? sender, EventArgs e)
+        {
+            if (_closed) return;
+            if (DispatcherQueue is { HasThreadAccess: false } queue)
+            {
+                queue.TryEnqueue(() => OnThemeChanged(sender, e));
+                return;
+            }
+            ApplyGlassTheme();
+            UpdatePlaybackStatusDisplay();
+        }
+
+        private void ApplyGlassTheme()
+        {
+            if (_closed) return;
+            var palette = _glassChrome.ApplyToContentDialog(
+                this,
+                DialogRootGrid,
+                [PlaybackStatusText, WeStatusText, UndoBannerText],
+                topScrimTarget: TopScrim);
+            WindowMaterialHelper.SetBrushColor(_undoBannerBgBrush, palette.PanelSubtle);
+            WindowMaterialHelper.SetBrushColor(_undoBannerBorderBrush, palette.BorderHairline);
+            WindowMaterialHelper.SetBrushColor(
+                _secondaryMetaBrush,
+                ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
+            PlaylistEmptyHint.Foreground = _secondaryMetaBrush;
+            WeStatusText.Foreground = _secondaryMetaBrush;
         }
 
         private void PlaylistEditorDialog_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -265,7 +305,7 @@ namespace WallArchivist.Views
         private void PlaylistMeta_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is TextBlock meta)
-                meta.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+                meta.Foreground = _secondaryMetaBrush;
         }
 
         private void PlaylistThumb_Loaded(object sender, RoutedEventArgs e) =>
@@ -635,7 +675,7 @@ namespace WallArchivist.Views
                 else
                 {
                     PlaybackStatusText.Text = UiText.Get("未播放");
-                    PlaybackStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+                    PlaybackStatusText.Foreground = _secondaryMetaBrush;
                     StopPlaybackButton.IsEnabled = false;
                 }
             }

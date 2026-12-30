@@ -36,7 +36,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="UndoBannerText" Grid.Column="0" FontSize="12" VerticalAlignment="Center"
-                           TextTrimming="CharacterEllipsis" />
+                           IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis" />
                 <Button x:Name="UndoBannerButton" Grid.Column="1" Height="30" Padding="12,0" CornerRadius="6"
                         Style="{StaticResource GlassCompactButtonStyle}" Content="{StaticResource Text_Undo}"
                         ToolTipService.ToolTip="Ctrl+Z" Click="UndoBannerButton_Click" />
@@ -93,7 +93,7 @@
                                     </Grid>
                                 </Border>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Text="{x:Bind Title}" FontSize="13" IsTextSelectionEnabled="True"
+                                    <TextBlock Text="{x:Bind Title}" FontSize="13"
                                                TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title}" />
                                     <TextBlock Text="{x:Bind Meta}" FontSize="12" Typography.NumeralAlignment="Tabular"
                                                Visibility="{x:Bind MetaVisibility}"
@@ -111,7 +111,7 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
-                <TextBlock x:Name="PlaylistEmptyHint" Grid.Row="1" VerticalAlignment="Center" Margin="4,8" TextWrapping="Wrap"
+                <TextBlock x:Name="PlaylistEmptyHint" Grid.Row="1" VerticalAlignment="Center" Margin="4,8" TextWrapping="Wrap" LineHeight="18"
                            Foreground="{ThemeResource TextSecondaryBrush}" FontSize="12" Visibility="Collapsed" IsHitTestVisible="False" />
             </Grid>
 
@@ -188,7 +188,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <TextBlock Text="{StaticResource Text_Status}" FontSize="13" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                    <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="PlaybackStatusText" VerticalAlignment="Center" FontSize="13" IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                     <Button x:Name="StopPlaybackButton" Style="{StaticResource GlassCompactButtonStyle}" CornerRadius="6" Content="{StaticResource Text_StopPlaying}" Click="StopPlaybackButton_Click" />
@@ -240,7 +240,7 @@
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="{x:Bind Title}" FontSize="13" IsTextSelectionEnabled="True" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{x:Bind Detail}" TextTrimming="CharacterEllipsis" FontSize="12" Typography.NumeralAlignment="Tabular"
                                            Loaded="PlaylistMeta_Loaded" />
                             </StackPanel>
@@ -270,7 +270,8 @@
                         Content="{StaticResource Text_Save}" IsEnabled="False" Click="WeSaveButton_Click" />
             </Grid>
 
-            <TextBlock x:Name="WeStatusText" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+            <TextBlock x:Name="WeStatusText" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                       IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" AutomationProperties.LiveSetting="Polite"
                        Foreground="{ThemeResource TextSecondaryBrush}" />
         </StackPanel>
         </StackPanel>
