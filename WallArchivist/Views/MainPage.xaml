@@ -15,7 +15,7 @@
                     <Image Stretch="UniformToFill" DataContextChanged="ArtworkPreview_DataContextChanged" />
                 </Border>
                 <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center"
-                           MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                           MaxLines="2" LineHeight="20" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
             </Grid>
         </DataTemplate>
         <Style x:Key="NavButton" TargetType="Button">
@@ -688,7 +688,7 @@
                                                 FontSize="12" Click="FirstRunGuide_Click"
                                                 ToolTipService.ToolTip="{StaticResource Text_StartInteractiveTourTip}" />
                                     </StackPanel>
-                                    <Button x:Name="FirstRunDismissButton" Grid.Column="2" Width="28" Height="28" Padding="0" CornerRadius="6"
+                                    <Button x:Name="FirstRunDismissButton" Grid.Column="2" Width="32" Height="32" Padding="0" CornerRadius="6"
                                             Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
                                             Click="FirstRunDismiss_Click" AutomationProperties.Name="{StaticResource Text_Close}">
                                         <FontIcon Glyph="&#xE8BB;" FontSize="10" Foreground="{ThemeResource TextSecondaryBrush}" />

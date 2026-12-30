@@ -568,8 +568,8 @@ public sealed partial class MainPage
         {
             ClearLightScenePillOverrides(button);
             button.Foreground = ThemeService.Brush("TextPrimaryBrush");
-            button.Height = 34;
-            button.MinWidth = 34;
+            button.Height = 32;
+            button.MinWidth = 32;
             return;
         }
         bool useLightScene = themes.IsLightAdaptiveSurface() && !themes.IsHighContrast;

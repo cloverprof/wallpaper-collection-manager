@@ -240,15 +240,18 @@ public sealed partial class BilibiliHarvestWindow
         };
         if (Application.Current.Resources.TryGetValue("GlassEmbeddedTextBoxStyle", out object? tbStyleObj) && tbStyleObj is Style tbStyle)
             _wsSearchBox.Style = tbStyle;
+        _wsSearchBox.Height = 30;
         var wsSearchFrame = new Border { Child = _wsSearchBox };
         if (Application.Current.Resources.TryGetValue("GlassAttachedInputStyle", out object? attStyleObj) && attStyleObj is Style attStyle)
             wsSearchFrame.Style = attStyle;
+        wsSearchFrame.Height = 32;
         _wsSearchBtn = new Button
         {
             Content = UiText.Get("查找更多"),
-            Height = 34,
+            Height = 32,
             Padding = new Thickness(14, 0, 14, 0),
-            CornerRadius = new CornerRadius(8)
+            CornerRadius = new CornerRadius(8),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         if (Application.Current.Resources.TryGetValue("GlassPrimaryButtonStyle", out object? primaryBtnStyleObj) && primaryBtnStyleObj is Style primaryBtnStyle)
             _wsSearchBtn.Style = primaryBtnStyle;

@@ -257,21 +257,23 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="PreviewCaptureButton" Grid.Column="0" Height="34" Padding="14,0"
+                        <Button x:Name="PreviewCaptureButton" Grid.Column="0" Height="32" Padding="14,0"
+                                VerticalContentAlignment="Center"
                                 CornerRadius="8" Click="PreviewCaptureButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE722;" FontSize="13" />
                                 <TextBlock x:Name="PreviewCaptureLabel" FontSize="13" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="CopyClipboardButton" Grid.Column="2" Height="34" Padding="14,0"
+                        <Button x:Name="CopyClipboardButton" Grid.Column="2" Height="32" Padding="14,0"
+                                VerticalContentAlignment="Center"
                                 CornerRadius="8" IsEnabled="False" Click="CopyClipboardButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE8C8;" FontSize="13" />
                                 <TextBlock x:Name="CopyClipboardLabel" FontSize="13" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="SaveExportButton" Grid.Column="3" Height="34" Padding="16,0"
+                        <Button x:Name="SaveExportButton" Grid.Column="3" Height="32" Padding="16,0"
                                 CornerRadius="8" Style="{StaticResource GlassPrimaryButtonStyle}"
                                 Click="SaveExportButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -417,14 +419,15 @@
                                    Foreground="{StaticResource TextSecondaryBrush}" />
                         <ProgressBar x:Name="UnpackProgressBar" Minimum="0" Maximum="100" Value="0" />
                     </StackPanel>
-                    <Button x:Name="OpenOutputFolderButton" Grid.Column="3" Height="34" Padding="13,0"
+                    <Button x:Name="OpenOutputFolderButton" Grid.Column="3" Height="32" Padding="13,0"
+                            VerticalContentAlignment="Center"
                             CornerRadius="8" Visibility="Collapsed" Click="OpenOutputFolderButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE838;" FontSize="13" />
                             <TextBlock x:Name="OpenOutputFolderLabel" FontSize="13" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="ExtractSelectedButton" Grid.Column="4" Height="34" Padding="16,0"
+                    <Button x:Name="ExtractSelectedButton" Grid.Column="4" Height="32" Padding="16,0"
                             CornerRadius="8" Style="{StaticResource GlassPrimaryButtonStyle}" IsEnabled="False"
                             Click="ExtractSelectedButton_Click">
                         <StackPanel Orientation="Horizontal" Spacing="6">

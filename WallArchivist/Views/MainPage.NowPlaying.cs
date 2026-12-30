@@ -135,18 +135,18 @@ public sealed partial class MainPage
         };
         NowPlayingThumbButton = new Button
         {
-            Width = 34,
-            Height = 34,
-            MinWidth = 34,
-            MinHeight = 34,
+            Width = 32,
+            Height = 32,
+            MinWidth = 32,
+            MinHeight = 32,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new Grid
             {
-                Width = 32,
-                Height = 32,
+                Width = 30,
+                Height = 30,
                 Children = { NowPlayingThumbGlyph, NowPlayingThumbImage }
             }
         };
