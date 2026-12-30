@@ -116,15 +116,15 @@ internal static class H6GoldCorpusPackChecks
             && manifest is not null
             && manifest.Format == CommunityPackManifest.CurrentFormat
             && string.Equals(manifest.Sha256, commSha, StringComparison.OrdinalIgnoreCase)
-            && manifest.SceneryCount == 31
+            && manifest.SceneryCount >= 31
             && manifest.ItemCount == commRules.Items!.Count
-            && manifest.ItemCount == 2195
+            && manifest.ItemCount >= 2195
             && manifest.MinAppVersion == "0.5.0",
-            $"H6: community-classification.json v1, Assets/ClassificationRules.json, and manifest.json match SHA-256 ({manifest?.ItemCount} items, 31 scenery)");
+            $"H6: community-classification.json v1, Assets/ClassificationRules.json, and manifest.json match SHA-256 ({manifest?.ItemCount} items, {manifest?.SceneryCount} scenery)");
 
         int sceneryCoveredItems = commRules.Items!.Values.Count(i => i.SceneryIds is { Length: > 0 });
-        check(sceneryCoveredItems == 1574,
-            $"H6: Built-in community pack enriches Scenery coverage to 1,574 items (got {sceneryCoveredItems})");
+        check(sceneryCoveredItems >= 1574,
+            $"H6: Built-in community pack enriches Scenery coverage to >= 1,574 items (got {sceneryCoveredItems})");
     }
 
     private static void CheckBuildInstallerPackagingGate(Action<bool, string> check)

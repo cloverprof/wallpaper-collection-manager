@@ -248,6 +248,25 @@
       ]
     },
     {
+      "id": "aola-star",
+      "name": "奥拉星",
+      "aliases": [
+        "奥拉星手游",
+        "Aola Star"
+      ],
+      "characters": [
+        {
+          "id": "yinhe",
+          "name": "银河",
+          "aliases": [
+            "万澜梦星海·银河"
+          ],
+          "requiresWork": true,
+          "matchWholeWords": false
+        }
+      ]
+    },
+    {
       "id": "arcaea",
       "name": "Arcaea",
       "aliases": [
@@ -756,6 +775,18 @@
           "requiresWork": false,
           "matchWholeWords": false,
           "matchTitle": false
+        },
+        {
+          "id": "pramanix",
+          "name": "初雪",
+          "aliases": [
+            "圣聆初雪",
+            "Pramanix",
+            "プラマニクス",
+            "恩雅"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
         },
         {
           "id": "priestess",
@@ -2712,6 +2743,19 @@
           "matchTitle": false
         },
         {
+          "id": "aris",
+          "name": "天童爱丽丝",
+          "aliases": [
+            "爱丽丝",
+            "Tendou Aris",
+            "Aris",
+            "Alice",
+            "アリス"
+          ],
+          "requiresWork": true,
+          "matchWholeWords": true
+        },
+        {
           "id": "hina",
           "name": "空崎日奈",
           "aliases": [
@@ -4304,6 +4348,28 @@
           ],
           "requiresWork": false,
           "matchWholeWords": false
+        }
+      ]
+    },
+    {
+      "id": "dimension-lovers",
+      "name": "越界恋人!!",
+      "aliases": [
+        "DIMENSION LOVERS!!",
+        "DIMENSION LOVERS"
+      ],
+      "characters": [
+        {
+          "id": "yoruno-sakura",
+          "name": "夜乃樱",
+          "aliases": [
+            "Yoruno Sakura",
+            "黒車掌",
+            "黑车掌",
+            "Night Conductor"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
         }
       ]
     },
@@ -7266,12 +7332,35 @@
           "matchTitle": false
         },
         {
+          "id": "ernie",
+          "name": "文心",
+          "aliases": [
+            "文心一言",
+            "ERNIE",
+            "文心娘"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
+        },
+        {
           "id": "gemini",
           "name": "Gemini",
           "aliases": [
             "Gemini 娘",
             "Gemini娘",
             "GEMINI NEON"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
+        },
+        {
+          "id": "glm",
+          "name": "智谱 GLM",
+          "aliases": [
+            "GLM",
+            "GLM 娘",
+            "智谱清言",
+            "智谱"
           ],
           "requiresWork": false,
           "matchWholeWords": true
@@ -7286,6 +7375,18 @@
           "requiresWork": false,
           "matchWholeWords": false,
           "matchTitle": false
+        },
+        {
+          "id": "kimi",
+          "name": "Kimi",
+          "aliases": [
+            "Kimi 娘",
+            "Kimi娘",
+            "月之暗面",
+            "Moonshot"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
         },
         {
           "id": "qwen",
@@ -7697,6 +7798,28 @@
           "requiresWork": false,
           "matchWholeWords": false,
           "matchTitle": false
+        }
+      ]
+    },
+    {
+      "id": "mushoku-tensei",
+      "name": "无职转生",
+      "aliases": [
+        "无职转生：到了异世界就拿出真本事",
+        "Mushoku Tensei",
+        "無職転生"
+      ],
+      "characters": [
+        {
+          "id": "roxy-migurdia",
+          "name": "洛琪希·米格路迪亚",
+          "aliases": [
+            "洛琪希",
+            "Roxy Migurdia",
+            "ロキシー・ミグルディア"
+          ],
+          "requiresWork": false,
+          "matchWholeWords": true
         }
       ]
     },
@@ -11827,6 +11950,12 @@
     "966039985": {
       "workIds": [
         "steins-gate"
+      ],
+      "characters": [
+        {
+          "workId": "steins-gate",
+          "characterId": "kurisu"
+        }
       ]
     },
     "973069744": {
@@ -16163,6 +16292,17 @@
       ],
       "replaceTitleWorksAndCharacters": true
     },
+    "3472271627": {
+      "workIds": [
+        "zenless-zone-zero"
+      ],
+      "characters": [
+        {
+          "workId": "zenless-zone-zero",
+          "characterId": "ai-d24d4d248ed2"
+        }
+      ]
+    },
     "3472789446": {
       "sceneryIds": [
         "night",
@@ -16279,6 +16419,15 @@
       ]
     },
     "3483006536": {
+      "workIds": [
+        "zenless-zone-zero"
+      ],
+      "characters": [
+        {
+          "workId": "zenless-zone-zero",
+          "characterId": "ai-d24d4d248ed2"
+        }
+      ],
       "sceneryIds": [
         "cherry-blossom"
       ]
@@ -16302,6 +16451,17 @@
       "sceneryIds": [
         "flowers",
         "rain"
+      ]
+    },
+    "3487553645": {
+      "workIds": [
+        "zenless-zone-zero"
+      ],
+      "characters": [
+        {
+          "workId": "zenless-zone-zero",
+          "characterId": "ai-d24d4d248ed2"
+        }
       ]
     },
     "3489630046": {
@@ -27441,6 +27601,17 @@
         }
       ]
     },
+    "3703354002": {
+      "workIds": [
+        "blue-archive"
+      ],
+      "characters": [
+        {
+          "workId": "blue-archive",
+          "characterId": "aris"
+        }
+      ]
+    },
     "3703701665": {
       "workIds": [
         "cross-core"
@@ -28464,6 +28635,12 @@
     "3728509175": {
       "workIds": [
         "steins-gate"
+      ],
+      "characters": [
+        {
+          "workId": "steins-gate",
+          "characterId": "kurisu"
+        }
       ]
     },
     "3728971785": {
@@ -31548,10 +31725,20 @@
       ]
     },
     "3784694220": {
+      "workIds": [
+        "mushoku-tensei"
+      ],
+      "characters": [
+        {
+          "workId": "mushoku-tensei",
+          "characterId": "roxy-migurdia"
+        }
+      ],
       "sceneryIds": [
         "clouds",
         "flowers",
-        "lake"
+        "lake",
+        "night"
       ]
     },
     "3784949032": {
@@ -32178,7 +32365,17 @@
       ]
     },
     "3794829151": {
+      "workIds": [
+        "aola-star"
+      ],
+      "characters": [
+        {
+          "workId": "aola-star",
+          "characterId": "yinhe"
+        }
+      ],
       "sceneryIds": [
+        "space",
         "underwater"
       ]
     },
@@ -32465,8 +32662,18 @@
       ]
     },
     "3800120474": {
+      "workIds": [
+        "arknights"
+      ],
+      "characters": [
+        {
+          "workId": "arknights",
+          "characterId": "pramanix"
+        }
+      ],
       "sceneryIds": [
-        "clouds"
+        "clouds",
+        "snow"
       ]
     },
     "3800149291": {
@@ -36908,12 +37115,23 @@
     },
     "3847536123": {
       "workIds": [
-        "topic-anime-characters"
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "deepseek"
+        },
+        {
+          "workId": "llm-personification",
+          "characterId": "gemini"
+        }
       ],
       "sceneryIds": [
         "clouds",
         "sunset"
-      ]
+      ],
+      "replaceTitleWorksAndCharacters": true
     },
     "3847715835": {
       "workIds": [
@@ -37142,6 +37360,17 @@
         "space"
       ]
     },
+    "3849615591": {
+      "workIds": [
+        "dimension-lovers"
+      ],
+      "characters": [
+        {
+          "workId": "dimension-lovers",
+          "characterId": "yoruno-sakura"
+        }
+      ]
+    },
     "3849924080": {
       "workIds": [
         "brown-dust-2"
@@ -37349,6 +37578,15 @@
       ]
     },
     "3853160920": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "qwen"
+        }
+      ],
       "sceneryIds": [
         "night",
         "space"
@@ -37513,12 +37751,30 @@
       ]
     },
     "3859059902": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "kimi"
+        }
+      ],
       "sceneryIds": [
         "night",
         "space"
       ]
     },
     "3859434377": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "glm"
+        }
+      ],
       "sceneryIds": [
         "architecture",
         "lake",
@@ -37543,12 +37799,19 @@
     },
     "3860988035": {
       "workIds": [
-        "topic-anime-characters"
+        "wuthering-waves"
+      ],
+      "characters": [
+        {
+          "workId": "wuthering-waves",
+          "characterId": "phrolova"
+        }
       ],
       "sceneryIds": [
         "flowers",
         "snow"
-      ]
+      ],
+      "replaceTitleWorksAndCharacters": true
     },
     "3861566644": {
       "workIds": [
@@ -37556,6 +37819,15 @@
       ]
     },
     "3862892959": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "kimi"
+        }
+      ],
       "sceneryIds": [
         "indoor"
       ]
@@ -37567,6 +37839,15 @@
       ]
     },
     "3865144809": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "ernie"
+        }
+      ],
       "sceneryIds": [
         "bedroom-room",
         "indoor",
@@ -37574,6 +37855,15 @@
       ]
     },
     "3865156851": {
+      "workIds": [
+        "llm-personification"
+      ],
+      "characters": [
+        {
+          "workId": "llm-personification",
+          "characterId": "ernie"
+        }
+      ],
       "sceneryIds": [
         "bedroom-room",
         "indoor"

@@ -26,7 +26,7 @@ Once a Steam Workshop library grows to hundreds or thousands of Wallpaper Engine
 
 It brings everyday wallpaper curation into one lightweight glass workspace:
 
-- **14-Facet Organization & Search v2**: Composable 14-facet folders (including 14-class offline Object Element detection), 2,195 out-of-the-box community rules + 1,720 object annotations, local ONNX visual filtering, and Search v2 multi-keyword queries with automatic CN/EN/JP/Romaji alias expansion.
+- **14-Facet Organization & Search v2**: Composable 14-facet folders (including 14-class offline Object Element detection), 2,199 out-of-the-box community rules + 1,720 object annotations, local ONNX visual filtering, and Search v2 multi-keyword queries with automatic CN/EN/JP/Romaji alias expansion.
 - **Discovery & Batch Import**: Built-in 3-channel Steam Workshop browser, Bilibili Watch-Later & Favorites concurrent importer, and `Ctrl+V` offline OCR screenshot batch search.
 - **Framing Studio & Desktop GPU FX**: 4-tab liquid-glass tuning studio paired with a native D3D11 desktop atmosphere filter engine (0% steady-state GPU on static filters).
 - **4K Export, Stats & Vault**: 4-type HD composite export, zero-dependency pure C# PKG/TEX unpacker, dual-clock usage stats, library health checks, and a 3-layer personal data vault.
@@ -50,7 +50,7 @@ Fresh installs launch with a curated liquid-glass preset and desktop wallpaper s
 
 | Capability | Stock Wallpaper Engine | WallArchivist v1.4.0 |
 | --- | --- | --- |
-| **Organization & Cross-Language Search** | Workshop titles and manual folders | **14 composable facets** + Search v2 multi-keyword & CN/EN/JP/Romaji alias recall, 2,195 community rules + 1,720 object annotations, scoped multi-pin & 4-tier local ratings |
+| **Organization & Cross-Language Search** | Workshop titles and manual folders | **14 composable facets** + Search v2 multi-keyword & CN/EN/JP/Romaji alias recall, 2,199 community rules + 1,720 object annotations, scoped multi-pin & 4-tier local ratings |
 | **Workshop Browsing** | Paginated browsing inside Steam | **Built-in 3-channel Workshop browser** with cross-language search, tri-state include/exclude tags, hover 1-click subscribe, hidden-in-library counts & 380 DIP queue popover |
 | **Framing & Desktop FX** | Per-wallpaper native properties | **4-tab glass Studio V2** with 3.5px precision scrubbers, 25 annotated LUTs & zero-dependency D3D11 desktop GPU FX (0% static GPU) |
 | **External Discovery & Import** | Manual link-by-link subscribing | **Bilibili V3 concurrent importer** (checkpoint resume, cover diff, compilation grids) + `Ctrl+V` offline OCR screenshot batch search |
@@ -65,11 +65,11 @@ Fresh installs launch with a curated liquid-glass preset and desktop wallpaper s
 
 - **14 Composable Classification Facets**: A two-column no-scrollbar picker pairs **9 semantic facets** (Work, Character, Workshop Author, Type, Scenery, Workshop Tag, Favorites, Title Keyword, Custom Tag) with **5 offline visual facets** (Color Tone, Brightness, Complexity, Style & Scale, Object Elements). Stack facets in any order with single-child flattening and zero file duplication.
 - **Search v2 Multi-Keyword & Cross-Language Recall**: Works across both the **built-in Workshop browser** and your **local library**. Supports space-separated `AND`, `OR` (`|`), `"exact phrases"`, and `-exclude` filters. A bundled `258 KB` compressed offline alias pack covers `1,800` works and `6,500` characters (zero-allocation local span matching), expanding CN/EN/JP/Romaji variants automatically alongside the Workshop's persistent **Auto-search aliases** toggle and alias suggestion strip.
-- **Bundled Community Catalog (`v2026.12.30.8`)**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) plus `CommunityObjectPack.json` (1,720 curated 14-class object entries) under strict priority layering (**Manual Edits > Local Index > Community Pack > Offline ONNX**), upgrade-only online updates, and desensitized contribution packs. The 7 generic `topic-*` folders can be hidden or shown in **By Work** without affecting search:
+- **Bundled Community Catalog (`v2026.12.30.9`)**: Ships with the SHA-256 verified [Community Catalog](../community/manifest.json) plus `CommunityObjectPack.json` (1,720 curated 14-class object entries) under strict priority layering (**Manual Edits > Local Index > Community Pack > Offline ONNX**), upgrade-only online updates, and desensitized contribution packs. The 7 generic `topic-*` folders can be hidden or shown in **By Work** without affecting search:
 
   | Works | Characters | Scenery Themes | Curated Workshop IDs | Curated Object Entries |
   | :---: | :---: | :---: | :---: | :---: |
-  | **179** (incl. 7 `topic-*`) | **988** | **31** | **2,195** | **1,720** (14 classes) |
+  | **182** (incl. 7 `topic-*`) | **996** | **31** | **2,199** | **1,720** (14 classes) |
 
 - **1:1 Full-Cover Cards & 4 Scrim-Free Layouts**: Defaults to `1:1` full-cover cards with customizable aspect ratio (`1:1` / `4:3` / `16:9`), density (`Compact` / `Standard` / `Large`), and 4 scrim-free layouts (**Caption**, **Frosted Overlay**, **Clean Overlay**, **Minimal**). **Clean Overlay** renders crisp white ink with hardware glyph shadows instead of dark bars; folder cover rotation offers 6 matrix patterns and 5 transition speeds, pausing automatically in Low-Memory Mode.
 - **Local ONNX Visual Classification, 14-Class Object Detection & Face Framing**: Bundles 3 CPU ONNX models (incl. `TinyCLIP-ViT-8M`) and 3 precomputed embedding banks (~35.0 MB total, no `DirectML.dll`, zero Python runtime), auto-unloading after **18 seconds** idle:

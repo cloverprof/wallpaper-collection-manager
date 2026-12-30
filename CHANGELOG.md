@@ -8,7 +8,7 @@
 
 ### 14 维物体视觉识别、工坊卡顿泄漏根治、活玻璃防鬼影与全站界面精修（Wave H1 – H10）
 
-- **14 类离线物体元素识别与社区分类库 `v2026.12.30.8`**：新增第 14 分类维度 `ObjectElement`（14 类常见视觉元素，接入单共享 CPU `TinyCLIP-ViT-8M` 5-crop 流水线，6 份内置视觉资产共 `35.03 MB`、`DirectML.dll = 0`）；景色主题扩展至 **31** 类，社区分类库升至 **`v2026.12.30.8`**（179 作品 / 988 角色 / 31 景色 / **2,195** 条已归类 ID，0 冲突），配套附带 14 类 `CommunityObjectPack.json`（1,720 条精选，遵循 手动 > 本地索引 > 社区包 > 离线 ONNX 四级优先级）；个人数据保险箱同步纳入 `visual-object-index.json`（共 **39 项**）。
+- **14 类离线物体元素识别与社区分类库 `v2026.12.30.9`**：新增第 14 分类维度 `ObjectElement`（14 类常见视觉元素，接入单共享 CPU `TinyCLIP-ViT-8M` 5-crop 流水线，6 份内置视觉资产共 `35.03 MB`、`DirectML.dll = 0`）；景色主题扩展至 **31** 类，社区分类库升至 **`v2026.12.30.9`**（182 作品 / 996 角色 / 31 景色 / **2,199** 条已归类 ID，0 冲突，含大模型拟人 Kimi / GLM / 文心及新角色补全），配套附带 14 类 `CommunityObjectPack.json`（1,720 条精选，遵循 手动 > 本地索引 > 社区包 > 离线 ONNX 四级优先级）；个人数据保险箱同步纳入 `visual-object-index.json`（共 **39 项**）。
 - **工坊浏览器 P0 卡死/内存泄漏根治与详情页修复**：修复 `FixedSquareGridLayout.MeasureOverride` 强制创建与禁用回收导致的工坊界面冻结和内存暴涨问题（暗色实测工作集由 `1,698 MB` 降至 `355.3 MB`，下降 **79%**；浅色下降 **74%**）；修复工坊详情页淡入动图卡死在全黑第 0 帧的问题（即时交接网格封面 + 后台 WIC 非黑帧提取写 `WriteableBitmap`），补充好评数不足 10 条时的诚实提示、以及分页摘要与底栏的“已隐藏在库数量 / 通道单页上限”显示。
 - **实时液态玻璃弹窗自捕获鬼影消除**：新增进程级 `LiveGlassOverlayExclusion`（`SetWinEventHook` + `WDA_EXCLUDEFROMCAPTURE`），彻底消除实时液态玻璃上方 `ToastNotificationWindow`、`MenuFlyout`、`ComboBox` 与 `ToolTip` 的霓虹蓝自捕获反馈与倒影重影，并将 Toast 表面统一为中性磨砂底。
 - **全站视觉一致性、弹窗四件套玻璃与细节收口**：落地统一 `GlassPrimaryButtonStyle` 防眩光主 CTA、多卡对比等宽指标语法（`MetricFormat`）与 6 扇高频对话框四件套玻璃；精修随机选图卡组、壁纸集顶部羽化暗幕、B 站未登录居中扫码引导与刷新按钮状态、使用统计固定等宽列、以及 CJK `Height=32` 紧凑按钮内边距；清除 `WallpaperItem` / `WallpaperSetsView` / `WorkshopBrowserWindow` 全部静态 `SolidColorBrush` 与 `InputCursor`，拆分 5 个超大单文件并修复 B 站浅色抽屉透底与主题壁纸马赛克回退。

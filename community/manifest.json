@@ -1,13 +1,13 @@
 {
   "format": "wallarchivist-community-manifest-v1",
-  "version": "2026.12.30.8",
-  "revision": 8,
-  "updatedAt": "2026-12-30T01:31:27.2508823+00:00",
+  "version": "2026.12.30.9",
+  "revision": 9,
+  "updatedAt": "2026-12-30T14:05:03.1876338+00:00",
   "packFile": "community-classification.json",
-  "sha256": "A4C1737CF3966C1DA1468745D27BC7710A9F17463D07EE8E80796C1AF29D3057",
-  "workCount": 179,
-  "characterCount": 988,
+  "sha256": "1EA232C3E0C2F2D213A90742C0A1C747DB858059C83FDB4B5E1CBA05948024CD",
+  "workCount": 182,
+  "characterCount": 996,
   "sceneryCount": 31,
-  "itemCount": 2195,
+  "itemCount": 2199,
   "minAppVersion": "0.5.0"
 }
