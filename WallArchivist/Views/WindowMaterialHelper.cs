@@ -697,6 +697,114 @@ internal static class WindowMaterialHelper
         cache.LastSignature = signature;
     }
 
+    private static bool IsDesktopAcrylicSupportedSafe()
+    {
+        try { return DesktopAcrylicController.IsSupported(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Synchronizes a transient floating overlay window (e.g. <see cref="ToastNotificationWindow"/>)
+    /// with a clean neutral frosted dark/light surface instead of <c>artworkTint</c>-derived
+    /// <c>CanvasColor</c> or live <c>wall_glass.dll</c> capture.
+    /// </summary>
+    internal static void SyncNeutralOverlay(Window window, Panel root, ref SystemBackdrop? backdrop)
+    {
+        var theme = ThemeService.Active;
+        var cache = WindowCaches.GetOrCreateValue(window);
+        cache.IsDetached = false;
+        cache.IsSuspended = false;
+        cache.LiveGlassEnabled = false;
+        if (!cache.BorderDisabled)
+        {
+            WindowChrome.DisableBorder(window);
+            cache.BorderDisabled = true;
+        }
+
+        nint hwnd = cache.Hwnd != 0 ? cache.Hwnd : WinRT.Interop.WindowNative.GetWindowHandle(window);
+        cache.Hwnd = hwnd;
+
+        bool light = theme.Mode == ElementTheme.Light;
+        bool highContrast = theme.IsHighContrast;
+        bool translucent = theme.Translucent && !highContrast && !theme.Current.LowMemory;
+        bool acrylicSupported = translucent && IsDesktopAcrylicSupportedSafe();
+        var hcBg = ToArgb(ThemeService.Brush("BackgroundBrush").Color);
+
+        var style = ToastSurfaceStyle.Compute(
+            isLight: light,
+            translucent: translucent,
+            highContrast: highContrast,
+            acrylicSupported: acrylicSupported,
+            frost: theme.Current.Frost,
+            tint: theme.Current.Tint,
+            highContrastBackground: hcBg);
+
+        if (root.RequestedTheme != theme.Mode)
+            root.RequestedTheme = theme.Mode;
+
+        SystemBackdrop? next = null;
+        if (style.UseFrostedBackdrop)
+        {
+            try
+            {
+                var frosted = backdrop as FrostedBackdrop ?? (cache.CachedFrosted ??= new FrostedBackdrop());
+                var neutralPrefs = theme.Current with
+                {
+                    Finish = style.BackdropFinish,
+                    Frost = style.BackdropFrost,
+                    Tint = style.BackdropTint
+                };
+                frosted.Configure(neutralPrefs, ToWinUiColor(style.BackdropBaseColor), light);
+                next = frosted;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                next = null;
+                style = ToastSurfaceStyle.Compute(
+                    isLight: light,
+                    translucent: false,
+                    highContrast: highContrast,
+                    acrylicSupported: false,
+                    frost: theme.Current.Frost,
+                    tint: theme.Current.Tint,
+                    highContrastBackground: hcBg);
+            }
+        }
+
+        if (!ReferenceEquals(backdrop, next) || !ReferenceEquals(window.SystemBackdrop, next))
+        {
+            try { window.SystemBackdrop = next; }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException)
+            {
+                next = null;
+                style = ToastSurfaceStyle.Compute(
+                    isLight: light,
+                    translucent: false,
+                    highContrast: highContrast,
+                    acrylicSupported: false,
+                    frost: theme.Current.Frost,
+                    tint: theme.Current.Tint,
+                    highContrastBackground: hcBg);
+            }
+            backdrop = next;
+        }
+
+        var targetColor = ToWinUiColor(style.RootBackgroundColor);
+        if (cache.OwnedRootBrush is { } owned && ReferenceEquals(root.Background, owned))
+        {
+            SetBrushColor(owned, targetColor);
+        }
+        else
+        {
+            var brush = new SolidColorBrush(targetColor);
+            cache.OwnedRootBrush = brush;
+            root.Background = brush;
+        }
+    }
+
     private static DesktopGlass EnsureLiveGlass(Window window, Panel root, WindowMaterialCache cache)
     {
         if (cache.LiveGlass is { } existing)
