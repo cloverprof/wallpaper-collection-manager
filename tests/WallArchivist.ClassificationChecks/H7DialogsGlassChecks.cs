@@ -84,7 +84,10 @@ internal static class H7DialogsGlassChecks
         string shortcutCs = File.ReadAllText(Path.Combine(viewsDir, "ShortcutHelpDialog.cs"));
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string namingPreviewCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
-        string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
+        string subCs = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
 
         check(inputCs.Contains("WindowMaterialHelper.ComputeSurfacePalette(", StringComparison.Ordinal)
             && inputCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(", StringComparison.Ordinal)
@@ -137,7 +140,7 @@ internal static class H7DialogsGlassChecks
             && namingPreviewCs.Contains("_cardRimBrush = null;", StringComparison.Ordinal),
             "H7-A Glass Lifecycle: WallpaperNamingDialog wires Opened-scoped ThemeChanged, ScrollViewer scrolledTargets separation, and clean Clear/Dispose");
 
-        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(subCs.Contains("_glassChrome.WrapDialogContent(", StringComparison.Ordinal)
             && subCs.Contains("_glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
             && subCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(ref _cardRimBrush", StringComparison.Ordinal)
@@ -163,7 +166,11 @@ internal static class H7DialogsGlassChecks
             "WallpaperNamingDialog.Presets.cs",
             "WallpaperNamingDialog.Preview.cs",
             "WorkshopSubscribeDialog.cs",
+            "WorkshopSubscribeDialog.Workflows.cs",
+            "WorkshopSubscribeDialog.Cards.cs",
             "WorkshopSubscribeDialog.Screenshot.cs",
+            "WorkshopSubscribeDialog.Screenshot.Actions.cs",
+            "WorkshopSubscribeDialog.Screenshot.Cards.cs",
             "WorkshopSubscribeDialog.PreviewCache.cs"
         ];
 
@@ -175,8 +182,11 @@ internal static class H7DialogsGlassChecks
         check(staticBrushHits.Length == 0,
             "H7-A Zero Static DOs: Zero static Brush/DependencyObject fields across all H7-A dialog files (" + string.Join(", ", staticBrushHits) + ")");
 
-        string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
-        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string subCs = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(!subCs.Contains("button.Background = accent;", StringComparison.Ordinal)
             && !shotCs.Contains("_batchSearchScreenshotsButton.Background = primaryBrush;", StringComparison.Ordinal)
             && !shotCs.Contains("pasteCta.Background = accentBrush;", StringComparison.Ordinal)
@@ -201,7 +211,11 @@ internal static class H7DialogsGlassChecks
             "WallpaperNamingDialog.cs",
             "WallpaperNamingDialog.Preview.cs",
             "WorkshopSubscribeDialog.cs",
-            "WorkshopSubscribeDialog.Screenshot.cs"
+            "WorkshopSubscribeDialog.Workflows.cs",
+            "WorkshopSubscribeDialog.Cards.cs",
+            "WorkshopSubscribeDialog.Screenshot.cs",
+            "WorkshopSubscribeDialog.Screenshot.Actions.cs",
+            "WorkshopSubscribeDialog.Screenshot.Cards.cs"
         ];
 
         var height34Hits = allFiles
@@ -212,8 +226,11 @@ internal static class H7DialogsGlassChecks
 
         string inputXaml = File.ReadAllText(Path.Combine(viewsDir, "InputDialog.xaml"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
-        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string subCs = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         check(inputXaml.Contains("x:Name=\"InputBox\"", StringComparison.Ordinal)
             && inputXaml.Contains("Height=\"32\"", StringComparison.Ordinal),
@@ -235,8 +252,11 @@ internal static class H7DialogsGlassChecks
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string namingPreviewCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
-        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string subCs = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         // 1. Wrapped TextBlocks in InputDialog.xaml & PlaylistEditorDialog.xaml have explicit LineHeight.
         check(Regex.IsMatch(inputXaml, @"x:Name=""DialogTitle""[^>]*LineHeight=""22""")

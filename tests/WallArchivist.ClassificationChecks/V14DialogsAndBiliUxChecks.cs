@@ -78,8 +78,11 @@ internal static class V14DialogsAndBiliUxChecks
 
     private static void CheckWorkshopSubscribeDialog(string viewsDir, Action<bool, string> check)
     {
-        string subCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
-        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string subCs = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         int subCount = CountOccurrences(subCs, "IsTextSelectionEnabled = true");
         int shotCount = CountOccurrences(shotCs, "IsTextSelectionEnabled = true");

@@ -71,7 +71,7 @@
     <Compile Include="..\..\WallArchivist\Services\WallpaperUsageTracker.cs" Link="WallpaperUsageTracker.cs" />
     <Compile Include="..\..\WallArchivist\Views\DialogLayout.cs" Link="DialogLayout.cs" />
     <Compile Include="..\..\WallArchivist\Views\UsageStatsFormatters.cs" Link="UsageStatsFormatters.cs" />
-    <Compile Include="..\..\WallArchivist\Services\PersonalDataVaultService.cs" Link="PersonalDataVaultService.cs" />
+    <Compile Include="..\..\WallArchivist\Services\PersonalDataVaultService*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="..\..\WallArchivist\Services\SessionStateStore.cs" Link="SessionStateStore.cs" />
     <Compile Include="..\..\WallArchivist\Services\LibraryBackupStore.cs" Link="LibraryBackupStore.cs" />
     <Compile Include="..\..\WallArchivist\Services\UiText.cs" Link="UiText.cs" />

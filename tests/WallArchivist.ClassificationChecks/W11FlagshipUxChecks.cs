@@ -337,7 +337,7 @@ internal static class W11FlagshipUxChecks
             && screenshotSvc.Contains("stream.Size > (ulong)MaxImageFileBytes", StringComparison.Ordinal),
             "W11.2 P1-2: ScreenshotOcrService enforces 16-file batch cap and 32 MB file/stream size cap");
 
-        string screenshotDlg = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string screenshotDlg = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(screenshotDlg.Contains("ScreenshotOcrService.MaxBatchImageFiles", StringComparison.Ordinal)
             && screenshotDlg.Contains("ScreenshotOcrService.MaxImageFileBytes", StringComparison.Ordinal)
             && screenshotDlg.Contains("_dialogLifetimeCts.Token", StringComparison.Ordinal)
@@ -372,7 +372,7 @@ internal static class W11FlagshipUxChecks
             ? (CheckTestHelpers.XamlAttr(idEl, "Version") ?? "")
             : "";
         string issSrc = File.ReadAllText(Path.Combine(repoRoot, "installer", "WallArchivist.iss"));
-        string vaultSrc = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "PersonalDataVaultService.cs"));
+        string vaultSrc = string.Concat(Directory.GetFiles(Path.Combine(repoRoot, "WallArchivist", "Services"), "PersonalDataVaultService*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(csprojVer.Length > 0
             && appxVer.StartsWith(csprojVer + ".", StringComparison.Ordinal)
             && issSrc.Contains($"#define MyAppVersion \"{csprojVer}\"", StringComparison.Ordinal)

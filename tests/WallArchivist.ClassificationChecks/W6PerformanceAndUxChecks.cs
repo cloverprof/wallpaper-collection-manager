@@ -169,8 +169,11 @@ internal static class W6PerformanceAndUxChecks
         check(wsQueue.Contains("await handler(Root.XamlRoot, this);", StringComparison.Ordinal),
             "W6.2: WorkshopBrowserWindow passes its own XamlRoot & Window to modal dialog callbacks");
 
-        string subDlg = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
-        string subShot = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string subDlg = string.Concat(
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
+            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string subShot = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(!subDlg.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
             && !subShot.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
             && subDlg.Contains("_ownerWindow", StringComparison.Ordinal),
