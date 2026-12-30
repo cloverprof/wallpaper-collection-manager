@@ -229,6 +229,14 @@ internal static class H4PerfStabilityChecks
             check(granted <= cap - active && peakTotal <= cap && inFlight == 0,
                 $"H4 Workshop GIF Budget: Atomic CAS reservation caps 32 concurrent bursts at <= {cap} (active={active}, granted={granted}, peak={peakTotal}, residual={inFlight})");
         }
+
+        // Negative inFlightCount must recover cleanly via raw CAS comparand (zero infinite livelock).
+        int neg = -3;
+        bool recovered = WorkshopPreviewCachePolicy.TryReserveGifDecodeSlot(ref neg, activeGifCount: 0, maxActiveGifStreams: 10);
+        int negAtCap = -2;
+        bool rejectedAtCap = WorkshopPreviewCachePolicy.TryReserveGifDecodeSlot(ref negAtCap, activeGifCount: 10, maxActiveGifStreams: 10);
+        check(recovered && neg == 1 && !rejectedAtCap && negAtCap == -2,
+            $"H4 Workshop GIF Budget: Negative inFlightCount recovers atomically without CAS livelock (recovered={recovered}, val={neg}, rejectedAtCap={!rejectedAtCap})");
     }
 
     private static void CheckWorkshopMultiAliasMergeAndExpansionParity(Action<bool, string> check)
@@ -291,10 +299,19 @@ internal static class H4PerfStabilityChecks
 
         string wpItemCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperItem.xaml.cs"));
         string wpLayoutCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperItem.Layout.cs"));
+        string wsPreviewCacheCs = File.ReadAllText(Path.Combine(servicesDir, "WorkshopPreviewCache.cs"));
+        string lumaMethodBody = CheckTestHelpers.ExtractMethodBody(wpLayoutCs, "void UpdateCoverBandAndLuma(");
+        int elseIfCtsIdx = lumaMethodBody.IndexOf("else if (_lumaCts is not null)", StringComparison.Ordinal);
+        int elseApplyIdx = elseIfCtsIdx >= 0
+            ? lumaMethodBody.IndexOf("else if (applyBrushes)", elseIfCtsIdx, StringComparison.Ordinal)
+            : -1;
         check(wpItemCs.Contains("ApplyCardLayoutAndBadges(prefs, deferCoverBandToPreview: true);", StringComparison.Ordinal)
               && wpLayoutCs.Contains("if (!deferCoverBandToPreview)", StringComparison.Ordinal)
-              && wpLayoutCs.Contains("HoverOpacityEasings", StringComparison.Ordinal),
-            "H4 Card Recycle Guard: WallpaperItem eliminates duplicate UpdateCoverBandAndLuma/ApplyOverlaySurfaceBrushes per bind and caches hover opacity easing");
+              && wpLayoutCs.Contains("HoverOpacityEasings", StringComparison.Ordinal)
+              && elseIfCtsIdx >= 0 && elseApplyIdx > elseIfCtsIdx
+              && lumaMethodBody.IndexOf("ApplyOverlaySurfaceBrushes(prefs);", elseApplyIdx, StringComparison.Ordinal) > elseApplyIdx
+              && wsPreviewCacheCs.Contains("Interlocked.CompareExchange(ref inFlightCount, effective + 1, raw) == raw", StringComparison.Ordinal),
+            "H4 Card Recycle & CAS Guard: WallpaperItem always refreshes overlay brushes on samePath null-luma miss, caches hover easing, and TryReserveGifDecodeSlot uses raw CAS comparand");
 
         string wsCoverCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.CoverLoader.cs"));
         string biliBindCs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageBinding.cs"));

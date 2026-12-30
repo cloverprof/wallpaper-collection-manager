@@ -307,6 +307,10 @@ public sealed partial class WallpaperItem
             if (applyBrushes) ApplyOverlaySurfaceBrushes(prefs);
             return;
         }
+        else if (applyBrushes)
+        {
+            ApplyOverlaySurfaceBrushes(prefs);
+        }
 
         int gen = ++_lumaGeneration;
         if (_lumaCts is { } oldCts)

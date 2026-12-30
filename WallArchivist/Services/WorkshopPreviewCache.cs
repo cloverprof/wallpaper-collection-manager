@@ -154,11 +154,11 @@ internal sealed class WorkshopPreviewCachePolicy
 
         while (true)
         {
-            int current = Volatile.Read(ref inFlightCount);
-            if (current < 0) current = 0;
-            if (current + activeGifCount >= maxActiveGifStreams)
+            int raw = Volatile.Read(ref inFlightCount);
+            int effective = raw < 0 ? 0 : raw;
+            if (effective + activeGifCount >= maxActiveGifStreams)
                 return false;
-            if (Interlocked.CompareExchange(ref inFlightCount, current + 1, current) == current)
+            if (Interlocked.CompareExchange(ref inFlightCount, effective + 1, raw) == raw)
                 return true;
         }
     }
