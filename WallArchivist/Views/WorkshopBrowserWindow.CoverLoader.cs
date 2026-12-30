@@ -1155,7 +1155,7 @@ public sealed partial class WorkshopBrowserWindow
                 bool rescheduled = false;
                 try
                 {
-                    rescheduled = !_isClosed && DispatcherQueue.TryEnqueue(
+                    rescheduled = !IsClosingOrHidden && DispatcherQueue.TryEnqueue(
                         Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
                         PumpPendingStaticSurfaceBindsOnUiThread);
                 }

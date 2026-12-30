@@ -83,22 +83,35 @@ internal static class SimilarWallpaperCompareModel
                 []);
         }
 
-        // Size min/max: only badge when >= 2 distinct positive sizes exist.
+        // Size min/max: only badge/diff when >= 2 distinct displayed sizes exist (suppresses false
+        // 最大/最小 when two cards round to the exact same formatted string such as "15.7 MB").
         long minSize = long.MaxValue;
         long maxSize = long.MinValue;
-        var distinctSizes = new HashSet<long>();
+        string minSizeFormatted = "";
+        string maxSizeFormatted = "";
+        var distinctFormattedSizes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var m in members)
         {
             if (m.DiskBytes > 0)
             {
-                distinctSizes.Add(m.DiskBytes);
-                if (m.DiskBytes < minSize) minSize = m.DiskBytes;
-                if (m.DiskBytes > maxSize) maxSize = m.DiskBytes;
+                string formatted = MetricFormat.Size(m.DiskBytes).FullText;
+                distinctFormattedSizes.Add(formatted);
+                if (m.DiskBytes < minSize)
+                {
+                    minSize = m.DiskBytes;
+                    minSizeFormatted = formatted;
+                }
+                if (m.DiskBytes > maxSize)
+                {
+                    maxSize = m.DiskBytes;
+                    maxSizeFormatted = formatted;
+                }
             }
         }
-        bool hasSizeMinMax = distinctSizes.Count >= 2;
+        bool hasSizeMinMax = distinctFormattedSizes.Count >= 2
+            && !string.Equals(minSizeFormatted, maxSizeFormatted, StringComparison.Ordinal);
         bool hasUnknownSize = members.Any(m => m.DiskBytes <= 0);
-        bool sizeDiff = hasSizeMinMax || (distinctSizes.Count == 1 && hasUnknownSize);
+        bool sizeDiff = hasSizeMinMax || (distinctFormattedSizes.Count == 1 && hasUnknownSize);
 
         // Resolution min/max: compare pixel area when >= 2 distinct known dimensions exist.
         long minPixels = long.MaxValue;
@@ -120,22 +133,34 @@ internal static class SimilarWallpaperCompareModel
         bool hasUnknownRes = members.Any(m => m.PreviewWidth <= 0 || m.PreviewHeight <= 0);
         bool resolutionDiff = distinctDims.Count >= 2 || (distinctDims.Count == 1 && hasUnknownRes);
 
-        // Modified timestamp min/max: compare unix timestamps when >= 2 distinct positive values exist.
+        // Modified timestamp min/max: only badge when >= 2 distinct displayed calendar dates exist
+        // (prevents false 较新 badge when both cards display the same "yyyy-MM-dd" date).
         uint minModified = uint.MaxValue;
         uint maxModified = 0;
+        string minDateFormatted = "";
+        string maxDateFormatted = "";
         var distinctDates = new HashSet<string>(StringComparer.Ordinal);
-        var distinctUnix = new HashSet<uint>();
         foreach (var m in members)
         {
             if (m.LocalModifiedUnix > 0)
             {
-                distinctUnix.Add(m.LocalModifiedUnix);
-                distinctDates.Add(FormatModifiedDate(m.LocalModifiedUnix));
-                if (m.LocalModifiedUnix < minModified) minModified = m.LocalModifiedUnix;
-                if (m.LocalModifiedUnix > maxModified) maxModified = m.LocalModifiedUnix;
+                string formattedDate = FormatModifiedDate(m.LocalModifiedUnix);
+                if (formattedDate.Length > 0)
+                    distinctDates.Add(formattedDate);
+                if (m.LocalModifiedUnix < minModified)
+                {
+                    minModified = m.LocalModifiedUnix;
+                    minDateFormatted = formattedDate;
+                }
+                if (m.LocalModifiedUnix > maxModified)
+                {
+                    maxModified = m.LocalModifiedUnix;
+                    maxDateFormatted = formattedDate;
+                }
             }
         }
-        bool hasModMinMax = distinctUnix.Count >= 2;
+        bool hasModMinMax = distinctDates.Count >= 2
+            && !string.Equals(minDateFormatted, maxDateFormatted, StringComparison.Ordinal);
         bool hasUnknownMod = members.Any(m => m.LocalModifiedUnix == 0);
         bool modifiedDiff = distinctDates.Count >= 2 || (distinctDates.Count == 1 && hasUnknownMod);
 
@@ -168,15 +193,17 @@ internal static class SimilarWallpaperCompareModel
             long area = (m.PreviewWidth > 0 && m.PreviewHeight > 0)
                 ? (long)m.PreviewWidth * m.PreviewHeight
                 : 0;
+            string memberSizeFormatted = m.DiskBytes > 0 ? MetricFormat.Size(m.DiskBytes).FullText : "";
+            string memberDateFormatted = m.LocalModifiedUnix > 0 ? FormatModifiedDate(m.LocalModifiedUnix) : "";
             var plan = BuildKeepOnlyPlan(members, i);
 
             metrics[i] = new SimilarMemberMetrics(
-                IsLargestSize: hasSizeMinMax && m.DiskBytes == maxSize,
-                IsSmallestSize: hasSizeMinMax && m.DiskBytes == minSize,
+                IsLargestSize: hasSizeMinMax && string.Equals(memberSizeFormatted, maxSizeFormatted, StringComparison.Ordinal),
+                IsSmallestSize: hasSizeMinMax && string.Equals(memberSizeFormatted, minSizeFormatted, StringComparison.Ordinal),
                 IsHighestResolution: hasResMinMax && area == maxPixels,
                 IsLowestResolution: hasResMinMax && area == minPixels,
-                IsNewestModified: hasModMinMax && m.LocalModifiedUnix == maxModified,
-                IsOldestModified: hasModMinMax && m.LocalModifiedUnix == minModified,
+                IsNewestModified: hasModMinMax && string.Equals(memberDateFormatted, maxDateFormatted, StringComparison.Ordinal),
+                IsOldestModified: hasModMinMax && string.Equals(memberDateFormatted, minDateFormatted, StringComparison.Ordinal),
                 OtherUnsubscribableCount: plan.ToUnsubscribe.Length,
                 EstimatedBytesSavedIfKeepThis: plan.EstimatedBytesFreed);
         }

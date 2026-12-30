@@ -61,3 +61,78 @@ internal static class SquareGridMath
         return (rows * itemHeight) + ((rows - 1) * safeGap);
     }
 }
+
+/// <summary>
+/// Pure deterministic realization window state machine used by <c>FixedSquareGridLayout</c>.
+/// Tracks the currently realized contiguous range <c>[First, First + Realized.Count - 1]</c>,
+/// explicitly recycles exiting elements BEFORE acquiring entering indices (so element pools refill
+/// before allocation), and keeps zero steady-state allocations across repeated measure passes.
+/// </summary>
+internal sealed class SquareGridRealizationWindow<TElement> where TElement : class
+{
+    private List<TElement> _realized = [];
+    private List<TElement> _next = [];
+
+    public int First { get; private set; } = -1;
+    public IReadOnlyList<TElement> Realized => _realized;
+
+    public void Reconcile<TState>(
+        bool hasRange,
+        int first,
+        int last,
+        TState state,
+        Func<TState, int, TElement> getOrCreate,
+        Action<TState, TElement> recycle,
+        Action<TState, TElement> measure)
+    {
+        if (!hasRange || first < 0 || last < first)
+        {
+            RecycleAll(state, recycle);
+            return;
+        }
+
+        int oldFirst = First;
+        int oldCount = _realized.Count;
+        if (oldFirst >= 0 && oldCount > 0)
+        {
+            for (int k = 0; k < oldCount; k++)
+            {
+                int idx = oldFirst + k;
+                if (idx < first || idx > last)
+                    recycle(state, _realized[k]);
+            }
+        }
+
+        int needed = last - first + 1;
+        _next.Clear();
+        if (_next.Capacity < needed)
+            _next.Capacity = needed;
+
+        for (int i = first; i <= last; i++)
+        {
+            var elem = getOrCreate(state, i);
+            measure(state, elem);
+            _next.Add(elem);
+        }
+
+        (_realized, _next) = (_next, _realized);
+        _next.Clear();
+        First = first;
+    }
+
+    public void RecycleAll<TState>(TState state, Action<TState, TElement> recycle)
+    {
+        for (int i = 0; i < _realized.Count; i++)
+            recycle(state, _realized[i]);
+        _realized.Clear();
+        _next.Clear();
+        First = -1;
+    }
+
+    public void Reset()
+    {
+        _realized.Clear();
+        _next.Clear();
+        First = -1;
+    }
+}

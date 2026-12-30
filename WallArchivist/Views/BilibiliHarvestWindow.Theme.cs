@@ -143,17 +143,18 @@ public sealed partial class BilibiliHarvestWindow
         WindowMaterialHelper.SetBrushColor(_selectionFrameBgBrush, Color.FromArgb(highContrast ? (byte)0x42 : (light ? (byte)0x24 : (byte)0x2A), accent.R, accent.G, accent.B));
 
         // Dark live-glass strictly respects Surface=0 (alpha=0) for Drawer/SourceOverlay/Inspector too;
-        // overlays hide BodyGrid underneath so zero opaque black slabs are ever needed.
+        // Light mode lifts frosted-white overlay fog to >=244 and translucent overlays hide BodyGrid
+        // underneath so category chips never bleed through without forcing dark opaque black slabs.
         // Header/footer scrims and chrome text shadows preserve readability across translucent themes.
         byte overlayAlpha = highContrast || !palette.IsTranslucent
             ? (byte)255
             : light
-                ? (byte)Math.Max((int)palette.Panel.A, 208)
+                ? (byte)Math.Max((int)palette.Panel.A, 244)
                 : palette.Panel.A;
         byte inspectorAlpha = highContrast || !palette.IsTranslucent
             ? (byte)255
             : light
-                ? (byte)Math.Max((int)palette.Panel.A, 204)
+                ? (byte)Math.Max((int)palette.Panel.A, 232)
                 : palette.Panel.A;
         WindowMaterialHelper.SetBrushColor(_drawerBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
         WindowMaterialHelper.SetBrushColor(_sourceOverlayBrush, Color.FromArgb(overlayAlpha, palette.Panel.R, palette.Panel.G, palette.Panel.B));
@@ -318,14 +319,22 @@ public sealed partial class BilibiliHarvestWindow
             && sig.Material.Surface < 25;
     }
 
+    private bool IsTranslucentOverlayBackdrop()
+    {
+        if (_lastThemeSignature is not { } sig) return false;
+        return sig.Material.Translucent && sig.Material.Finish != WindowFinish.Solid;
+    }
+
     /// <summary>
-    /// Coordinates BodyGrid visibility when overlays are open in dark low-surface liquid glass so
-    /// floating overlays never bleed into underlying content without forcing opaque black slabs.
+    /// Coordinates BodyGrid visibility when floating overlays are open over translucent glass
+    /// (both Dark low-surface live glass and Light frosted/live glass) so underlying rail chips
+    /// never bleed through drawer controls without forcing opaque dark slabs.
     /// </summary>
     private void UpdateOverlayBodyVisibility()
     {
         if (_isClosed) return;
-        bool hideBodyForOverlay = IsDarkLowSurfaceLiveGlass() && (_sourcePanelExpanded || _isSpaceDrawerOpen);
+        bool hideBodyForOverlay = (IsDarkLowSurfaceLiveGlass() || IsTranslucentOverlayBackdrop())
+            && (_sourcePanelExpanded || _isSpaceDrawerOpen);
         BodyGrid.Opacity = hideBodyForOverlay ? 0.0 : 1.0;
         BodyGrid.IsHitTestVisible = !hideBodyForOverlay;
     }
