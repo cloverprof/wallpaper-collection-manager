@@ -27,7 +27,7 @@ internal static class UiFlyouts
     private static readonly ConditionalWeakTable<FlyoutBase, FlyoutDecoration> Decorated = new();
     private static readonly AccessibilitySettings s_accessibility = new();
 
-    private static readonly Color SolidDarkBackground = Color.FromArgb(0xFF, 0x1B, 0x23, 0x33);
+    private static readonly Color SolidDarkBackground = Color.FromArgb(0xFF, 0x1E, 0x22, 0x2A);
     private static readonly Color SolidDarkBorder = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF);
     private static readonly Color SolidLightBackground = Color.FromArgb(0xFF, 0xF7, 0xF8, 0xFB);
     private static readonly Color SolidLightBorder = Color.FromArgb(0x1A, 0x00, 0x00, 0x00);
@@ -85,6 +85,7 @@ internal static class UiFlyouts
         Decorated.Add(flyout, state);
         ApplyState(flyout, state);
         flyout.Opening += OnFlyoutOpening;
+        flyout.Opened += OnFlyoutOpened;
         return flyout;
     }
 
@@ -105,7 +106,11 @@ internal static class UiFlyouts
     {
         if (sender is FlyoutBase flyout && Decorated.TryGetValue(flyout, out var state))
             ApplyState(flyout, state);
+        LiveGlassOverlayExclusion.SyncProcessPopups();
     }
+
+    private static void OnFlyoutOpened(object? sender, object e) =>
+        LiveGlassOverlayExclusion.SyncProcessPopups();
 
     private static void ApplyState(FlyoutBase flyout, FlyoutDecoration state)
     {

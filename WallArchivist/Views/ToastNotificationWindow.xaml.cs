@@ -28,6 +28,7 @@ public sealed partial class ToastNotificationWindow : Window
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _topScrimBrush;
     private TextShadowHelper? _textShadowHelper;
+    private nint _hwnd;
     private bool _closed;
     private bool _cleanedUp;
 
@@ -66,6 +67,8 @@ public sealed partial class ToastNotificationWindow : Window
         presenter.IsAlwaysOnTop = true;
         AppWindow.SetPresenter(presenter);
         WindowChrome.SetFrameless(this, true, rounded: true);
+        _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        LiveGlassOverlayExclusion.RegisterOverlayWindow(_hwnd);
 
         ApplyMaterial();
 
@@ -82,9 +85,10 @@ public sealed partial class ToastNotificationWindow : Window
     {
         if (_closed) return;
         var theme = ThemeService.Active;
-        // Toasts are non-activating transient overlays: keep enableLiveGlass false so they match
-        // the active glass palette via DWM backdrop without stealing MainWindow's single live-glass slot.
-        WindowMaterialHelper.Sync(this, RootCard, ref _backdrop, ApplyMaterial, enableLiveGlass: false);
+        LiveGlassOverlayExclusion.SyncOverlayWindow(_hwnd);
+        // Toasts are non-activating transient overlays: keep them excluded from live-glass
+        // capture while active and render on a clean neutral frosted surface (never artworkTint).
+        WindowMaterialHelper.SyncNeutralOverlay(this, RootCard, ref _backdrop);
         var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme, this);
         var palette = WindowMaterialHelper.ComputeSurfacePalette(signature);
         RootCard.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
@@ -161,6 +165,8 @@ public sealed partial class ToastNotificationWindow : Window
         Closed -= OnClosed;
         _textShadowHelper?.Dispose();
         _textShadowHelper = null;
+        LiveGlassOverlayExclusion.UnregisterOverlayWindow(_hwnd);
+        _hwnd = 0;
         WindowMaterialHelper.Detach(this, ref _backdrop);
         if (_current == this) _current = null;
     }
@@ -185,6 +191,7 @@ public sealed partial class ToastNotificationWindow : Window
         _current = this;
         uint dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(App.Current.MainWindow));
         FitToContent(dpi > 0 ? dpi / 96d : 1d);
+        LiveGlassOverlayExclusion.SyncOverlayWindow(_hwnd);
         AppWindow.Show(false);
     }
 

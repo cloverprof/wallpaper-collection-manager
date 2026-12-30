@@ -100,6 +100,8 @@ internal sealed class DesktopGlass
             // set_dark unconditionally marks the window stale and forces a full GPU blur + readback.
             if (_state.ShouldSkipApply(key))
             {
+                if (IsWindowVisible(handle) && !IsIconic(handle))
+                    LiveGlassOverlayExclusion.SetGlassHostActive(handle, active: true);
                 if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(handle) && !IsIconic(handle))
                     HandleRestoreGuardOnResume(handle, wa_glass_status(handle), animationsEnabled);
                 return true;
@@ -118,6 +120,7 @@ internal sealed class DesktopGlass
                 {
                     ClearRestoreGuardNow();
                     StopWatch();
+                    LiveGlassOverlayExclusion.SetGlassHostActive(detachedWindow, active: false);
                     TryDetachNative(detachedWindow);
                     return false;
                 }
@@ -127,6 +130,7 @@ internal sealed class DesktopGlass
             {
                 HandleRestoreGuardOnResume(handle, wa_glass_status(handle), animationsEnabled);
             }
+            LiveGlassOverlayExclusion.SetGlassHostActive(handle, active: true);
             bool isForeground = GetForegroundWindow() == handle;
             _windowActive = isForeground;
             if (!isNewWindow && !wasSuspended)
@@ -189,20 +193,29 @@ internal sealed class DesktopGlass
             {
                 ClearRestoreGuardNow();
                 StopWatch();
+                LiveGlassOverlayExclusion.SetGlassHostActive(detachedWindow, active: false);
                 TryDetachNative(detachedWindow);
                 Changed?.Invoke();
                 return;
             }
-            if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(window) && !IsIconic(window))
-                HandleRestoreGuardOnResume(window, state, _lastAnimationsEnabled);
+            if (IsWindowVisible(window) && !IsIconic(window))
+            {
+                LiveGlassOverlayExclusion.SetGlassHostActive(window, active: true);
+                if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending)
+                    HandleRestoreGuardOnResume(window, state, _lastAnimationsEnabled);
+            }
             EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
             if (handled && statusChanged)
                 Changed?.Invoke();
             return;
         }
 
-        if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending && IsWindowVisible(window) && !IsIconic(window))
-            HandleRestoreGuardOnResume(window, wa_glass_status(window), _lastAnimationsEnabled);
+        if (IsWindowVisible(window) && !IsIconic(window))
+        {
+            LiveGlassOverlayExclusion.SetGlassHostActive(window, active: true);
+            if (_restoreGuard.IsArmed && !_restoreGuard.ReleasePending)
+                HandleRestoreGuardOnResume(window, wa_glass_status(window), _lastAnimationsEnabled);
+        }
 
         EnsureWatchStarted(DesktopGlassWatchPolicy.ComputeIntervalMs(_state.Status, isForeground: true));
     }
@@ -251,6 +264,7 @@ internal sealed class DesktopGlass
         {
             ClearRestoreGuardNow();
             StopWatch();
+            LiveGlassOverlayExclusion.SetGlassHostActive(detachedWindow, active: false);
             TryDetachNative(detachedWindow);
             Changed?.Invoke();
             return;
@@ -322,6 +336,7 @@ internal sealed class DesktopGlass
     {
         nint window = _state.Window;
         if (window == 0) return;
+        LiveGlassOverlayExclusion.SetGlassHostActive(window, active: false);
         if (_restoreGuard.IsArmed)
         {
             StopRestoreGuardTimer();
@@ -349,8 +364,11 @@ internal sealed class DesktopGlass
     internal void ReleaseRestoreGuardIfVisible(bool animationsEnabled)
     {
         _lastAnimationsEnabled = animationsEnabled;
+        nint activeWindow = _state.Window;
+        if (activeWindow != 0 && !_state.Failed && IsWindowVisible(activeWindow) && !IsIconic(activeWindow))
+            LiveGlassOverlayExclusion.SetGlassHostActive(activeWindow, active: true);
         if (!_restoreGuard.IsArmed || _restoreGuard.ReleasePending) return;
-        nint window = _state.Window != 0 ? _state.Window : _restoreGuard.ArmedHwnd;
+        nint window = activeWindow != 0 ? activeWindow : _restoreGuard.ArmedHwnd;
         if (window == 0 || !IsWindowVisible(window) || IsIconic(window)) return;
         int liveStatus = -1;
         if (Available && !_state.Failed)
@@ -456,6 +474,7 @@ internal sealed class DesktopGlass
         StopWatch();
         ClearRestoreGuardNow();
         nint previousWindow = _state.Stop(failed);
+        LiveGlassOverlayExclusion.SetGlassHostActive(previousWindow, active: false);
         TryDetachNative(previousWindow);
     }
 

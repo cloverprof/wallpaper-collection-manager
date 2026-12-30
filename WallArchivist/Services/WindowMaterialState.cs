@@ -885,3 +885,273 @@ internal sealed class DesktopGlassRestoreExclusionGuard
         return armed;
     }
 }
+
+/// <summary>
+/// Pure-.NET target filter determining whether a Win32 HWND is a floating overlay owned by
+/// this process that must be excluded from <c>wall_glass.dll</c> desktop capture while live
+/// glass is active. Only matches top-level windows belonging to our own PID that are either
+/// explicitly registered overlays (e.g. <c>ToastNotificationWindow</c>) or WinUI 3 windowed
+/// popups (<c>Xaml_WindowedPopupClass</c>: MenuFlyout, Flyout, ComboBox, ToolTip, TeachingTip).
+/// Never matches foreign-process windows, child HWNDs, or normal application windows.
+/// </summary>
+internal static class LiveGlassOverlayTargetPolicy
+{
+    internal const string WindowedPopupClassName = "Xaml_WindowedPopupClass";
+
+    internal static bool ShouldExcludeWindow(
+        nint hwnd,
+        uint ownerPid,
+        uint currentPid,
+        bool isChildWindow,
+        ReadOnlySpan<char> className,
+        bool isRegisteredOverlay)
+    {
+        if (hwnd == 0 || ownerPid == 0 || ownerPid != currentPid || isChildWindow)
+            return false;
+        if (isRegisteredOverlay)
+            return true;
+        return className.Equals(WindowedPopupClassName.AsSpan(), StringComparison.Ordinal);
+    }
+
+    internal static bool ShouldExcludeWindow(
+        nint hwnd,
+        uint ownerPid,
+        uint currentPid,
+        bool isChildWindow,
+        string? className,
+        bool isRegisteredOverlay) =>
+        ShouldExcludeWindow(hwnd, ownerPid, currentPid, isChildWindow, className.AsSpan(), isRegisteredOverlay);
+}
+
+/// <summary>
+/// Pure-.NET state machine coordinating <c>WDA_EXCLUDEFROMCAPTURE</c> on floating overlays
+/// (<c>ToastNotificationWindow</c> + <c>Xaml_WindowedPopupClass</c>) while any live-glass
+/// host window (<c>MainWindow</c> or secondary window) is actively capturing the desktop,
+/// and restoring <c>WDA_NONE</c> cleanly whenever live glass turns off or all live-glass
+/// windows hide/minimize.
+/// </summary>
+internal sealed class LiveGlassOverlayExclusionState
+{
+    private readonly HashSet<nint> _activeGlassHosts = [];
+    private readonly HashSet<nint> _registeredOverlays = [];
+    private readonly HashSet<nint> _excludedHwnds = [];
+
+    internal bool IsLiveGlassActive => _activeGlassHosts.Count > 0;
+    internal int ActiveGlassHostCount => _activeGlassHosts.Count;
+    internal int RegisteredOverlayCount => _registeredOverlays.Count;
+    internal int ExcludedCount => _excludedHwnds.Count;
+
+    internal bool IsActiveGlassHost(nint hwnd) => hwnd != 0 && _activeGlassHosts.Contains(hwnd);
+    internal bool IsRegisteredOverlay(nint hwnd) => hwnd != 0 && _registeredOverlays.Contains(hwnd);
+    internal bool IsExcluded(nint hwnd) => hwnd != 0 && _excludedHwnds.Contains(hwnd);
+
+    internal void SetGlassHostActive(
+        nint hostHwnd,
+        bool active,
+        out bool transitionToActive,
+        out bool transitionToInactive,
+        List<nint> hwndsToApplyExclude,
+        List<nint> hwndsToRestoreNone)
+    {
+        transitionToActive = false;
+        transitionToInactive = false;
+        hwndsToApplyExclude.Clear();
+        hwndsToRestoreNone.Clear();
+        if (hostHwnd == 0)
+            return;
+
+        bool wasActive = _activeGlassHosts.Count > 0;
+        if (active)
+        {
+            _activeGlassHosts.Add(hostHwnd);
+            // Host windows manage their own capture affinity via wall_glass.dll / restore guard.
+            _excludedHwnds.Remove(hostHwnd);
+            _registeredOverlays.Remove(hostHwnd);
+        }
+        else
+        {
+            _activeGlassHosts.Remove(hostHwnd);
+        }
+
+        bool isNowActive = _activeGlassHosts.Count > 0;
+        if (!wasActive && isNowActive)
+        {
+            transitionToActive = true;
+            foreach (nint overlay in _registeredOverlays)
+            {
+                if (overlay != 0 && !_activeGlassHosts.Contains(overlay) && _excludedHwnds.Add(overlay))
+                    hwndsToApplyExclude.Add(overlay);
+            }
+        }
+        else if (wasActive && !isNowActive)
+        {
+            transitionToInactive = true;
+            foreach (nint excluded in _excludedHwnds)
+            {
+                if (excluded != 0)
+                    hwndsToRestoreNone.Add(excluded);
+            }
+            _excludedHwnds.Clear();
+        }
+    }
+
+    internal bool RegisterOverlay(nint overlayHwnd)
+    {
+        if (overlayHwnd == 0 || _activeGlassHosts.Contains(overlayHwnd))
+            return false;
+        _registeredOverlays.Add(overlayHwnd);
+        return IsLiveGlassActive && _excludedHwnds.Add(overlayHwnd);
+    }
+
+    internal bool SyncRegisteredOverlay(nint overlayHwnd)
+    {
+        if (overlayHwnd == 0 || _activeGlassHosts.Contains(overlayHwnd))
+            return false;
+        if (!_registeredOverlays.Contains(overlayHwnd))
+            _registeredOverlays.Add(overlayHwnd);
+        return IsLiveGlassActive && _excludedHwnds.Add(overlayHwnd);
+    }
+
+    internal bool UnregisterOverlay(nint overlayHwnd)
+    {
+        if (overlayHwnd == 0)
+            return false;
+        _registeredOverlays.Remove(overlayHwnd);
+        return _excludedHwnds.Remove(overlayHwnd);
+    }
+
+    internal bool TryTrackPopupCandidate(
+        nint hwnd,
+        uint ownerPid,
+        uint currentPid,
+        bool isChildWindow,
+        ReadOnlySpan<char> className)
+    {
+        if (!IsLiveGlassActive || hwnd == 0 || _activeGlassHosts.Contains(hwnd) || _excludedHwnds.Contains(hwnd))
+            return false;
+        bool isRegistered = _registeredOverlays.Contains(hwnd);
+        if (!LiveGlassOverlayTargetPolicy.ShouldExcludeWindow(hwnd, ownerPid, currentPid, isChildWindow, className, isRegistered))
+            return false;
+        return _excludedHwnds.Add(hwnd);
+    }
+
+    internal bool TryTrackPopupCandidate(
+        nint hwnd,
+        uint ownerPid,
+        uint currentPid,
+        bool isChildWindow,
+        string? className) =>
+        TryTrackPopupCandidate(hwnd, ownerPid, currentPid, isChildWindow, className.AsSpan());
+
+    internal void RollbackExcluded(nint hwnd)
+    {
+        if (hwnd != 0)
+            _excludedHwnds.Remove(hwnd);
+    }
+
+    internal void OnWindowDestroyed(nint hwnd)
+    {
+        if (hwnd == 0)
+            return;
+        _excludedHwnds.Remove(hwnd);
+        _registeredOverlays.Remove(hwnd);
+    }
+
+    internal bool PruneDeadWindows(Func<nint, bool> isWindowAlive, List<nint> hwndsToRestoreNone)
+    {
+        hwndsToRestoreNone.Clear();
+        bool wasActive = _activeGlassHosts.Count > 0;
+        _activeGlassHosts.RemoveWhere(h => h == 0 || !isWindowAlive(h));
+        _registeredOverlays.RemoveWhere(h => h == 0 || !isWindowAlive(h));
+        _excludedHwnds.RemoveWhere(h => h == 0 || !isWindowAlive(h));
+
+        bool isNowActive = _activeGlassHosts.Count > 0;
+        if (wasActive && !isNowActive)
+        {
+            foreach (nint excluded in _excludedHwnds)
+            {
+                if (excluded != 0)
+                    hwndsToRestoreNone.Add(excluded);
+            }
+            _excludedHwnds.Clear();
+            return true;
+        }
+        return false;
+    }
+
+    internal void ResetAll(List<nint> hwndsToRestoreNone)
+    {
+        hwndsToRestoreNone.Clear();
+        foreach (nint excluded in _excludedHwnds)
+        {
+            if (excluded != 0)
+                hwndsToRestoreNone.Add(excluded);
+        }
+        _excludedHwnds.Clear();
+        _registeredOverlays.Clear();
+        _activeGlassHosts.Clear();
+    }
+}
+
+/// <summary>
+/// Neutral frosted dark/light surface specification for transient floating overlays
+/// (<c>ToastNotificationWindow</c>) so they never inherit saturated <c>artworkTint</c>
+/// canvas colors or ultra-low Surface=0 opacity that would wash out or amplify blue tint.
+/// </summary>
+internal readonly record struct ToastSurfaceStyle(
+    bool UseFrostedBackdrop,
+    WindowFinish BackdropFinish,
+    int BackdropFrost,
+    int BackdropTint,
+    ArgbColor BackdropBaseColor,
+    ArgbColor RootBackgroundColor)
+{
+    internal static readonly ArgbColor NeutralDarkBackdropBase = new(255, 24, 27, 32);
+    internal static readonly ArgbColor NeutralDarkFrostedGlaze = new(168, 24, 27, 32);
+    internal static readonly ArgbColor NeutralDarkOpaque = new(255, 28, 32, 38);
+
+    internal static readonly ArgbColor NeutralLightBackdropBase = new(255, 246, 247, 250);
+    internal static readonly ArgbColor NeutralLightFrostedGlaze = new(196, 248, 249, 251);
+    internal static readonly ArgbColor NeutralLightOpaque = new(255, 248, 249, 251);
+
+    internal static ToastSurfaceStyle Compute(
+        bool isLight,
+        bool translucent,
+        bool highContrast,
+        bool acrylicSupported,
+        int frost,
+        int tint,
+        ArgbColor highContrastBackground)
+    {
+        if (highContrast)
+        {
+            return new ToastSurfaceStyle(
+                UseFrostedBackdrop: false,
+                BackdropFinish: WindowFinish.Solid,
+                BackdropFrost: 0,
+                BackdropTint: 0,
+                BackdropBaseColor: highContrastBackground,
+                RootBackgroundColor: highContrastBackground);
+        }
+
+        if (!translucent || !acrylicSupported)
+        {
+            var opaque = isLight ? NeutralLightOpaque : NeutralDarkOpaque;
+            return new ToastSurfaceStyle(
+                UseFrostedBackdrop: false,
+                BackdropFinish: WindowFinish.Solid,
+                BackdropFrost: 0,
+                BackdropTint: 0,
+                BackdropBaseColor: opaque,
+                RootBackgroundColor: opaque);
+        }
+
+        return new ToastSurfaceStyle(
+            UseFrostedBackdrop: true,
+            BackdropFinish: WindowFinish.Acrylic,
+            BackdropFrost: Math.Clamp(frost, 48, 82),
+            BackdropTint: Math.Clamp(tint, 38, 68),
+            BackdropBaseColor: isLight ? NeutralLightBackdropBase : NeutralDarkBackdropBase,
+            RootBackgroundColor: isLight ? NeutralLightFrostedGlaze : NeutralDarkFrostedGlaze);
+    }
+}
