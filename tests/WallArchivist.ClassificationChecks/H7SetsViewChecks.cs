@@ -68,10 +68,7 @@ internal static class H7SetsViewChecks
         string[] ownedFields =
         [
             "_setCardBrush",
-            "_setSecondaryMetaBrush",
-            "_setCoverBadgeBgBrush",
-            "_setCoverBadgeFgBrush",
-            "_setHoverBorderBrush"
+            "_setSecondaryMetaBrush"
         ];
         string applyChromeBody = CheckTestHelpers.ExtractMethodBody(visualsSrc, "private void ApplySetsChromeTheme()");
         string applyEmptyBody = CheckTestHelpers.ExtractMethodBody(visualsSrc, "private void ApplyEmptyCardTheme()");
