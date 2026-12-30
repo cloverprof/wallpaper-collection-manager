@@ -105,6 +105,17 @@ internal static class UsageStatsFormatters
         return [new($"{switchCount:N0}", true), new(" 次", false)];
     }
 
+    internal static double ComputeLeaderboardActionsColumnWidth(bool english, bool multiMonitor) =>
+        english ? (multiMonitor ? 230 : 198) : (multiMonitor ? 182 : 148);
+
+    internal static double ResolveLeaderboardWideBreakpoint(bool english, bool multiMonitor, double metricColWidth = 108)
+    {
+        double actionsWidth = ComputeLeaderboardActionsColumnWidth(english, multiMonitor);
+        // Rank(36) + Thumb(48) + 3*metricCol + 6*spacing(60) + host/card pad(64) + minTitle(160)
+        double computed = 36 + 48 + (metricColWidth * 3) + 60 + 64 + actionsWidth + 160;
+        return Math.Max(860, computed);
+    }
+
     internal static string FormatDurationShort(long totalSeconds)
     {
         if (totalSeconds <= 0)

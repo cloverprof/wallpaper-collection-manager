@@ -15,7 +15,6 @@ namespace WallArchivist.Views;
 internal sealed partial class UsageStatsWindow
 {
     private const double LeaderboardMetricColWidth = 108;
-    private const double LeaderboardWideBreakpoint = 860;
 
     private Grid? _kpiGrid;
     private Border[]? _kpiCards;
@@ -28,9 +27,13 @@ internal sealed partial class UsageStatsWindow
         ApplyKpiGridLayout(e.NewSize.Width);
         UpdateHeaderActionsRightMargin();
         _tourChrome.UpdateCompactMode(e.NewSize.Width < 820);
+        double wideBreakpoint = UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(
+            UiText.IsEnglish,
+            _monitors.Count > 1,
+            LeaderboardMetricColWidth);
         if (_activeTab == UsageStatsTab.Overview
             && _leaderboardWide is bool prevWide
-            && (e.NewSize.Width >= LeaderboardWideBreakpoint) != prevWide)
+            && (e.NewSize.Width >= wideBreakpoint) != prevWide)
         {
             RenderActiveTab(keepScroll: true);
         }
@@ -229,9 +232,14 @@ internal sealed partial class UsageStatsWindow
         }
 
         double maxMetric = ranked.Max(item => MetricValue(item, _rankBy));
-        bool wideCols = (_root.ActualWidth > 0 ? _root.ActualWidth : DefaultWidthDip) >= LeaderboardWideBreakpoint;
+        bool multiMonitor = _monitors.Count > 1;
+        double wideBreakpoint = UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(
+            UiText.IsEnglish,
+            multiMonitor,
+            LeaderboardMetricColWidth);
+        bool wideCols = (_root.ActualWidth > 0 ? _root.ActualWidth : DefaultWidthDip) >= wideBreakpoint;
         _leaderboardWide = wideCols;
-        double actionsColWidth = _monitors.Count > 1 ? 182 : 148;
+        double actionsColWidth = UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(UiText.IsEnglish, multiMonitor);
         if (wideCols)
             _contentHost.Children.Add(BuildLeaderboardColumnHeaderRow(actionsColWidth));
 
@@ -573,7 +581,9 @@ internal sealed partial class UsageStatsWindow
 
         // Title + attribution (line 2) + progress bar
         var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var titleRow = new Grid { ColumnSpacing = 7 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleRow.Children.Add(new TextBlock
         {
             Text = item.Title,
@@ -581,11 +591,12 @@ internal sealed partial class UsageStatsWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = _textPrimaryBrush,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
             IsTextSelectionEnabled = true
         });
         if (item.IsCurrentlyActive)
         {
-            titleRow.Children.Add(new Border
+            var activeBadge = new Border
             {
                 CornerRadius = new CornerRadius(4),
                 BorderBrush = _borderBrush,
@@ -594,7 +605,9 @@ internal sealed partial class UsageStatsWindow
                 Background = _cardSubtleBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = UiText.Get("当前使用中"), FontSize = 12, Foreground = _textSecondaryBrush, FontWeight = FontWeights.Medium }
-            });
+            };
+            Grid.SetColumn(activeBadge, 1);
+            titleRow.Children.Add(activeBadge);
         }
         details.Children.Add(titleRow);
 

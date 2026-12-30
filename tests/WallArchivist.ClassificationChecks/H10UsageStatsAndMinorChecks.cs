@@ -65,6 +65,24 @@ internal static class H10UsageStatsAndMinorChecks
             && !dashboardCs.Contains("MaxWidth = 360,", StringComparison.Ordinal),
             "H10 V5: Attribution stays on line 2 below title without artificial 360px cap and narrow fallback avoids clipping");
 
+        // Regression for P1-1: titleRow uses 2-col Grid (* / Auto) so CharacterEllipsis works and active badge never clips.
+        check(dashboardCs.Contains("var titleRow = new Grid { ColumnSpacing = 7 };", StringComparison.Ordinal)
+            && dashboardCs.Contains("titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });", StringComparison.Ordinal)
+            && dashboardCs.Contains("titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });", StringComparison.Ordinal)
+            && dashboardCs.Contains("Grid.SetColumn(activeBadge, 1);", StringComparison.Ordinal),
+            "H10 V5 P1-1: Leaderboard titleRow uses 2-col Grid (* / Auto) for proper ellipsis and visible active badge");
+
+        // Regression for P1-2: actionsColWidth and wide breakpoint account for EN labels without clipping.
+        check(UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(english: false, multiMonitor: false) == 148
+            && UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(english: false, multiMonitor: true) == 182
+            && UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(english: true, multiMonitor: false) >= 196
+            && UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(english: true, multiMonitor: true) >= 228
+            && UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(english: true, multiMonitor: true)
+                > UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(english: false, multiMonitor: false)
+            && dashboardCs.Contains("UsageStatsFormatters.ComputeLeaderboardActionsColumnWidth(", StringComparison.Ordinal)
+            && dashboardCs.Contains("UsageStatsFormatters.ResolveLeaderboardWideBreakpoint(", StringComparison.Ordinal),
+            "H10 V5 P1-2: Leaderboard action column width and wide breakpoint scale cleanly for EN/multi-monitor labels");
+
         check(windowCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
             && windowCs.Contains("Height = 32,", StringComparison.Ordinal)
             && windowCs.Contains("MinWidth = 56,", StringComparison.Ordinal)
@@ -105,10 +123,10 @@ internal static class H10UsageStatsAndMinorChecks
 
         string exclusionCs = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "Services", "LiveGlassOverlayExclusion.cs"));
 
-        check(exclusionCs.Contains("wasActiveHost = State.IsActiveGlassHost(hwnd);", StringComparison.Ordinal)
-            && exclusionCs.Contains("if (wasActiveHost)\r\n                SetGlassHostActive(hwnd, active: false);", StringComparison.Ordinal)
-                || (exclusionCs.Contains("if (wasActiveHost)", StringComparison.Ordinal)
-                    && exclusionCs.Contains("SetGlassHostActive(hwnd, active: false);", StringComparison.Ordinal)),
+        bool hasDestroyHostGuard = exclusionCs.Contains("wasActiveHost = State.IsActiveGlassHost(hwnd);", StringComparison.Ordinal)
+            && (exclusionCs.Contains("if (wasActiveHost)\r\n                SetGlassHostActive(hwnd, active: false);", StringComparison.Ordinal)
+                || exclusionCs.Contains("if (wasActiveHost)\n                SetGlassHostActive(hwnd, active: false);", StringComparison.Ordinal));
+        check(hasDestroyHostGuard,
             "H10 LiveGlass P2: OnWindowDestroyed prunes abnormally-destroyed active glass host and triggers hook unhook when last host");
 
         check(exclusionCs.Contains("private const uint GaRoot = 2;", StringComparison.Ordinal)
