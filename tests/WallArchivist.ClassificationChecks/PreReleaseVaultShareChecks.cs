@@ -206,8 +206,8 @@ internal static class PreReleaseVaultShareChecks
         check(File.Exists(ThemePresetStore.PresetArtworkPath(dst, artId)),
             "A4: Vault Replace restores unsaved personal appearance artwork");
 
-        string vaultCs = File.ReadAllText(Path.Combine(LocateRepoRoot(), "WallArchivist", "Services", "PersonalDataVaultService.cs"));
-        int rollbackStart = vaultCs.IndexOf("TryRestoreFromRollbackArchive", StringComparison.Ordinal);
+        string vaultCs = string.Concat(Directory.GetFiles(Path.Combine(LocateRepoRoot(), "WallArchivist", "Services"), "PersonalDataVaultService*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        int rollbackStart = vaultCs.IndexOf("private void TryRestoreFromRollbackArchive(", StringComparison.Ordinal);
         int rollbackEnd = rollbackStart >= 0 ? vaultCs.IndexOf("internal void RequestDebouncedAutoBackup", rollbackStart, StringComparison.Ordinal) : -1;
         string rollbackBody = rollbackStart >= 0 && rollbackEnd > rollbackStart ? vaultCs[rollbackStart..rollbackEnd] : "";
         check(rollbackBody.Contains("CleanupStalePresetArtwork(targetProfile, restoredSet)", StringComparison.Ordinal),
@@ -561,7 +561,7 @@ internal static class PreReleaseVaultShareChecks
             ("WallArchivist/Views/WallpaperConfigPanel.Controls.cs", 2),
             ("WallArchivist/Views/WallpaperConfigPanel.cs", 1),
             ("WallArchivist/Views/WallpaperConfigPanel.StudioV2.cs", 1),
-            ("WallArchivist/Views/WorkshopSubscribeDialog.Screenshot.cs", 1),
+            ("WallArchivist/Views/WorkshopSubscribeDialog.Screenshot.Actions.cs", 1),
         ];
         bool allDecorated = true;
         foreach (var (rel, expected) in decoratedFlyoutFiles)

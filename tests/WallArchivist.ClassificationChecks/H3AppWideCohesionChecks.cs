@@ -154,7 +154,7 @@ internal static class H3AppWideCohesionChecks
         string configWindowCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
         string playlistXaml = File.ReadAllText(Path.Combine(viewsDir, "PlaylistEditorDialog.xaml"));
         string poolsCs = File.ReadAllText(Path.Combine(viewsDir, "RandomPickDeckWindow.Pools.cs"));
-        string screenshotSubCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
+        string screenshotSubCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         check(nowPlayingCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
               && studioV2Cs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
@@ -184,7 +184,7 @@ internal static class H3AppWideCohesionChecks
         string playlistCs = File.ReadAllText(Path.Combine(viewsDir, "PlaylistEditorDialog.xaml.cs"));
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subscribeCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs"));
+        string subscribeCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs").OrderBy(p => p).Select(File.ReadAllText));
         string dialogGlassCs = File.ReadAllText(Path.Combine(viewsDir, "DialogGlassChrome.cs"));
 
         check(usageDashCs.Contains("BuildProgressBar(ratio, barBrush, height: 3)", StringComparison.Ordinal)

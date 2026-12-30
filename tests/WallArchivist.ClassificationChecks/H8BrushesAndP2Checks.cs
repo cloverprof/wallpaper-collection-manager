@@ -53,8 +53,7 @@ internal static class H8BrushesAndP2Checks
               && layoutSrc.Contains("ConditionalWeakTable<DispatcherQueue, CleanOverlayBrushHost>", StringComparison.Ordinal)
               && layoutSrc.Contains("public WallpaperItemBrushPalette Card { get; }", StringComparison.Ordinal)
               && layoutSrc.Contains("WindowMaterialHelper.SetBrushColor(OrganizerDarkBgAccentBrush,", StringComparison.Ordinal)
-              && layoutSrc.Contains("WindowMaterialHelper.SetBrushColor(OrganizerLightBgAccentBrush,", StringComparison.Ordinal)
-              && layoutSrc.Contains("public void ResetOrganizerAccent()", StringComparison.Ordinal),
+              && layoutSrc.Contains("WindowMaterialHelper.SetBrushColor(OrganizerLightBgAccentBrush,", StringComparison.Ordinal),
             "H8-C Brushes: WallpaperItem.Layout.cs hosts all card & organizer brushes in DispatcherQueue-scoped WallpaperItemBrushPalette updated in-place via SetBrushColor");
 
         // Ensure runtime hot methods in WallpaperItem.Layout.cs never allocate SolidColorBrush per card/frame.

@@ -154,7 +154,7 @@ internal static class W9HardeningAndTestsChecks
         check(!glassStyles.Contains("ToolbarCornerRadius", StringComparison.Ordinal),
             "W10.1: Unused ToolbarCornerRadius key removed from GlassControls.xaml");
 
-        string vaultSvc = File.ReadAllText(Path.Combine(servicesDir, "PersonalDataVaultService.cs"));
+        string vaultSvc = string.Concat(Directory.GetFiles(servicesDir, "PersonalDataVaultService*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(!vaultSvc.Contains("?? \"1.0.0\"", StringComparison.Ordinal)
             && !vaultSvc.Contains("return \"1.0.0\";", StringComparison.Ordinal),
             "W10.1: PersonalDataVaultService fallback version updated from stale 1.0.0");

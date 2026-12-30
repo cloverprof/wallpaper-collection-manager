@@ -7,14 +7,15 @@ namespace WallArchivist.ClassificationChecks;
 
 internal static class H8StudioSplitChecks
 {
-    private const int MaxStudioV2PartialLines = 950;
+    private const int MaxPartialLines = 900;
 
     public static void Run(Action<bool, string> check)
     {
         string repoRoot = CheckTestHelpers.RequireRepoRoot();
         string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
+        string servicesDir = Path.Combine(repoRoot, "WallArchivist", "Services");
 
-        // 1. Regression fence: StudioV2 split into cohesive partial files, each <= 950 lines
+        // 1. Regression fence: StudioV2 split into cohesive partial files, each <= 900 lines
         string[] studioFiles = Directory.GetFiles(viewsDir, "WallpaperConfigPanel.StudioV2*.cs", SearchOption.TopDirectoryOnly)
             .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -25,8 +26,37 @@ internal static class H8StudioSplitChecks
         {
             int lineCount = File.ReadLines(file).Count();
             string name = Path.GetFileName(file);
-            check(lineCount <= MaxStudioV2PartialLines,
-                $"H8 StudioV2 size fence: {name} must be <= {MaxStudioV2PartialLines} lines (actual: {lineCount})");
+            check(lineCount <= MaxPartialLines,
+                $"H8 StudioV2 size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
+        }
+
+        // 1b. H9 regression fences: WorkshopSubscribeDialog & PersonalDataVaultService cohesive partials, each <= 900 lines
+        string[] subscribeFiles = Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs", SearchOption.TopDirectoryOnly)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        check(subscribeFiles.Length >= 7,
+            $"H9 WorkshopSubscribeDialog split: Expected >= 7 cohesive partial files (found {subscribeFiles.Length})");
+
+        foreach (string file in subscribeFiles)
+        {
+            int lineCount = File.ReadLines(file).Count();
+            string name = Path.GetFileName(file);
+            check(lineCount <= MaxPartialLines,
+                $"H9 WorkshopSubscribeDialog size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
+        }
+
+        string[] vaultFiles = Directory.GetFiles(servicesDir, "PersonalDataVaultService*.cs", SearchOption.TopDirectoryOnly)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        check(vaultFiles.Length >= 3,
+            $"H9 PersonalDataVaultService split: Expected >= 3 cohesive partial files (found {vaultFiles.Length})");
+
+        foreach (string file in vaultFiles)
+        {
+            int lineCount = File.ReadLines(file).Count();
+            string name = Path.GetFileName(file);
+            check(lineCount <= MaxPartialLines,
+                $"H9 PersonalDataVaultService size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
         }
 
         // 2. Zero raw Height=30 CJK buttons in WallpaperConfigPanel.Actions.cs; share buttons adopt GlassCompactButtonStyle H=32
@@ -41,16 +71,17 @@ internal static class H8StudioSplitChecks
               && actionsSrc.Contains("VerticalContentAlignment = VerticalAlignment.Center", StringComparison.Ordinal),
             "H8 StudioV2 CJK buttons: WallpaperConfigPanel.Actions.cs share buttons use GlassCompactButtonStyle with Height=32 and Padding(12,0)");
 
-        // 3. Zero static SolidColorBrush fields across all touched StudioV2 / Actions / ConfigWindow files
+        // 3. Zero static DO/Brush/InputCursor fields across all touched StudioV2 / Actions / ConfigWindow / Subscribe / Vault files
         string configWindowPath = Path.Combine(viewsDir, "WallpaperConfigWindow.cs");
-        string[] touchedFiles = [..studioFiles, actionsPath, configWindowPath];
-        var staticBrushRx = new Regex(@"\bstatic\b[^\r\n;]*\bSolidColorBrush\b");
+        string[] touchedFiles = [..studioFiles, actionsPath, configWindowPath, ..subscribeFiles, ..vaultFiles];
+        var staticUiObjFieldRx = new Regex(
+            @"\bstatic\s+(?:readonly\s+)?(?:SolidColorBrush|LinearGradientBrush|AcrylicBrush|Brush|DependencyObject|Microsoft\.UI\.Input\.InputCursor|InputCursor)\??\s+\w+\s*(?:=|;)");
         foreach (string file in touchedFiles)
         {
             string src = File.ReadAllText(file);
             string name = Path.GetFileName(file);
-            check(!staticBrushRx.IsMatch(src),
-                $"H8 static DO guard: 0 static SolidColorBrush fields in {name}");
+            check(!staticUiObjFieldRx.IsMatch(src),
+                $"H8 static DO guard: 0 static SolidColorBrush/LinearGradientBrush/Brush/DependencyObject/InputCursor fields in {name}");
         }
 
         // 4. Safe IsTextSelectionEnabled on non-interactive readouts + Tabular numerals (never on drag bar header)

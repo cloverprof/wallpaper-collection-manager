@@ -548,7 +548,7 @@ internal sealed partial class WallpaperConfigPanel
         {
             Text = UiText.Get("写入前将自动备份 Wallpaper Engine 的 config.json（.previous）。如 WE 正在运行，将安全退出并在完成后静默重启。"),
             FontSize = 12,
-            Opacity = 0.80,
+            Foreground = _glassBrushes.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true
         };

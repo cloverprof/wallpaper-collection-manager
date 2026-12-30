@@ -72,12 +72,6 @@ public sealed partial class WallpaperItem
             }
             return isLightBackground ? OrganizerLightBgAccentBrush : OrganizerDarkBgAccentBrush;
         }
-
-        public void ResetOrganizerAccent()
-        {
-            _hasOrganizerAccent = false;
-            _lastOrganizerSourceAccent = default;
-        }
     }
 
     /// <summary>
