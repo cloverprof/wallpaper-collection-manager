@@ -351,3 +351,74 @@ internal static class WorkshopBrowseSessionHelper
         }
     }
 }
+
+internal readonly record struct WorkshopDetailApprovalDisplay(
+    string Text,
+    bool IsInsufficient,
+    string Tooltip);
+
+/// <summary>
+/// Pure-.NET formatting and URL normalization helpers for the Workshop detail drawer.
+/// Enforces the locked VoteCount &gt;= 10 honesty gate (Iron Law #9) and resize-param-agnostic preview URL matching.
+/// </summary>
+internal static class WorkshopDetailFormatting
+{
+    public static WorkshopDetailApprovalDisplay FormatApproval(
+        uint votesUp,
+        uint votesDown,
+        bool? hasVoteCounts = null,
+        bool? englishOverride = null)
+    {
+        var parts = MetricFormat.Approval(votesUp, votesDown, hasVoteCounts, englishOverride);
+        if (!parts.HasValue)
+        {
+            bool en = englishOverride ?? UiText.IsEnglish;
+            string insufficient = en ? "Not enough votes" : "评价不足";
+            return new WorkshopDetailApprovalDisplay(insufficient, IsInsufficient: true, parts.Tooltip);
+        }
+
+        return new WorkshopDetailApprovalDisplay(parts.Tooltip, IsInsufficient: false, parts.Tooltip);
+    }
+
+    public static bool AreSamePreviewAsset(string? urlA, string? urlB)
+    {
+        if (string.IsNullOrWhiteSpace(urlA) || string.IsNullOrWhiteSpace(urlB))
+            return false;
+
+        string normA = NormalizePreviewAssetKey(urlA);
+        string normB = NormalizePreviewAssetKey(urlB);
+        return normA.Length > 0 && string.Equals(normA, normB, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizePreviewAssetKey(string url)
+    {
+        string trimmed = url.Trim();
+        int qIdx = trimmed.IndexOf('?');
+        if (qIdx < 0) return trimmed;
+
+        string baseUrl = trimmed[..qIdx];
+        string query = trimmed[(qIdx + 1)..];
+        if (query.Length == 0) return baseUrl;
+
+        string[] parts = query.Split('&', StringSplitOptions.RemoveEmptyEntries);
+        List<string>? kept = null;
+        foreach (string part in parts)
+        {
+            int eq = part.IndexOf('=');
+            string key = eq >= 0 ? part[..eq] : part;
+            if (key.Equals("imw", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("imh", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("ima", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("impolicy", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("imcolor", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("letterbox", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("imcompositing", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            (kept ??= new List<string>(parts.Length)).Add(part);
+        }
+
+        return kept is { Count: > 0 } ? $"{baseUrl}?{string.Join('&', kept)}" : baseUrl;
+    }
+}
