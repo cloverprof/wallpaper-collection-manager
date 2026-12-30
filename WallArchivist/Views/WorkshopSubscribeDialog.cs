@@ -197,6 +197,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private Grid? _dialogRootGrid;
     private Grid? _glassHostGrid;
     private TextBlock? _dialogTitleText;
+    private bool _scrollFormActive;
     private readonly DialogGlassChrome _glassChrome = new();
     private readonly SolidColorBrush _cardBrush = new();
     private readonly SolidColorBrush _borderHairlineBrush = new();
@@ -207,6 +208,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly SolidColorBrush _warningBannerBorderBrush = new();
     private readonly SolidColorBrush _alertBannerBgBrush = new();
     private readonly SolidColorBrush _alertBannerBorderBrush = new();
+    private readonly SolidColorBrush _reviewNoteFgBrush = new();
     private LinearGradientBrush? _cardRimBrush;
     private Brush _cardBorderBrush = null!;
     private FrameworkElement? _modeTabsHost;
@@ -247,11 +249,18 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         InitializeControls();
         InitializeScreenshotControls();
         var layout = BuildLayout(root);
-        _glassHostGrid = _glassChrome.WrapDialogContent(
-            this,
-            layout,
-            BuildShadowTargets(),
-            scrollViewer: _resultsScroll);
+        var shadowTargets = BuildShadowTargets();
+        _glassHostGrid = _scrollFormActive
+            ? _glassChrome.WrapDialogContent(
+                this,
+                layout,
+                shadowTargets: null,
+                scrollViewer: _resultsScroll,
+                scrolledTargets: shadowTargets)
+            : _glassChrome.WrapDialogContent(
+                this,
+                layout,
+                shadowTargets: shadowTargets);
         Content = _glassHostGrid;
         SyncDialogGlassTheme();
         WireEvents();
@@ -384,8 +393,19 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         if (_dialogClosed) return;
         var theme = ThemeService.Active;
+        var shadowTargets = BuildShadowTargets();
         var palette = _glassHostGrid is not null
-            ? _glassChrome.ApplyToContentDialog(this, _glassHostGrid, BuildShadowTargets(), scrollViewer: _resultsScroll)
+            ? (_scrollFormActive
+                ? _glassChrome.ApplyToContentDialog(
+                    this,
+                    _glassHostGrid,
+                    shadowTargets: null,
+                    scrollViewer: _resultsScroll,
+                    scrolledTargets: shadowTargets)
+                : _glassChrome.ApplyToContentDialog(
+                    this,
+                    _glassHostGrid,
+                    shadowTargets: shadowTargets))
             : WindowMaterialHelper.ComputeSurfacePalette(WindowMaterialHelper.CaptureSecondaryThemeSignature(theme));
 
         WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
@@ -403,6 +423,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, palette.BorderHairline);
             WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, palette.Panel);
             WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, palette.BorderHairline);
+            WindowMaterialHelper.SetBrushColor(_reviewNoteFgBrush, palette.TextPrimary);
         }
         else if (palette.IsLight)
         {
@@ -410,6 +431,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, ColorHelper.FromArgb(132, 180, 83, 9));
             WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, ColorHelper.FromArgb(32, 234, 88, 12));
             WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, ColorHelper.FromArgb(132, 194, 65, 12));
+            WindowMaterialHelper.SetBrushColor(_reviewNoteFgBrush, ColorHelper.FromArgb(255, 143, 79, 0));
         }
         else
         {
@@ -417,10 +439,12 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, ColorHelper.FromArgb(140, 217, 119, 6));
             WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, ColorHelper.FromArgb(36, 234, 88, 12));
             WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, ColorHelper.FromArgb(140, 234, 88, 12));
+            WindowMaterialHelper.SetBrushColor(_reviewNoteFgBrush, ColorHelper.FromArgb(255, 255, 200, 112));
         }
 
         foreach (var binding in _cardBindings.Values)
             binding.Root.BorderBrush = _cardBorderBrush;
+        SyncScreenshotCardBorders();
     }
 
     private UIElement BuildLayout(XamlRoot root)
@@ -429,6 +453,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         bool compactBatchFilter = narrow || (UiText.IsEnglish && root.Size.Width < 920);
         double height = DialogLayout.WorkshopHeight(root.Size.Height);
         bool scrollForm = DialogLayout.ScrollWorkshopForm(height, compactBatchFilter);
+        _scrollFormActive = scrollForm;
         var container = new Grid { RowSpacing = 8, Height = scrollForm ? double.NaN : height };
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         container.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

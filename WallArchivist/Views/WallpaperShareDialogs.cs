@@ -76,6 +76,8 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private readonly DialogGlassChrome _glassChrome = new();
     private readonly SolidColorBrush _secondaryBrush = new();
     private Grid? _glassHostGrid;
+    private ScrollViewer? _contentScrollViewer;
+    private bool _themeSubscribed;
     private bool _dialogClosed;
     private bool _titleTouched;
     private bool _updatingTitle;
@@ -100,14 +102,32 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
         InitializeControls();
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_summaryText, FontNumeralAlignment.Tabular);
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_feedbackText, FontNumeralAlignment.Tabular);
-        _glassHostGrid = _glassChrome.WrapDialogContent(this, BuildContent(root), [_summaryText, _feedbackText]);
+        _contentScrollViewer = BuildContent(root);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            _contentScrollViewer,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_summaryText, _feedbackText]);
         Content = _glassHostGrid;
         ApplyGlassTheme();
-        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Opened += (_, _) =>
+        {
+            if (!_themeSubscribed && !_dialogClosed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+                ApplyGlassTheme();
+            }
+        };
         Closed += (_, _) =>
         {
             _dialogClosed = true;
-            ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
             _glassChrome.Clear();
         };
         WireEvents();
@@ -131,7 +151,12 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
     private void ApplyGlassTheme()
     {
         if (_dialogClosed || _glassHostGrid is null) return;
-        var palette = _glassChrome.ApplyToContentDialog(this, _glassHostGrid, [_summaryText, _feedbackText]);
+        var palette = _glassChrome.ApplyToContentDialog(
+            this,
+            _glassHostGrid,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_summaryText, _feedbackText]);
         WindowMaterialHelper.SetBrushColor(_secondaryBrush, ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
         _summaryText.Foreground = _secondaryBrush;
         if (Application.Current.Resources.TryGetValue("ErrorBrush", out var err) && err is Brush errBrush)
@@ -160,7 +185,7 @@ internal sealed class WallpaperShareExportDialog : ContentDialog
             _feedbackText.Foreground = errBrush;
     }
 
-    private UIElement BuildContent(XamlRoot root)
+    private ScrollViewer BuildContent(XamlRoot root)
     {
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(_scopeBox);
@@ -475,6 +500,8 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
     private LinearGradientBrush? _workListRimBrush;
     private Border? _workListBorder;
     private Grid? _glassHostGrid;
+    private ScrollViewer? _contentScrollViewer;
+    private bool _themeSubscribed;
     private bool _isRunning;
     private bool _polling;
     private bool _dialogClosed;
@@ -509,17 +536,15 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_headerInfoText, FontNumeralAlignment.Tabular);
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_selectionSummaryText, FontNumeralAlignment.Tabular);
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_statusText, FontNumeralAlignment.Tabular);
-        _glassHostGrid = _glassChrome.WrapDialogContent(this, BuildContent(root), [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
+        _contentScrollViewer = BuildContent(root);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            _contentScrollViewer,
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
         Content = _glassHostGrid;
         ApplyGlassTheme();
-        ThemeService.Active.ThemeChanged += OnThemeChanged;
-        Closed += (_, _) =>
-        {
-            _dialogClosed = true;
-            ThemeService.Active.ThemeChanged -= OnThemeChanged;
-            _workListRimBrush = null;
-            _glassChrome.Clear();
-        };
         WireEvents();
         RebuildWorkChecklist(selectAll: true);
     }
@@ -541,7 +566,9 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         var palette = _glassChrome.ApplyToContentDialog(
             this,
             _glassHostGrid,
-            [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
+            shadowTargets: null,
+            scrollViewer: _contentScrollViewer,
+            scrolledTargets: [_headerInfoText, _noteText, _selectionSummaryText, _statusText]);
         WindowMaterialHelper.SetBrushColor(_workListBgBrush, palette.PanelSubtle);
         WindowMaterialHelper.SetBrushColor(_workListBorderBrush, palette.BorderHairline);
         WindowMaterialHelper.SetBrushColor(_secondaryBrush, ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
@@ -641,7 +668,7 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
         ToolTipService.SetToolTip(box, tooltip);
     }
 
-    private UIElement BuildContent(XamlRoot root)
+    private ScrollViewer BuildContent(XamlRoot root)
     {
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(_headerInfoText);
@@ -745,9 +772,25 @@ internal sealed class WallpaperShareImportDialog : ContentDialog
             _ = ExecuteImportSafeAsync();
         };
         _pollTimer.Tick += OnPollTimerTick;
+        Opened += (_, _) =>
+        {
+            if (!_themeSubscribed && !_dialogClosed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+                ApplyGlassTheme();
+            }
+        };
         Closed += (_, _) =>
         {
             _dialogClosed = true;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
+            _workListRimBrush = null;
+            _glassChrome.Clear();
             _pollTimer.Stop();
             _pollTimer.Tick -= OnPollTimerTick;
             try { _opCts?.Cancel(); }

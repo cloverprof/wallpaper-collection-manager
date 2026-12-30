@@ -97,6 +97,7 @@ internal sealed partial class WorkshopSubscribeDialog
     private readonly Dictionary<string, LinkedListNode<string>> _sourceCoverLruNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IReadOnlyList<(WallpaperInfo Wallpaper, float VisualScore)>> _localMatchResults = new(StringComparer.Ordinal);
     private readonly List<(Control Control, bool CanEnableWhenIdle)> _screenshotRowControls = [];
+    private readonly List<Border> _screenshotCardBorders = [];
     private FrameworkElement? _screenshotToolbarHost;
     private CancellationTokenSource _screenshotRenderCts = new();
     private DispatcherTimer? _screenshotRedrawTimer;
@@ -256,6 +257,7 @@ internal sealed partial class WorkshopSubscribeDialog
         catch (ObjectDisposedException) { }
         _screenshotRenderCts.Dispose();
         _screenshotRowControls.Clear();
+        _screenshotCardBorders.Clear();
         ClearSourceCoverBitmaps();
         _localMatchResults.Clear();
         _screenshotCoordinator?.Dispose();
@@ -916,6 +918,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         _screenshotGroupsHost.Children.Clear();
         _screenshotRowControls.Clear();
+        _screenshotCardBorders.Clear();
         var cards = _screenshotCoordinator?.Cards;
         if (cards is null || cards.Count == 0)
         {
@@ -1040,6 +1043,7 @@ internal sealed partial class WorkshopSubscribeDialog
             }
         };
         if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+        _screenshotCardBorders.Add(dropZone);
 
         dropZone.DragOver += (_, args) =>
         {
@@ -1052,11 +1056,11 @@ internal sealed partial class WorkshopSubscribeDialog
         };
         dropZone.DragLeave += (_, _) =>
         {
-            if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+            dropZone.BorderBrush = _cardBorderBrush ?? _borderHairlineBrush;
         };
         dropZone.Drop += async (_, args) =>
         {
-            if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
+            dropZone.BorderBrush = _cardBorderBrush ?? _borderHairlineBrush;
             if (_isBusy || _screenshotInputBusy || _dialogClosed) return;
             if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
             try
@@ -1341,15 +1345,12 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             if (!string.IsNullOrWhiteSpace(card.ReviewNote))
             {
-                Brush warningFg = Application.Current?.Resources.TryGetValue("RatingMatureInkBrush", out var warnObj) == true && warnObj is Brush wb
-                    ? wb
-                    : ThemeService.Brush("PrimaryBrush");
                 var noteText = new TextBlock
                 {
                     Text = card.ReviewNote,
                     FontSize = 12,
                     LineHeight = 18,
-                    Foreground = warningFg,
+                    Foreground = _reviewNoteFgBrush,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true
                 };
@@ -1438,7 +1439,15 @@ internal sealed partial class WorkshopSubscribeDialog
             Child = rowGrid
         };
         if (borderBrush is not null) outerBorder.BorderBrush = borderBrush;
+        _screenshotCardBorders.Add(outerBorder);
         return outerBorder;
+    }
+
+    private void SyncScreenshotCardBorders()
+    {
+        var brush = _cardBorderBrush ?? _borderHairlineBrush;
+        foreach (var border in _screenshotCardBorders)
+            border.BorderBrush = brush;
     }
 
     private UIElement BuildScreenshotCandidateRow(
@@ -1654,9 +1663,14 @@ internal sealed partial class WorkshopSubscribeDialog
             Child = grid
         };
         if (isSelected && Application.Current.Resources.TryGetValue("PrimaryBrush", out var acc) && acc is Brush accBrush)
+        {
             candBorder.BorderBrush = accBrush;
+        }
         else if (borderBrush is not null)
+        {
             candBorder.BorderBrush = borderBrush;
+            _screenshotCardBorders.Add(candBorder);
+        }
 
         return candBorder;
     }

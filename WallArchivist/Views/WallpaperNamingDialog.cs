@@ -97,8 +97,10 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     };
     private readonly DialogGlassChrome _glassChrome = new();
     private Grid? _glassHostGrid;
+    private ScrollViewer? _contentScroller;
     private Border? _prefixPreviewCard;
     private Border? _batchPreviewCard;
+    private bool _themeSubscribed;
     private readonly TextBlock _tabScopeHint = Label("", 12);
 
     // Auto prefix settings controls (left: max 5 persistent items; extras inside Expander)
@@ -266,19 +268,37 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = scrollHost
         };
+        _contentScroller = scroller;
         Grid.SetRow(scroller, 2);
         bodyGrid.Children.Add(scroller);
 
         Grid.SetRow(_error, 3);
         bodyGrid.Children.Add(_error);
-        _glassHostGrid = _glassChrome.WrapDialogContent(this, bodyGrid, [_tabScopeHint, _prefixPreviewHint, _summary, _error]);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            bodyGrid,
+            shadowTargets: [_tabScopeHint, _error],
+            scrollViewer: _contentScroller,
+            scrolledTargets: [_prefixPreviewHint, _summary]);
         Content = _glassHostGrid;
 
         _sectionBar.SelectionChanged += (_, _) => RefreshActiveSection();
-        ThemeService.Active.ThemeChanged += OnThemeChanged;
+        Opened += (_, _) =>
+        {
+            if (!_themeSubscribed && !_dialogClosed)
+            {
+                _themeSubscribed = true;
+                ThemeService.Active.ThemeChanged += OnThemeChanged;
+                ApplyGlassTheme();
+            }
+        };
         Closed += (_, _) =>
         {
-            ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            if (_themeSubscribed)
+            {
+                _themeSubscribed = false;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
+            }
             _glassChrome.Clear();
             DisposePreviewResources();
         };
@@ -337,7 +357,12 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             _prefixPreviewCard.BorderBrush = _cardBorderBrush ?? _borderBrush;
         if (_batchPreviewCard is not null)
             _batchPreviewCard.BorderBrush = _cardBorderBrush ?? _borderBrush;
-        _glassChrome.ApplyToContentDialog(this, _glassHostGrid, [_tabScopeHint, _prefixPreviewHint, _summary, _error]);
+        _glassChrome.ApplyToContentDialog(
+            this,
+            _glassHostGrid,
+            shadowTargets: [_tabScopeHint, _error],
+            scrollViewer: _contentScroller,
+            scrolledTargets: [_prefixPreviewHint, _summary]);
     }
 
     private static Expander CreateMoreExpander() => new()

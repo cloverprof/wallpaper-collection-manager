@@ -68,6 +68,7 @@ namespace WallArchivist.Views
         private readonly DialogGlassChrome _glassChrome = new();
         private readonly SolidColorBrush _undoBannerBgBrush = new();
         private readonly SolidColorBrush _undoBannerBorderBrush = new();
+        private readonly SolidColorBrush _secondaryMetaBrush = new();
         private bool _themeSubscribed;
         private bool _closed;
 
@@ -241,9 +242,11 @@ namespace WallArchivist.Views
                 topScrimTarget: TopScrim);
             WindowMaterialHelper.SetBrushColor(_undoBannerBgBrush, palette.PanelSubtle);
             WindowMaterialHelper.SetBrushColor(_undoBannerBorderBrush, palette.BorderHairline);
-            var secondaryBrush = ReviewSetVisuals.ResolveSecondaryMetaBrush();
-            PlaylistEmptyHint.Foreground = secondaryBrush;
-            WeStatusText.Foreground = secondaryBrush;
+            WindowMaterialHelper.SetBrushColor(
+                _secondaryMetaBrush,
+                ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
+            PlaylistEmptyHint.Foreground = _secondaryMetaBrush;
+            WeStatusText.Foreground = _secondaryMetaBrush;
         }
 
         private void PlaylistEditorDialog_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
@@ -302,7 +305,7 @@ namespace WallArchivist.Views
         private void PlaylistMeta_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is TextBlock meta)
-                meta.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+                meta.Foreground = _secondaryMetaBrush;
         }
 
         private void PlaylistThumb_Loaded(object sender, RoutedEventArgs e) =>
@@ -672,7 +675,7 @@ namespace WallArchivist.Views
                 else
                 {
                     PlaybackStatusText.Text = UiText.Get("未播放");
-                    PlaybackStatusText.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+                    PlaybackStatusText.Foreground = _secondaryMetaBrush;
                     StopPlaybackButton.IsEnabled = false;
                 }
             }

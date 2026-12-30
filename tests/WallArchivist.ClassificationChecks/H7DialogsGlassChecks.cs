@@ -104,11 +104,17 @@ internal static class H7DialogsGlassChecks
             "H7-A Glass Lifecycle: PlaylistEditorDialog wires DialogGlassChrome, owned UndoBanner brushes, ThemeChanged sync, and Clear()");
 
         check(CountOccurrences(shareCs, "_glassChrome.ApplyToContentDialog(") >= 2
+            && CountOccurrences(shareCs, "Opened += (_, _) =>") == 2
+            && CountOccurrences(shareCs, "if (!_themeSubscribed && !_dialogClosed)") == 2
             && CountOccurrences(shareCs, "ThemeService.Active.ThemeChanged += OnThemeChanged;") == 2
             && CountOccurrences(shareCs, "ThemeService.Active.ThemeChanged -= OnThemeChanged;") == 2
+            && CountOccurrences(shareCs, "Closed += (_, _) =>") == 2
+            && shareCs.Contains("scrollViewer: _contentScrollViewer,", StringComparison.Ordinal)
+            && shareCs.Contains("scrolledTargets: [_summaryText, _feedbackText]", StringComparison.Ordinal)
+            && shareCs.Contains("scrolledTargets: [_headerInfoText, _noteText, _selectionSummaryText, _statusText]", StringComparison.Ordinal)
             && shareCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(ref _workListRimBrush", StringComparison.Ordinal)
             && CountOccurrences(shareCs, "_glassChrome.Clear();") >= 2,
-            "H7-A Glass Lifecycle: WallpaperShareDialogs (Export + Import) wire DialogGlassChrome, owned list rim/bg brushes, ThemeChanged sync, and Clear()");
+            "H7-A Glass Lifecycle: WallpaperShareDialogs (Export + Import) wire Opened-scoped ThemeChanged, single Closed cleanup, ScrollViewer scrolledTargets, and owned list rim/bg brushes");
 
         check(shortcutCs.Contains("glassChrome.WrapDialogContent(", StringComparison.Ordinal)
             && shortcutCs.Contains("glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
@@ -120,19 +126,29 @@ internal static class H7DialogsGlassChecks
 
         check(namingCs.Contains("_glassChrome.WrapDialogContent(", StringComparison.Ordinal)
             && namingCs.Contains("_glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
+            && namingCs.Contains("Opened += (_, _) =>", StringComparison.Ordinal)
+            && namingCs.Contains("if (!_themeSubscribed && !_dialogClosed)", StringComparison.Ordinal)
             && namingCs.Contains("ThemeService.Active.ThemeChanged += OnThemeChanged;", StringComparison.Ordinal)
             && namingCs.Contains("ThemeService.Active.ThemeChanged -= OnThemeChanged;", StringComparison.Ordinal)
+            && namingCs.Contains("shadowTargets: [_tabScopeHint, _error],", StringComparison.Ordinal)
+            && namingCs.Contains("scrollViewer: _contentScroller,", StringComparison.Ordinal)
+            && namingCs.Contains("scrolledTargets: [_prefixPreviewHint, _summary]", StringComparison.Ordinal)
             && namingCs.Contains("_glassChrome.Clear();", StringComparison.Ordinal)
             && namingPreviewCs.Contains("_cardRimBrush = null;", StringComparison.Ordinal),
-            "H7-A Glass Lifecycle: WallpaperNamingDialog wires DialogGlassChrome, ThemeChanged sync, and clean Clear/Dispose");
+            "H7-A Glass Lifecycle: WallpaperNamingDialog wires Opened-scoped ThemeChanged, ScrollViewer scrolledTargets separation, and clean Clear/Dispose");
 
+        string shotCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Screenshot.cs"));
         check(subCs.Contains("_glassChrome.WrapDialogContent(", StringComparison.Ordinal)
             && subCs.Contains("_glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
             && subCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(ref _cardRimBrush", StringComparison.Ordinal)
             && subCs.Contains("SyncDialogGlassTheme();", StringComparison.Ordinal)
+            && subCs.Contains("SyncScreenshotCardBorders();", StringComparison.Ordinal)
+            && subCs.Contains("WindowMaterialHelper.SetBrushColor(_reviewNoteFgBrush", StringComparison.Ordinal)
             && subCs.Contains("_cardRimBrush = null;", StringComparison.Ordinal)
-            && subCs.Contains("_glassChrome.Clear();", StringComparison.Ordinal),
-            "H7-A Glass Lifecycle: WorkshopSubscribeDialog wires 4-piece glass chrome, owned card/rim/badge brushes, ThemeChanged sync, and cleanup");
+            && subCs.Contains("_glassChrome.Clear();", StringComparison.Ordinal)
+            && shotCs.Contains("Foreground = _reviewNoteFgBrush,", StringComparison.Ordinal)
+            && !shotCs.Contains("RatingMatureInkBrush", StringComparison.Ordinal),
+            "H7-A Glass Lifecycle: WorkshopSubscribeDialog wires 4-piece glass chrome, owned reviewNote/card/rim/badge brushes, screenshot border refresh, and cleanup");
     }
 
     private static void CheckZeroStaticBrushesAndZeroGlareCtas(string viewsDir, Action<bool, string> check)
@@ -249,12 +265,16 @@ internal static class H7DialogsGlassChecks
             && playlistTabular >= 4,
             $"H7-A Tabular Numerals: Tabular alignment applied across Workshop({subTabular}+{shotTabular}), Naming({namingTabular}), Share({shareTabular}), Playlist({playlistTabular})");
 
-        // 4. Selectable titles/IDs/paths/status without breaking button labels.
-        check(Regex.IsMatch(playlistXaml, @"x:Name=""PlaybackStatusText""[^>]*IsTextSelectionEnabled=""True""")
+        // 4. Selectable titles/IDs/paths/status without breaking button labels or ListView row interaction.
+        var listViewTemplateBlocks = Regex.Matches(playlistXaml, @"<ListView\.ItemTemplate>[\s\S]*?</ListView\.ItemTemplate>");
+        bool listViewTemplatesClean = listViewTemplateBlocks.Count == 2
+            && listViewTemplateBlocks.All(m => !m.Value.Contains("IsTextSelectionEnabled", StringComparison.Ordinal));
+        check(listViewTemplatesClean
+            && Regex.IsMatch(playlistXaml, @"x:Name=""PlaybackStatusText""[^>]*IsTextSelectionEnabled=""True""")
             && Regex.IsMatch(playlistXaml, @"x:Name=""WeStatusText""[\s\S]*?IsTextSelectionEnabled=""True""")
             && subCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
             && namingCs.Contains("_error.IsTextSelectionEnabled = true;", StringComparison.Ordinal),
-            "H7-A Selection: Status/error/title text enables IsTextSelectionEnabled cleanly");
+            "H7-A Selection: Status/error/title text enables IsTextSelectionEnabled cleanly with zero selection inside ListView.ItemTemplate");
     }
 
     private static int CountOccurrences(string text, string needle)
