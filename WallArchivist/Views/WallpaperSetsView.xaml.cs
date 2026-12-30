@@ -52,6 +52,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private TourEntryChrome? _tourChrome;
     private bool _tourThemeSubscribed;
     private bool _tourHintRequested;
+    private bool? _isFilterBarStacked;
 
     internal event Action<double, double>? ScrollOffsetChanged;
     internal event Action? ScrollResetRequested;
@@ -163,7 +164,7 @@ public sealed partial class WallpaperSetsView : UserControl
                 StartWallpaperSetsTour,
                 interactionDismissScope: SetsRootGrid,
                 compact: compact);
-            SetsTourChromeHost.Child = _tourChrome.Root;
+            SyncTourChromeHost();
             ToolTipService.SetToolTip(AddSelectedToPlaylistButton, UiText.Get("壁纸集仅在 WA 内分组；此操作会同步写入 Wallpaper Engine 播放列表。"));
         }
 
@@ -186,6 +187,29 @@ public sealed partial class WallpaperSetsView : UserControl
         _tourChrome?.Dispose();
         _tourChrome = null;
         SetsTourChromeHost.Child = null;
+        SetsToolbarTourHost.Child = null;
+    }
+
+    private void SyncTourChromeHost()
+    {
+        if (_tourChrome is null) return;
+        bool useBreadcrumbHost = SetsBreadcrumbRow.Visibility == Visibility.Visible;
+        if (useBreadcrumbHost)
+        {
+            if (SetsToolbarTourHost.Child is not null)
+                SetsToolbarTourHost.Child = null;
+            SetsToolbarTourHost.Visibility = Visibility.Collapsed;
+            if (!ReferenceEquals(SetsTourChromeHost.Child, _tourChrome.Root))
+                SetsTourChromeHost.Child = _tourChrome.Root;
+        }
+        else
+        {
+            if (SetsTourChromeHost.Child is not null)
+                SetsTourChromeHost.Child = null;
+            SetsToolbarTourHost.Visibility = Visibility.Visible;
+            if (!ReferenceEquals(SetsToolbarTourHost.Child, _tourChrome.Root))
+                SetsToolbarTourHost.Child = _tourChrome.Root;
+        }
     }
 
     private void OnTourThemeChanged(object? sender, EventArgs e)
@@ -217,7 +241,11 @@ public sealed partial class WallpaperSetsView : UserControl
                 Id: "new-set",
                 Title: UiText.Get("新建壁纸集"),
                 Body: UiText.Get("把喜欢的壁纸放在一起，方便以后查找，也支持创建多级子文件夹。"),
-                ResolveTarget: () => NewSetButton.Visibility == Visibility.Visible ? NewSetButton : (FrameworkElement)FolderActions,
+                ResolveTarget: () => NewSetButton.Visibility == Visibility.Visible
+                    ? NewSetButton
+                    : DirectoryEmptyActionButton.Visibility == Visibility.Visible
+                        ? DirectoryEmptyActionButton
+                        : (FrameworkElement)FolderActions,
                 PreferredPlacement: TourPlacementSide.Bottom,
                 OnBeforeEnter: () =>
                 {
@@ -688,6 +716,7 @@ public sealed partial class WallpaperSetsView : UserControl
         ImportRulesPanel.Visibility = page == Page.ImportRules ? Visibility.Visible : Visibility.Collapsed;
         SetStatus(status);
         RefreshNavigation();
+        UpdateSetsBottomScrimVisibility();
         if (page == Page.Directory) RefreshDirectory();
         EnsureScrollViewersAttached();
         CancelPendingSessionScrollRestore();
@@ -699,6 +728,7 @@ public sealed partial class WallpaperSetsView : UserControl
     private void RefreshNavigation()
     {
         var path = _folderId is { } id ? _store.PathTo(id) : [];
+        bool showBreadcrumbRow = path.Length > 0 || _page != Page.Directory;
         IEnumerable<string> labels = new[] { UiText.Get("壁纸集") }.Concat(path.Select(folder => folder.Name));
         labels = _page switch
         {
@@ -707,7 +737,9 @@ public sealed partial class WallpaperSetsView : UserControl
             _ => labels
         };
         SetBreadcrumb.ItemsSource = labels.ToArray();
-        SetBackButton.Visibility = path.Length > 0 || _page != Page.Directory ? Visibility.Visible : Visibility.Collapsed;
+        SetsBreadcrumbRow.Visibility = showBreadcrumbRow ? Visibility.Visible : Visibility.Collapsed;
+        SetBackButton.Visibility = showBreadcrumbRow ? Visibility.Visible : Visibility.Collapsed;
+        SyncTourChromeHost();
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)
@@ -760,7 +792,6 @@ public sealed partial class WallpaperSetsView : UserControl
     private void RefreshDirectory()
     {
         bool inFolder = _folderId.HasValue;
-        NewSetButton.Visibility = inFolder ? Visibility.Collapsed : Visibility.Visible;
         NewSetButton.IsEnabled = _loaded;
         FolderActions.Visibility = inFolder ? Visibility.Visible : Visibility.Collapsed;
         PickWallpapersButton.IsEnabled = ChooseImportButton.IsEnabled = !_model.IsLoading && _library.Count > 0;
@@ -846,7 +877,11 @@ public sealed partial class WallpaperSetsView : UserControl
             : itemCount > 0 ? UiText.Get("当前内容分级没有可显示的壁纸。") : UiText.Get("添加壁纸，或导入一个分类文件夹。");
         DirectoryEmpty.Text = emptyText;
         DirectoryEmptyIcon.Glyph = query.Length > 0 ? "\uE721" : !inFolder ? "\uE8F1" : "\uE8B7";
-        DirectoryEmptyActionButton.Visibility = !inFolder && query.Length == 0 && _loaded
+        bool hasAnyRootSets = _loaded && !inFolder && _store.OrderedUnifiedEntries().Length > 0;
+        bool showEmptyCreateCta = !inFolder && rows.Length == 0 && query.Length == 0 && _loaded;
+        DirectoryEmptyActionButton.Visibility = showEmptyCreateCta ? Visibility.Visible : Visibility.Collapsed;
+        // Hide toolbar "+ 新建" when the sets list is empty so only the empty-state CTA shows.
+        NewSetButton.Visibility = !inFolder && hasAnyRootSets && !showEmptyCreateCta
             ? Visibility.Visible : Visibility.Collapsed;
         ApplyEmptyCardTheme();
         DirectoryEmptyCard.Visibility = rows.Length == 0 && emptyText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -887,10 +922,66 @@ public sealed partial class WallpaperSetsView : UserControl
 
     private void DirectoryPanel_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        bool compact = UiText.IsEnglish && e.NewSize.Width < 450;
+        double width = e.NewSize.Width;
+        bool compact = UiText.IsEnglish && width < 450;
         PickWallpapersButton.Content = compact ? UiText.Get("添加") : UiText.Get("添加壁纸");
         ChooseImportButton.Content = compact ? UiText.Get("导入") : UiText.Get("导入分类");
         SelectSetRowsButton.Content = compact ? UiText.Get("选中") : UiText.Get("多选");
+
+        bool dockTight = width > 0 && width < 400;
+        NewSetButtonLabel.Visibility = dockTight ? Visibility.Collapsed : Visibility.Visible;
+        NewSetButton.MinWidth = dockTight ? 32 : 56;
+        NewSetButton.Width = dockTight ? 32 : double.NaN;
+        NewSetButton.Padding = dockTight ? new Thickness(0) : new Thickness(10, 0, 10, 0);
+        SetSortMode.MinWidth = dockTight ? 76 : 96;
+
+        double stackBreakpoint = UiText.IsEnglish ? 640 : 560;
+        bool stacked = width > 0 && width < stackBreakpoint;
+        if (_isFilterBarStacked == stacked) return;
+        _isFilterBarStacked = stacked;
+
+        if (stacked)
+        {
+            SetFilterBar.RowSpacing = 6;
+            Grid.SetRow(SetDirectorySearchBorder, 0);
+            Grid.SetColumn(SetDirectorySearchBorder, 0);
+            Grid.SetColumnSpan(SetDirectorySearchBorder, 7);
+
+            Grid.SetRow(SetSortMode, 1);
+            Grid.SetColumn(SetSortMode, 0);
+            SetSortMode.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetRow(SetRatingButton, 1);
+            Grid.SetColumn(SetRatingButton, 1);
+            Grid.SetRow(SetRandomButton, 1);
+            Grid.SetColumn(SetRandomButton, 2);
+            Grid.SetRow(SelectSetRowsButton, 1);
+            Grid.SetColumn(SelectSetRowsButton, 3);
+            Grid.SetRow(NewSetButton, 1);
+            Grid.SetColumn(NewSetButton, 4);
+            Grid.SetRow(SetsToolbarTourHost, 1);
+            Grid.SetColumn(SetsToolbarTourHost, 5);
+        }
+        else
+        {
+            SetFilterBar.RowSpacing = 0;
+            Grid.SetRow(SetDirectorySearchBorder, 0);
+            Grid.SetColumn(SetDirectorySearchBorder, 0);
+            Grid.SetColumnSpan(SetDirectorySearchBorder, 1);
+
+            Grid.SetRow(SetSortMode, 0);
+            Grid.SetColumn(SetSortMode, 1);
+            SetSortMode.HorizontalAlignment = HorizontalAlignment.Left;
+            Grid.SetRow(SetRatingButton, 0);
+            Grid.SetColumn(SetRatingButton, 2);
+            Grid.SetRow(SetRandomButton, 0);
+            Grid.SetColumn(SetRandomButton, 3);
+            Grid.SetRow(SelectSetRowsButton, 0);
+            Grid.SetColumn(SelectSetRowsButton, 4);
+            Grid.SetRow(NewSetButton, 0);
+            Grid.SetColumn(NewSetButton, 5);
+            Grid.SetRow(SetsToolbarTourHost, 0);
+            Grid.SetColumn(SetsToolbarTourHost, 6);
+        }
     }
 
     private async void NewSet_Click(object sender, RoutedEventArgs e)
@@ -1371,6 +1462,7 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         SetStatusText.Text = text ?? "";
         SetStatusText.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSetsBottomScrimVisibility();
     }
 
     private void Sets_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => e.Handled = true;

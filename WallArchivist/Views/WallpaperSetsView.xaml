@@ -115,21 +115,24 @@
                                                   RowStyle="{StaticResource SetListItemStyle}" />
     </UserControl.Resources>
 
-    <Grid x:Name="SetsRootGrid" Padding="12,8,12,10" RowSpacing="8" SizeChanged="SetsRootGrid_SizeChanged">
+    <Grid x:Name="SetsRootGrid" Padding="12,8,12,10" SizeChanged="SetsRootGrid_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border x:Name="SetsTopScrim" Grid.RowSpan="3" Height="40" Margin="-12,-8,-12,0"
+        <!-- 64px eased alpha-feathered hero transition scrim (α=0 at top & bottom edges -> zero y≈190 hard seam) -->
+        <Border x:Name="SetsTopScrim" Grid.RowSpan="3" Height="64" Margin="-12,-8,-12,0"
                 VerticalAlignment="Top" IsHitTestVisible="False" />
-        <Grid ColumnSpacing="8">
+        <Border x:Name="SetsBottomScrim" Grid.RowSpan="3" Height="40" Margin="-12,0,-12,-10"
+                VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed" />
+        <Grid x:Name="SetsBreadcrumbRow" ColumnSpacing="8" Margin="0,0,0,8" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="SetBackButton" Style="{StaticResource GlassGhostButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
+            <Button x:Name="SetBackButton" Style="{StaticResource GlassGhostButtonStyle}" Width="32" Height="32" Padding="0" CornerRadius="6"
                     Click="Back_Click" AutomationProperties.Name="{StaticResource Text_UpOneLevel2}" ToolTipService.ToolTip="{StaticResource Text_GoToTheParentFolderOrPrevious}">
                 <SymbolIcon Symbol="Back" />
             </Button>
@@ -144,39 +147,35 @@
             <Border x:Name="SetsTourChromeHost" Grid.Column="2" VerticalAlignment="Center" />
         </Grid>
 
-        <Grid x:Name="DirectoryPanel" Grid.Row="1" RowSpacing="8" SizeChanged="DirectoryPanel_SizeChanged">
+        <Grid x:Name="DirectoryPanel" Grid.Row="1" SizeChanged="DirectoryPanel_SizeChanged">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid ColumnSpacing="6">
+            <StackPanel x:Name="FolderActions" Grid.Row="0" Orientation="Horizontal" Spacing="6" Margin="0,0,0,8" Visibility="Collapsed">
+                <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" Height="32" CornerRadius="6"
+                        Style="{StaticResource GlassPrimaryButtonStyle}" Click="PickWallpapers_Click"
+                        ToolTipService.ToolTip="{StaticResource Text_ChooseOneOrMoreWallpapersToAdd}" />
+                <Button x:Name="ChooseImportButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_ImportCategory}" Height="32" CornerRadius="6"
+                        Click="ChooseImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseACategoryAndAddItsWallpapers}" />
+                <Button x:Name="NewSetFolderButton" Style="{StaticResource GlassGhostButtonStyle}" Width="32" Height="32" Padding="0" CornerRadius="6"
+                        Click="NewFolder_Click" AutomationProperties.Name="{StaticResource Text_NewFolder}"
+                        ToolTipService.ToolTip="{StaticResource Text_CreateASubfolderHere}">
+                    <SymbolIcon Symbol="NewFolder" />
+                </Button>
+            </StackPanel>
+            <Grid x:Name="SetFilterBar" Grid.Row="1" ColumnSpacing="6" Margin="0,0,0,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Button x:Name="NewSetButton" Content="{StaticResource Text_NewWallpaperSet}" Height="32" CornerRadius="6"
-                        Style="{StaticResource GlassPrimaryButtonStyle}" Click="NewSet_Click"
-                        ToolTipService.ToolTip="{StaticResource Text_CreateASetForWallpapersYouChoose}" />
-                <StackPanel x:Name="FolderActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
-                    <Button x:Name="PickWallpapersButton" Content="{StaticResource Text_AddWallpapers}" Height="32" CornerRadius="6"
-                            Style="{StaticResource GlassPrimaryButtonStyle}" Click="PickWallpapers_Click"
-                            ToolTipService.ToolTip="{StaticResource Text_ChooseOneOrMoreWallpapersToAdd}" />
-                    <Button x:Name="ChooseImportButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_ImportCategory}" Height="32" CornerRadius="6"
-                            Click="ChooseImport_Click" ToolTipService.ToolTip="{StaticResource Text_ChooseACategoryAndAddItsWallpapers}" />
-                    <Button x:Name="NewSetFolderButton" Style="{StaticResource GlassGhostButtonStyle}" Width="34" Height="32" Padding="0" CornerRadius="6"
-                            Click="NewFolder_Click" AutomationProperties.Name="{StaticResource Text_NewFolder}"
-                            ToolTipService.ToolTip="{StaticResource Text_CreateASubfolderHere}">
-                        <SymbolIcon Symbol="NewFolder" />
-                    </Button>
-                </StackPanel>
-                <ToggleButton x:Name="SelectSetRowsButton" Style="{StaticResource GlassGhostToggleStyle}" Grid.Column="1" Content="{StaticResource Text_MultiSelect2}" Height="32" CornerRadius="6"
-                              Click="SelectSetRows_Click" ToolTipService.ToolTip="{StaticResource Text_SelectWallpapersFoldersOrSetsToAdd}" />
-            </Grid>
-            <Grid x:Name="SetFilterBar" Grid.Row="1" ColumnSpacing="6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -222,8 +221,21 @@
                         ToolTipService.ToolTip="{StaticResource Text_WallpaperSetRandomPlayTip}">
                     <FontIcon Glyph="&#xE8B1;" FontSize="15" />
                 </Button>
+                <ToggleButton x:Name="SelectSetRowsButton" Style="{StaticResource GlassGhostToggleStyle}" Grid.Column="4"
+                              Content="{StaticResource Text_MultiSelect2}" Height="32" Padding="10,0" CornerRadius="6"
+                              Click="SelectSetRows_Click" ToolTipService.ToolTip="{StaticResource Text_SelectWallpapersFoldersOrSetsToAdd}" />
+                <Button x:Name="NewSetButton" Style="{StaticResource GlassCompactButtonStyle}" Grid.Column="5"
+                        Height="32" MinWidth="56" Padding="10,0" CornerRadius="6" Visibility="Collapsed" Click="NewSet_Click"
+                        AutomationProperties.Name="{StaticResource Text_NewWallpaperSet}"
+                        ToolTipService.ToolTip="{StaticResource Text_CreateASetForWallpapersYouChoose}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE710;" FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock x:Name="NewSetButtonLabel" Text="{StaticResource Text_New}" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Border x:Name="SetsToolbarTourHost" Grid.Column="6" VerticalAlignment="Center" />
             </Grid>
-            <StackPanel x:Name="SetPlaylistActions" Grid.Row="2" Spacing="5" Visibility="Collapsed">
+            <StackPanel x:Name="SetPlaylistActions" Grid.Row="2" Spacing="5" Margin="0,0,0,8" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <Button x:Name="SelectAllSetRowsButton" Style="{StaticResource GlassGhostButtonStyle}" Content="{StaticResource Text_SelectAll}" Height="32" CornerRadius="6"
                             Click="SelectAllSetRows_Click" />
@@ -377,7 +389,7 @@
                     ToolTipService.ToolTip="{StaticResource Text_AddTheseWallpapersToTheSetUsing}" />
         </Grid>
 
-        <TextBlock x:Name="SetStatusText" Grid.Row="2" LineHeight="21" IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" Visibility="Collapsed"
+        <TextBlock x:Name="SetStatusText" Grid.Row="2" Margin="0,8,0,0" LineHeight="21" IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" Visibility="Collapsed"
                    Foreground="{ThemeResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>
