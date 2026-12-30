@@ -77,8 +77,8 @@
                 <Button.Flyout>
                     <Flyout Placement="BottomEdgeAlignedRight">
                         <StackPanel Width="244" Spacing="6" Padding="2">
-                            <TextBlock x:Name="ShortcutsHeading" FontSize="13" FontWeight="SemiBold" />
-                            <TextBlock x:Name="ShortcutsBody" FontSize="12" TextWrapping="Wrap" LineHeight="20" />
+                            <TextBlock x:Name="ShortcutsHeading" FontSize="13" FontWeight="SemiBold" IsTextSelectionEnabled="True" />
+                            <TextBlock x:Name="ShortcutsBody" FontSize="12" TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True" />
                         </StackPanel>
                     </Flyout>
                 </Button.Flyout>
@@ -150,9 +150,11 @@
                     </Grid.ColumnDefinitions>
 
                     <TextBlock x:Name="ScanSummaryText" Grid.Column="0" FontSize="12"
+                               IsTextSelectionEnabled="True"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="GroupDiffSummaryText" Grid.Column="1" FontSize="12"
                                FontWeight="SemiBold" VerticalAlignment="Center"
+                               IsTextSelectionEnabled="True"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 </Grid>
             </Grid>
@@ -172,9 +174,11 @@
                 <StackPanel Spacing="12" HorizontalAlignment="Center">
                     <FontIcon x:Name="EmptyStateIcon" Glyph="&#xE73E;" FontSize="28"
                               HorizontalAlignment="Center" />
-                    <TextBlock x:Name="EmptyStateTitle" FontSize="16" FontWeight="SemiBold"
+                    <TextBlock x:Name="EmptyStateTitle" FontSize="16" FontWeight="SemiBold" LineHeight="24"
+                               IsTextSelectionEnabled="True"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                    <TextBlock x:Name="EmptyStateSubtitle" FontSize="13"
+                    <TextBlock x:Name="EmptyStateSubtitle" FontSize="13" LineHeight="19"
+                               IsTextSelectionEnabled="True"
                                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
                         <Button x:Name="EmptyResetIgnoredButton" Style="{StaticResource SimActionButtonStyle}"
@@ -200,8 +204,10 @@
                 <ProgressRing x:Name="BusyRing" Grid.Column="0" Width="16" Height="16"
                               IsActive="False" Visibility="Collapsed" />
                 <TextBlock x:Name="StatusTextBlock" Grid.Column="1" FontSize="12"
+                           IsTextSelectionEnabled="True"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="FooterHintText" Grid.Column="2" FontSize="12"
+                           IsTextSelectionEnabled="True"
                            VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
             </Grid>

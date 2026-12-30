@@ -521,7 +521,7 @@ public sealed partial class MainPage
 
         var applyBtn = new Button
         {
-            Height = 34,
+            Height = 36,
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Content = new StackPanel

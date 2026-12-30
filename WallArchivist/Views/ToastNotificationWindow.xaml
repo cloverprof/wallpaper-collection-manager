@@ -15,7 +15,7 @@
         <FontIcon x:Name="Status" Glyph="&#xE946;" FontSize="16" Width="16" Height="16"
                   VerticalAlignment="Top" Margin="0,2,0,0" />
         <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-            <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+            <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="19"
                        MaxLines="2" TextTrimming="CharacterEllipsis"
                        Foreground="{ThemeResource TextPrimaryBrush}" />
             <TextBlock x:Name="MessageText" TextWrapping="Wrap" FontSize="12" LineHeight="17"
