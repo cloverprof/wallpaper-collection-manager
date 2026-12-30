@@ -36,6 +36,7 @@
         <Content Include="Assets\Icons\WallArchivist.png" CopyToOutputDirectory="PreserveNewest" />
         <Content Include="Assets\Themes\*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\ClassificationRules.json" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Assets\CommunityObjectPack.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\WorkshopAliasPack.json.gz" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\community\manifest.json" Link="Assets\CommunityManifest.json"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

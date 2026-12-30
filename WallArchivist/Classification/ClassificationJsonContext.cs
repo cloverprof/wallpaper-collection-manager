@@ -81,6 +81,7 @@ internal sealed partial class ClassificationJsonContext : JsonSerializerContext
 [JsonSerializable(typeof(VisualStyleEntry))]
 [JsonSerializable(typeof(VisualObjectIndexDocument))]
 [JsonSerializable(typeof(VisualObjectEntry))]
+[JsonSerializable(typeof(CommunityObjectPackDocument))]
 internal sealed partial class VisualStyleJsonContext : JsonSerializerContext
 {
 }
