@@ -119,16 +119,102 @@ public sealed partial class BilibiliHarvestWindow
         UpdateSourcePanelVisibility();
     }
 
+    internal readonly record struct OnboardingOverlayMetrics(
+        double CardWidth,
+        double QrSize,
+        double TopMargin,
+        double SkeletonGridWidth,
+        double SkeletonCardHeight);
+
+    internal static OnboardingOverlayMetrics ComputeCenteredOnboardingMetrics(
+        double availableWidth,
+        double availableHeight,
+        bool showSkeleton)
+    {
+        double availW = availableWidth > 0 ? availableWidth : 1280.0;
+        double availH = availableHeight > 0 ? availableHeight : 800.0;
+        double cardW = Math.Clamp(availW - 32.0, 320.0, 720.0);
+        double contentH = Math.Max(320.0, availH - 48.0);
+        double qrSize = (contentH >= 640.0 && cardW >= 540.0) ? 200.0 : 160.0;
+        double estCardH = qrSize + 150.0;
+
+        double skeletonGridW = cardW;
+        double skeletonCardH = Math.Round(Math.Max(64.0, (cardW - 24.0) / 3.0) * 9.0 / 16.0);
+        double totalStackH = estCardH;
+
+        if (showSkeleton)
+        {
+            const double skeletonOverhead = 20.0 + 28.0 + 12.0;
+            double maxTwoRows = Math.Max(112.0, availH - 64.0 - 20.0 - estCardH - skeletonOverhead);
+            if (skeletonCardH * 2.0 > maxTwoRows)
+            {
+                skeletonCardH = Math.Max(56.0, Math.Floor(maxTwoRows / 2.0));
+                double scaledColW = Math.Round(skeletonCardH * 16.0 / 9.0);
+                skeletonGridW = Math.Min(cardW, scaledColW * 3.0 + 24.0);
+            }
+            totalStackH = estCardH + skeletonOverhead + skeletonCardH * 2.0;
+        }
+
+        // Center the unauth login card horizontally and near 38% of window height, clamped below the 48 DIP titlebar.
+        double desiredTop = Math.Round(availH * 0.38 - estCardH * 0.5);
+        double maxTop = Math.Max(64.0, availH - totalStackH - 20.0);
+        double topMargin = Math.Clamp(desiredTop, 64.0, maxTop);
+
+        return new OnboardingOverlayMetrics(cardW, qrSize, topMargin, skeletonGridW, skeletonCardH);
+    }
+
+    private bool IsCenteredOnboardingOverlay() =>
+        _sourcePanelExpanded
+        && !HasActiveWorkbenchContent()
+        && _account is not { IsLoggedIn: true };
+
+    private bool ShouldShowOnboardingSkeleton() =>
+        IsCenteredOnboardingOverlay()
+        && _mode == HarvestMode.BuiltIn;
+
     private void UpdateSourceOverlayBounds()
     {
         if (_isClosed) return;
         double availW = _currentMetrics.AvailableWidth > 0 ? _currentMetrics.AvailableWidth : 1280;
         double availH = _currentMetrics.AvailableHeight > 0 ? _currentMetrics.AvailableHeight : 800;
+
+        bool centeredOnboarding = IsCenteredOnboardingOverlay();
+        bool showSkeleton = ShouldShowOnboardingSkeleton();
+        var skeletonVis = showSkeleton ? Visibility.Visible : Visibility.Collapsed;
+        if (OnboardingSkeletonSection.Visibility != skeletonVis)
+            OnboardingSkeletonSection.Visibility = skeletonVis;
+
+        if (centeredOnboarding)
+        {
+            var m = ComputeCenteredOnboardingMetrics(availW, availH, showSkeleton);
+            SourceOverlayStack.HorizontalAlignment = HorizontalAlignment.Center;
+            SourceOverlayStack.Margin = new Thickness(16, m.TopMargin, 16, 16);
+            TopPanelCard.MaxWidth = 720.0;
+            TopPanelCard.Width = m.CardWidth;
+            TopPanelCard.MaxHeight = Math.Max(320.0, availH - m.TopMargin - 16.0);
+            QrCodeFrame.Width = m.QrSize;
+            QrCodeFrame.Height = m.QrSize;
+            if (showSkeleton)
+            {
+                OnboardingSkeletonSection.Width = m.CardWidth;
+                OnboardingSkeletonGrid.Width = m.SkeletonGridWidth;
+                var cards = GetOnboardingSkeletonCards();
+                for (int i = 0; i < cards.Length; i++)
+                    cards[i].Height = m.SkeletonCardHeight;
+            }
+            return;
+        }
+
         double overlayW = Math.Clamp(availW - 32.0, 320.0, 780.0);
         if (availW >= 672.0) overlayW = Math.Clamp(overlayW, 640.0, 780.0);
         double maxH = Math.Min(640.0, Math.Max(320.0, (availH - 48.0) * 0.75));
+        SourceOverlayStack.HorizontalAlignment = HorizontalAlignment.Left;
+        SourceOverlayStack.Margin = new Thickness(16, 52, 16, 16);
+        TopPanelCard.MaxWidth = 780.0;
         TopPanelCard.Width = overlayW;
         TopPanelCard.MaxHeight = maxH;
+        QrCodeFrame.Width = 160.0;
+        QrCodeFrame.Height = 160.0;
         SourceChecklistScroll.MaxHeight = Math.Clamp(maxH - 210.0, 192.0, 360.0);
 
         int desiredCols = overlayW >= 680.0 ? 3 : 2;
@@ -146,6 +232,7 @@ public sealed partial class BilibiliHarvestWindow
             ? Visibility.Visible
             : Visibility.Collapsed;
         ToggleSourceChevron.Glyph = _sourcePanelExpanded ? "\uE70E" : "\uE70D";
+        UpdateSourceOverlayBounds();
         bool checkpointMatchesSources = _activeRestoredCheckpoint is not null
             && (_mode == HarvestMode.AiBridge
                 || BilibiliCompareViewModel.AreSameSourceScope(_lastSelectedSources, _activeRestoredCheckpoint.SelectedSources));
@@ -235,6 +322,7 @@ public sealed partial class BilibiliHarvestWindow
         BuiltInModePanel.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
         AiBridgeModePanel.Visibility = !builtIn ? Visibility.Visible : Visibility.Collapsed;
         SourceFooterBar.Visibility = builtIn && _account is { IsLoggedIn: true } ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceOverlayBounds();
         UpdateSourceSummaryHeader();
     }
 
@@ -336,11 +424,14 @@ public sealed partial class BilibiliHarvestWindow
         {
             return false;
         }
-        byte[] pixels = _cachedQrMatrix.RenderBgraPixels(6, 3, out int w, out int h);
+        byte[] pixels = _cachedQrMatrix.RenderBgraPixels(8, 3, out int w, out int h);
         var wb = new WriteableBitmap(w, h);
         using (var stream = wb.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
         wb.Invalidate();
         QrCodeImage.Source = wb;
+        QrLoadingRing.IsActive = false;
+        QrLoadingRing.Visibility = Visibility.Collapsed;
+        RefreshQrButton.IsEnabled = true;
         SetQrStatus(UiText.Get("等待扫码"));
         StartQrPolling(_cachedQrKey);
         return true;
@@ -369,13 +460,13 @@ public sealed partial class BilibiliHarvestWindow
             _cachedQrKey = res.QrcodeKey;
             _cachedQrMatrix = res.QrMatrix;
             _cachedQrCreatedTickMs = Environment.TickCount64;
-            byte[] pixels = res.QrMatrix.RenderBgraPixels(6, 3, out int w, out int h);
+            byte[] pixels = res.QrMatrix.RenderBgraPixels(8, 3, out int w, out int h);
             var wb = new WriteableBitmap(w, h);
             using (var stream = wb.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
             wb.Invalidate();
             QrCodeImage.Source = wb;
             SetQrStatus(UiText.Get("等待扫码"));
-            StartQrPolling(res.QrcodeKey);
+            StartQrPolling(res.QrcodeKey, invalidateEpoch: false);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is not OutOfMemoryException) { SetQrStatus(ex.Message); }
@@ -390,10 +481,10 @@ public sealed partial class BilibiliHarvestWindow
         }
     }
 
-    private void StartQrPolling(string key)
+    private void StartQrPolling(string key, bool invalidateEpoch = true)
     {
         if (_isClosed || _isHidden) return;
-        StopQrPolling();
+        StopQrPollingCore(invalidateEpoch);
         _activeQrKey = key;
         _qrCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
         _qrPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
@@ -401,9 +492,20 @@ public sealed partial class BilibiliHarvestWindow
         _qrPollTimer.Start();
     }
 
-    private void StopQrPolling()
+    private void StopQrPolling() => StopQrPollingCore(invalidateEpoch: true);
+
+    private void StopQrPollingCore(bool invalidateEpoch)
     {
-        Interlocked.Increment(ref _qrRequestEpoch);
+        if (invalidateEpoch)
+        {
+            Interlocked.Increment(ref _qrRequestEpoch);
+            if (!_isClosed)
+            {
+                QrLoadingRing.IsActive = false;
+                QrLoadingRing.Visibility = Visibility.Collapsed;
+                RefreshQrButton.IsEnabled = true;
+            }
+        }
         if (_qrPollTimer is not null)
         {
             _qrPollTimer.Stop();
