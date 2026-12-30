@@ -1,4 +1,5 @@
 using Microsoft.UI.Input;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
@@ -21,6 +22,7 @@ public sealed partial class MainPage
         _organizerQuickValues.Clear();
         _organizerAllCandidates.Clear();
         _organizerEnumSearchBox = null;
+        _organizerObjectScanButton = null;
         _organizerSuggestBox = null;
         _organizerPendingCreateLabel = null;
         _organizerPendingCreateRawName = null;
@@ -97,6 +99,13 @@ public sealed partial class MainPage
                     TagOrganizerDimension.ObjectElement => ViewModel.GetOrganizerObjectElementCandidates(scope),
                     _ => ViewModel.GetOrganizerSceneryCandidates(scope)
                 }).ToList();
+                if (dim == TagOrganizerDimension.ObjectElement
+                    && !_organizerAllCandidates.Any(v => v.Count > 0)
+                    && LocalObjectClassifier.Shared.IsAvailable)
+                {
+                    _organizerObjectScanButton = CreateOrganizerObjectScanButton();
+                    _organizerLeadingInputHost.Children.Add(_organizerObjectScanButton);
+                }
                 PopulateFilteredEnumChips();
                 _organizerMoreButton.Visibility = Visibility.Visible;
                 break;
@@ -308,9 +317,80 @@ public sealed partial class MainPage
         _organizerChipSlots.Add((btn, value));
     }
 
+    private Button CreateOrganizerObjectScanButton()
+    {
+        string label = UiText.Get("识别物体/元素");
+        string tip = UiText.Get("当前尚无物体/元素识别结果，点击执行本地离线识别。");
+        var btn = new Button
+        {
+            Style = TryGetOrganizerGlassStyle("GlassPrimaryButtonStyle")
+                ?? TryGetOrganizerGlassStyle("GlassCompactButtonStyle"),
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    new FontIcon { Glyph = "\uE721", FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }
+                }
+            }
+        };
+        ToolTipService.SetToolTip(btn, tip);
+        AutomationProperties.SetName(btn, label);
+        btn.Click += async (_, _) =>
+        {
+            try
+            {
+                await RunOrganizerObjectElementScanAsync();
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ObjectDisposedException)
+            {
+                System.Diagnostics.Debug.WriteLine($"Organizer object scan skipped during teardown: 0x{ex.HResult:X8} {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Organizer object scan failed: {ex}");
+                if (CanTouchUi && IsLoaded && !App.Current.IsExiting && XamlRoot is not null)
+                {
+                    try
+                    {
+                        ShowClassificationNotice(UiText.Format($"物体与元素识别失败。{FormatLocalVisionErrorDetail(ex)}"));
+                    }
+                    catch (Exception notifyEx) when (notifyEx is System.Runtime.InteropServices.COMException or ObjectDisposedException)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Organizer object scan notice skipped: 0x{notifyEx.HResult:X8} {notifyEx.Message}");
+                    }
+                }
+            }
+        };
+        return btn;
+    }
+
+    private async Task RunOrganizerObjectElementScanAsync()
+    {
+        if (_runningLocalVision || _organizerOperationRunning || !CanTouchUi || !IsLoaded || App.Current.IsExiting || XamlRoot is null)
+            return;
+        await OpenVisualObjectScanDialogAsync();
+        if (!CanTouchUi || !IsLoaded || App.Current.IsExiting || XamlRoot is null)
+            return;
+        if (_tagOrganizer.IsActive)
+        {
+            RefreshTagOrganizerBar();
+            RefreshRealizedOrganizerCards();
+        }
+    }
+
     private void MeasureOrganizerChips()
     {
         var infinite = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+        _organizerLeadingInputHost?.Measure(infinite);
         _organizerChipWidths = new double[_organizerChipSlots.Count];
         for (int i = 0; i < _organizerChipSlots.Count; i++)
         {
@@ -328,7 +408,7 @@ public sealed partial class MainPage
         if (!_tagOrganizer.IsActive || _tagOrganizerCard is null || width <= 0) return;
         _lastTagOrganizerWidth = width;
 
-        bool collapseDims = TagOrganizerLayout.ShouldCollapseDimensions(width);
+        bool collapseDims = TagOrganizerLayout.ShouldCollapseDimensions(width, UiText.IsEnglish);
         if (_organizerDimensionStrip is not null)
             _organizerDimensionStrip.Visibility = collapseDims ? Visibility.Collapsed : Visibility.Visible;
         if (_organizerDimensionDropdown is not null)

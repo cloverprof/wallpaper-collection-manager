@@ -386,8 +386,14 @@ internal static class BilibiliCompareViewModel
             return "";
         int otherCount = totalCandidates - 1;
         if (englishOverride is { } en)
-            return en ? $"{otherCount} other versions ▾" : $"另有 {otherCount} 个版本 ▾";
-        return UiText.Format($"另有 {otherCount} 个版本") + " ▾";
+        {
+            return en
+                ? (otherCount == 1 ? "1 other version ▾" : $"{otherCount} other versions ▾")
+                : $"另有 {otherCount} 个版本 ▾";
+        }
+        return otherCount == 1
+            ? UiText.Get("另有 1 个版本") + " ▾"
+            : UiText.Format($"另有 {otherCount} 个版本") + " ▾";
     }
 
     /// <summary>

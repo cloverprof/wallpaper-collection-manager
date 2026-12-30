@@ -107,6 +107,12 @@ public sealed partial class WorkshopBrowserWindow
         UpdateSelectionSummary();
     }
 
+    private static string FormatQueueSize(long bytes)
+    {
+        var size = MetricFormat.Size(bytes);
+        return size.HasValue ? size.FullText : "0.0 MB";
+    }
+
     private void UpdateSelectionSummary()
     {
         var budget = WorkshopBrowserQueueLogic.ComputeDiskBudget(_selectedItems.Values, _ratingFilter, _freeBytes);
@@ -115,11 +121,11 @@ public sealed partial class WorkshopBrowserWindow
         bool unknown = budget.HasUnknownSize;
 
         string estimate = total == 0 ? UiText.Get("大小待计算")
-            : WallpaperDiskSize.FormatCompact(total) + (unknown ? " +" : "");
+            : FormatQueueSize(total) + (unknown ? " +" : "");
         string summaryText = count == 0 ? "" : UiText.Format($"已选 {count} 项 · 预计 {estimate}");
         if (count > 0 && _freeBytes is { } freeBytes)
         {
-            string freeStr = WallpaperDiskSize.FormatCompact(freeBytes);
+            string freeStr = FormatQueueSize(freeBytes);
             summaryText = UiText.Format($"已选 {count} 项 · 约 {estimate} / 可用 {freeStr}");
         }
         SelectionSummaryText.Text = summaryText;
@@ -205,7 +211,7 @@ public sealed partial class WorkshopBrowserWindow
                 _freeBytes = available;
                 if (available is { } bytes)
                 {
-                    string free = WallpaperDiskSize.FormatCompact(bytes);
+                    string free = FormatQueueSize(bytes);
                     QueueDiskSpaceText.Text = UiText.Format($"可用空间 {free}");
                     QueueDiskSpaceText.Visibility = Visibility.Visible;
                 }

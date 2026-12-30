@@ -184,10 +184,12 @@ internal static class TagOrganizerChecks
 
     private static void CheckNarrowWindowBreakpoints(Action<bool, string> check)
     {
-        check(TagOrganizerLayout.ShouldCollapseDimensions(719)
-            && !TagOrganizerLayout.ShouldCollapseDimensions(720)
-            && !TagOrganizerLayout.ShouldCollapseDimensions(0),
-            "Dimensions collapse into dropdown strictly below 720 DIP");
+        check(TagOrganizerLayout.ShouldCollapseDimensions(859)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(860)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(0)
+            && TagOrganizerLayout.ShouldCollapseDimensions(1079, isEnglish: true)
+            && !TagOrganizerLayout.ShouldCollapseDimensions(1080, isEnglish: true),
+            "Dimensions collapse into dropdown strictly below 860 DIP (ZH) / 1080 DIP (EN) for 7 dimensions");
         check(TagOrganizerLayout.ShouldHideStatusText(559)
             && !TagOrganizerLayout.ShouldHideStatusText(560)
             && !TagOrganizerLayout.ShouldHideStatusText(0),

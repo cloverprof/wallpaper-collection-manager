@@ -159,6 +159,7 @@ public sealed partial class BilibiliHarvestWindow
         {
             CompactRescanLabel.Text = hasResume ? UiText.Get("继续扫描") : UiText.Get("重新扫描");
             CompactRescanButton.Style = (Style)Application.Current.Resources[hasResume ? "GlassPrimaryButtonStyle" : "GlassGhostButtonStyle"];
+            RefreshTopBarButtonContrast();
         }
         UpdateOverlayBodyVisibility();
         UpdateTitleBarPassthroughRects();
