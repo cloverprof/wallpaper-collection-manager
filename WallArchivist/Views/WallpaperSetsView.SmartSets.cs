@@ -322,7 +322,7 @@ public sealed partial class WallpaperSetsView
     private void SectionHeaderText_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is TextBlock tb)
-            tb.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+            tb.Foreground = _setSecondaryMetaBrush;
     }
 
     private WallpaperSetRow[] SelectedSetRows() =>
@@ -483,8 +483,16 @@ public sealed partial class WallpaperSetsView
                 string body = itemKeys.Length > 0
                     ? UiText.Format($"将移除 {itemKeys.Length:N0} 张壁纸引用，并删除 {folderIds.Length:N0} 个子文件夹及其引用。")
                     : UiText.Format($"将删除选中的 {folderIds.Length:N0} 个子文件夹及其引用。");
+                var bodyText = new TextBlock
+                {
+                    Text = body,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 21,
+                    IsTextSelectionEnabled = true
+                };
+                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(bodyText, FontNumeralAlignment.Tabular);
                 var dialog = SetDialog(UiText.Get("移出此集"),
-                    new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+                    bodyText,
                     UiText.Get("移除"), ContentDialogButton.Close);
                 if (await TryShowSetDialogAsync(dialog) != ContentDialogResult.Primary) return;
                 if (_isDisposed || _isUnloaded || App.Current.IsExiting || Visibility != Visibility.Visible
