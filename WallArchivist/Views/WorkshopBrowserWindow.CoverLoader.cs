@@ -211,6 +211,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 _detailHeroImage.Source = null;
                 _detailHeroItemId = 0;
+                UnpinDetailHeroCard();
             }
             catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
         }
@@ -294,6 +295,7 @@ public sealed partial class WorkshopBrowserWindow
                     {
                         _detailHeroImage.Source = null;
                         _detailHeroItemId = 0;
+                        UnpinDetailHeroCard();
                     }
                 }
                 catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
@@ -934,15 +936,44 @@ public sealed partial class WorkshopBrowserWindow
         return await CreateStaticSurfaceOnUiThreadAsync(item, softBmp, isGif, accountedBytes, hideEpoch, ct).ConfigureAwait(false);
     }
 
+    private bool TryGetCachedCardPreview(ulong id, out BoundedPreviewEntry entry)
+    {
+        if (id != 0 && _previewCache is not null
+            && _previewCache.TryGet(id, out var cached)
+            && !cached.IsDisposed
+            && cached.Source is not null)
+        {
+            entry = cached;
+            return true;
+        }
+
+        if (id != 0)
+        {
+            foreach (var holder in _realizedCards)
+            {
+                if (holder.BoundItem?.Id == id
+                    && holder.BoundPreview is { IsDisposed: false, Source: not null } bound)
+                {
+                    entry = bound;
+                    return true;
+                }
+            }
+        }
+
+        entry = null!;
+        return false;
+    }
+
     private async Task<SoftwareBitmap?> DecodeStaticSoftwareBitmapAsync(
         byte[] bytes,
         bool isGif,
         int decodeHeight,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool boundBothAxes = false)
     {
         try
         {
-            return await Task.Run(() => DecodeStaticSoftwareBitmapCoreAsync(bytes, isGif, decodeHeight, ct), ct).ConfigureAwait(false);
+            return await Task.Run(() => DecodeStaticSoftwareBitmapCoreAsync(bytes, isGif, decodeHeight, ct, boundBothAxes), ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -958,14 +989,15 @@ public sealed partial class WorkshopBrowserWindow
         byte[] bytes,
         bool isGif,
         int decodeHeight,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool boundBothAxes = false)
     {
         bool acquired = false;
         try
         {
             await _coverDecodeGate.WaitAsync(ct).ConfigureAwait(false);
             acquired = true;
-            return await DecodeStaticFrameCoreAsync(bytes, isGif, decodeHeight, ct).ConfigureAwait(false);
+            return await DecodeStaticFrameCoreAsync(bytes, isGif, decodeHeight, ct, boundBothAxes).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -993,7 +1025,8 @@ public sealed partial class WorkshopBrowserWindow
         byte[] imageBytes,
         bool isGif,
         int decodeHeight,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool boundBothAxes = false)
     {
         ct.ThrowIfCancellationRequested();
         using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(imageBytes).ConfigureAwait(false);
@@ -1030,10 +1063,19 @@ public sealed partial class WorkshopBrowserWindow
             return null;
 
         double scale = 1.0;
-        if (srcH > (uint)decodeHeight)
-            scale = (double)decodeHeight / srcH;
-        if (srcW * scale > decodeHeight * 2.0)
-            scale = Math.Min(scale, (decodeHeight * 2.0) / srcW);
+        if (boundBothAxes)
+        {
+            uint maxAxis = Math.Max(srcW, srcH);
+            if (maxAxis > (uint)decodeHeight)
+                scale = (double)decodeHeight / maxAxis;
+        }
+        else
+        {
+            if (srcH > (uint)decodeHeight)
+                scale = (double)decodeHeight / srcH;
+            if (srcW * scale > decodeHeight * 2.0)
+                scale = Math.Min(scale, (decodeHeight * 2.0) / srcW);
+        }
 
         uint scaledW = Math.Max(1u, (uint)Math.Round(srcW * scale));
         uint scaledH = Math.Max(1u, (uint)Math.Round(srcH * scale));

@@ -25,6 +25,17 @@ public sealed partial class WorkshopBrowserWindow
     private Button? _detailRetryBtn;
     private ulong _detailLastFailedId;
     private ScrollViewer? _detailScroller;
+    private Border? _detailScrollFadeMask;
+    private readonly LinearGradientBrush _detailScrollFadeBrush = new()
+    {
+        StartPoint = new(0.5, 0),
+        EndPoint = new(0.5, 1),
+        GradientStops =
+        {
+            new GradientStop { Offset = 0 },
+            new GradientStop { Offset = 1 }
+        }
+    };
     private Border? _detailFrost;
     private readonly Dictionary<string, Button> _detailTagButtons = new(StringComparer.OrdinalIgnoreCase);
     private StackPanel? _detailExtraPreviewsHost;
@@ -254,7 +265,7 @@ public sealed partial class WorkshopBrowserWindow
         var bodyStack = new StackPanel
         {
             Spacing = 9,
-            Padding = new Thickness(12, 12, 12, 16),
+            Padding = new Thickness(12, 12, 12, 28),
             Children =
             {
                 heroFrame,
@@ -291,8 +302,20 @@ public sealed partial class WorkshopBrowserWindow
             Content = bodyStack
         };
         _detailScroller = scroller;
-        Grid.SetRow(scroller, 1);
-        root.Children.Add(scroller);
+        _detailScrollFadeMask = new Border { Height = 24,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
+            Background = _detailScrollFadeBrush,
+            Visibility = Visibility.Collapsed
+        };
+        scroller.ViewChanged += (_, _) => UpdateDetailScrollFadeVisibility();
+        scroller.SizeChanged += (_, _) => UpdateDetailScrollFadeVisibility();
+        bodyStack.SizeChanged += (_, _) => UpdateDetailScrollFadeVisibility();
+
+        var bodyHost = new Grid { Children = { scroller, _detailScrollFadeMask } };
+        Grid.SetRow(bodyHost, 1);
+        root.Children.Add(bodyHost);
 
         // Verb-grouped symmetric 3-row footer (all gaps 8px, footer padding 12):
         // Row 1: Hero primary CTA (H=36, full width, translucent glass accent with Fresnel rim).
@@ -395,7 +418,7 @@ public sealed partial class WorkshopBrowserWindow
         DetailDrawerHost.Children.Add(root);
     }
 
-    private void UpdateDetailDrawerTheme()
+    private void UpdateDetailDrawerTheme(SecondaryGlassSurfacePalette palette, bool darkLiveGlass)
     {
         if (_detailTitleText is not null) _detailTitleText.Foreground = _textPrimaryBrush;
         if (_detailAuthorButton is not null) _detailAuthorButton.Foreground = _accentBrush;
@@ -406,6 +429,24 @@ public sealed partial class WorkshopBrowserWindow
             _detailAddCreatorButton.Foreground = _textPrimaryBrush;
         }
         if (_detailDescText is not null) _detailDescText.Foreground = _textSecondaryBrush;
+
+        var baseColor = ThemeService.Active.IsHighContrast
+            ? ThemeService.Brush("BackgroundBrush").Color
+            : palette.IsLight
+                ? Windows.UI.Color.FromArgb(0xE8, palette.Panel.R, palette.Panel.G, palette.Panel.B)
+                : darkLiveGlass
+                    ? Windows.UI.Color.FromArgb(0xB8, 0x0B, 0x0E, 0x14)
+                    : Windows.UI.Color.FromArgb(0xEB, _panelBrush.Color.R, _panelBrush.Color.G, _panelBrush.Color.B);
+        _detailScrollFadeBrush.GradientStops[0].Color = Windows.UI.Color.FromArgb(0, baseColor.R, baseColor.G, baseColor.B);
+        _detailScrollFadeBrush.GradientStops[1].Color = baseColor;
+    }
+
+    private void UpdateDetailScrollFadeVisibility()
+    {
+        if (IsClosingOrHidden || _detailScroller is null || _detailScrollFadeMask is null) return;
+        bool hasMoreBelow = _detailScroller.ScrollableHeight > 1.0
+            && _detailScroller.VerticalOffset < _detailScroller.ScrollableHeight - 2.0;
+        _detailScrollFadeMask.Visibility = hasMoreBelow ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task OpenDetailByIdAsync(ulong workshopId)
@@ -584,13 +625,20 @@ public sealed partial class WorkshopBrowserWindow
             _detailStatsHost.RowDefinitions.Clear();
             string sizeStr = item.FileSizeBytes > 0 ? MetricFormat.Size(item.FileSizeBytes).FullText : UiText.Get("大小未知");
             string updated = detail.UpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "—";
+            var approvalDisplay = WorkshopDetailFormatting.FormatApproval(item.VotesUp, item.VotesDown, item.HasVoteCounts);
             AddStatRow(UiText.Get("工坊号"), item.Id.ToString(CultureInfo.InvariantCulture));
             AddStatRow(UiText.Get("规格"), string.Join(" · ", new[] { LocalizedTypeName(item.WallpaperType), item.Resolution ?? "" }.Where(s => s.Length > 0)));
             AddStatRow(UiText.Get("大小"), sizeStr);
-            AddStatRow(UiText.Get("口碑"), UiText.Format($"{item.ApprovalPercent}% 好评（+{item.VotesUp:N0} / -{item.VotesDown:N0}）"));
+            AddStatRow(
+                UiText.Get("口碑"),
+                approvalDisplay.Text,
+                valueForeground: approvalDisplay.IsInsufficient ? _textSecondaryBrush : null,
+                tooltip: approvalDisplay.IsInsufficient ? approvalDisplay.Tooltip : null);
             AddStatRow(UiText.Get("热度"), UiText.Format($"{item.Subscriptions:N0} 订阅 · {item.Favorites:N0} 收藏"));
             AddStatRow(UiText.Get("更新"), updated);
             AddStatRow(UiText.Get("年龄分级"), RatingLabel(item.Rating));
+            SpanTrailingOddCell(_detailStatsHost);
+            ApplyDetailRatingTileInk(item.Rating);
         }
 
         if (_detailDescText is not null)
@@ -670,6 +718,7 @@ public sealed partial class WorkshopBrowserWindow
 
         if (_detailCopyShareBtn is not null) _detailCopyShareBtn.IsEnabled = true;
         UpdateDetailActions(detail);
+        UpdateDetailScrollFadeVisibility();
     }
 
     private void UpdateDetailActions(WorkshopBrowseItem detail)
@@ -728,7 +777,28 @@ public sealed partial class WorkshopBrowserWindow
         grid.Children.Add(child);
     }
 
-    private void AddStatRow(string label, string value)
+    private static void SpanTrailingOddCell(Grid grid)
+    {
+        int count = grid.Children.Count;
+        if (count > 0 && count % 2 == 1 && grid.Children[count - 1] is FrameworkElement last)
+            Grid.SetColumnSpan(last, 2);
+    }
+
+    private void ApplyDetailRatingTileInk(WallpaperContentRating rating)
+    {
+        if (_detailStatsHost is null || _detailStatsHost.Children.Count == 0) return;
+        var token = MetricFormat.WorkshopRatingToken(rating);
+        if (!token.HasValue) return;
+        if (_detailStatsHost.Children[_detailStatsHost.Children.Count - 1] is Border { Child: StackPanel { Children.Count: >= 2 } stack }
+            && stack.Children[1] is TextBlock valueBlock)
+        {
+            valueBlock.Foreground = token.Tone == RatingInkTone.Adult
+                ? _glassControls.RatingAdultInk
+                : _glassControls.RatingMatureInk;
+        }
+    }
+
+    private void AddStatRow(string label, string value, Brush? valueForeground = null, string? tooltip = null)
     {
         if (_detailStatsHost is null) return;
         var valueBlock = new TextBlock
@@ -739,8 +809,10 @@ public sealed partial class WorkshopBrowserWindow
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
-            Foreground = _textPrimaryBrush
+            Foreground = valueForeground ?? _textPrimaryBrush
         };
+        if (!string.IsNullOrWhiteSpace(tooltip))
+            ToolTipService.SetToolTip(valueBlock, tooltip);
         Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(valueBlock, FontNumeralAlignment.Tabular);
         AddCell(_detailStatsHost, new Border
         {
@@ -784,6 +856,7 @@ public sealed partial class WorkshopBrowserWindow
     private void ReleaseDetailHeroResources()
     {
         _heroUrl = null;
+        ++_heroGeneration;
         _mediaCts?.Cancel();
         _mediaCts?.Dispose();
         _mediaCts = null;
@@ -807,9 +880,10 @@ public sealed partial class WorkshopBrowserWindow
     private void ClearHeroBitmap()
     {
         _detailHeroAspect = null;
+        UnpinDetailHeroCard();
         if (_detailHeroImage is not null)
         {
-            try { _detailHeroImage.Source = null; } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+            try { _detailHeroImage.Source = null; } catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex) || ex is COMException or InvalidOperationException) { }
         }
         if (_detailHeroItemId != 0)
         {

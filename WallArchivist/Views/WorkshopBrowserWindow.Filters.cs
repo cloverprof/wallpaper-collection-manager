@@ -327,6 +327,8 @@ public sealed partial class WorkshopBrowserWindow
             _resChipButtons[opt.Tag] = tb;
             Grid.SetRow(tb, row);
             Grid.SetColumn(tb, i % 2);
+            if (i == items.Length - 1 && items.Length % 2 == 1)
+                Grid.SetColumnSpan(tb, 2);
             wrap.Children.Add(tb);
         }
         stack.Children.Add(wrap);

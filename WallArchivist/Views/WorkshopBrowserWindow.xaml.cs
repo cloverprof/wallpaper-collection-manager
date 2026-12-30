@@ -529,7 +529,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ApplyWorkshopPresetBarTheme();
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
-        UpdateDetailDrawerTheme();
+        UpdateDetailDrawerTheme(palette, darkLiveGlass);
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
