@@ -158,9 +158,9 @@ if ($directMlHits.Count -gt 0) {
 
 $modelsDir = Join-Path $StagingDir "Assets\Models"
 $modelFiles = if (Test-Path $modelsDir) { @(Get-ChildItem -Path $modelsDir -File) } else { @() }
-if ($modelFiles.Count -ne 5) {
+if ($modelFiles.Count -ne 6) {
     $found = ($modelFiles | ForEach-Object { $_.Name }) -join ", "
-    throw "Payload validation failed: Assets\Models must contain exactly 5 files, found $($modelFiles.Count) ($found)."
+    throw "Payload validation failed: Assets\Models must contain exactly 6 files, found $($modelFiles.Count) ($found)."
 }
 
 $themesDir = Join-Path $StagingDir "Assets\Themes"
@@ -182,7 +182,7 @@ $communityRulesHash = (Get-FileHash -Path $communityRulesPath -Algorithm SHA256)
 if ($publishedRulesHash -ne $communityRulesHash) {
     throw "Payload validation failed: Assets\ClassificationRules.json SHA-256 ($publishedRulesHash) does not match community\community-classification.json ($communityRulesHash)."
 }
-Write-Host "[WallArchivist] Payload checks passed (Debugger.IsSupported=false, DirectML trimmed, 5 model files, 16 theme PNGs, ClassificationRules SHA-256 verified)." -ForegroundColor Green
+Write-Host "[WallArchivist] Payload checks passed (Debugger.IsSupported=false, DirectML trimmed, 6 model files, 16 theme PNGs, ClassificationRules SHA-256 verified)." -ForegroundColor Green
 
 # 5. Preserve / bundle wall_glass.dll if present
 $wallGlassCandidates = @()

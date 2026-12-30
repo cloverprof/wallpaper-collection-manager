@@ -24,9 +24,7 @@ public partial class MainViewModel
     private readonly PinnedItemsStore _pinnedItems = new(LocalDataPaths.ProfileDirectory);
     internal ClassificationIndex? CurrentClassificationIndex => _classificationIndex;
     internal bool HasVisualStyleIndex => _visualStyleIndex.Count > 0;
-    internal bool HasVisualObjectIndex => _visualObjectIndex.Count > 0;
     internal IReadOnlyDictionary<string, VisualStyleEntry> VisualStyleSnapshot() => _visualStyleIndex.Snapshot();
-    internal IReadOnlyDictionary<string, VisualObjectEntry> VisualObjectSnapshot() => _visualObjectIndex.Snapshot();
     private ClassificationHistory _history = new();
     private IReadOnlyList<FacetKey> _classificationFilters = [];
     private Dictionary<string, List<string>> _enginePreferences = new(StringComparer.Ordinal);

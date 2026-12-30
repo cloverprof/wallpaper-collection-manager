@@ -62,9 +62,6 @@ internal static class ObjectElementTaxonomy
         return ById.TryGetValue(id, out def!);
     }
 
-    internal static string CanonicalId(string? id) =>
-        TryGet(id, out var def) ? def.Id : (id ?? "");
-
     internal static string DisplayName(string id) =>
         TryGet(id, out var def) ? UiText.Get(def.Name) : id;
 

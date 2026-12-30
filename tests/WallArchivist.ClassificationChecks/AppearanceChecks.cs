@@ -548,23 +548,31 @@ internal static class AppearanceChecks
         check(opts.Count == 1 && opts[0].TotalBytes == 1_073_741_824L && opts[0].KnownSizeCount == 1,
             "ClassificationIndex aggregates TotalBytes and KnownSizeCount independently of sort order");
 
-        // Three-toggle metadata composition matrix (Type / Size / Rating) + no duplicate DiskSize sort badge.
-        check(CardLayoutSpec.FormatSingleMetaLeft(true, "视频", true, "1.2G", true, WallpaperContentRating.Mature) == "视频 · 1.2G · R-18"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Questionable) == "场景 · 836M · 轻度"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, ArchiveRating.Nsfw) == "场景 · 836M · 大尺度"
-              && CardLayoutSpec.FormatSingleMetaLeft(true, "场景", true, "836M", true, WallpaperContentRating.Everyone) == "场景 · 836M"
-              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", true, "1.2G", false, WallpaperContentRating.Mature) == "1.2G"
-              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", true, WallpaperContentRating.Mature) == "R-18"
-              && CardLayoutSpec.FormatSingleMetaLeft(false, "视频", false, "1.2G", false, WallpaperContentRating.Mature) == ""
-              && CardLayoutSpec.FormatSingleMetaRight(true, "12万 订") == "12万 订"
-              && CardLayoutSpec.FormatSingleMetaRight(false, "12万 订") == ""
-              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", true, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · 1.2 GB · R-18 · 12k 订"
-              && CardLayoutSpec.FormatSingleMetaInline(true, "视频", false, "1.2 GB", true, WallpaperContentRating.Mature, "12k 订") == "视频 · R-18"
+        // Three-toggle metadata composition matrix (Type / Size / Rating) + sort badge slot routing.
+        var r18Slots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "视频", true, "1.2G", true, ArchiveRating.Adult, null, sortedByDiskSize: false);
+        var mildSlots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "场景", true, "836M", true, ArchiveRating.Mild, null, sortedByDiskSize: true);
+        var nsfwSlots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "场景", true, "836M", true, ArchiveRating.Nsfw, null, sortedByDiskSize: false);
+        var gSlots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "场景", true, "836M", true, ArchiveRating.Safe, null, sortedByDiskSize: false);
+        var sizeOnlySlots = CardLayoutSpec.ResolveSingleCardMetaSlots(false, "视频", true, "1.2G", false, ArchiveRating.Adult, null, sortedByDiskSize: false);
+        var ratingOnlySlots = CardLayoutSpec.ResolveSingleCardMetaSlots(false, "视频", false, "1.2G", true, ArchiveRating.Adult, null, sortedByDiskSize: false);
+        var emptySlots = CardLayoutSpec.ResolveSingleCardMetaSlots(false, "视频", false, "1.2G", false, ArchiveRating.Adult, null, sortedByDiskSize: false);
+        var sortBadgeSlots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "视频", true, "1.2 GB", true, ArchiveRating.Adult, "12万 订", sortedByDiskSize: false);
+        var sortHiddenSlots = CardLayoutSpec.ResolveSingleCardMetaSlots(true, "视频", false, "1.2 GB", true, ArchiveRating.Adult, "12万 订", sortedByDiskSize: false);
+
+        check(r18Slots.TypeToken == "视频" && r18Slots.SizeToken == "1.2G" && !r18Slots.BoldSize && r18Slots.RightRating.Label == "R-18" && !r18Slots.TrailingLeftRating.HasValue
+              && mildSlots.TypeToken == "场景" && mildSlots.SizeToken == "836M" && mildSlots.BoldSize && mildSlots.RightRating.Label == "轻度"
+              && nsfwSlots.RightRating.Label == "大尺度"
+              && !gSlots.RightRating.HasValue && !gSlots.TrailingLeftRating.HasValue
+              && sizeOnlySlots.TypeToken == "" && sizeOnlySlots.SizeToken == "1.2G" && !sizeOnlySlots.HasRight
+              && !ratingOnlySlots.HasLeft && ratingOnlySlots.RightRating.Label == "R-18"
+              && !emptySlots.HasLeft && !emptySlots.HasRight
+              && sortBadgeSlots.RightSortBadge == "12万 订" && sortBadgeSlots.TrailingLeftRating.Label == "R-18" && !sortBadgeSlots.RightRating.HasValue
+              && sortHiddenSlots.RightSortBadge == "" && sortHiddenSlots.RightRating.Label == "R-18" && !sortHiddenSlots.TrailingLeftRating.HasValue
               && CardLayoutSpec.FormatFolderMetaInline("12 张", true, "1.2G", "最高 12万") == "12 张 · 1.2G · 最高 12万"
               && CardLayoutSpec.FormatFolderMetaInline("12 张", false, "1.2G", "最高 12万") == "12 张"
               && CardLayoutSpec.FormatFolderMetaRight(true, "1.2G", "最高 12万") == "1.2G · 最高 12万"
               && CardLayoutSpec.FormatFolderMetaRight(false, "1.2G", "最高 12万") == "",
-            "All three card metadata toggles compose single, inline, and folder text rows cleanly without pills");
+            "All three card metadata toggles compose single-card slots and folder text rows cleanly without pills");
 
         // Verify zero #070B12 scrim, zero 64x32 feathered scrim brush, zero R18Badge pill, zero FolderIcon,
         // and confirm reusable behind-text Composition DropShadow + GetAlphaMask() with Unloaded cleanup.

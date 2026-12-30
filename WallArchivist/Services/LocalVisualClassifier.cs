@@ -12,6 +12,11 @@ internal readonly record struct VisualSceneryMatch(
     float Cosine,
     float Probability);
 
+internal readonly record struct SceneryLabelCalibration(
+    string Id,
+    VisualCropPoolingMode Pooling,
+    float MinCosine);
+
 internal sealed record LocalVisualClassificationResult(
     IReadOnlyList<VisualSceneryMatch> Accepted,
     VisualSceneryMatch? TopCandidate,
@@ -152,21 +157,65 @@ internal sealed class LocalVisualClassifier : IDisposable
         }
     }
 
-    internal static VisualCropPoolingMode SceneryPoolingMode(string sceneryId) => sceneryId switch
-    {
-        "night" or "clouds" or "city-skyline" => VisualCropPoolingMode.Center,
-        _ => VisualCropPoolingMode.Max5
-    };
+    /// <summary>
+    /// Per-label 5-crop pooling and minimum cosine calibration derived from the 2,333-item gold-corpus
+    /// 5-fold CV TinyCLIP-ViT-8M benchmark (<c>UNIFIED_CORPUS_REPORT.md</c> &amp; <c>calibrated_tinyclip_2333.json</c>).
+    /// Preserves the 4 CV P&gt;=0.80 auto-accept labels (<c>city-skyline</c>, <c>clouds</c>, <c>flowers</c>, <c>night</c>)
+    /// on Max5 while tightening noisy/under-represented labels (<c>pixel</c>, <c>rain</c>, <c>snow</c>, <c>underwater</c>, <c>cafe</c>, etc.).
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, SceneryLabelCalibration> DefaultSceneryCalibration =
+        new Dictionary<string, SceneryLabelCalibration>(StringComparer.Ordinal)
+        {
+            // 4 CV P>=0.80 auto-accept high-precision scenery labels (Max5)
+            ["city-skyline"] = new("city-skyline", VisualCropPoolingMode.Max5, 0.374f),
+            ["clouds"] = new("clouds", VisualCropPoolingMode.Max5, 0.382f),
+            ["flowers"] = new("flowers", VisualCropPoolingMode.Max5, 0.385f),
+            ["night"] = new("night", VisualCropPoolingMode.Max5, 0.388f),
 
-    internal LocalVisualClassificationResult ScoreFiveCropEmbeddings(
-        ReadOnlySpan<float> flatFiveCropEmbeddings,
-        LocalVisualConfidenceConfig? config = null)
-    {
-        var bank = _bank.Get();
-        if (bank is null || flatFiveCropEmbeddings.Length < 5 * EmbeddingDim)
-            return new([], null, 0f, false);
-        return ScoreFiveCropEmbeddings(flatFiveCropEmbeddings, bank, config ?? LocalVisualConfidenceConfig.FiveCropDefault);
-    }
+            // High-precision Max5 spatial scenery labels
+            ["rooftop"] = new("rooftop", VisualCropPoolingMode.Max5, 0.385f),
+            ["mountains"] = new("mountains", VisualCropPoolingMode.Max5, 0.380f),
+            ["lake"] = new("lake", VisualCropPoolingMode.Max5, 0.375f),
+            ["coast"] = new("coast", VisualCropPoolingMode.Max5, 0.390f),
+            ["fire"] = new("fire", VisualCropPoolingMode.Max5, 0.400f),
+            ["campus-classroom"] = new("campus-classroom", VisualCropPoolingMode.Max5, 0.365f),
+
+            // Holistic / atmospheric Mean5 scenery labels
+            ["cyberpunk"] = new("cyberpunk", VisualCropPoolingMode.Mean5, 0.392f),
+            ["space"] = new("space", VisualCropPoolingMode.Mean5, 0.386f),
+            ["sunset"] = new("sunset", VisualCropPoolingMode.Mean5, 0.365f),
+            ["forest"] = new("forest", VisualCropPoolingMode.Mean5, 0.365f),
+            ["indoor"] = new("indoor", VisualCropPoolingMode.Mean5, 0.365f),
+            ["architecture"] = new("architecture", VisualCropPoolingMode.Mean5, 0.365f),
+            ["station-train"] = new("station-train", VisualCropPoolingMode.Mean5, 0.380f),
+
+            // Center-focused scenery labels
+            ["natural-landscape"] = new("natural-landscape", VisualCropPoolingMode.Center, 0.365f),
+            ["cherry-blossom"] = new("cherry-blossom", VisualCropPoolingMode.Center, 0.380f),
+            ["shrine-temple"] = new("shrine-temple", VisualCropPoolingMode.Center, 0.380f),
+
+            // Tightened noisy / low-precision / rare (<5 pos) labels to eliminate high-FP drift
+            ["pixel"] = new("pixel", VisualCropPoolingMode.Mean5, 0.430f),
+            ["racetrack"] = new("racetrack", VisualCropPoolingMode.Max5, 0.430f),
+            ["convenience-store"] = new("convenience-store", VisualCropPoolingMode.Max5, 0.420f),
+            ["cafe"] = new("cafe", VisualCropPoolingMode.Max5, 0.440f),
+            ["underwater"] = new("underwater", VisualCropPoolingMode.Mean5, 0.415f),
+            ["rain"] = new("rain", VisualCropPoolingMode.Mean5, 0.400f),
+            ["snow"] = new("snow", VisualCropPoolingMode.Center, 0.390f),
+            ["bedroom-room"] = new("bedroom-room", VisualCropPoolingMode.Center, 0.400f),
+            ["city"] = new("city", VisualCropPoolingMode.Center, 0.405f),
+            ["desert-ruins"] = new("desert-ruins", VisualCropPoolingMode.Center, 0.400f),
+            ["street-alley"] = new("street-alley", VisualCropPoolingMode.Mean5, 0.410f)
+        };
+
+    private static readonly SceneryLabelCalibration FallbackSceneryCalibration =
+        new("", VisualCropPoolingMode.Max5, 0.365f);
+
+    internal static SceneryLabelCalibration GetSceneryCalibration(string sceneryId) =>
+        DefaultSceneryCalibration.TryGetValue(sceneryId, out var cal) ? cal : FallbackSceneryCalibration with { Id = sceneryId };
+
+    internal static VisualCropPoolingMode SceneryPoolingMode(string sceneryId) =>
+        GetSceneryCalibration(sceneryId).Pooling;
 
     internal static LocalVisualClassificationResult ScoreFiveCropAgainstVectors(
         ReadOnlySpan<float> flatFiveCropEmbeddings,
@@ -223,7 +272,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         }
         if (anchorCount == 0) bestAnchor = -1f;
 
-        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg);
+        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg, applyPerLabelCalibration: true);
     }
 
     /// <summary>
@@ -327,7 +376,7 @@ internal sealed class LocalVisualClassifier : IDisposable
         }
         if (anchorCount == 0) bestAnchor = -1f;
 
-        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg);
+        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg, applyPerLabelCalibration: false);
     }
 
     private static LocalVisualClassificationResult SelectSceneryCandidates(
@@ -336,7 +385,8 @@ internal sealed class LocalVisualClassifier : IDisposable
         ClipEmbeddingBank bank,
         float bestAnchor,
         float maxLogit,
-        LocalVisualConfidenceConfig cfg)
+        LocalVisualConfidenceConfig cfg,
+        bool applyPerLabelCalibration)
     {
         int sceneryCount = sceneryCos.Length;
         int anchorCount = anchorCos.Length;
@@ -379,8 +429,11 @@ internal sealed class LocalVisualClassifier : IDisposable
 
         var top1 = new VisualSceneryMatch(bank.Labels[best1].Id, cos1, sceneryExp[best1] * invSum);
         bool suppressed = anchorCount > 0 && top1.Cosine <= bestAnchor + cfg.AnchorMargin;
+        float minPrimaryCosine = applyPerLabelCalibration
+            ? MathF.Max(cfg.MinPrimaryCosine, GetSceneryCalibration(top1.SceneryId).MinCosine)
+            : cfg.MinPrimaryCosine;
 
-        if (suppressed || top1.Cosine < cfg.MinPrimaryCosine || top1.Probability < cfg.MinPrimaryProbability)
+        if (suppressed || top1.Cosine < minPrimaryCosine || top1.Probability < cfg.MinPrimaryProbability)
             return new([], top1, bestAnchor, suppressed);
 
         var accepted = new List<VisualSceneryMatch>(Math.Clamp(cfg.MaxTagsPerWallpaper, 1, 3)) { top1 };
@@ -389,8 +442,11 @@ internal sealed class LocalVisualClassifier : IDisposable
         {
             var top2 = new VisualSceneryMatch(bank.Labels[best2].Id, cos2, sceneryExp[best2] * invSum);
             bool beatsAnchor = anchorCount == 0 || top2.Cosine > bestAnchor + cfg.AnchorMargin;
+            float minSecondaryCosine = applyPerLabelCalibration
+                ? MathF.Max(cfg.MinSecondaryCosine, GetSceneryCalibration(top2.SceneryId).MinCosine)
+                : cfg.MinSecondaryCosine;
             if (beatsAnchor
-                && top2.Cosine >= cfg.MinSecondaryCosine
+                && top2.Cosine >= minSecondaryCosine
                 && top2.Probability >= cfg.MinSecondaryProbability
                 && top2.Cosine >= top1.Cosine - cfg.MaxSecondaryCosineGap)
             {

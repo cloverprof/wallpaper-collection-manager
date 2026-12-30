@@ -33,7 +33,6 @@ internal sealed record LocalVisualScanReport(
 public partial class MainViewModel
 {
     internal int VisualStyleIndexedCount => _visualStyleIndex.Count;
-    internal int VisualObjectIndexedCount => _visualObjectIndex.Count;
 
     internal Task<(int TotalWithPreview, int AlreadyIndexed, int PendingCount)> CountVisualObjectStatusAsync()
     {
