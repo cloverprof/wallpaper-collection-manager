@@ -119,7 +119,7 @@ public sealed partial class MainPage
         Grid.SetColumn(NowPlayingMonitorButton, 1);
         headerRow.Children.Add(NowPlayingMonitorButton);
 
-        // Row 1: Compact 34x34 thumbnail + title & tabular monospace Workshop ID
+        // Row 1: Compact 32x32 thumbnail + title & tabular monospace Workshop ID
         NowPlayingThumbGlyph = new FontIcon
         {
             Glyph = "\uE91B",

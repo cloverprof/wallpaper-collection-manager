@@ -19,9 +19,71 @@ namespace WallArchivist.Views;
 public sealed partial class WallpaperItem
 {
     /// <summary>
-    /// Per-UI-thread cached brush set for CleanOverlay scrims and rating ink tokens:
-    /// exactly 2 shared LinearGradientBrush instances (standard .64 peak and bright .74 peak),
-    /// zero per-card brush allocations, and zero static DependencyObjects in C#.
+    /// Per-UI-thread palette of card chrome, frosted band, footer, hover, folder-peek, and
+    /// TagOrganizer accent brushes. Owned by <see cref="CleanOverlayBrushHost"/> (1 instance per
+    /// <see cref="DispatcherQueue"/>) so 2,000+ virtualized cards share zero static DependencyObjects
+    /// and perform zero per-card or per-frame brush allocations.
+    /// </summary>
+    private sealed class WallpaperItemBrushPalette
+    {
+        public SolidColorBrush FrostedLightTintBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedLightTint));
+        public SolidColorBrush FrostedLightTitleBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedLightTitle));
+        public SolidColorBrush FrostedLightMetaBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedLightMeta));
+        public SolidColorBrush FrostedLightSolidBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedLightSolidFallback));
+
+        public SolidColorBrush FrostedDarkTintBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTint));
+        public SolidColorBrush FrostedDarkTitleBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTitle));
+        public SolidColorBrush FrostedDarkMetaBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedDarkMeta));
+        public SolidColorBrush FrostedDarkSolidBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedDarkSolidFallback));
+
+        public SolidColorBrush FooterDarkInkMetaBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FooterDarkInkMeta));
+        public SolidColorBrush FooterLightInkMetaBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FooterLightInkMeta));
+
+        public SolidColorBrush FrostedTopHighlightBrush { get; } = new(ToWinUiColor(CardLayoutSpec.FrostedTopHighlight));
+        public SolidColorBrush HoverBorderDarkBrush { get; } = new(ToWinUiColor(CardLayoutSpec.HoverBorderDark));
+        public SolidColorBrush HoverBorderLightBrush { get; } = new(ToWinUiColor(CardLayoutSpec.HoverBorderLight));
+
+        public SolidColorBrush FooterHoverDarkBrush { get; } = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        public SolidColorBrush FooterHoverLightBrush { get; } = new(Color.FromArgb(0x0F, 0x00, 0x00, 0x00));
+        public SolidColorBrush AdaptiveDarkInkTitleBrush { get; } = new(ToWinUiColor(TextReadabilityMath.DarkInkHeading));
+        public SolidColorBrush AdaptiveLightInkTitleBrush { get; } = new(ToWinUiColor(TextReadabilityMath.LightInkHeading));
+
+        public SolidColorBrush FolderPeekDarkBrush { get; } = new(Color.FromArgb(72, 255, 255, 255));
+        public SolidColorBrush FolderPeekLightBrush { get; } = new(Color.FromArgb(42, 16, 24, 38));
+        public SolidColorBrush TransparentBrush { get; } = new(Microsoft.UI.Colors.Transparent);
+
+        public SolidColorBrush OrganizerDarkBgAccentBrush { get; } = new();
+        public SolidColorBrush OrganizerLightBgAccentBrush { get; } = new();
+
+        private bool _hasOrganizerAccent;
+        private Color _lastOrganizerSourceAccent;
+
+        public SolidColorBrush ResolveOrganizerAccentBrush(Color accent, bool isLightBackground)
+        {
+            if (!_hasOrganizerAccent || _lastOrganizerSourceAccent != accent)
+            {
+                _hasOrganizerAccent = true;
+                _lastOrganizerSourceAccent = accent;
+                var rgb = new RgbColor(accent.R, accent.G, accent.B);
+                var darkRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: false);
+                var lightRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: true);
+                WindowMaterialHelper.SetBrushColor(OrganizerDarkBgAccentBrush, Color.FromArgb(255, darkRgb.R, darkRgb.G, darkRgb.B));
+                WindowMaterialHelper.SetBrushColor(OrganizerLightBgAccentBrush, Color.FromArgb(255, lightRgb.R, lightRgb.G, lightRgb.B));
+            }
+            return isLightBackground ? OrganizerLightBgAccentBrush : OrganizerDarkBgAccentBrush;
+        }
+
+        public void ResetOrganizerAccent()
+        {
+            _hasOrganizerAccent = false;
+            _lastOrganizerSourceAccent = default;
+        }
+    }
+
+    /// <summary>
+    /// Per-UI-thread cached brush set for CleanOverlay scrims, rating ink tokens, card palette brushes,
+    /// and UI-thread hand cursor: exactly 2 shared LinearGradientBrush instances (standard .64 peak and
+    /// bright .74 peak), zero per-card brush allocations, and zero static DependencyObjects in C#.
     /// </summary>
     private sealed class CleanOverlayBrushHost
     {
@@ -33,6 +95,8 @@ public sealed partial class WallpaperItem
         public SolidColorBrush RatingMatureDarkBrush { get; }
         public SolidColorBrush RatingAdultLightBrush { get; }
         public SolidColorBrush RatingMatureLightBrush { get; }
+        public WallpaperItemBrushPalette Card { get; }
+        private Microsoft.UI.Input.InputCursor? _handCursor;
 
         public CleanOverlayBrushHost()
         {
@@ -44,7 +108,11 @@ public sealed partial class WallpaperItem
             RatingMatureDarkBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0xC8, 0x70));
             RatingAdultLightBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0xB3, 0x1B, 0x1B));
             RatingMatureLightBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x8F, 0x4F, 0x00));
+            Card = new WallpaperItemBrushPalette();
         }
+
+        public Microsoft.UI.Input.InputCursor GetHandCursor() =>
+            _handCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
 
         private static LinearGradientBrush BuildEasedScrimBrush(double[] alphas)
         {
@@ -70,46 +138,36 @@ public sealed partial class WallpaperItem
 
     private static readonly ConditionalWeakTable<DispatcherQueue, CleanOverlayBrushHost> CleanBrushHosts = new();
     private CleanOverlayBrushHost? _cleanBrushHost;
+    private bool _cleanBrushHostIsFallback;
 
     private CleanOverlayBrushHost GetCleanBrushHost()
     {
-        if (_cleanBrushHost is not null) return _cleanBrushHost;
+        if (_cleanBrushHost is not null)
+        {
+            if (_cleanBrushHostIsFallback && DispatcherQueue is { } liveDq)
+            {
+                _cleanBrushHost = CleanBrushHosts.GetValue(liveDq, static _ => new CleanOverlayBrushHost());
+                _cleanBrushHostIsFallback = false;
+            }
+            return _cleanBrushHost;
+        }
+
         var dq = DispatcherQueue;
-        _cleanBrushHost = dq is not null
-            ? CleanBrushHosts.GetValue(dq, static _ => new CleanOverlayBrushHost())
-            : new CleanOverlayBrushHost();
+        if (dq is not null)
+        {
+            _cleanBrushHost = CleanBrushHosts.GetValue(dq, static _ => new CleanOverlayBrushHost());
+            _cleanBrushHostIsFallback = false;
+        }
+        else
+        {
+            _cleanBrushHost = new CleanOverlayBrushHost();
+            _cleanBrushHostIsFallback = true;
+        }
         return _cleanBrushHost;
     }
 
-    // Shared immutable-style brushes reused across all 2,000+ virtualized cards (0 per-card allocations, 0 Acrylic/DropShadow).
-    private static readonly SolidColorBrush FrostedLightTintBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTint));
-    private static readonly SolidColorBrush FrostedLightTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightTitle));
-    private static readonly SolidColorBrush FrostedLightMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightMeta));
-    private static readonly SolidColorBrush FrostedLightSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedLightSolidFallback));
-
-    private static readonly SolidColorBrush FrostedDarkTintBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTint));
-    private static readonly SolidColorBrush FrostedDarkTitleBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkTitle));
-    private static readonly SolidColorBrush FrostedDarkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkMeta));
-    private static readonly SolidColorBrush FrostedDarkSolidBrush = new(ToWinUiColor(CardLayoutSpec.FrostedDarkSolidFallback));
-
-    private static readonly SolidColorBrush FooterDarkInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterDarkInkMeta));
-    private static readonly SolidColorBrush FooterLightInkMetaBrush = new(ToWinUiColor(CardLayoutSpec.FooterLightInkMeta));
-
     private static readonly Color GlyphShadowBlackColor = ToWinUiColor(CardLayoutSpec.GlyphShadowColor);
     private static readonly Color GlyphShadowWhiteColor = ToWinUiColor(CardLayoutSpec.GlyphShadowLightHaloColor);
-
-    private static readonly SolidColorBrush FrostedTopHighlightBrush = new(ToWinUiColor(CardLayoutSpec.FrostedTopHighlight));
-    private static readonly SolidColorBrush HoverBorderDarkBrush = new(ToWinUiColor(CardLayoutSpec.HoverBorderDark));
-    private static readonly SolidColorBrush HoverBorderLightBrush = new(ToWinUiColor(CardLayoutSpec.HoverBorderLight));
-
-    private static readonly SolidColorBrush FooterHoverDarkBrush = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush FooterHoverLightBrush = new(Color.FromArgb(0x0F, 0x00, 0x00, 0x00));
-    private static readonly SolidColorBrush AdaptiveDarkInkTitleBrush = new(ToWinUiColor(TextReadabilityMath.DarkInkHeading));
-    private static readonly SolidColorBrush AdaptiveLightInkTitleBrush = new(ToWinUiColor(TextReadabilityMath.LightInkHeading));
-
-    private static readonly SolidColorBrush FolderPeekDarkBrush = new(Color.FromArgb(72, 255, 255, 255));
-    private static readonly SolidColorBrush FolderPeekLightBrush = new(Color.FromArgb(42, 16, 24, 38));
-    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
 
     private static readonly Thickness TopHighlightThickness = new(0, 1, 0, 0);
     private static readonly Thickness OneThickness = new(1);
@@ -134,11 +192,6 @@ public sealed partial class WallpaperItem
     private static readonly Thickness CleanOverlayStandardPadding = new(12, 20, 12, 10);
     private static readonly Thickness CleanOverlayLargePadding = new(14, 22, 14, 12);
     private static readonly CornerRadius ZeroCornerRadius = new(0);
-
-    private static readonly SolidColorBrush OrganizerDarkBgAccentBrush = new();
-    private static readonly SolidColorBrush OrganizerLightBgAccentBrush = new();
-    private static Color _lastOrganizerSourceAccent;
-    private static Microsoft.UI.Input.InputCursor? _handCursor;
 
     private readonly record struct CardLayoutStamp(
         CardInfoLayout InfoLayout,
@@ -356,19 +409,20 @@ public sealed partial class WallpaperItem
         }
 
         // Theme-uniform Overlay / Minimal frosted band: follows app Light/Dark mode globally, never per-card luma flipping.
+        var palette = GetCleanBrushHost().Card;
         CleanScrimHost.Visibility = Visibility.Collapsed;
         CleanScrim.Background = null;
         bool isLightTheme = ThemeService.Active.Mode == ElementTheme.Light;
         bool useSolid = prefs.LowMemory || BandImage.Source is null;
 
         MetaHost.Background = useSolid
-            ? (isLightTheme ? FrostedLightSolidBrush : FrostedDarkSolidBrush)
-            : (isLightTheme ? FrostedLightTintBrush : FrostedDarkTintBrush);
-        MetaHost.BorderBrush = FrostedTopHighlightBrush;
+            ? (isLightTheme ? palette.FrostedLightSolidBrush : palette.FrostedDarkSolidBrush)
+            : (isLightTheme ? palette.FrostedLightTintBrush : palette.FrostedDarkTintBrush);
+        MetaHost.BorderBrush = palette.FrostedTopHighlightBrush;
         MetaHost.BorderThickness = TopHighlightThickness;
 
-        var titleBrush = isLightTheme ? FrostedLightTitleBrush : FrostedDarkTitleBrush;
-        var metaBrush = isLightTheme ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
+        var titleBrush = isLightTheme ? palette.FrostedLightTitleBrush : palette.FrostedDarkTitleBrush;
+        var metaBrush = isLightTheme ? palette.FrostedLightMetaBrush : palette.FrostedDarkMetaBrush;
         TitleText.Foreground = titleBrush;
         ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightTheme);
 
@@ -398,10 +452,11 @@ public sealed partial class WallpaperItem
     private void ApplyCleanOverlayBrushes(AppearanceSettings prefs)
     {
         var host = GetCleanBrushHost();
+        var palette = host.Card;
         CleanScrimHost.Visibility = Visibility.Visible;
         CleanScrim.Background = ResolveCleanOverlayScrimBrush(host);
-        MetaHost.Background = TransparentBrush;
-        MetaHost.BorderBrush = TransparentBrush;
+        MetaHost.Background = palette.TransparentBrush;
+        MetaHost.BorderBrush = palette.TransparentBrush;
         MetaHost.BorderThickness = ZeroThickness;
         TitleText.Foreground = host.TitleBrush;
         ApplyOrganizerOrDefaultMetaForeground(host.MetaBrush, isLightBackground: false);
@@ -415,20 +470,8 @@ public sealed partial class WallpaperItem
         ApplyGlyphShadowSlot(ref _metaRightShadow, MetaRightShadowHost, MetaRightText, GlyphShadowBlackColor, metaTight, metaDrop, mode);
     }
 
-    private static SolidColorBrush GetOrganizerAccentBrush(bool isLightBackground)
-    {
-        var accent = ThemeService.Active.AccentColor;
-        if (accent != _lastOrganizerSourceAccent || OrganizerDarkBgAccentBrush.Color.A == 0)
-        {
-            _lastOrganizerSourceAccent = accent;
-            var rgb = new RgbColor(accent.R, accent.G, accent.B);
-            var darkRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: false);
-            var lightRgb = TagOrganizerState.ComputeReadableAccent(rgb, isLightSurface: true);
-            OrganizerDarkBgAccentBrush.Color = Color.FromArgb(255, darkRgb.R, darkRgb.G, darkRgb.B);
-            OrganizerLightBgAccentBrush.Color = Color.FromArgb(255, lightRgb.R, lightRgb.G, lightRgb.B);
-        }
-        return isLightBackground ? OrganizerLightBgAccentBrush : OrganizerDarkBgAccentBrush;
-    }
+    private SolidColorBrush GetOrganizerAccentBrush(bool isLightBackground) =>
+        GetCleanBrushHost().Card.ResolveOrganizerAccentBrush(ThemeService.Active.AccentColor, isLightBackground);
 
     private void ApplyOrganizerOrDefaultMetaForeground(Brush defaultBrush, bool isLightBackground)
     {
@@ -486,8 +529,9 @@ public sealed partial class WallpaperItem
         }
         else
         {
+            var palette = GetCleanBrushHost().Card;
             bool isLightSurface = ThemeService.Active.IsLightAdaptiveSurface();
-            Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
+            Brush metaBrush = isLightSurface ? palette.FooterDarkInkMetaBrush : palette.FooterLightInkMetaBrush;
             ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
             if (display is not null)
                 SyncOrganizerFooterGlyphShadow(ThemeService.Active.Current);
@@ -500,15 +544,7 @@ public sealed partial class WallpaperItem
     {
         if (_handCursorActive == hand) return;
         _handCursorActive = hand;
-        if (hand)
-        {
-            _handCursor ??= Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.Hand);
-            ProtectedCursor = _handCursor;
-        }
-        else
-        {
-            ProtectedCursor = null;
-        }
+        ProtectedCursor = hand ? GetCleanBrushHost().GetHandCursor() : null;
     }
 
     internal void SetGalleryHasFolders(bool hasFolders)
@@ -543,10 +579,11 @@ public sealed partial class WallpaperItem
     private void SyncHoverAndFocusVisuals(bool applyOverlayBrushes = true)
     {
         var themes = ThemeService.Active;
+        var palette = GetCleanBrushHost().Card;
         bool isLightSurface = themes.IsLightAdaptiveSurface();
         bool isOverlay = CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout);
         bool active = _hovered || _focused || _locateHighlighted;
-        var neutralHoverBrush = isLightSurface ? HoverBorderLightBrush : HoverBorderDarkBrush;
+        var neutralHoverBrush = isLightSurface ? palette.HoverBorderLightBrush : palette.HoverBorderDarkBrush;
 
         bool brushHover = _organizerDisplay is { IsBrushHovered: true };
         bool emphasized = _selected || _locateHighlighted;
@@ -574,8 +611,8 @@ public sealed partial class WallpaperItem
         {
             // Footer ("题注"): cover Art owns the 1px hairline frame; hover fills the whole card subtly; 2px accent is reserved for selection or locate highlight.
             Tile.Background = active
-                ? (isLightSurface ? FooterHoverLightBrush : FooterHoverDarkBrush)
-                : TransparentBrush;
+                ? (isLightSurface ? palette.FooterHoverLightBrush : palette.FooterHoverDarkBrush)
+                : palette.TransparentBrush;
             if (emphasized)
             {
                 Tile.BorderBrush = ThemeService.Brush("PrimaryBrush");
@@ -583,7 +620,7 @@ public sealed partial class WallpaperItem
             }
             else
             {
-                Tile.BorderBrush = TransparentBrush;
+                Tile.BorderBrush = palette.TransparentBrush;
                 Tile.BorderThickness = ZeroThickness;
             }
             Art.BorderBrush = brushHover || _locateHighlighted
@@ -671,9 +708,10 @@ public sealed partial class WallpaperItem
         bool layoutGeometryChanged = _lastCardLayoutStamp != layoutStamp;
 
         // Subtle stacked-sheet lip marks folders across all modes (FolderIcon has been removed).
+        var palette = GetCleanBrushHost().Card;
         if (CardLayoutSpec.ShowsFolderTopPeek(isFolder, prefs.CardInfoLayout))
         {
-            FolderPeek.Background = isLightSurface ? FolderPeekLightBrush : FolderPeekDarkBrush;
+            FolderPeek.Background = isLightSurface ? palette.FolderPeekLightBrush : palette.FolderPeekDarkBrush;
             FolderPeek.Visibility = Visibility.Visible;
         }
         else
@@ -808,17 +846,17 @@ public sealed partial class WallpaperItem
                         _ => FooterSinglePadding
                     });
                 MetaHost.CornerRadius = ZeroCornerRadius;
-                MetaHost.Background = TransparentBrush;
-                MetaHost.BorderBrush = TransparentBrush;
+                MetaHost.Background = palette.TransparentBrush;
+                MetaHost.BorderBrush = palette.TransparentBrush;
                 MetaHost.BorderThickness = ZeroThickness;
                 MetaStack.VerticalAlignment = VerticalAlignment.Top;
             }
 
             // Adaptive ink on glass: secondary text always uses adaptive ink x 0.72.
             Brush titleBrush = isLightSurface != themeLight
-                ? (isLightSurface ? AdaptiveDarkInkTitleBrush : AdaptiveLightInkTitleBrush)
+                ? (isLightSurface ? palette.AdaptiveDarkInkTitleBrush : palette.AdaptiveLightInkTitleBrush)
                 : ThemeService.Brush("WallpaperTitleBrush");
-            Brush metaBrush = isLightSurface ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
+            Brush metaBrush = isLightSurface ? palette.FooterDarkInkMetaBrush : palette.FooterLightInkMetaBrush;
             TitleText.Foreground = titleBrush;
             ApplyOrganizerOrDefaultMetaForeground(metaBrush, isLightBackground: isLightSurface);
             if (_organizerDisplay is not null)
@@ -864,11 +902,13 @@ public sealed partial class WallpaperItem
 
     private Brush ResolveDefaultMetaBrush()
     {
+        var host = GetCleanBrushHost();
         if (CardLayoutSpec.IsCleanOverlay(_currentInfoLayout))
-            return GetCleanBrushHost().MetaBrush;
+            return host.MetaBrush;
+        var palette = host.Card;
         if (CardLayoutSpec.UsesOverlayInfo(_currentInfoLayout))
-            return ThemeService.Active.Mode == ElementTheme.Light ? FrostedLightMetaBrush : FrostedDarkMetaBrush;
-        return ThemeService.Active.IsLightAdaptiveSurface() ? FooterDarkInkMetaBrush : FooterLightInkMetaBrush;
+            return ThemeService.Active.Mode == ElementTheme.Light ? palette.FrostedLightMetaBrush : palette.FrostedDarkMetaBrush;
+        return ThemeService.Active.IsLightAdaptiveSurface() ? palette.FooterDarkInkMetaBrush : palette.FooterLightInkMetaBrush;
     }
 
     private void ResetMetaRightToDefaultInk(Windows.UI.Text.FontWeight? weightOverride = null)

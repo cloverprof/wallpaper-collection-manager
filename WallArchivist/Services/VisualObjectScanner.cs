@@ -207,10 +207,10 @@ internal static class VisualObjectScanner
         sw.Stop();
         // Count unique covered items (local VisualObjectIndex union candidate gold-pack entries)
         // without adding read-only CommunityObjectPack entries into VisualObjectIndex.
-        int indexedTotal = index.Count;
+        var localSnapshot = index.Snapshot();
+        int indexedTotal = localSnapshot.Count;
         if (communityObjects is { Count: > 0 })
         {
-            var localSnapshot = index.Snapshot();
             HashSet<string>? seenCommunity = null;
             for (int i = 0; i < candidates.Count; i++)
             {

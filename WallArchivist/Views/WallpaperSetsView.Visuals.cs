@@ -326,9 +326,6 @@ public sealed partial class WallpaperSetsView
 {
     private readonly SolidColorBrush _setCardBrush = new();
     private readonly SolidColorBrush _setSecondaryMetaBrush = new();
-    private readonly SolidColorBrush _setCoverBadgeBgBrush = new();
-    private readonly SolidColorBrush _setCoverBadgeFgBrush = new();
-    private readonly SolidColorBrush _setHoverBorderBrush = new();
     private readonly SolidColorBrush _setControlBgBrush = new();
     private readonly SolidColorBrush _setControlBorderBrush = new();
     private readonly SolidColorBrush _setControlHoverBgBrush = new();
@@ -426,9 +423,6 @@ public sealed partial class WallpaperSetsView
 
         WindowMaterialHelper.SetBrushColor(_setCardBrush, ReviewSetVisuals.ResolveCardColor(palette, highContrast));
         WindowMaterialHelper.SetBrushColor(_setSecondaryMetaBrush, ReviewSetVisuals.ResolveSecondaryMetaColor(palette, highContrast));
-        WindowMaterialHelper.SetBrushColor(_setCoverBadgeBgBrush, ReviewSetVisuals.ResolveCoverBadgeBackgroundColor(highContrast));
-        WindowMaterialHelper.SetBrushColor(_setCoverBadgeFgBrush, ReviewSetVisuals.ResolveCoverBadgeForegroundColor(highContrast));
-        WindowMaterialHelper.SetBrushColor(_setHoverBorderBrush, ReviewSetVisuals.ResolveHoverBorderColor(palette, highContrast));
         WindowMaterialHelper.SetBrushColor(_setControlBgBrush, input);
         WindowMaterialHelper.SetBrushColor(_setControlBorderBrush, border);
         WindowMaterialHelper.SetBrushColor(_setControlHoverBgBrush, hover);

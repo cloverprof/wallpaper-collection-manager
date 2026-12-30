@@ -199,7 +199,7 @@ catch {
 }
 $objectPackFormatProp = if ($null -ne $objectPackJson) { $objectPackJson.PSObject.Properties["format"] } else { $null }
 $objectPackItemsProp = if ($null -ne $objectPackJson) { $objectPackJson.PSObject.Properties["items"] } else { $null }
-if (-not $objectPackFormatProp -or $objectPackFormatProp.Value -ne "wallarchivist-community-objects-v1" -or -not $objectPackItemsProp -or $null -eq $objectPackItemsProp.Value -or @($objectPackItemsProp.Value.PSObject.Properties).Count -eq 0) {
+if (-not $objectPackFormatProp -or $objectPackFormatProp.Value -ne "wallarchivist-community-objects-v1" -or -not $objectPackItemsProp -or $null -eq $objectPackItemsProp.Value -or $objectPackItemsProp.Value -isnot [pscustomobject] -or @($objectPackItemsProp.Value.PSObject.Properties).Count -eq 0) {
     throw "Payload validation failed: Assets\CommunityObjectPack.json must contain format 'wallarchivist-community-objects-v1' and a non-empty 'items' object."
 }
 if (-not (Test-Path $repoObjectPackPath)) {
