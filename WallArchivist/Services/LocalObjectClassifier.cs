@@ -50,33 +50,40 @@ internal sealed class LocalObjectClassifier
     internal const string AbstractAnchorId = "_anchor_abstract";
 
     /// <summary>
-    /// Per-label pooling mode, cosine threshold, and anti-trap calibration derived from the H4
-    /// TinyCLIP-ViT-8M offline benchmark (<c>OFFLINE_BENCH_BLUEPRINT.md</c> §2.2–2.3).
+    /// Per-label pooling mode, cosine threshold, and anti-trap calibration derived from the 2,333-item
+    /// gold-corpus 5-fold CV TinyCLIP-ViT-8M benchmark (<c>UNIFIED_CORPUS_REPORT.md</c> &amp; <c>calibrated_tinyclip_2333.json</c>).
+    /// Preserves high-precision labels (<c>building</c>, <c>sky</c>, <c>plant</c>, <c>lantern-neon</c>),
+    /// tightens noisy labels (<c>umbrella</c>, <c>train-ship</c>, <c>wings-halo</c>, <c>mecha-weapon</c>, <c>water</c>, <c>vehicle-car</c>),
+    /// and retains 0/79 UI-clock trap suppression + <c>animal-cat</c> auto-accept suppression.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, ObjectLabelCalibration> DefaultCalibration =
         new Dictionary<string, ObjectLabelCalibration>(StringComparer.Ordinal)
         {
-            // Max5 pooling (spatial/peripheral objects & large environmental elements)
+            // High-precision Max5 spatial/environmental elements (2,333-item P: building=1.00, sky=0.963, plant=0.857)
             ["sky"] = new("sky", VisualCropPoolingMode.Max5, MinCosine: 0.365f, AutoAcceptEnabled: true),
-            ["water"] = new("water", VisualCropPoolingMode.Max5, MinCosine: 0.365f, AutoAcceptEnabled: true),
             ["plant"] = new("plant", VisualCropPoolingMode.Max5, MinCosine: 0.370f, AutoAcceptEnabled: true),
-            ["vehicle-car"] = new("vehicle-car", VisualCropPoolingMode.Max5, MinCosine: 0.360f, AutoAcceptEnabled: true),
-            ["train-ship"] = new("train-ship", VisualCropPoolingMode.Max5, MinCosine: 0.370f, AutoAcceptEnabled: true),
             ["building"] = new("building", VisualCropPoolingMode.Max5, MinCosine: 0.365f, AutoAcceptEnabled: true),
-            ["umbrella"] = new("umbrella", VisualCropPoolingMode.Max5, MinCosine: 0.370f, AutoAcceptEnabled: true),
 
-            // Mean5 / Center pooling (subject-centered props & glowing ambience)
-            ["lantern-neon"] = new("lantern-neon", VisualCropPoolingMode.Mean5, MinCosine: 0.345f, AutoAcceptEnabled: true),
+            // Tightened Max5 vehicle/transit labels (vehicle-car P: 0.385->0.714; train-ship P: 0.167->1.000)
+            ["vehicle-car"] = new("vehicle-car", VisualCropPoolingMode.Max5, MinCosine: 0.395f, AutoAcceptEnabled: true),
+            ["train-ship"] = new("train-ship", VisualCropPoolingMode.Max5, MinCosine: 0.405f, AutoAcceptEnabled: true),
+
+            // Mean5 ambience/prop elements (lantern-neon P: 0.667->1.000; water Mean5 P: 0.376->0.619)
+            ["water"] = new("water", VisualCropPoolingMode.Mean5, MinCosine: 0.380f, AutoAcceptEnabled: true),
+            ["lantern-neon"] = new("lantern-neon", VisualCropPoolingMode.Mean5, MinCosine: 0.350f, AutoAcceptEnabled: true),
             ["furniture-desk"] = new("furniture-desk", VisualCropPoolingMode.Mean5, MinCosine: 0.345f, AutoAcceptEnabled: true),
-            ["wings-halo"] = new("wings-halo", VisualCropPoolingMode.Mean5, MinCosine: 0.355f, AutoAcceptEnabled: true),
             ["instrument"] = new("instrument", VisualCropPoolingMode.Mean5, MinCosine: 0.350f, AutoAcceptEnabled: true),
-            ["mecha-weapon"] = new("mecha-weapon", VisualCropPoolingMode.Center, MinCosine: 0.350f, AutoAcceptEnabled: true),
 
-            // Anti-trap calibrated clock: mandatory _anchor_ui_clock_overlay gate (margin >= 0.0) on center crop
+            // Tightened Center subject-focused props (umbrella P: 0.120->1.000; wings-halo P: 0.242->0.500; mecha-weapon P: 0.343->0.500)
+            ["umbrella"] = new("umbrella", VisualCropPoolingMode.Center, MinCosine: 0.400f, AutoAcceptEnabled: true),
+            ["wings-halo"] = new("wings-halo", VisualCropPoolingMode.Center, MinCosine: 0.410f, AutoAcceptEnabled: true),
+            ["mecha-weapon"] = new("mecha-weapon", VisualCropPoolingMode.Center, MinCosine: 0.385f, AutoAcceptEnabled: true),
+
+            // Anti-trap calibrated clock: mandatory _anchor_ui_clock_overlay gate (margin >= 0.0) on center crop (0/79 UI-clock FP)
             ["clock"] = new("clock", VisualCropPoolingMode.Center, MinCosine: 0.330f, AutoAcceptEnabled: true,
                 RequiredNegativeAnchor: UiClockTrapAnchorId, NegativeAnchorMargin: 0.0f),
 
-            // Auto-accept strictly DISABLED on animal-cat in TinyCLIP-8M mode (avoids kemonomimi ear false positives)
+            // Auto-accept strictly DISABLED on animal-cat in TinyCLIP-8M mode (0/325 kemonomimi ear false positives)
             ["animal-cat"] = new("animal-cat", VisualCropPoolingMode.Center, MinCosine: 0.360f, AutoAcceptEnabled: false,
                 RequiredNegativeAnchor: KemonomimiTrapAnchorId, NegativeAnchorMargin: 0.02f)
         };
@@ -94,8 +101,6 @@ internal sealed class LocalObjectClassifier
     }
 
     internal bool IsAvailable => _encoder.HasEncoderModel && _bank.Exists;
-
-    internal IReadOnlyList<string> SupportedObjectIds() => _bank.LabelIds();
 
     internal static ObjectLabelCalibration GetCalibration(string objectId) =>
         DefaultCalibration.TryGetValue(objectId, out var cal) ? cal : FallbackCalibration with { Id = objectId };
@@ -129,26 +134,6 @@ internal sealed class LocalObjectClassifier
         {
             ArrayPool<float>.Shared.Return(embBuf);
         }
-    }
-
-    internal LocalObjectClassificationResult ScoreFiveCropEmbeddings(
-        ReadOnlySpan<float> flatFiveCropEmbeddings,
-        int maxObjects = MaxObjectsPerWallpaper)
-    {
-        var bank = _bank.Get();
-        if (bank is null || flatFiveCropEmbeddings.Length < FiveCropCount * EmbeddingDim)
-            return new([], [], UsedFiveCrop: false);
-        return ScoreFiveCropEmbeddings(flatFiveCropEmbeddings, bank, maxObjects);
-    }
-
-    internal LocalObjectClassificationResult ScoreSingleEmbedding(
-        ReadOnlySpan<float> normalizedImageEmbedding,
-        int maxObjects = MaxObjectsPerWallpaper)
-    {
-        var bank = _bank.Get();
-        if (bank is null || normalizedImageEmbedding.Length != EmbeddingDim)
-            return new([], [], UsedFiveCrop: false);
-        return ScoreSingleEmbedding(normalizedImageEmbedding, bank, maxObjects);
     }
 
     internal static LocalObjectClassificationResult ScoreAgainstVectors(

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
@@ -43,9 +44,12 @@ internal static class H4TaxonomyAndObjectVisionChecks
         CheckEnumStabilityAndDimensions(check);
         CheckExpandedSceneryAndCommunityCompatibility(check);
         CheckObjectTaxonomyAndBankLoading(check);
+        CheckInstallerModelCountMatchesAssets(check);
         CheckFiveCropPerLabelPooling(check);
+        CheckGoldCorpus2333ThresholdCalibration(check);
         CheckClockTrapAnchorAndCatAutoAcceptSuppression(check);
         CheckVisualObjectIndexAndManualOverridePrecedence(check);
+        CheckPersonalDataVaultVisualObjectRoundTripAndMerge(check);
         CheckUiTextParityAndCleanUiWiring(check);
         CheckRealCpuFiveCropSharedSessionSmoke(check);
     }
@@ -142,6 +146,27 @@ internal static class H4TaxonomyAndObjectVisionChecks
             $"H4: All bundled models stay <= 36.8 MB with DirectML.dll = 0 ({allModelsBytes:N0} bytes)");
     }
 
+    private static void CheckInstallerModelCountMatchesAssets(Action<bool, string> check)
+    {
+        var root = CheckTestHelpers.FindRepoDirectory("scripts", "build-installer.ps1");
+        check(root is not null, "H5-P0: Locate repo root for scripts/build-installer.ps1");
+        if (root is null) return;
+
+        string modelsDir = Path.Combine(root.FullName, "WallArchivist", "Assets", "Models");
+        int actualModelCount = Directory.EnumerateFiles(modelsDir).Count();
+        string installerScript = File.ReadAllText(Path.Combine(root.FullName, "scripts", "build-installer.ps1"));
+
+        var condMatch = Regex.Match(installerScript, @"\$modelFiles\.Count\s+-ne\s+(\d+)");
+        var errMatch = Regex.Match(installerScript, @"Assets\\Models must contain exactly (\d+) files");
+        var logMatch = Regex.Match(installerScript, @"DirectML trimmed,\s+(\d+)\s+model files");
+
+        check(actualModelCount == 6
+            && condMatch.Success && int.Parse(condMatch.Groups[1].Value) == actualModelCount
+            && errMatch.Success && int.Parse(errMatch.Groups[1].Value) == actualModelCount
+            && logMatch.Success && int.Parse(logMatch.Groups[1].Value) == actualModelCount,
+            $"H5-P0: scripts/build-installer.ps1 model count ({condMatch.Groups[1].Value}/{errMatch.Groups[1].Value}/{logMatch.Groups[1].Value}) matches WallArchivist/Assets/Models ({actualModelCount})");
+    }
+
     private static void CheckFiveCropPerLabelPooling(Action<bool, string> check)
     {
         static float[] Basis(int dimIdx)
@@ -151,19 +176,26 @@ internal static class H4TaxonomyAndObjectVisionChecks
             return v;
         }
 
-        // Verify per-label pooling table matches H4 blueprint
+        // Verify per-label pooling table matches 2,333-item gold-corpus 5-fold CV calibration
         check(LocalObjectClassifier.GetCalibration("sky").Pooling == VisualCropPoolingMode.Max5
             && LocalObjectClassifier.GetCalibration("vehicle-car").Pooling == VisualCropPoolingMode.Max5
             && LocalObjectClassifier.GetCalibration("train-ship").Pooling == VisualCropPoolingMode.Max5
-            && LocalObjectClassifier.GetCalibration("umbrella").Pooling == VisualCropPoolingMode.Max5
             && LocalObjectClassifier.GetCalibration("plant").Pooling == VisualCropPoolingMode.Max5
             && LocalObjectClassifier.GetCalibration("building").Pooling == VisualCropPoolingMode.Max5
+            && LocalObjectClassifier.GetCalibration("umbrella").Pooling == VisualCropPoolingMode.Center
+            && LocalObjectClassifier.GetCalibration("wings-halo").Pooling == VisualCropPoolingMode.Center
+            && LocalObjectClassifier.GetCalibration("water").Pooling == VisualCropPoolingMode.Mean5
             && LocalObjectClassifier.GetCalibration("instrument").Pooling is VisualCropPoolingMode.Center or VisualCropPoolingMode.Mean5
             && LocalObjectClassifier.GetCalibration("mecha-weapon").Pooling is VisualCropPoolingMode.Center or VisualCropPoolingMode.Mean5
             && LocalVisualClassifier.SceneryPoolingMode("rooftop") == VisualCropPoolingMode.Max5
-            && LocalVisualClassifier.SceneryPoolingMode("station-train") == VisualCropPoolingMode.Max5
-            && LocalVisualClassifier.SceneryPoolingMode("night") == VisualCropPoolingMode.Center,
-            "H4: Per-label pooling modes match H4 benchmark calibration (Max5 for spatial/scenery, Center/Mean5 for instrument/mecha-weapon/night)");
+            && LocalVisualClassifier.SceneryPoolingMode("city-skyline") == VisualCropPoolingMode.Max5
+            && LocalVisualClassifier.SceneryPoolingMode("clouds") == VisualCropPoolingMode.Max5
+            && LocalVisualClassifier.SceneryPoolingMode("flowers") == VisualCropPoolingMode.Max5
+            && LocalVisualClassifier.SceneryPoolingMode("night") == VisualCropPoolingMode.Max5
+            && LocalVisualClassifier.SceneryPoolingMode("cyberpunk") == VisualCropPoolingMode.Mean5
+            && LocalVisualClassifier.SceneryPoolingMode("pixel") == VisualCropPoolingMode.Mean5
+            && LocalVisualClassifier.SceneryPoolingMode("cherry-blossom") == VisualCropPoolingMode.Center,
+            "H4/H5: Per-label pooling modes match 2,333-item 5-fold CV calibration");
 
         // Construct 5-crop flat embeddings:
         // - Crop 0 (center): strong mecha-weapon (dim 1 = 0.50), weak vehicle-car (dim 0 = 0.10), weak instrument (dim 2 = 0.10)
@@ -240,6 +272,101 @@ internal static class H4TaxonomyAndObjectVisionChecks
             && sceneryRes.Accepted[0].SceneryId == "rooftop"
             && MathF.Abs(sceneryRes.Accepted[0].Cosine - 0.58f) < 0.001f,
             "H4: Scenery 5-crop Max5 pooling promotes rooftop signal detected in corner crop");
+    }
+
+    private static void CheckGoldCorpus2333ThresholdCalibration(Action<bool, string> check)
+    {
+        static float[] Basis(int dimIdx)
+        {
+            var v = new float[ClipEmbeddingBank.Dimension];
+            v[dimIdx] = 1f;
+            return v;
+        }
+
+        // 1. Coverage of all 31 scenery + 14 object labels in calibration tables
+        check(LocalVisualClassifier.DefaultSceneryCalibration.Count == 31
+            && LocalObjectClassifier.DefaultCalibration.Count == 14,
+            $"H5-Calib: Calibration tables cover all 31 scenery and 14 object labels ({LocalVisualClassifier.DefaultSceneryCalibration.Count}/{LocalObjectClassifier.DefaultCalibration.Count})");
+
+        // 2. High-precision labels stay intact; noisy labels tightened per 2,333-item 5-fold CV
+        var umbrella = LocalObjectClassifier.GetCalibration("umbrella");
+        var trainShip = LocalObjectClassifier.GetCalibration("train-ship");
+        var wingsHalo = LocalObjectClassifier.GetCalibration("wings-halo");
+        var mechaWeapon = LocalObjectClassifier.GetCalibration("mecha-weapon");
+        var water = LocalObjectClassifier.GetCalibration("water");
+        var vehicleCar = LocalObjectClassifier.GetCalibration("vehicle-car");
+        var building = LocalObjectClassifier.GetCalibration("building");
+        var sky = LocalObjectClassifier.GetCalibration("sky");
+        var plant = LocalObjectClassifier.GetCalibration("plant");
+
+        check(building.MinCosine <= 0.366f && sky.MinCosine <= 0.366f && plant.MinCosine <= 0.371f
+            && umbrella.Pooling == VisualCropPoolingMode.Center && umbrella.MinCosine >= 0.400f
+            && trainShip.MinCosine >= 0.405f
+            && wingsHalo.MinCosine >= 0.410f
+            && mechaWeapon.MinCosine >= 0.385f
+            && water.Pooling == VisualCropPoolingMode.Mean5 && water.MinCosine >= 0.380f
+            && vehicleCar.MinCosine >= 0.395f,
+            "H5-Calib: Object calibration tightens noisy umbrella/train-ship/wings-halo/mecha-weapon/water/vehicle-car while preserving building/sky/plant");
+
+        var pixel = LocalVisualClassifier.GetSceneryCalibration("pixel");
+        var rain = LocalVisualClassifier.GetSceneryCalibration("rain");
+        var underwater = LocalVisualClassifier.GetSceneryCalibration("underwater");
+        var snow = LocalVisualClassifier.GetSceneryCalibration("snow");
+        var cafe = LocalVisualClassifier.GetSceneryCalibration("cafe");
+        var citySkyline = LocalVisualClassifier.GetSceneryCalibration("city-skyline");
+        var clouds = LocalVisualClassifier.GetSceneryCalibration("clouds");
+        var flowers = LocalVisualClassifier.GetSceneryCalibration("flowers");
+        var night = LocalVisualClassifier.GetSceneryCalibration("night");
+
+        check(pixel.MinCosine >= 0.430f && rain.MinCosine >= 0.400f && underwater.MinCosine >= 0.415f
+            && snow.MinCosine >= 0.390f && cafe.MinCosine >= 0.440f
+            && citySkyline.Pooling == VisualCropPoolingMode.Max5 && citySkyline.MinCosine is >= 0.370f and <= 0.380f
+            && clouds.Pooling == VisualCropPoolingMode.Max5 && clouds.MinCosine is >= 0.380f and <= 0.390f
+            && flowers.Pooling == VisualCropPoolingMode.Max5 && flowers.MinCosine is >= 0.380f and <= 0.390f
+            && night.Pooling == VisualCropPoolingMode.Max5 && night.MinCosine is >= 0.380f and <= 0.395f,
+            "H5-Calib: Scenery calibration tightens noisy pixel/rain/underwater/snow/cafe while preserving auto-accept city-skyline/clouds/flowers/night");
+
+        // 3. Behavioral rejection of noisy mid-cosine hits (0.385) on umbrella & train-ship vs acceptance on sky & building (0.370)
+        var objFive = new float[5 * ClipEmbeddingBank.Dimension];
+        for (int c = 0; c < 5; c++)
+        {
+            int o = c * ClipEmbeddingBank.Dimension;
+            objFive[o + 0] = 0.385f; // umbrella -> < 0.400 -> REJECTED
+            objFive[o + 1] = 0.385f; // train-ship -> < 0.405 -> REJECTED
+            objFive[o + 2] = 0.370f; // building -> >= 0.365 -> ACCEPTED
+            objFive[o + 3] = 0.370f; // sky -> >= 0.365 -> ACCEPTED
+            objFive[o + 40] = MathF.Sqrt(MathF.Max(0f, 1f - 2f * 0.385f * 0.385f - 2f * 0.370f * 0.370f));
+        }
+        var objRes = LocalObjectClassifier.ScoreAgainstVectors(
+            objFive, 5,
+            [("umbrella", Basis(0)), ("train-ship", Basis(1)), ("building", Basis(2)), ("sky", Basis(3))],
+            [(LocalObjectClassifier.PlainPortraitAnchorId, Basis(30))]);
+        check(objRes.Accepted.Any(a => a.ObjectId == "building")
+            && objRes.Accepted.Any(a => a.ObjectId == "sky")
+            && objRes.Accepted.All(a => a.ObjectId != "umbrella")
+            && objRes.Accepted.All(a => a.ObjectId != "train-ship"),
+            "H5-Calib: Noisy umbrella/train-ship at cos=0.385 are suppressed while high-precision building/sky at cos=0.370 are accepted");
+
+        // 4. Behavioral rejection of noisy pixel scenery at cos=0.395 vs acceptance of calibrated city-skyline at cos=0.380
+        var pixelFive = new float[5 * ClipEmbeddingBank.Dimension];
+        var skylineFive = new float[5 * ClipEmbeddingBank.Dimension];
+        for (int c = 0; c < 5; c++)
+        {
+            int o = c * ClipEmbeddingBank.Dimension;
+            pixelFive[o + 0] = 0.395f;
+            pixelFive[o + 41] = MathF.Sqrt(1f - 0.395f * 0.395f);
+            skylineFive[o + 1] = 0.380f;
+            skylineFive[o + 41] = MathF.Sqrt(1f - 0.380f * 0.380f);
+        }
+        (string Id, float[] Vector)[] scVecs = [("pixel", Basis(0)), ("city-skyline", Basis(1))];
+        (string Id, float[] Vector)[] scAncs = [("_anchor_plain_portrait", Basis(30))];
+        var pixelRes = LocalVisualClassifier.ScoreFiveCropAgainstVectors(pixelFive, scVecs, scAncs);
+        var skylineRes = LocalVisualClassifier.ScoreFiveCropAgainstVectors(skylineFive, scVecs, scAncs);
+        check(pixelRes.Accepted.Count == 0
+            && pixelRes.TopCandidate?.SceneryId == "pixel"
+            && skylineRes.Accepted.Count == 1
+            && skylineRes.Accepted[0].SceneryId == "city-skyline",
+            "H5-Calib: 5-crop per-label threshold blocks noisy pixel at cos=0.395 while accepting calibrated city-skyline at cos=0.380");
     }
 
     private static void CheckClockTrapAnchorAndCatAutoAcceptSuppression(Action<bool, string> check)
@@ -406,6 +533,69 @@ internal static class H4TaxonomyAndObjectVisionChecks
         finally
         {
             temp.Delete(recursive: true);
+        }
+    }
+
+    private static void CheckPersonalDataVaultVisualObjectRoundTripAndMerge(Action<bool, string> check)
+    {
+        check(PersonalDataVaultService.CuratedRelativeFiles.Contains(VisualObjectIndex.FileName, StringComparer.OrdinalIgnoreCase),
+            "H5-P1: PersonalDataVaultService.CuratedRelativeFiles includes visual-object-index.json");
+
+        string root = Path.Combine(Path.GetTempPath(), "wa-h5-vault-obj-" + Guid.NewGuid().ToString("N"));
+        string pcA = Path.Combine(root, "pcA");
+        string pcB = Path.Combine(root, "pcB");
+        string cleanDst = Path.Combine(root, "cleanDst");
+        string autoDir = Path.Combine(root, "auto");
+        Directory.CreateDirectory(pcA);
+        Directory.CreateDirectory(pcB);
+        Directory.CreateDirectory(cleanDst);
+        Directory.CreateDirectory(autoDir);
+        try
+        {
+            var idxA = new VisualObjectIndex(pcA);
+            idxA.UpsertBatch([
+                new("workshop:1", new VisualObjectEntry { ObjectIds = ["building"], PreviewWriteTicks = 100, PreviewLength = 10, Locked = true, Source = "manual" }),
+                new("workshop:2", new VisualObjectEntry { ObjectIds = ["plant"], PreviewWriteTicks = 100, PreviewLength = 10, Source = "tinyclip-5crop" }),
+                new("workshop:3", new VisualObjectEntry { ObjectIds = ["water"], PreviewWriteTicks = 100, PreviewLength = 10, Source = "tinyclip-5crop" }),
+                new("workshop:4", new VisualObjectEntry { ObjectIds = ["vehicle-car"], PreviewWriteTicks = 100, PreviewLength = 10, Source = "tinyclip-5crop" })
+            ]);
+
+            var idxB = new VisualObjectIndex(pcB);
+            idxB.UpsertBatch([
+                new("workshop:1", new VisualObjectEntry { ObjectIds = ["sky"], PreviewWriteTicks = 300, PreviewLength = 30, Locked = false, Source = "tinyclip-5crop" }),
+                new("workshop:2", new VisualObjectEntry { ObjectIds = ["sky", "building"], PreviewWriteTicks = 500, PreviewLength = 50, Source = "tinyclip-5crop" }),
+                new("workshop:3", new VisualObjectEntry { ObjectIds = ["clock"], PreviewWriteTicks = 200, PreviewLength = 20, Locked = true, Source = "manual" }),
+                new("workshop:5", new VisualObjectEntry { ObjectIds = ["lantern-neon"], PreviewWriteTicks = 150, PreviewLength = 15, Source = "tinyclip-5crop" })
+            ]);
+
+            using var vault = new PersonalDataVaultService(pcB, autoDir);
+            string zipB = Path.Combine(root, "pcB" + PersonalDataVaultService.BackupExtension);
+            var manifest = vault.ExportBackupPackage(pcB, zipB, machineTag: "H5-TEST");
+            check(manifest.Files.Any(f => string.Equals(f.RelativePath, VisualObjectIndex.FileName, StringComparison.OrdinalIgnoreCase)),
+                "H5-P1: PersonalDataVault export packages visual-object-index.json");
+
+            // Replace mode into clean profile preserves all exported entries and locks
+            vault.ImportBackupPackage(zipB, cleanDst, VaultImportMode.Replace);
+            var replaced = new VisualObjectIndex(cleanDst);
+            check(replaced.Count == 4
+                && replaced.TryGet("workshop:3", out var rep3) && rep3.Locked && rep3.ObjectIds.SequenceEqual(["clock"])
+                && replaced.TryGet("workshop:5", out var rep5) && rep5.ObjectIds.SequenceEqual(["lantern-neon"]),
+                "H5-P1: PersonalDataVault Replace mode round-trips visual-object-index.json losslessly");
+
+            // Merge mode into pcA preserves locks on both PCs, picks newer unlocked scans, and unions unique keys
+            vault.ImportBackupPackage(zipB, pcA, VaultImportMode.Merge);
+            var merged = new VisualObjectIndex(pcA);
+            check(merged.Count == 5
+                && merged.TryGet("workshop:1", out var m1) && m1.Locked && m1.ObjectIds.SequenceEqual(["building"]) && m1.PreviewWriteTicks == 300
+                && merged.TryGet("workshop:2", out var m2) && !m2.Locked && m2.ObjectIds.SequenceEqual(["sky", "building"]) && m2.PreviewWriteTicks == 500
+                && merged.TryGet("workshop:3", out var m3) && m3.Locked && m3.ObjectIds.SequenceEqual(["clock"])
+                && merged.TryGet("workshop:4", out var m4) && m4.ObjectIds.SequenceEqual(["vehicle-car"])
+                && merged.TryGet("workshop:5", out var m5) && m5.ObjectIds.SequenceEqual(["lantern-neon"]),
+                "H5-P1: PersonalDataVault Merge merges visual-object-index.json preserving locks, newer scans, and unique entries");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 

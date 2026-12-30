@@ -130,6 +130,7 @@ public sealed class PersonalDataVaultService : IDisposable
         WallpaperFxStore.FileName,               // wallpaper-fx.json
         "workshop.json",
         "visual-style-index.json",
+        VisualObjectIndex.FileName,              // visual-object-index.json
         "onboarding.json",
         OnboardingState.FileName,                // onboarding.state.json
         InteractiveTourState.FileName,           // tour.state.json
@@ -992,6 +993,7 @@ public sealed class PersonalDataVaultService : IDisposable
                 "playlist_contents.json" => MergePlaylistContentsJson(localBytes, importedBytes),
                 "classification.workshop.json" => MergeWorkshopCacheJson(localBytes, importedBytes),
                 "visual-style-index.json" => VisualStyleIndex.MergeJsonBytes(localBytes, importedBytes),
+                VisualObjectIndex.FileName => VisualObjectIndex.MergeJsonBytes(localBytes, importedBytes),
                 "metadata.json" => MergeMetadataJson(localBytes, importedBytes),
                 "categories.json" or "classification.history.json" =>
                     MergeJsonObjectUnion(localBytes, importedBytes),

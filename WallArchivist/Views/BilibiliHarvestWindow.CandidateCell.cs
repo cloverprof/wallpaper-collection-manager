@@ -436,7 +436,7 @@ public sealed partial class BilibiliHarvestWindow
         }
 
         bool bestSize = sizeParts.HasValue && highlights.IsBestSize(ws.Id);
-        string sizeTip = FormatCandidateSizeTooltip(highlights, ws.Id, ws.FileSizeBytes);
+        string sizeTip = ws.FileSizeBytes > 0 ? highlights.GetSizeTooltip(ws.Id, (ulong)ws.FileSizeBytes) : "";
         card.SizeSlot.Apply(
             sizeParts,
             _textPrimaryBrush,
@@ -510,20 +510,6 @@ public sealed partial class BilibiliHarvestWindow
             }
             AutomationProperties.SetName(card.ActionButton, $"{card.TitleText.Text}, {sizeParts.FullText}, {card.ActionButton.Content}");
         }
-    }
-
-    private static string FormatCandidateSizeTooltip(GroupMetricHighlights highlights, ulong workshopId, long fileSizeBytes)
-    {
-        if (fileSizeBytes <= 0)
-            return "";
-        ulong bytes = (ulong)fileSizeBytes;
-        string sizeStr = MetricFormat.Size(bytes).FullText;
-        if (!highlights.IsBestSize(workshopId) || highlights.SizeMode == SizeHighlightMode.None || highlights.MaxSizeBytes <= highlights.MinSizeBytes)
-            return sizeStr;
-        string diffStr = MetricFormat.Size(highlights.MaxSizeBytes - highlights.MinSizeBytes).FullText;
-        return highlights.SizeMode == SizeHighlightMode.PreferLargerSmallGap
-            ? UiText.Format($"体积接近，按偏好选较大版本（多占 {diffStr}）")
-            : UiText.Format($"本组最小，节省 {diffStr}");
     }
 
     private async Task ResolveCardAuthorAsync(

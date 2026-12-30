@@ -242,6 +242,81 @@ internal sealed class VisualObjectIndex
         ClassificationStore.WriteAtomic(_filePath, json, keepBackup: true);
     }
 
+    internal static byte[] MergeJsonBytes(byte[] localBytes, byte[] importedBytes)
+    {
+        var local = DeserializeEntries(localBytes);
+        var imported = DeserializeEntries(importedBytes);
+        if (local is null) return importedBytes;
+        if (imported is null) return localBytes;
+
+        var merged = new Dictionary<string, VisualObjectEntry>(local, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, imp) in imported)
+        {
+            if (!merged.TryGetValue(key, out var loc))
+            {
+                merged[key] = imp;
+                continue;
+            }
+            merged[key] = MergeEntry(loc, imp);
+        }
+
+        var doc = new VisualObjectIndexDocument { Version = CurrentVersion, Entries = merged };
+        return JsonSerializer.SerializeToUtf8Bytes(doc, VisualStyleJsonContext.Default.VisualObjectIndexDocument);
+    }
+
+    private static VisualObjectEntry MergeEntry(VisualObjectEntry local, VisualObjectEntry imported)
+    {
+        bool importedIsNewer = imported.AnalyzerVersion != local.AnalyzerVersion
+            ? imported.AnalyzerVersion > local.AnalyzerVersion
+            : imported.PreviewWriteTicks != local.PreviewWriteTicks
+                ? imported.PreviewWriteTicks > local.PreviewWriteTicks
+                : imported.ObjectIds.Length > 0 && local.ObjectIds.Length == 0;
+
+        var newer = importedIsNewer ? imported : local;
+        bool locked = local.Locked || imported.Locked;
+        string[] objectIds = local.Locked ? local.ObjectIds
+            : imported.Locked ? imported.ObjectIds
+            : newer.ObjectIds;
+        string? source = local.Locked ? (local.Source ?? newer.Source)
+            : imported.Locked ? (imported.Source ?? newer.Source)
+            : (newer.Source ?? local.Source ?? imported.Source);
+
+        return new VisualObjectEntry
+        {
+            ObjectIds = objectIds,
+            PreviewWriteTicks = newer.PreviewWriteTicks,
+            PreviewLength = newer.PreviewLength,
+            AnalyzerVersion = newer.AnalyzerVersion,
+            Locked = locked,
+            Source = source
+        };
+    }
+
+    private static Dictionary<string, VisualObjectEntry>? DeserializeEntries(byte[] bytes)
+    {
+        if (bytes.Length == 0 || bytes.Length > MaxIndexBytes) return null;
+        ReadOnlySpan<byte> span = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsSpan(3)
+            : bytes.AsSpan();
+        try
+        {
+            var doc = JsonSerializer.Deserialize(span, VisualStyleJsonContext.Default.VisualObjectIndexDocument);
+            if (doc is null || doc.Version != CurrentVersion || doc.Entries is null) return null;
+            var interned = new Dictionary<string, VisualObjectEntry>(doc.Entries.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (k, v) in doc.Entries)
+            {
+                if (string.IsNullOrWhiteSpace(k) || v is null) continue;
+                interned[k] = v.InternCanonicalIds();
+            }
+            return interned;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            System.Diagnostics.Debug.WriteLine($"VisualObjectIndex merge parse skipped: {ex.Message}");
+            return null;
+        }
+    }
+
     private Dictionary<string, VisualObjectEntry> LoadFromDisk() =>
         TryRead(_filePath)
         ?? TryRead(_filePath + ".previous")

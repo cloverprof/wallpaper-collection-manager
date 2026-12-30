@@ -1093,9 +1093,11 @@ public sealed partial class MainPage
             LibraryCaption.VerticalAlignment = VerticalAlignment.Top;
             LibraryCaption.Visibility = Visibility.Visible;
         }
-        LibraryHeading.FontSize = headerCollapsed ? (small ? 15 : 16)
-            : small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
-        LibraryCaption.FontSize = headerCollapsed ? 12 : (small ? 12 : 13);
+        if (!headerCollapsed)
+        {
+            LibraryHeading.FontSize = small ? 19 : scene && !prefs.CompactHeader ? 30 : 23;
+            LibraryCaption.FontSize = small ? 12 : 13;
+        }
         ApplyHeaderTypography(headerCollapsed);
         // Show the action label "主题外观" when expanded; collapsed bars keep the palette icon and put both action + active theme in tooltip.
         bool hideThemeName = headerCollapsed || small || (integrated && width < 650);

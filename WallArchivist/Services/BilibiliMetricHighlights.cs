@@ -63,15 +63,15 @@ internal sealed record GroupMetricHighlights(
     {
         if (fileSizeBytes == 0)
             return UiText.Get("体积未知");
-        string sizeStr = BilibiliCompareViewModel.FormatFileSize(fileSizeBytes);
+        string sizeStr = MetricFormat.Size(fileSizeBytes).FullText;
         if (!BestSizeIds.Contains(workshopId) || SizeMode == SizeHighlightMode.None || MaxSizeBytes <= MinSizeBytes)
             return sizeStr;
 
         ulong diff = MaxSizeBytes - MinSizeBytes;
-        string diffStr = BilibiliCompareViewModel.FormatFileSize(diff);
+        string diffStr = MetricFormat.Size(diff).FullText;
         return SizeMode == SizeHighlightMode.PreferLargerSmallGap
             ? UiText.Format($"体积接近，按偏好选较大版本（多占 {diffStr}）")
-            : UiText.Format($"本组最小，比最大项节省 {diffStr}");
+            : UiText.Format($"本组最小，节省 {diffStr}");
     }
 
     public static bool IsSmallSizeGap(ulong minBytes, ulong maxBytes)

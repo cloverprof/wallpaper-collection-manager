@@ -913,13 +913,14 @@ internal static class UsageStatsAndVaultChecks
               && File.ReadAllText(Path.Combine(pcA, "language.txt")).Trim() == "en-US",
             "WallpaperConfigStore.ReloadFromDisk() refreshes singleton state after Vault Replace import");
 
-        // B7: visual-scenery-bank.json is a read-only bundled model asset and excluded from new exports (38 curated files incl. pinned-items.json),
+        // B7/H5: visual-scenery-bank.json is a read-only bundled model asset and excluded from new exports (39 curated files incl. pinned-items.json & visual-object-index.json),
         // while legacy backup archives that still include it remain inspectable and restorable without writing it to Library.
-        check(PersonalDataVaultService.CuratedRelativeFiles.Length == 38
+        check(PersonalDataVaultService.CuratedRelativeFiles.Length == 39
               && PersonalDataVaultService.CuratedRelativeFiles.Contains(PinnedItemsStore.FileName, StringComparer.OrdinalIgnoreCase)
+              && PersonalDataVaultService.CuratedRelativeFiles.Contains(VisualObjectIndex.FileName, StringComparer.OrdinalIgnoreCase)
               && !PersonalDataVaultService.CuratedRelativeFiles.Contains(LocalVisionModels.SceneryBankFile, StringComparer.OrdinalIgnoreCase)
               && !PersonalDataVaultService.IsCuratedPayloadFile(LocalVisionModels.SceneryBankFile),
-            "Vault CuratedRelativeFiles has 38 entries including pinned-items.json and excluding bundled visual-scenery-bank.json");
+            "Vault CuratedRelativeFiles has 39 entries including pinned-items.json & visual-object-index.json and excluding bundled visual-scenery-bank.json");
 
         string legacyZip = Path.Combine(root, "legacy-scenery-bank" + PersonalDataVaultService.BackupExtension);
         byte[] favBytes = Encoding.UTF8.GetBytes("""["workshop:9001"]""");
