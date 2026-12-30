@@ -13,6 +13,7 @@ public sealed partial class BilibiliHarvestWindow
     private SecondaryThemeSignature? _lastThemeSignature;
     private bool _themeBindingsInitialized;
     private bool _candidateMetaShadowsActive;
+    private Border[]? _onboardingSkeletonCards;
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _topScrimBrush;
     private TextShadowHelper? _chromeTextShadowHelper;
@@ -228,6 +229,7 @@ public sealed partial class BilibiliHarvestWindow
                 ProgressStatusText,
                 EmptyStateTitle,
                 EmptyStateSubtitle,
+                OnboardingSkeletonCaption,
                 RailEmptySelectionText,
                 FooterCountText,
                 FooterBreakdownText,
@@ -267,6 +269,11 @@ public sealed partial class BilibiliHarvestWindow
             QrLoginHeading.Foreground = _textPrimaryBrush;
             QrStatusText.Foreground = _textPrimaryBrush;
             QrPrivacyHint.Foreground = _textSecondaryBrush;
+            RefreshQrButton.Foreground = _textSecondaryBrush;
+            RefreshQrIcon.Foreground = _textSecondaryBrush;
+            RefreshQrLabel.Foreground = _textSecondaryBrush;
+            OnboardingSkeletonCaption.Foreground = _textSecondaryBrush;
+            InitializeOnboardingSkeletonBrushes();
             AccountNicknameText.Foreground = _textPrimaryBrush;
             AccountUidText.Foreground = _textSecondaryBrush;
             SourceSelectionHint.Foreground = _textSecondaryBrush;
@@ -370,22 +377,48 @@ public sealed partial class BilibiliHarvestWindow
         if (_tourChrome is null)
             return;
 
-        if (light && !highContrast)
-        {
-            _tourChrome.HelpButton.Background = _cardHoverBrush;
-            _tourChrome.HelpButton.BorderBrush = _borderHairlineBrush;
-            _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(1);
-            if (_tourChrome.HelpButton.Content is Microsoft.UI.Xaml.Controls.Grid g
-                && g.Children.Count > 0
-                && g.Children[0] is Microsoft.UI.Xaml.Controls.FontIcon fi)
-            {
-                fi.Opacity = 1.0;
-            }
-            return;
-        }
-
+        // Keep '?' a clean bare/ghost glyph button in BOTH Dark and Light modes (zero Light-mode boxed tile mismatch).
         _tourChrome.HelpButton.Background = _transparentBrush;
         _tourChrome.HelpButton.BorderBrush = _transparentBrush;
         _tourChrome.HelpButton.BorderThickness = new Microsoft.UI.Xaml.Thickness(0);
+    }
+
+    private Border[] GetOnboardingSkeletonCards() => _onboardingSkeletonCards ??=
+    [
+        OnboardingSkeletonCard0,
+        OnboardingSkeletonCard1,
+        OnboardingSkeletonCard2,
+        OnboardingSkeletonCard3,
+        OnboardingSkeletonCard4,
+        OnboardingSkeletonCard5
+    ];
+
+    private void InitializeOnboardingSkeletonBrushes()
+    {
+        var cards = GetOnboardingSkeletonCards();
+        for (int i = 0; i < cards.Length; i++)
+        {
+            var card = cards[i];
+            card.Background = _cardBrush;
+            card.BorderBrush = _borderHairlineBrush;
+            var content = new Grid();
+            content.Children.Add(new Border
+            {
+                Background = _skeletonBrush,
+                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(9),
+                Opacity = 0.55
+            });
+            content.Children.Add(new Border
+            {
+                Background = _skeletonBrush,
+                Height = 8,
+                Width = 92,
+                CornerRadius = new Microsoft.UI.Xaml.CornerRadius(4),
+                HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Left,
+                VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Bottom,
+                Margin = new Microsoft.UI.Xaml.Thickness(10, 0, 10, 10)
+            });
+            card.Child = content;
+        }
     }
 }

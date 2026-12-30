@@ -406,6 +406,7 @@ public sealed partial class BilibiliHarvestWindow : Window
         QrStatusText.Text = UiText.Get("正在生成登录二维码…");
         QrPrivacyHint.Text = UiText.Get("登录凭证仅加密保存在本地。");
         RefreshQrLabel.Text = UiText.Get("刷新二维码");
+        OnboardingSkeletonCaption.Text = UiText.Get("扫码后这里会列出收藏夹封面");
         SourceSelectionHint.Text = UiText.Get("选择要扫描的来源，扫描不会修改收藏内容。");
         RefreshSourcesLabel.Text = UiText.Get("刷新列表");
         LogoutLabel.Text = UiText.Get("退出登录");
@@ -442,13 +443,16 @@ public sealed partial class BilibiliHarvestWindow : Window
         UpdateBucketLabels();
     }
 
+    private bool HasActiveWorkbenchContent() =>
+        _coordinator.Items.Count > 0
+        || _isScanning
+        || _activeRestoredCheckpoint is not null
+        || _cachedHistoryCount > 0
+        || _activeTab == BilibiliTabKey.History;
+
     private void UpdateProgressiveChromeVisibility()
     {
-        bool show = _coordinator.Items.Count > 0
-            || _isScanning
-            || _activeRestoredCheckpoint is not null
-            || _cachedHistoryCount > 0
-            || _activeTab == BilibiliTabKey.History;
+        bool show = HasActiveWorkbenchContent();
         var railVis = show && !_isInspectorOpen && !IsRailCollapsedForNarrowWidth() ? Visibility.Visible : Visibility.Collapsed;
         var wsVis = show && !_isInspectorOpen ? Visibility.Visible : Visibility.Collapsed;
         var emptyVis = show ? Visibility.Collapsed : Visibility.Visible;
@@ -463,6 +467,7 @@ public sealed partial class BilibiliHarvestWindow : Window
             EmptyStateQrButton.Content = UiText.Get("扫码登录 / 选择来源");
             EmptyStateAiButton.Content = UiText.Get("免登录 JSON 导入");
         }
+        UpdateSourceOverlayBounds();
     }
 
     private void RefreshAllViews(bool preserveSelection = true)
