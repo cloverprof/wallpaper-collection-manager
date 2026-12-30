@@ -187,7 +187,9 @@ internal static class W35LocalVisionWicChecks
             && !localVisionCs.Contains("BitmapDecoder.CreateAsync", StringComparison.Ordinal)
             && !localVisionCs.Contains("DetachPixelData", StringComparison.Ordinal)
             && localVisionCs.Contains("VisualVibeScanner.ScanWithWicAsync", StringComparison.Ordinal)
-            && localVisionCs.Contains("WicVisualFrameDecoder.RunBoundedPipelineAsync", StringComparison.Ordinal),
+            && localVisionCs.Contains("VisualObjectScanner.ScanWithWicAsync", StringComparison.Ordinal)
+            && (localVisionCs.Contains("WicVisualFrameDecoder.RunBoundedPipelineAsync", StringComparison.Ordinal)
+                || localVisionCs.Contains("WicVisualFrameDecoder.RunBoundedFullFramePipelineAsync", StringComparison.Ordinal)),
             "W35 Static Guard: MainViewModel.LocalVision removes WinRT BitmapDecoder/DetachPixelData LOH path and wires native WIC pipelines");
 
         check(vibeScannerCs.Contains("ScanWithWicAsync", StringComparison.Ordinal)

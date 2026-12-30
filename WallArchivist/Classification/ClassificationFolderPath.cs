@@ -23,7 +23,8 @@ internal sealed class ClassificationFolderPath
         FacetKind.ColorTone,
         FacetKind.Brightness,
         FacetKind.Complexity,
-        FacetKind.StyleScale
+        FacetKind.StyleScale,
+        FacetKind.ObjectElement
     ];
 
     internal static bool IsActiveFacetKind(FacetKind kind) => Enum.IsDefined(kind) && kind != FacetKind.Mood;

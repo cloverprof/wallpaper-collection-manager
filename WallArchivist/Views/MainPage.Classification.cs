@@ -65,6 +65,7 @@ public sealed partial class MainPage
         FacetKind.Complexity => UiText.Get("画面繁简"),
         FacetKind.StyleScale => UiText.Get("画风"),
         FacetKind.Rating => UiText.Get("分级"),
+        FacetKind.ObjectElement => UiText.Get("物体/元素"),
         _ => kind.ToString()
     };
 

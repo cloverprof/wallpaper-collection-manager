@@ -45,6 +45,7 @@ public partial class MainViewModel
         ResetWallpaperSetsStore();
         _themeOverrideStore.Reload();
         _visualStyleIndex.Reload();
+        _visualObjectIndex.Reload();
         ThemeService.Active.PresetStore.Reload();
         WorkshopFilterPresetsStore.NotifyExternalFileChanged(
             System.IO.Path.Combine(LocalDataPaths.ProfileDirectory, WorkshopFilterPresetsStore.FileName));

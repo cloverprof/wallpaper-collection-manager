@@ -21,7 +21,8 @@ internal enum SearchField
     ColorTone,
     Brightness,
     Complexity,
-    StyleScale
+    StyleScale,
+    ObjectElement
 }
 
 internal enum SizeCompareOp
@@ -75,7 +76,8 @@ internal readonly record struct WallpaperSearchContext(
     long DiskBytes,
     bool HasThemeCache = false,
     bool HasThemeOverride = false,
-    VisualStyleEntry? VisualStyle = null);
+    VisualStyleEntry? VisualStyle = null,
+    VisualObjectEntry? VisualObject = null);
 
 internal sealed class WallpaperSearchQuery
 {
@@ -95,6 +97,7 @@ internal sealed class WallpaperSearchQuery
     public bool IsEmpty => Clauses.Count == 0;
     public bool NeedsThemeState { get; }
     public bool UsesVisualStyle { get; }
+    public bool UsesVisualObject { get; }
     public bool UsesPreferences { get; }
     public bool UsesManualOverride { get; }
     public bool UsesApproved { get; }
@@ -121,6 +124,11 @@ internal sealed class WallpaperSearchQuery
                 or SearchField.StyleScale)
             {
                 UsesVisualStyle = true;
+                continue;
+            }
+            if (field == SearchField.ObjectElement)
+            {
+                UsesVisualObject = true;
                 continue;
             }
             if (field != SearchField.State) continue;
@@ -278,10 +286,13 @@ internal sealed class WallpaperSearchQuery
                     || clause.Contains(wp.ProjectAuthor);
             case SearchField.Scenery:
                 return MatchFacet(index, path, FacetKind.Scenery, clause);
+            case SearchField.ObjectElement:
+                return MatchObjectFacet(ctx, clause);
             case SearchField.Tag:
                 return MatchFacet(index, path, FacetKind.WorkshopTag, clause)
                     || MatchFacet(index, path, FacetKind.Custom, clause)
                     || MatchFacet(index, path, FacetKind.Scenery, clause)
+                    || MatchFacet(index, path, FacetKind.ObjectElement, clause)
                     || MatchFacet(index, path, FacetKind.Work, clause)
                     || MatchFacet(index, path, FacetKind.Character, clause);
             case SearchField.Group:
@@ -327,6 +338,14 @@ internal sealed class WallpaperSearchQuery
         if (ctx.VisualStyle is { } style && style.MatchesFacet(kind, clause.RawValue, clause.NormalizedValue))
             return true;
         return MatchFacet(ctx.Index, ctx.Wallpaper.ProjectJsonPath, kind, clause);
+    }
+
+    private static bool MatchObjectFacet(in WallpaperSearchContext ctx, SearchClause clause)
+    {
+        // When ClassificationIndex is present, rely on it so manual overrides (additions & removals) are respected.
+        if (ctx.Index is not null && ctx.Wallpaper.ProjectJsonPath is not null)
+            return MatchFacet(ctx.Index, ctx.Wallpaper.ProjectJsonPath, FacetKind.ObjectElement, clause);
+        return ctx.VisualObject is { } obj && obj.MatchesQuery(clause.RawValue, clause.NormalizedValue);
     }
 
     private static bool MatchFacet(ClassificationIndex? index, string? path, FacetKind kind, SearchClause clause)
@@ -464,6 +483,7 @@ internal sealed class WallpaperSearchQuery
             "char" or "character" or "角色" => SearchField.Character,
             "author" or "creator" or "作者" => SearchField.Author,
             "scenery" or "景色" => SearchField.Scenery,
+            "obj" or "object" or "objects" or "element" or "elements" or "物体" or "元素" or "物体元素" => SearchField.ObjectElement,
             "tag" or "标签" => SearchField.Tag,
             "group" or "分组" => SearchField.Group,
             "id" or "wid" or "工坊" => SearchField.WorkshopId,

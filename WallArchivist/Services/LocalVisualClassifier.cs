@@ -43,6 +43,18 @@ internal sealed record LocalVisualConfidenceConfig(
     int MaxTagsPerWallpaper = 2)
 {
     internal static readonly LocalVisualConfidenceConfig Default = new();
+
+    /// <summary>
+    /// Calibrated 5-crop confidence gate for v2 31-category Scenery bank (higher cosine ceiling for max5 pooling).
+    /// </summary>
+    internal static readonly LocalVisualConfidenceConfig FiveCropDefault = new(
+        MinPrimaryCosine: 0.365f,
+        MinPrimaryProbability: 0.14f,
+        MinSecondaryCosine: 0.375f,
+        MinSecondaryProbability: 0.12f,
+        MaxSecondaryCosineGap: 0.035f,
+        AnchorMargin: 0.0f,
+        MaxTagsPerWallpaper: 2);
 }
 
 /// <summary>
@@ -110,6 +122,152 @@ internal sealed class LocalVisualClassifier : IDisposable
     }
 
     /// <summary>
+    /// Classifies a decoded BGRA8 image using 5-crop (center + 4x62% corners) with per-label pooling
+    /// (max5 for spatial scenery categories; center/mean5 for holistic atmospheric scenes like night/clouds/city-skyline).
+    /// </summary>
+    internal LocalVisualClassificationResult ClassifyBgraFiveCrop(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        LocalVisualConfidenceConfig? config = null)
+    {
+        if (width < 16 || height < 16 || bgra.Length < width * height * 4)
+            return new([], null, 0f, false);
+
+        var bank = _bank.Get();
+        if (bank is null || !_session.ModelExists)
+            return new([], null, 0f, false);
+
+        float[] embBuf = ArrayPool<float>.Shared.Rent(5 * EmbeddingDim);
+        try
+        {
+            if (!TryComputeFiveCropEmbeddings(bgra, width, height, embBuf.AsSpan(0, 5 * EmbeddingDim)))
+                return new([], null, 0f, false);
+
+            return ScoreFiveCropEmbeddings(embBuf.AsSpan(0, 5 * EmbeddingDim), bank, config ?? LocalVisualConfidenceConfig.FiveCropDefault);
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(embBuf);
+        }
+    }
+
+    internal static VisualCropPoolingMode SceneryPoolingMode(string sceneryId) => sceneryId switch
+    {
+        "night" or "clouds" or "city-skyline" => VisualCropPoolingMode.Center,
+        _ => VisualCropPoolingMode.Max5
+    };
+
+    internal LocalVisualClassificationResult ScoreFiveCropEmbeddings(
+        ReadOnlySpan<float> flatFiveCropEmbeddings,
+        LocalVisualConfidenceConfig? config = null)
+    {
+        var bank = _bank.Get();
+        if (bank is null || flatFiveCropEmbeddings.Length < 5 * EmbeddingDim)
+            return new([], null, 0f, false);
+        return ScoreFiveCropEmbeddings(flatFiveCropEmbeddings, bank, config ?? LocalVisualConfidenceConfig.FiveCropDefault);
+    }
+
+    internal static LocalVisualClassificationResult ScoreFiveCropAgainstVectors(
+        ReadOnlySpan<float> flatFiveCropEmbeddings,
+        IReadOnlyList<(string Id, float[] Vector)> sceneryVectors,
+        IReadOnlyList<(string Id, float[] Vector)> anchorVectors,
+        float temperature = 22f,
+        LocalVisualConfidenceConfig? config = null)
+    {
+        var bank = new ClipEmbeddingBank(
+            temperature,
+            sceneryVectors is (string, float[])[] sArr ? sArr : sceneryVectors.ToArray(),
+            anchorVectors is (string, float[])[] aArr ? aArr : anchorVectors.ToArray());
+        return ScoreFiveCropEmbeddings(flatFiveCropEmbeddings, bank, config ?? LocalVisualConfidenceConfig.FiveCropDefault);
+    }
+
+    private static LocalVisualClassificationResult ScoreFiveCropEmbeddings(
+        ReadOnlySpan<float> flatFiveEmbeddings,
+        ClipEmbeddingBank bank,
+        LocalVisualConfidenceConfig cfg)
+    {
+        int sceneryCount = bank.Labels.Length;
+        int anchorCount = bank.Anchors.Length;
+        if (sceneryCount == 0 || flatFiveEmbeddings.Length < 5 * EmbeddingDim)
+            return new([], null, 0f, false);
+
+        Span<float> sceneryCos = stackalloc float[sceneryCount];
+        Span<float> anchorCos = anchorCount > 0 ? stackalloc float[anchorCount] : default;
+        Span<float> cropScores = stackalloc float[5];
+
+        float maxLogit = float.NegativeInfinity;
+        for (int i = 0; i < sceneryCount; i++)
+        {
+            var vec = bank.Labels[i].Vector;
+            for (int c = 0; c < 5; c++)
+                cropScores[c] = Dot(flatFiveEmbeddings.Slice(c * EmbeddingDim, EmbeddingDim), vec);
+            float pooled = LocalObjectClassifier.PoolCrops(cropScores, SceneryPoolingMode(bank.Labels[i].Id));
+            sceneryCos[i] = pooled;
+            float logit = pooled * bank.Temperature;
+            if (logit > maxLogit) maxLogit = logit;
+        }
+
+        float bestAnchor = float.NegativeInfinity;
+        for (int i = 0; i < anchorCount; i++)
+        {
+            var vec = bank.Anchors[i].Vector;
+            for (int c = 0; c < 5; c++)
+                cropScores[c] = Dot(flatFiveEmbeddings.Slice(c * EmbeddingDim, EmbeddingDim), vec);
+            // Pool suppression anchors with Max5 so a portrait or abstract crop can suppress spurious max5 scenery peaks.
+            float pooled = LocalObjectClassifier.PoolCrops(cropScores, VisualCropPoolingMode.Max5);
+            anchorCos[i] = pooled;
+            if (pooled > bestAnchor) bestAnchor = pooled;
+            float logit = pooled * bank.Temperature;
+            if (logit > maxLogit) maxLogit = logit;
+        }
+        if (anchorCount == 0) bestAnchor = -1f;
+
+        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg);
+    }
+
+    /// <summary>
+    /// Computes 5 normalized 512-dim TinyCLIP image embeddings in-place into <paramref name="flatFiveEmbeddings"/>:
+    /// [0]=center square crop, [1..4]=four 62% short-side corner crops (TL, TR, BL, BR).
+    /// Uses ArrayPool transient tensors with zero retained allocations.
+    /// </summary>
+    internal bool TryComputeFiveCropEmbeddings(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        Span<float> flatFiveEmbeddings)
+    {
+        if (width < 16 || height < 16 || bgra.Length < width * height * 4 || flatFiveEmbeddings.Length < 5 * EmbeddingDim)
+            return false;
+
+        int side = Math.Min(width, height);
+        float cx = (width - side) * 0.5f / width;
+        float cy = (height - side) * 0.5f / height;
+        float cw = (float)side / width;
+        float ch = (float)side / height;
+
+        float qPx = MathF.Min(side, MathF.Max(32f, MathF.Round(side * 0.62f)));
+        float qw = qPx / width;
+        float qh = qPx / height;
+
+        ReadOnlySpan<CoverRegionRect> regions =
+        [
+            new(cx, cy, cw, ch),
+            new(0f, 0f, qw, qh),
+            new(1f - qw, 0f, qw, qh),
+            new(0f, 1f - qh, qw, qh),
+            new(1f - qw, 1f - qh, qw, qh)
+        ];
+
+        for (int i = 0; i < 5; i++)
+        {
+            if (!TryComputeRegionEmbedding(bgra, width, height, regions[i], flatFiveEmbeddings.Slice(i * EmbeddingDim, EmbeddingDim)))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Pure deterministic scoring helper (used both at runtime and in unit tests).
     /// </summary>
     internal LocalVisualClassificationResult ScoreEmbedding(
@@ -168,6 +326,20 @@ internal sealed class LocalVisualClassifier : IDisposable
             if (logit > maxLogit) maxLogit = logit;
         }
         if (anchorCount == 0) bestAnchor = -1f;
+
+        return SelectSceneryCandidates(sceneryCos, anchorCos, bank, bestAnchor, maxLogit, cfg);
+    }
+
+    private static LocalVisualClassificationResult SelectSceneryCandidates(
+        ReadOnlySpan<float> sceneryCos,
+        ReadOnlySpan<float> anchorCos,
+        ClipEmbeddingBank bank,
+        float bestAnchor,
+        float maxLogit,
+        LocalVisualConfidenceConfig cfg)
+    {
+        int sceneryCount = sceneryCos.Length;
+        int anchorCount = anchorCos.Length;
 
         float sumExp = 0f;
         Span<float> sceneryExp = stackalloc float[sceneryCount];

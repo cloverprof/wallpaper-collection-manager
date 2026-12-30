@@ -14,7 +14,8 @@ internal static class LocalVisionChecks
         ("anime_face_v1.4_n.onnx", "fd860b650a4377046842c3cd80d01b0b408bdfbdb4acee5759630f82c6ef04a9"),
         ("yunet_2023mar.onnx", "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
         ("tinyclip_vit8m_uint8.onnx", "10921310ddef06557ec1598d1260470a0a4db53f70ffe0deb60b946dcad6d27a"),
-        ("visual-scenery-bank.json", "d040231c8387a2fab72ea0fd4c3ce7b50772d2203b9eaa57126389964fde3f7d")
+        ("visual-scenery-bank.json", "5296a788a80fdf41728b99054fb98df5f1c0508d580b4b8a024561d9fe5520db"),
+        ("visual-object-bank.json", "22049351110d8a5cebc668e33754f29b05ebba28587d74a8e1f77dcc11155ff6")
     ];
 
     internal static void Run(Action<bool, string> check)

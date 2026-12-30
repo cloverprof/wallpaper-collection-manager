@@ -1,0 +1,164 @@
+{
+  "format": "wallarchivist-community-submission-v1",
+  "createdAt": "2026-12-29T15:50:00Z",
+  "contributor": "wallarchivist-h4-taxonomy",
+  "note": "H4 Scenery taxonomy expansion (+10 deduplicated scenery categories: rooftop, city-skyline, racetrack, convenience-store, station-train, campus-classroom, bedroom-room, shrine-temple, street-alley, desert-ruins)",
+  "rules": {
+    "version": 1,
+    "scenery": [
+      {
+        "id": "rooftop",
+        "name": "楼顶/天台",
+        "aliases": [
+          "天台",
+          "楼顶",
+          "屋顶",
+          "学校天台",
+          "Rooftop",
+          "School Rooftop",
+          "屋上"
+        ]
+      },
+      {
+        "id": "city-skyline",
+        "name": "城市天际线",
+        "aliases": [
+          "天际线",
+          "都市天际线",
+          "City Skyline",
+          "Skyline",
+          "摩天楼群",
+          "スカイライン"
+        ]
+      },
+      {
+        "id": "racetrack",
+        "name": "赛车场/赛道",
+        "aliases": [
+          "赛道",
+          "赛车场",
+          "赛车道",
+          "飙车赛道",
+          "Racetrack",
+          "Race Track",
+          "Circuit",
+          "Touge",
+          "サーキット"
+        ]
+      },
+      {
+        "id": "convenience-store",
+        "name": "便利店/街角小店",
+        "aliases": [
+          "便利店",
+          "街角小店",
+          "罗森",
+          "全家",
+          "Convenience Store",
+          "Konbini",
+          "コンビニ"
+        ]
+      },
+      {
+        "id": "station-train",
+        "name": "车站/列车",
+        "aliases": [
+          "车站",
+          "列车",
+          "电车",
+          "地铁",
+          "铁道",
+          "踏切",
+          "月台",
+          "站台",
+          "Train Station",
+          "Subway",
+          "Railway",
+          "駅",
+          "電車"
+        ]
+      },
+      {
+        "id": "campus-classroom",
+        "name": "校园/教室",
+        "aliases": [
+          "校园",
+          "教室",
+          "学校",
+          "课室",
+          "教学楼",
+          "走廊",
+          "Classroom",
+          "School",
+          "Campus",
+          "教室の窓"
+        ]
+      },
+      {
+        "id": "bedroom-room",
+        "name": "房间/卧室",
+        "aliases": [
+          "卧室",
+          "房间",
+          "书房",
+          "电脑桌",
+          "闺房",
+          "Bedroom",
+          "Cozy Room",
+          "Study Room",
+          "部屋"
+        ]
+      },
+      {
+        "id": "shrine-temple",
+        "name": "神社/寺庙",
+        "aliases": [
+          "神社",
+          "寺庙",
+          "鸟居",
+          "古寺",
+          "寺院",
+          "Shrine",
+          "Temple",
+          "Torii",
+          "神社仏閣",
+          "鳥居"
+        ]
+      },
+      {
+        "id": "street-alley",
+        "name": "街道/巷弄",
+        "aliases": [
+          "街道",
+          "巷弄",
+          "小巷",
+          "胡同",
+          "商店街",
+          "斑马线",
+          "Street",
+          "Alley",
+          "Alleyway",
+          "Crosswalk",
+          "路地裏"
+        ]
+      },
+      {
+        "id": "desert-ruins",
+        "name": "荒漠/废墟",
+        "aliases": [
+          "荒漠",
+          "废墟",
+          "沙漠",
+          "遗迹",
+          "荒原",
+          "末日废墟",
+          "Desert",
+          "Ruins",
+          "Wasteland",
+          "Canyon",
+          "廃墟"
+        ]
+      }
+    ]
+  }
+}

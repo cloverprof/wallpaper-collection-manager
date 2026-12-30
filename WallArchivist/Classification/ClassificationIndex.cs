@@ -7,7 +7,8 @@ public enum FacetKind
     /// <summary>Legacy deprecated dimension kept solely so StyleScale stays at numeric value 13 and old JSON deserializes cleanly.</summary>
     Mood,
     StyleScale,
-    Rating
+    Rating,
+    ObjectElement
 }
 public readonly record struct FacetKey(FacetKind Kind, string Id);
 public sealed record ClassificationTag(FacetKey Key, string Name, string Evidence,
@@ -171,12 +172,13 @@ public sealed class ClassificationIndex
     }
 
     public ClassificationIndex(IEnumerable<ClassificationInput> inputs, ClassificationRules rules)
-        : this(inputs, rules, visualStyles: null) { }
+        : this(inputs, rules, visualStyles: null, visualObjects: null) { }
 
     internal ClassificationIndex(
         IEnumerable<ClassificationInput> inputs,
         ClassificationRules rules,
-        IReadOnlyDictionary<string, Services.VisualStyleEntry>? visualStyles)
+        IReadOnlyDictionary<string, Services.VisualStyleEntry>? visualStyles,
+        IReadOnlyDictionary<string, Services.VisualObjectEntry>? visualObjects = null)
     {
         var works = (rules.Works ?? []).Select(work => (
             Rule: work,
@@ -211,6 +213,11 @@ public sealed class ClassificationIndex
         foreach (var scene in scenery)
         {
             _namedTags.TryAdd(scene.Key, new(scene.Key, scene.Rule.Name, "", scene.Match.Terms));
+        }
+        foreach (var obj in Services.ObjectElementTaxonomy.Objects)
+        {
+            var objKey = new FacetKey(FacetKind.ObjectElement, obj.Id);
+            _namedTags.TryAdd(objKey, new(objKey, Services.UiText.Get(obj.Name), "", obj.SearchAliases));
         }
 
         // Intern identical ClassificationTag instances across wallpapers (e.g. shared Type, WorkshopTag,
@@ -362,6 +369,13 @@ public sealed class ClassificationIndex
                 AddVisualStyleTags(visual, Add);
             }
 
+            if (visualObjects is { Count: > 0 }
+                && Services.VisualStyleIndex.KeyOf(input.WorkshopId, input.Key) is { } objKey
+                && visualObjects.TryGetValue(objKey, out var visualObj))
+            {
+                AddVisualObjectTags(visualObj, Add);
+            }
+
             var tagArray = tagBuf.ToArray();
             _entries[input.Key] = new Entry(input.Title, input.Alias, title, alias, tagArray, BuildTagBundle(tagArray));
         }
@@ -497,6 +511,36 @@ public sealed class ClassificationIndex
                 merged[idx++] = visualTags[i];
             return merged;
         }
+    }
+
+    internal void UpdateVisualObjectTags(string key, Services.VisualObjectEntry? visualObj, WallpaperTagOverrides? edits = null)
+    {
+        if (!_entries.TryGetValue(key, out var entry)) return;
+        var replacements = new List<ClassificationTag>(5);
+        if (visualObj is not null)
+        {
+            AddVisualObjectTags(visualObj, (kind, id, name, evidence, aliases, nameInWork) =>
+            {
+                var facetKey = new FacetKey(kind, id);
+                var tag = new ClassificationTag(facetKey, name, evidence, aliases, nameInWork);
+                replacements.Add(tag);
+                _namedTags[facetKey] = tag;
+            });
+        }
+
+        int nonObjCount = 0;
+        var auto = entry.AutomaticTags;
+        for (int i = 0; i < auto.Length; i++)
+            if (auto[i].Key.Kind != FacetKind.ObjectElement) nonObjCount++;
+        var mergedAuto = new ClassificationTag[nonObjCount + replacements.Count];
+        int idx = 0;
+        for (int i = 0; i < auto.Length; i++)
+            if (auto[i].Key.Kind != FacetKind.ObjectElement) mergedAuto[idx++] = auto[i];
+        for (int i = 0; i < replacements.Count; i++)
+            mergedAuto[idx++] = replacements[i];
+
+        entry.AutomaticTags = mergedAuto;
+        entry.ActiveTags = BuildTagBundle(WithOverrides(mergedAuto, edits));
     }
 
     internal IEnumerable<ClassificationTag> EditableTags() => _entries.Values.SelectMany(entry => entry.Tags)
@@ -833,6 +877,18 @@ public sealed class ClassificationIndex
             foreach (string id in visual.StyleScales)
                 if (Services.VisualStyleTaxonomy.TryGet(FacetKind.StyleScale, id, out var def))
                     add(FacetKind.StyleScale, def.Id, Services.UiText.Get(def.Name), semanticEvidence, def.SearchAliases, null);
+        }
+    }
+
+    private static void AddVisualObjectTags(
+        Services.VisualObjectEntry visualObj,
+        Action<FacetKind, string, string, string, string[]?, string?> add)
+    {
+        const string objectEvidence = "本地视觉物体识别";
+        for (int i = 0; i < visualObj.ObjectIds.Length; i++)
+        {
+            if (Services.ObjectElementTaxonomy.TryGet(visualObj.ObjectIds[i], out var def))
+                add(FacetKind.ObjectElement, def.Id, Services.UiText.Get(def.Name), objectEvidence, def.SearchAliases, null);
         }
     }
 
