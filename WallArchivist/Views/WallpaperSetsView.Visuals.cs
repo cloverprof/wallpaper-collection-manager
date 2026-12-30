@@ -13,54 +13,65 @@ namespace WallArchivist.Views;
 
 internal static class ReviewSetVisuals
 {
-    private static readonly SolidColorBrush s_cardFallback = new();
-    private static readonly SolidColorBrush s_metaFallback = new();
-    private static readonly SolidColorBrush s_coverBadgeBgFallback = new(Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18));
-    private static readonly SolidColorBrush s_coverBadgeFgFallback = new(Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC));
-    private static readonly SolidColorBrush s_hoverBorderFallback = new();
+    internal static readonly Color DefaultCoverBadgeBackgroundColor = Color.FromArgb(0xB3, 0x0A, 0x0F, 0x18);
+    internal static readonly Color DefaultCoverBadgeForegroundColor = Color.FromArgb(0xFF, 0xF2, 0xF6, 0xFC);
     private static readonly ConditionalWeakTable<Image, CancellationTokenSource> s_imageLoads = new();
-
-    internal static void SyncThemeBrushes()
-    {
-        var palette = CapturePalette();
-        SetBrushColor(s_cardFallback, palette.Card);
-        SetBrushColor(
-            s_metaFallback,
-            palette.IsLight ? CardLayoutSpec.FooterDarkInkMeta : CardLayoutSpec.FooterLightInkMeta);
-        SetBrushColor(
-            s_hoverBorderFallback,
-            palette.IsLight ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
-    }
 
     internal static SecondaryGlassSurfacePalette CapturePalette()
     {
-        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active);
+        var theme = ThemeService.Active;
+        bool highContrast = theme.IsHighContrast;
+        var signature = WindowMaterialHelper.CaptureSecondaryThemeSignature(theme);
+        if (highContrast || theme.Glass.Attached)
+        {
+            signature = signature with
+            {
+                Material = signature.Material with
+                {
+                    Translucent = !highContrast && theme.Translucent,
+                    LiveGlassAttached = !highContrast && theme.Glass.Attached
+                }
+            };
+        }
         return WindowMaterialHelper.ComputeSurfacePalette(signature);
     }
 
-    internal static SolidColorBrush ResolveCardBrush()
-    {
-        SyncThemeBrushes();
-        return s_cardFallback;
-    }
+    internal static Color ResolveCardColor(SecondaryGlassSurfacePalette palette, bool highContrast) =>
+        highContrast ? ThemeService.Brush("BackgroundBrush").Color : ToWinUiColor(palette.Card);
 
-    internal static SolidColorBrush ResolveSecondaryMetaBrush()
-    {
-        SyncThemeBrushes();
-        return s_metaFallback;
-    }
+    internal static Color ResolveSecondaryMetaColor(SecondaryGlassSurfacePalette palette, bool highContrast) =>
+        highContrast
+            ? ThemeService.Brush("TextSecondaryBrush").Color
+            : ToWinUiColor(palette.IsLight ? CardLayoutSpec.FooterDarkInkMeta : CardLayoutSpec.FooterLightInkMeta);
+
+    internal static Color ResolveCoverBadgeBackgroundColor(bool highContrast) =>
+        highContrast ? ThemeService.Brush("BackgroundBrush").Color : DefaultCoverBadgeBackgroundColor;
+
+    internal static Color ResolveCoverBadgeForegroundColor(bool highContrast) =>
+        highContrast ? ThemeService.Brush("TextPrimaryBrush").Color : DefaultCoverBadgeForegroundColor;
+
+    internal static Color ResolveHoverBorderColor(SecondaryGlassSurfacePalette palette, bool highContrast) =>
+        highContrast
+            ? ThemeService.Brush("TextPrimaryBrush").Color
+            : ToWinUiColor(palette.IsLight ? CardLayoutSpec.HoverBorderLight : CardLayoutSpec.HoverBorderDark);
+
+    internal static SolidColorBrush ResolveCardBrush() =>
+        new(ResolveCardColor(CapturePalette(), ThemeService.Active.IsHighContrast));
+
+    internal static SolidColorBrush ResolveSecondaryMetaBrush() =>
+        new(ResolveSecondaryMetaColor(CapturePalette(), ThemeService.Active.IsHighContrast));
 
     internal static Brush ResolveCoverBadgeBackgroundBrush() =>
-        TryResourceBrush("CoverBadgeBackground") ?? s_coverBadgeBgFallback;
+        TryResourceBrush("CoverBadgeBackground")
+        ?? new SolidColorBrush(ResolveCoverBadgeBackgroundColor(ThemeService.Active.IsHighContrast));
 
     internal static Brush ResolveCoverBadgeForegroundBrush() =>
-        TryResourceBrush("CoverBadgeForeground") ?? s_coverBadgeFgFallback;
+        TryResourceBrush("CoverBadgeForeground")
+        ?? new SolidColorBrush(ResolveCoverBadgeForegroundColor(ThemeService.Active.IsHighContrast));
 
-    internal static Brush ResolveHoverBorderBrush()
-    {
-        SyncThemeBrushes();
-        return TryResourceBrush("HoverHairlineBrush") ?? s_hoverBorderFallback;
-    }
+    internal static Brush ResolveHoverBorderBrush() =>
+        TryResourceBrush("HoverHairlineBrush")
+        ?? new SolidColorBrush(ResolveHoverBorderColor(CapturePalette(), ThemeService.Active.IsHighContrast));
 
     internal static CornerRadius ResolveCardCornerRadius() =>
         TryResource("CardCornerRadius") is CornerRadius cr ? cr : new CornerRadius(10);
@@ -313,6 +324,11 @@ internal static class ReviewSetVisuals
 
 public sealed partial class WallpaperSetsView
 {
+    private readonly SolidColorBrush _setCardBrush = new();
+    private readonly SolidColorBrush _setSecondaryMetaBrush = new();
+    private readonly SolidColorBrush _setCoverBadgeBgBrush = new();
+    private readonly SolidColorBrush _setCoverBadgeFgBrush = new();
+    private readonly SolidColorBrush _setHoverBorderBrush = new();
     private readonly SolidColorBrush _setControlBgBrush = new();
     private readonly SolidColorBrush _setControlBorderBrush = new();
     private readonly SolidColorBrush _setControlHoverBgBrush = new();
@@ -348,17 +364,20 @@ public sealed partial class WallpaperSetsView
 
     private void ApplyEmptyCardTheme()
     {
-        DirectoryEmptyCard.Background = ReviewSetVisuals.ResolveCardBrush();
+        if (_isDisposed || App.Current.IsExiting) return;
+        DirectoryEmptyCard.Background = _setCardBrush;
         DirectoryEmptyCard.CornerRadius = ReviewSetVisuals.ResolveCardCornerRadius();
-        DirectoryEmptyIcon.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+        DirectoryEmptyIcon.Foreground = _setSecondaryMetaBrush;
         ApplySetsChromeTheme();
     }
 
     private void ApplySetsChromeTheme()
     {
+        if (_isDisposed || App.Current.IsExiting) return;
         var theme = ThemeService.Active;
         bool light = theme.Mode == ElementTheme.Light;
         bool highContrast = theme.IsHighContrast;
+        var palette = ReviewSetVisuals.CapturePalette();
         var text = ThemeService.Brush("TextPrimaryBrush").Color;
         var meta = ThemeService.Brush("TextSecondaryBrush").Color;
         var surface = ThemeService.Brush("SurfaceBrush").Color;
@@ -405,15 +424,20 @@ public sealed partial class WallpaperSetsView
             hover = Color.FromArgb(255, Lift(surface.R), Lift(surface.G), Lift(surface.B));
         }
 
-        SetBrushColor(_setControlBgBrush, input);
-        SetBrushColor(_setControlBorderBrush, border);
-        SetBrushColor(_setControlHoverBgBrush, hover);
-        SetBrushColor(_setControlHoverBorderBrush, hoverBorder);
-        SetBrushColor(_setControlPressedBgBrush, pressed);
-        SetBrushColor(_setToolbarBtnBgBrush, toolbar);
-        SetBrushColor(_setToolbarBtnBorderBrush, toolbarBorder);
-        SetBrushColor(_setControlFgBrush, text);
-        SetBrushColor(_setPlaceholderFgBrush, meta);
+        WindowMaterialHelper.SetBrushColor(_setCardBrush, ReviewSetVisuals.ResolveCardColor(palette, highContrast));
+        WindowMaterialHelper.SetBrushColor(_setSecondaryMetaBrush, ReviewSetVisuals.ResolveSecondaryMetaColor(palette, highContrast));
+        WindowMaterialHelper.SetBrushColor(_setCoverBadgeBgBrush, ReviewSetVisuals.ResolveCoverBadgeBackgroundColor(highContrast));
+        WindowMaterialHelper.SetBrushColor(_setCoverBadgeFgBrush, ReviewSetVisuals.ResolveCoverBadgeForegroundColor(highContrast));
+        WindowMaterialHelper.SetBrushColor(_setHoverBorderBrush, ReviewSetVisuals.ResolveHoverBorderColor(palette, highContrast));
+        WindowMaterialHelper.SetBrushColor(_setControlBgBrush, input);
+        WindowMaterialHelper.SetBrushColor(_setControlBorderBrush, border);
+        WindowMaterialHelper.SetBrushColor(_setControlHoverBgBrush, hover);
+        WindowMaterialHelper.SetBrushColor(_setControlHoverBorderBrush, hoverBorder);
+        WindowMaterialHelper.SetBrushColor(_setControlPressedBgBrush, pressed);
+        WindowMaterialHelper.SetBrushColor(_setToolbarBtnBgBrush, toolbar);
+        WindowMaterialHelper.SetBrushColor(_setToolbarBtnBorderBrush, toolbarBorder);
+        WindowMaterialHelper.SetBrushColor(_setControlFgBrush, text);
+        WindowMaterialHelper.SetBrushColor(_setPlaceholderFgBrush, meta);
 
         if (!_setChromeWired)
         {
@@ -439,7 +463,6 @@ public sealed partial class WallpaperSetsView
         if (_focusedSearchBorder is not null)
             _focusedSearchBorder.BorderBrush = ThemeService.Brush("PrimaryBrush");
 
-        var palette = ReviewSetVisuals.CapturePalette();
         DirectoryEmptyCard.BorderBrush = WindowMaterialHelper.UpdateGlassRimBrush(
             ref _setsGlassRimBrush,
             palette.IsTranslucent,
@@ -449,7 +472,7 @@ public sealed partial class WallpaperSetsView
             ref _setsTopScrimBrush,
             palette);
         var readability = WindowMaterialHelper.ComputeSecondaryReadability(theme, palette);
-        if (SetsRootGrid.XamlRoot is not null)
+        if (!_isUnloaded && SetsRootGrid.XamlRoot is not null)
         {
             WindowMaterialHelper.ApplyReadabilityTextShadows(
                 ref _setsTextShadowHelper,
@@ -529,7 +552,7 @@ public sealed partial class WallpaperSetsView
     private void SetDetail_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is TextBlock detail)
-            detail.Foreground = ReviewSetVisuals.ResolveSecondaryMetaBrush();
+            detail.Foreground = _setSecondaryMetaBrush;
     }
 
     private void Thumbnail_Loaded(object sender, RoutedEventArgs e) => RefreshThumbnail((Image)sender);

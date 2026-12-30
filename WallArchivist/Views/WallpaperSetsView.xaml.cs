@@ -111,7 +111,6 @@ public sealed partial class WallpaperSetsView : UserControl
         RatingLabels.ModeChanged += OnRatingModeChanged;
         RefreshSetRatingControls();
         ApplyEmptyCardTheme();
-        ApplySetsChromeTheme();
         EnsureScrollViewersAttached();
         EnsureTourInitialized();
         if (_tourHintRequested && Visibility == Visibility.Visible)
@@ -1169,7 +1168,7 @@ public sealed partial class WallpaperSetsView : UserControl
             ? UiText.Format($"将删除智能集「{folder.Name}」，不会影响壁纸文件。")
             : UiText.Format($"将删除「{folder.Name}」及其中的子文件夹和壁纸引用。");
         var dialog = SetDialog(title,
-            new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+            new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, LineHeight = 21, IsTextSelectionEnabled = true },
             UiText.Get("删除"), ContentDialogButton.Close);
         if (await TryShowSetDialogAsync(dialog) == ContentDialogResult.Primary)
         {
@@ -1196,7 +1195,7 @@ public sealed partial class WallpaperSetsView : UserControl
     {
         if (_busy || !_loaded || XamlRoot is null) return null;
         var input = new TextBox { Header = UiText.Get("名称"), Text = folder?.Name ?? "", MaxLength = SmartSetQuery.MaxNameLength };
-        var error = new TextBlock { Text = UiText.Get("这一层已有同名项目。"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+        var error = new TextBlock { Text = UiText.Get("这一层已有同名项目。"), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
         var content = new StackPanel { Spacing = 6, Children = { input, error } };
         var dialog = SetDialog(title, content, folder is null ? UiText.Get("创建") : UiText.Get("保存"));
         void Validate()
