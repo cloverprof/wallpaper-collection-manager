@@ -701,6 +701,7 @@ WallArchivist.ClassificationChecks.H7WorkshopHangAndLiveBugChecks.Run(Check);
 WallArchivist.ClassificationChecks.H7DialogsGlassChecks.Run(Check);
 WallArchivist.ClassificationChecks.H7SetsViewChecks.Run(Check);
 WallArchivist.ClassificationChecks.H7SecondaryTypographyChecks.Run(Check);
+WallArchivist.ClassificationChecks.H8StudioSplitChecks.Run(Check);
 Console.WriteLine("Classification checks passed.");
 
 static void CheckNativePlaylists(DirectoryInfo tempProfile)
