@@ -205,6 +205,25 @@ internal static class VisualObjectScanner
         }
 
         sw.Stop();
+        // Count unique covered items (local VisualObjectIndex union candidate gold-pack entries)
+        // without adding read-only CommunityObjectPack entries into VisualObjectIndex.
+        int indexedTotal = index.Count;
+        if (communityObjects is { Count: > 0 })
+        {
+            var localSnapshot = index.Snapshot();
+            HashSet<string>? seenCommunity = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                string key = candidates[i].IdentityKey;
+                if (string.IsNullOrWhiteSpace(key)
+                    || localSnapshot.ContainsKey(key)
+                    || !communityObjects.Contains(key))
+                    continue;
+                seenCommunity ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (seenCommunity.Add(key))
+                    indexedTotal++;
+            }
+        }
         progress?.Report(new VisualObjectScanProgress(completed, candidates.Count, scanned, skippedUpToDate, matchedItems));
         return new VisualObjectScanReport(
             candidates.Count,
@@ -212,7 +231,7 @@ internal static class VisualObjectScanner
             skippedUpToDate,
             skippedUnreadable,
             matchedItems,
-            index.Count,
+            indexedTotal,
             sw.ElapsedMilliseconds,
             canceled);
     }

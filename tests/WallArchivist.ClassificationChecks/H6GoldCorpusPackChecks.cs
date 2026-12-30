@@ -27,6 +27,7 @@ internal static class H6GoldCorpusPackChecks
     {
         CheckPrivacyAndHygiene(check);
         CheckV1SchemaCompatibilityAndAssetParity(check);
+        CheckBuildInstallerPackagingGate(check);
         CheckObjectPackValidationAndFallback(check);
         CheckSceneryAndManualOverridePrecedence(check);
         CheckObjectElementFourTierPrecedence(check);
@@ -126,6 +127,20 @@ internal static class H6GoldCorpusPackChecks
             $"H6: Built-in community pack enriches Scenery coverage to 1,574 items (got {sceneryCoveredItems})");
     }
 
+    private static void CheckBuildInstallerPackagingGate(Action<bool, string> check)
+    {
+        var root = CheckTestHelpers.FindRepoDirectory("scripts", "build-installer.ps1");
+        check(root is not null, "H6: Locate repo root for scripts/build-installer.ps1");
+        if (root is null) return;
+
+        string script = File.ReadAllText(Path.Combine(root.FullName, "scripts", "build-installer.ps1"));
+        check(script.Contains(@"Assets\CommunityObjectPack.json", StringComparison.Ordinal)
+            && script.Contains("ConvertFrom-Json", StringComparison.Ordinal)
+            && script.Contains(CommunityObjectPack.CurrentFormat, StringComparison.Ordinal)
+            && script.Contains("$publishedObjectPackHash -ne $repoObjectPackHash", StringComparison.Ordinal),
+            "H6: scripts/build-installer.ps1 enforces CommunityObjectPack.json existence, non-empty JSON schema, and SHA-256 parity");
+    }
+
     private static void CheckObjectPackValidationAndFallback(Action<bool, string> check)
     {
         bool rejectedBadFormat = false;
@@ -144,12 +159,42 @@ internal static class H6GoldCorpusPackChecks
             "H6: CommunityObjectPack strict parser rejects invalid format, unknown object IDs, and non-numeric IDs");
 
         var missingFallback = CommunityObjectPack.LoadFromFile(Path.Combine(Path.GetTempPath(), "nonexistent-h6-pack.json"), strict: false);
+        string canonicalId = "1165006091";
+        bool normCanonical = CommunityObjectPack.TryNormalizeWorkshopId(canonicalId, out string outCanonical);
+        bool normPrefixed = CommunityObjectPack.TryNormalizeWorkshopId(" workshop:00123 ", out string outPrefixed);
         check(missingFallback.Count == 0
             && CommunityObjectPack.Shared.Count == 1720
             && CommunityObjectPack.Shared.Contains("workshop:1165006091")
             && CommunityObjectPack.Shared.Contains("1165006091")
-            && !CommunityObjectPack.Shared.Contains("local:C:/private/file"),
-            "H6: CommunityObjectPack.Shared loads all 1,720 items, normalizes workshop: prefix, and degrades gracefully on missing files");
+            && !CommunityObjectPack.Shared.Contains("local:C:/private/file")
+            && normCanonical && ReferenceEquals(canonicalId, outCanonical)
+            && normPrefixed && outPrefixed == "123",
+            "H6: CommunityObjectPack.Shared loads all 1,720 items, avoids canonical ID allocation, normalizes workshop: prefix, and degrades gracefully on missing files");
+
+        var tempPack = Directory.CreateTempSubdirectory("wa-h6-pack-malformed-");
+        try
+        {
+            string badJsonPath = Path.Combine(tempPack.FullName, "malformed.json");
+            File.WriteAllText(badJsonPath, "{not valid json");
+            string emptyPath = Path.Combine(tempPack.FullName, "empty.json");
+            File.WriteAllText(emptyPath, "");
+            string badFormatPath = Path.Combine(tempPack.FullName, "bad-format.json");
+            File.WriteAllText(badFormatPath, """{"format":"wrong","version":1,"items":{"100":["sky"]}}""");
+
+            bool strictThrew = false;
+            try { _ = CommunityObjectPack.LoadFromFile(badJsonPath, strict: true); }
+            catch (JsonException) { strictThrew = true; }
+
+            check(strictThrew
+                && CommunityObjectPack.LoadFromFile(badJsonPath, strict: false).Count == 0
+                && CommunityObjectPack.LoadFromFile(emptyPath, strict: false).Count == 0
+                && CommunityObjectPack.LoadFromFile(badFormatPath, strict: false).Count == 0,
+                "H6: CommunityObjectPack non-strict load degrades safely on malformed/empty/wrong-format JSON while strict mode throws");
+        }
+        finally
+        {
+            tempPack.Delete(recursive: true);
+        }
     }
 
     private static void CheckSceneryAndManualOverridePrecedence(Action<bool, string> check)
@@ -276,7 +321,7 @@ internal static class H6GoldCorpusPackChecks
         check(idxDisabled.GetTags("p1001").Where(t => t.Key.Kind == FacetKind.ObjectElement).Select(t => t.Key.Id).SequenceEqual(["umbrella"]),
             "H6: Disabling CommunityObjectPack cleanly falls back to local VisualObjectIndex");
 
-        // VisualObjectScanner skips items already covered by CommunityObjectPack in CountScanStatus
+        // VisualObjectScanner skips items already covered by CommunityObjectPack in CountScanStatus & ScanWithWicAsync
         var temp = Directory.CreateTempSubdirectory("wa-h6-scanner-");
         try
         {
@@ -291,6 +336,34 @@ internal static class H6GoldCorpusPackChecks
             var status = VisualObjectScanner.CountScanStatus(candidates, objIndex, pack);
             check(status.TotalWithPreview == 2 && status.AlreadyIndexed == 1 && status.PendingCount == 1,
                 "H6: VisualObjectScanner treats CommunityObjectPack-covered items as indexed and only queues uncovered wallpapers");
+
+            string noModelsDir = Path.Combine(temp.FullName, "no-models");
+            using var noEncoder = new LocalVisualClassifier(noModelsDir, TimeSpan.FromMilliseconds(100));
+            var noClassifier = new LocalObjectClassifier(noEncoder, noModelsDir);
+
+            var scanReport = VisualObjectScanner.ScanWithWicAsync(
+                candidates, objIndex, noClassifier, forceRescan: false, communityObjects: pack)
+                .GetAwaiter().GetResult();
+            var forceReport = VisualObjectScanner.ScanWithWicAsync(
+                candidates, objIndex, noClassifier, forceRescan: true, communityObjects: pack)
+                .GetAwaiter().GetResult();
+            check(scanReport.SkippedUpToDateCount == 1
+                && scanReport.ScannedCount == 0
+                && scanReport.SkippedUnreadableCount == 0
+                && scanReport.IndexedTotalCount == 1
+                && objIndex.Count == 0
+                && forceReport.SkippedUpToDateCount == 0
+                && forceReport.IndexedTotalCount == 1,
+                "H6: ScanWithWicAsync skips gold-pack items unless forceRescan=true and keeps VisualObjectIndex local-only");
+
+            // Adding a local entry overlapping a gold-pack key must NOT double-count IndexedTotalCount.
+            objIndex.UpsertBatch([new KeyValuePair<string, VisualObjectEntry>("workshop:1001", new() { ObjectIds = ["sky"], Locked = true, Source = "manual" })], save: false);
+            var overlapReport = VisualObjectScanner.ScanWithWicAsync(
+                [new VisualVibeCandidate("workshop:1001", dummyPreview), new VisualVibeCandidate("workshop:1002", dummyPreview)],
+                objIndex, noClassifier, forceRescan: false, communityObjects: pack)
+                .GetAwaiter().GetResult();
+            check(objIndex.Count == 1 && overlapReport.IndexedTotalCount == 2 && overlapReport.SkippedUpToDateCount == 2,
+                "H6: ScanWithWicAsync reports unique union IndexedTotalCount without double-counting overlapping local/gold entries");
         }
         finally
         {
