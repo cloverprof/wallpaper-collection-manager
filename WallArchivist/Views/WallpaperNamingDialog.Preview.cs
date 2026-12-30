@@ -103,6 +103,7 @@ internal sealed partial class WallpaperNamingDialog
     {
         if (_dialogClosed) return;
         _dialogClosed = true;
+        _cardRimBrush = null;
         CancelPreviewDecodes();
         ClearTrackedPreviewImages();
     }
@@ -141,6 +142,9 @@ internal sealed partial class WallpaperNamingDialog
             {
                 Text = UiText.Get("暂无可预览壁纸"),
                 FontSize = 12,
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
                 Foreground = _secondaryBrush
             });
             return;
@@ -155,7 +159,7 @@ internal sealed partial class WallpaperNamingDialog
 
         if (totalCount > PreviewLimit)
         {
-            host.Children.Add(new TextBlock
+            var moreText = new TextBlock
             {
                 Text = UiText.Format($"…共 {totalCount:N0} 项"),
                 FontSize = 12,
@@ -163,7 +167,9 @@ internal sealed partial class WallpaperNamingDialog
                 Foreground = _secondaryBrush,
                 IsTextSelectionEnabled = true,
                 Margin = new Thickness(0, 2, 0, 0)
-            });
+            };
+            Typography.SetNumeralAlignment(moreText, FontNumeralAlignment.Tabular);
+            host.Children.Add(moreText);
         }
     }
 

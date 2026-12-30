@@ -33,11 +33,15 @@ internal static class ShortcutHelpDialog
                 return;
 
             var glassChrome = new DialogGlassChrome();
+            var cardBgBrush = new SolidColorBrush();
+            var keyBadgeBgBrush = new SolidColorBrush();
+            var keyBadgeBorderBrush = new SolidColorBrush();
+            var textPrimaryBrush = new SolidColorBrush();
             var shadowTargets = new List<TextBlock>(items.Count);
             var card = new Border
             {
-                Background = ThemeService.Brush("SurfaceBrush"),
-                BorderBrush = ThemeService.Brush("BorderBrush"),
+                Background = cardBgBrush,
+                BorderBrush = keyBadgeBorderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 8, 12, 8),
@@ -56,14 +60,14 @@ internal static class ShortcutHelpDialog
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI"),
-                    Foreground = ThemeService.Brush("TextPrimaryBrush"),
+                    Foreground = textPrimaryBrush,
                     IsTextSelectionEnabled = true
                 };
                 Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(keyText, FontNumeralAlignment.Tabular);
                 var keyBadge = new Border
                 {
-                    Background = ThemeService.Brush("SideBrush"),
-                    BorderBrush = ThemeService.Brush("BorderBrush"),
+                    Background = keyBadgeBgBrush,
+                    BorderBrush = keyBadgeBorderBrush,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(8, 3, 8, 3),
@@ -76,7 +80,7 @@ internal static class ShortcutHelpDialog
                     Text = UiText.Get(desc),
                     FontSize = 13,
                     LineHeight = 19,
-                    Foreground = ThemeService.Brush("TextPrimaryBrush"),
+                    Foreground = textPrimaryBrush,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true,
                     VerticalAlignment = VerticalAlignment.Center
@@ -104,19 +108,52 @@ internal static class ShortcutHelpDialog
                 CloseButtonText = UiText.Get("关闭"),
                 DefaultButton = ContentDialogButton.Close
             };
-            dialog.Content = glassChrome.WrapDialogContent(
+            var host = glassChrome.WrapDialogContent(
                 dialog,
                 scroll,
                 shadowTargets: null,
                 extraRimTarget: card,
                 scrollViewer: scroll,
                 scrolledTargets: shadowTargets);
+            dialog.Content = host;
+
+            void SyncPalette()
+            {
+                var palette = glassChrome.ApplyToContentDialog(
+                    dialog,
+                    host,
+                    shadowTargets: null,
+                    extraRimTarget: card,
+                    scrollViewer: scroll,
+                    scrolledTargets: shadowTargets);
+                WindowMaterialHelper.SetBrushColor(cardBgBrush, palette.Card);
+                WindowMaterialHelper.SetBrushColor(keyBadgeBgBrush, palette.PanelSubtle);
+                WindowMaterialHelper.SetBrushColor(keyBadgeBorderBrush, palette.BorderHairline);
+                WindowMaterialHelper.SetBrushColor(textPrimaryBrush, palette.TextPrimary);
+            }
+
+            SyncPalette();
+            bool closed = false;
+            void OnThemeChanged(object? sender, EventArgs e)
+            {
+                if (closed) return;
+                if (dialog.DispatcherQueue is { HasThreadAccess: false } queue)
+                {
+                    queue.TryEnqueue(() => OnThemeChanged(sender, e));
+                    return;
+                }
+                SyncPalette();
+            }
+
+            ThemeService.Active.ThemeChanged += OnThemeChanged;
             try
             {
                 await dialog.ShowAsync();
             }
             finally
             {
+                closed = true;
+                ThemeService.Active.ThemeChanged -= OnThemeChanged;
                 glassChrome.Clear();
             }
         }

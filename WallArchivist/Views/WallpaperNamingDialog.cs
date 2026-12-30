@@ -87,15 +87,18 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private readonly Button _helpButton = new()
     {
         Content = new FontIcon { Glyph = "\uE897", FontSize = 14 },
-        Width = 30,
-        Height = 30,
-        MinWidth = 30,
+        Width = 32,
+        Height = 32,
+        MinWidth = 32,
         Padding = new Thickness(0),
         CornerRadius = new CornerRadius(6),
         VerticalAlignment = VerticalAlignment.Center,
         VerticalContentAlignment = VerticalAlignment.Center
     };
     private readonly DialogGlassChrome _glassChrome = new();
+    private Grid? _glassHostGrid;
+    private Border? _prefixPreviewCard;
+    private Border? _batchPreviewCard;
     private readonly TextBlock _tabScopeHint = Label("", 12);
 
     // Auto prefix settings controls (left: max 5 persistent items; extras inside Expander)
@@ -145,7 +148,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     private readonly TextBlock _scopeHint = Label("", 12);
     private readonly Expander _batchMoreExpander;
     private readonly TextBlock _summary = Label("", 12);
-    private readonly TextBlock _error = Label("", 12.5);
+    private readonly TextBlock _error = Label("", 12);
     private readonly StackPanel _samples = new() { Spacing = 8 };
     private WallpaperNamingPreview _preview = new([], 0, 0, 0);
 
@@ -181,6 +184,8 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         AutomationProperties.SetName(_helpButton, UiText.Get("查看本页说明与示例"));
         if (Application.Current?.Resources.TryGetValue("GlassGhostButtonStyle", out var helpStyleObj) == true && helpStyleObj is Style helpStyle)
             _helpButton.Style = helpStyle;
+        if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var compactStyleObj) == true && compactStyleObj is Style compactStyle)
+            _prefixResetDefault.Style = compactStyle;
         _helpButton.Click += (_, _) => ShowTabHelpFlyout();
 
         double maxDialogWidth = Math.Clamp(root.Size.Width - 48, 360, 860);
@@ -194,15 +199,21 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         _prefixSlotOverview.Foreground = _secondaryBrush;
         _prefixSlotOverview.IsTextSelectionEnabled = true;
         _prefixSlotOverview.LineHeight = 18;
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_prefixSlotOverview, FontNumeralAlignment.Tabular);
         _prefixPreviewHint.Foreground = _secondaryBrush;
         _prefixPreviewHint.IsTextSelectionEnabled = true;
         _prefixPreviewHint.LineHeight = 18;
         _scopeHint.Foreground = _secondaryBrush;
         _scopeHint.IsTextSelectionEnabled = true;
         _scopeHint.LineHeight = 18;
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_scopeHint, FontNumeralAlignment.Tabular);
         _summary.Foreground = _secondaryBrush;
         _summary.IsTextSelectionEnabled = true;
         _summary.LineHeight = 18;
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_summary, FontNumeralAlignment.Tabular);
+        _error.Foreground = ThemeService.Brush("ErrorBrush");
+        _error.IsTextSelectionEnabled = true;
+        _error.LineHeight = 18;
 
         var current = WallpaperDisplayPrefixSettings.Normalize(_viewModel.DisplayPrefixSettings);
         _contextKinds = new()
@@ -260,11 +271,14 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
 
         Grid.SetRow(_error, 3);
         bodyGrid.Children.Add(_error);
-        Content = _glassChrome.WrapDialogContent(this, bodyGrid, [_tabScopeHint, _summary, _error]);
+        _glassHostGrid = _glassChrome.WrapDialogContent(this, bodyGrid, [_tabScopeHint, _prefixPreviewHint, _summary, _error]);
+        Content = _glassHostGrid;
 
         _sectionBar.SelectionChanged += (_, _) => RefreshActiveSection();
+        ThemeService.Active.ThemeChanged += OnThemeChanged;
         Closed += (_, _) =>
         {
+            ThemeService.Active.ThemeChanged -= OnThemeChanged;
             _glassChrome.Clear();
             DisposePreviewResources();
         };
@@ -301,6 +315,30 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
     public int SavedCount { get; private set; }
     public bool SavedPrefixSettings { get; private set; }
     private bool IsPrefixTab => ReferenceEquals(_sectionBar.SelectedItem, _prefixTabItem);
+
+    private void OnThemeChanged(object? sender, EventArgs e)
+    {
+        if (_dialogClosed) return;
+        if (DispatcherQueue is { HasThreadAccess: false } queue)
+        {
+            queue.TryEnqueue(() => OnThemeChanged(sender, e));
+            return;
+        }
+        ApplyGlassTheme();
+    }
+
+    private void ApplyGlassTheme()
+    {
+        if (_dialogClosed || _glassHostGrid is null) return;
+        RefreshThemeTokens();
+        ApplyNamingPresetBarTheme();
+        _error.Foreground = ThemeService.Brush("ErrorBrush");
+        if (_prefixPreviewCard is not null)
+            _prefixPreviewCard.BorderBrush = _cardBorderBrush ?? _borderBrush;
+        if (_batchPreviewCard is not null)
+            _batchPreviewCard.BorderBrush = _cardBorderBrush ?? _borderBrush;
+        _glassChrome.ApplyToContentDialog(this, _glassHostGrid, [_tabScopeHint, _prefixPreviewHint, _summary, _error]);
+    }
 
     private static Expander CreateMoreExpander() => new()
     {
@@ -383,9 +421,9 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         left.Children.Add(_prefixStyle);
         left.Children.Add(_prefixMoreExpander);
 
-        var rightCard = BuildPreviewCard(Label(UiText.Get("当前预览"), 13), _prefixPreviewHint, _prefixPreviewList);
+        _prefixPreviewCard = BuildPreviewCard(Label(UiText.Get("当前预览"), 13), _prefixPreviewHint, _prefixPreviewList);
         ConfigureSplitColumns(_prefixPanel, stacked);
-        PlaceSplitChildren(_prefixPanel, left, rightCard, stacked);
+        PlaceSplitChildren(_prefixPanel, left, _prefixPreviewCard, stacked);
 
         _prefixMode.SelectionChanged += (_, _) =>
         {
@@ -462,6 +500,7 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
             {
                 Text = UiText.Get("当前不添加任何前缀（显示干净原名）"),
                 FontSize = 12,
+                LineHeight = 18,
                 Foreground = _secondaryBrush,
                 TextWrapping = TextWrapping.Wrap
             });
@@ -618,15 +657,21 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
         var left = new StackPanel { Spacing = 12 };
         left.Children.Add(InitializeNamingPresetBar());
         if (scopes.Count > 1) left.Children.Add(_scope);
-        else left.Children.Add(Label(scopes[0].ToString(), 13));
+        else
+        {
+            var singleScopeLabel = Label(scopes[0].ToString(), 13);
+            singleScopeLabel.IsTextSelectionEnabled = true;
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(singleScopeLabel, FontNumeralAlignment.Tabular);
+            left.Children.Add(singleScopeLabel);
+        }
         left.Children.Add(_mode);
         left.Children.Add(_tagOrderBox);
         left.Children.Add(_separator);
         left.Children.Add(_batchMoreExpander);
 
-        var rightCard = BuildPreviewCard(Label(UiText.Get("改名预览"), 13), _summary, _samples);
+        _batchPreviewCard = BuildPreviewCard(Label(UiText.Get("改名预览"), 13), _summary, _samples);
         ConfigureSplitColumns(_batchPanel, stacked);
-        PlaceSplitChildren(_batchPanel, left, rightCard, stacked);
+        PlaceSplitChildren(_batchPanel, left, _batchPreviewCard, stacked);
 
         _scope.SelectionChanged += (_, _) => RefreshBatchPreview();
         _mode.SelectionChanged += (_, _) => RefreshBatchPreview();
@@ -827,12 +872,25 @@ internal sealed partial class WallpaperNamingDialog : ContentDialog
 
     private static TextBlock Label(string text, double size = 14) => new()
     {
-        Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap
+        Text = text,
+        FontSize = size,
+        LineHeight = size <= 12 ? 18 : size <= 13 ? 19 : 20,
+        TextWrapping = TextWrapping.Wrap
     };
 
     private static Button TagButton(Symbol symbol, string label)
     {
-        var button = new Button { Content = new SymbolIcon(symbol), Width = 32, Height = 32, Padding = new Thickness(0) };
+        var button = new Button
+        {
+            Content = new SymbolIcon(symbol),
+            Width = 32,
+            Height = 32,
+            MinWidth = 32,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(6)
+        };
+        if (Application.Current?.Resources.TryGetValue("GlassGhostButtonStyle", out var styleObj) == true && styleObj is Style style)
+            button.Style = style;
         AutomationProperties.SetName(button, label);
         ToolTipService.SetToolTip(button, label);
         return button;

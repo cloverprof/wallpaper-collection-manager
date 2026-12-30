@@ -64,9 +64,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly bool _autoPasteOnOpen;
     private readonly IReadOnlyList<StorageFile>? _initialImageFiles;
 
-    private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _screenshotTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _searchTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _linksTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _screenshotTabButton = new() { Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly StackPanel _searchPanel = new() { Spacing = 8 };
     private readonly StackPanel _linksPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
     private readonly StackPanel _screenshotPanel = new() { Spacing = 8, Visibility = Visibility.Collapsed };
@@ -86,8 +86,8 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         PlaceholderText = UiText.Get("输入壁纸名称、作品或角色关键词，回车开始搜索…"),
         HorizontalAlignment = HorizontalAlignment.Stretch
     };
-    private readonly Button _searchButton = new() { Content = UiText.Get("搜索比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _autoFirstButton = new() { Content = UiText.Get("自动订阅首项"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _searchButton = new() { Content = UiText.Get("搜索比对"), Height = 32, Padding = new Thickness(14, 0, 14, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _autoFirstButton = new() { Content = UiText.Get("自动订阅首项"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly CheckBox _batchNamesCheck = new() { Content = UiText.Get("多行批量搜名") };
     private readonly ComboBox _sortBox = new() { MinWidth = 128 };
     private readonly ComboBox _typeBox = new() { MinWidth = 108 };
@@ -105,13 +105,13 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         Height = 96,
         PlaceholderText = UiText.Get("粘贴一个或多个 Steam 工坊链接、合集链接、steam:// 或工坊 ID（支持整段聊天记录直接粘贴，每行或任意分隔均可）")
     };
-    private readonly Button _pasteClipboardButton = new() { Content = UiText.Get("粘贴剪贴板"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _importFileButton = new() { Content = UiText.Get("从文本文件导入…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _openSharePackButton = new() { Content = UiText.Get("导入分享包…"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _clearLinksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _pasteClipboardButton = new() { Content = UiText.Get("粘贴剪贴板"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _importFileButton = new() { Content = UiText.Get("从文本文件导入…"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _openSharePackButton = new() { Content = UiText.Get("导入分享包…"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearLinksButton = new() { Content = UiText.Get("清空"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly TextBlock _linksCountText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
-    private readonly Button _parseLinksButton = new() { Content = UiText.Get("解析封面与详情比对"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接订阅全部"), Height = 34, Padding = new Thickness(12, 0, 12, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _parseLinksButton = new() { Content = UiText.Get("解析封面与详情比对"), Height = 32, Padding = new Thickness(14, 0, 14, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _directSubscribeButton = new() { Content = UiText.Get("直接订阅全部"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
 
     // Shared status, results & footer controls
     private readonly StackPanel _statusRow = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
@@ -122,16 +122,16 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private readonly TextBlock _emptyHint = new() { FontSize = 13, LineHeight = 19, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 28, 12, 28), IsTextSelectionEnabled = true };
 
     private readonly Grid _paginationRow = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
-    private readonly Button _prevPageButton = new() { Content = UiText.Get("上一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _prevPageButton = new() { Content = UiText.Get("上一页"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly TextBlock _pageInfoText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, IsTextSelectionEnabled = true };
-    private readonly Button _nextPageButton = new() { Content = UiText.Get("下一页"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _nextPageButton = new() { Content = UiText.Get("下一页"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
 
-    private readonly Button _selectAllUnsubButton = new() { Content = UiText.Get("全选未订阅"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
-    private readonly Button _clearSelectionButton = new() { Content = UiText.Get("清空选择"), Height = 30, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(6) };
+    private readonly Button _selectAllUnsubButton = new() { Content = UiText.Get("全选未订阅"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
+    private readonly Button _clearSelectionButton = new() { Content = UiText.Get("清空选择"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6) };
     private readonly TextBlock _selectionSummaryText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = true };
     private readonly CheckBox _autoRefreshCheck = new() { Content = UiText.Get("下载完成后自动刷新入库并加入待确认分类"), IsChecked = true };
     private readonly CheckBox _autoApplySingleCheck = new() { Content = UiText.Get("单张下载完成后自动设为桌面壁纸"), IsChecked = false };
-    private readonly Button _subscribeSelectedButton = new() { Content = UiText.Get("订阅并下载所选"), Height = 34, Padding = new Thickness(14, 0, 14, 0), CornerRadius = new CornerRadius(6), IsEnabled = false };
+    private readonly Button _subscribeSelectedButton = new() { Content = UiText.Get("订阅并下载所选"), Height = 36, Padding = new Thickness(16, 0, 16, 0), VerticalContentAlignment = VerticalAlignment.Center, CornerRadius = new CornerRadius(6), IsEnabled = false };
 
     private readonly SortChoice[] _sortChoices =
     [
@@ -195,7 +195,20 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     private ulong _downloadLastBytesDown;
     private DateTimeOffset _downloadLastProgressUtc = DateTimeOffset.UtcNow;
     private Grid? _dialogRootGrid;
+    private Grid? _glassHostGrid;
+    private TextBlock? _dialogTitleText;
     private readonly DialogGlassChrome _glassChrome = new();
+    private readonly SolidColorBrush _cardBrush = new();
+    private readonly SolidColorBrush _borderHairlineBrush = new();
+    private readonly SolidColorBrush _secondaryBrush = new();
+    private readonly SolidColorBrush _badgeBgBrush = new();
+    private readonly SolidColorBrush _badgeFgBrush = new();
+    private readonly SolidColorBrush _warningBannerBgBrush = new();
+    private readonly SolidColorBrush _warningBannerBorderBrush = new();
+    private readonly SolidColorBrush _alertBannerBgBrush = new();
+    private readonly SolidColorBrush _alertBannerBorderBrush = new();
+    private LinearGradientBrush? _cardRimBrush;
+    private Brush _cardBorderBrush = null!;
     private FrameworkElement? _modeTabsHost;
     private InteractiveTourController? _tourController;
     private TourEntryChrome? _tourChrome;
@@ -233,7 +246,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ConfigureSizing(root);
         InitializeControls();
         InitializeScreenshotControls();
-        Content = _glassChrome.WrapDialogContent(this, BuildLayout(root), [_statusText, _selectionSummaryText, _pageInfoText]);
+        var layout = BuildLayout(root);
+        _glassHostGrid = _glassChrome.WrapDialogContent(
+            this,
+            layout,
+            BuildShadowTargets(),
+            scrollViewer: _resultsScroll);
+        Content = _glassHostGrid;
+        SyncDialogGlassTheme();
         WireEvents();
         WireScreenshotEvents();
         UpdateModeVisuals();
@@ -324,14 +344,83 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         ToolTipService.SetToolTip(_autoApplySingleCheck, UiText.Get("单张壁纸通过“自动订阅首项”或卡片“立即下载”下完后，自动切换为当前桌面壁纸。"));
         ToolTipService.SetToolTip(_subscribeSelectedButton, UiText.Get("向当前 Steam 账号提交订阅并立即请求高优先级下载。"));
 
-        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var sec) && sec is Brush secBrush)
+        ApplyButtonStyle(_searchButton, "GlassPrimaryButtonStyle");
+        ApplyButtonStyle(_autoFirstButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_pasteClipboardButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_importFileButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_openSharePackButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_clearLinksButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_parseLinksButton, "GlassPrimaryButtonStyle");
+        ApplyButtonStyle(_directSubscribeButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_prevPageButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_nextPageButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_selectAllUnsubButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_clearSelectionButton, "GlassCompactButtonStyle");
+        ApplyButtonStyle(_subscribeSelectedButton, "GlassHeroPrimaryButtonStyle");
+
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_linksCountText, FontNumeralAlignment.Tabular);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_statusText, FontNumeralAlignment.Tabular);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_pageInfoText, FontNumeralAlignment.Tabular);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(_selectionSummaryText, FontNumeralAlignment.Tabular);
+
+        _linksCountText.Foreground = _secondaryBrush;
+        _statusText.Foreground = _secondaryBrush;
+        _emptyHint.Foreground = _secondaryBrush;
+        _pageInfoText.Foreground = _secondaryBrush;
+        _selectionSummaryText.Foreground = _secondaryBrush;
+    }
+
+    private static void ApplyButtonStyle(Button button, string styleKey)
+    {
+        if (Application.Current?.Resources.TryGetValue(styleKey, out var obj) == true && obj is Style style)
+            button.Style = style;
+    }
+
+    private TextBlock[] BuildShadowTargets() => _dialogTitleText is not null
+        ? [_dialogTitleText, _statusText, _selectionSummaryText, _pageInfoText, _linksCountText, _screenshotHintText]
+        : [_statusText, _selectionSummaryText, _pageInfoText, _linksCountText, _screenshotHintText];
+
+    private void SyncDialogGlassTheme()
+    {
+        if (_dialogClosed) return;
+        var theme = ThemeService.Active;
+        var palette = _glassHostGrid is not null
+            ? _glassChrome.ApplyToContentDialog(this, _glassHostGrid, BuildShadowTargets(), scrollViewer: _resultsScroll)
+            : WindowMaterialHelper.ComputeSurfacePalette(WindowMaterialHelper.CaptureSecondaryThemeSignature(theme));
+
+        WindowMaterialHelper.SetBrushColor(_cardBrush, palette.Card);
+        WindowMaterialHelper.SetBrushColor(_borderHairlineBrush, palette.BorderHairline);
+        WindowMaterialHelper.SetBrushColor(_secondaryBrush, theme.IsHighContrast ? palette.TextPrimary : palette.TextSecondary);
+        WindowMaterialHelper.SetBrushColor(_badgeBgBrush, ResolveCoverBadgeBackground());
+        WindowMaterialHelper.SetBrushColor(_badgeFgBrush, ResolveCoverBadgeForeground());
+        _cardBorderBrush = theme.IsHighContrast
+            ? _borderHairlineBrush
+            : WindowMaterialHelper.UpdateGlassRimBrush(ref _cardRimBrush, palette.IsTranslucent, palette.IsLight, _borderHairlineBrush);
+
+        if (theme.IsHighContrast)
         {
-            _linksCountText.Foreground = secBrush;
-            _statusText.Foreground = secBrush;
-            _emptyHint.Foreground = secBrush;
-            _pageInfoText.Foreground = secBrush;
-            _selectionSummaryText.Foreground = secBrush;
+            WindowMaterialHelper.SetBrushColor(_warningBannerBgBrush, palette.Panel);
+            WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, palette.BorderHairline);
+            WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, palette.Panel);
+            WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, palette.BorderHairline);
         }
+        else if (palette.IsLight)
+        {
+            WindowMaterialHelper.SetBrushColor(_warningBannerBgBrush, ColorHelper.FromArgb(34, 217, 119, 6));
+            WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, ColorHelper.FromArgb(132, 180, 83, 9));
+            WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, ColorHelper.FromArgb(32, 234, 88, 12));
+            WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, ColorHelper.FromArgb(132, 194, 65, 12));
+        }
+        else
+        {
+            WindowMaterialHelper.SetBrushColor(_warningBannerBgBrush, ColorHelper.FromArgb(40, 217, 119, 6));
+            WindowMaterialHelper.SetBrushColor(_warningBannerBorderBrush, ColorHelper.FromArgb(140, 217, 119, 6));
+            WindowMaterialHelper.SetBrushColor(_alertBannerBgBrush, ColorHelper.FromArgb(36, 234, 88, 12));
+            WindowMaterialHelper.SetBrushColor(_alertBannerBorderBrush, ColorHelper.FromArgb(140, 234, 88, 12));
+        }
+
+        foreach (var binding in _cardBindings.Values)
+            binding.Root.BorderBrush = _cardBorderBrush;
     }
 
     private UIElement BuildLayout(XamlRoot root)
@@ -370,8 +459,10 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             FontSize = 20,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            IsTextSelectionEnabled = true,
             VerticalAlignment = VerticalAlignment.Center
         };
+        _dialogTitleText = dialogTitleText;
         headerRow.Children.Add(dialogTitleText);
         Grid.SetColumn(_tourChrome.Root, 1);
         headerRow.Children.Add(_tourChrome.Root);
@@ -438,9 +529,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         filterWrap.Children.Add(filterGroup2);
         _searchPanel.Children.Add(filterWrap);
 
-        var ratingLabel = new TextBlock { Text = UiText.Get("工坊分级："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var rSec) && rSec is Brush rSecBrush)
-            ratingLabel.Foreground = rSecBrush;
+        var ratingLabel = new TextBlock { Text = UiText.Get("工坊分级："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = _secondaryBrush };
         _sharedRatingRow.Children.Add(ratingLabel);
         _sharedRatingRow.Children.Add(_ratingEveryone);
         _sharedRatingRow.Children.Add(_ratingQuestionable);
@@ -485,9 +574,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         topStack.Children.Add(_screenshotPanel);
 
         // Shared batch filter row split into 2 clean groups: types group + size/GIF group
-        var typeLabel = new TextBlock { Text = UiText.Get("类型与体积："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        if (Application.Current.Resources.TryGetValue("TextSecondaryBrush", out var tSec) && tSec is Brush tSecBrush)
-            typeLabel.Foreground = tSecBrush;
+        var typeLabel = new TextBlock { Text = UiText.Get("类型与体积："), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = _secondaryBrush };
         var typeGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         typeGroup.Children.Add(typeLabel);
         typeGroup.Children.Add(_typeVideoCheck);
@@ -725,6 +812,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             queue.TryEnqueue(() => OnTourThemeChanged(sender, e));
             return;
         }
+        SyncDialogGlassTheme();
         _tourChrome?.UpdateTheme(ThemeService.Brush("TextPrimaryBrush").Color, ThemeService.Brush("PrimaryBrush"));
     }
 
@@ -768,6 +856,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
     {
         if (_dialogClosed) return;
         _dialogClosed = true;
+        _cardRimBrush = null;
         _glassChrome.Clear();
         if (_tourThemeSubscribed)
         {
@@ -827,12 +916,9 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             ? UiText.Get("为每个高可信匹配的来源自动勾选首项（跳过已入库、已订阅与待确认项）。")
             : UiText.Get("勾选当前列表中尚未订阅的壁纸。"));
 
-        Brush? accent = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
-        Brush? accentFg = Application.Current.Resources.TryGetValue("PrimaryActionForegroundBrush", out var pf) ? pf as Brush : null;
-
-        ApplyTabStyle(_searchTabButton, _mode == DialogMode.Search, accent, accentFg);
-        ApplyTabStyle(_linksTabButton, _mode == DialogMode.Links, accent, accentFg);
-        ApplyTabStyle(_screenshotTabButton, _mode == DialogMode.Screenshot, accent, accentFg);
+        ApplyTabStyle(_searchTabButton, _mode == DialogMode.Search);
+        ApplyTabStyle(_linksTabButton, _mode == DialogMode.Links);
+        ApplyTabStyle(_screenshotTabButton, _mode == DialogMode.Screenshot);
 
         if (_mode == DialogMode.Screenshot)
             RenderScreenshotGroups();
@@ -841,18 +927,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         UpdateSelectionSummary();
     }
 
-    private static void ApplyTabStyle(Button button, bool active, Brush? accent, Brush? accentFg)
+    private static void ApplyTabStyle(Button button, bool active)
     {
-        if (active && accent is not null)
-        {
-            button.Background = accent;
-            if (accentFg is not null) button.Foreground = accentFg;
-        }
-        else
-        {
-            button.ClearValue(BackgroundProperty);
-            button.ClearValue(ForegroundProperty);
-        }
+        button.ClearValue(BackgroundProperty);
+        button.ClearValue(ForegroundProperty);
+        ApplyButtonStyle(button, active ? "GlassPrimaryButtonStyle" : "GlassCompactButtonStyle");
     }
 
     private void UpdateSearchBoxMode()
@@ -1641,11 +1720,11 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         for (int c = 0; c < columns; c++)
             _cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var cardBrush = ResolvePaletteCardBrush();
-        var borderBrush = Application.Current.Resources.TryGetValue("BorderBrush", out var b) ? b as Brush : null;
-        var secBrush = ResolveAdaptiveSecondaryBrush();
-        var badgeBgBrush = new SolidColorBrush(ResolveCoverBadgeBackground());
-        var badgeFgBrush = new SolidColorBrush(ResolveCoverBadgeForeground());
+        var cardBrush = _cardBrush;
+        var borderBrush = _cardBorderBrush ?? _borderHairlineBrush;
+        var secBrush = _secondaryBrush;
+        var badgeBgBrush = _badgeBgBrush;
+        var badgeFgBrush = _badgeFgBrush;
         var badgeRadius = ResolveBadgeCornerRadius();
         var previewStretch = FillPreviewStretch();
 
@@ -1701,6 +1780,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             FontWeight = FontWeights.SemiBold,
             Foreground = badgeFgBrush
         };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(statusBadgeText, FontNumeralAlignment.Tabular);
         var statusBadge = new Border
         {
             Background = badgeBgBrush,
@@ -1809,6 +1889,7 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true
         };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(metaText, FontNumeralAlignment.Tabular);
 
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
@@ -1914,12 +1995,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         {
             binding.DownloadButton = null;
             binding.CanDownload = false;
-            var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12, CornerRadius = new CornerRadius(5) };
+            var applyBtn = new Button { Content = UiText.Get("设为壁纸"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 12, CornerRadius = new CornerRadius(6) };
+            ApplyButtonStyle(applyBtn, "GlassCompactButtonStyle");
             ToolTipService.SetToolTip(applyBtn, UiText.Get("立即将这张已下载的壁纸设为桌面壁纸。"));
             applyBtn.Click += (_, _) => _wallpaperService?.SwitchWallpaper(projectPath);
             binding.ActionRow.Children.Add(applyBtn);
 
-            var dirBtn = new Button { Content = UiText.Get("本地目录"), Padding = new Thickness(8, 3, 8, 3), FontSize = 12, CornerRadius = new CornerRadius(5) };
+            var dirBtn = new Button { Content = UiText.Get("本地目录"), Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 12, CornerRadius = new CornerRadius(6) };
+            ApplyButtonStyle(dirBtn, "GlassCompactButtonStyle");
             ToolTipService.SetToolTip(dirBtn, UiText.Get("在文件资源管理器中定位这张壁纸的本地文件夹。"));
             dirBtn.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(projectPath);
             binding.ActionRow.Children.Add(dirBtn);
@@ -1929,11 +2012,14 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
             var dlBtn = new Button
             {
                 Content = subscribed ? UiText.Get("已提交下载") : UiText.Get("立即下载"),
-                Padding = new Thickness(8, 3, 8, 3),
+                Height = 32,
+                Padding = new Thickness(12, 0, 12, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 IsEnabled = !subscribed && !_isBusy
             };
+            ApplyButtonStyle(dlBtn, subscribed ? "GlassCompactButtonStyle" : "GlassPrimaryButtonStyle");
             binding.DownloadButton = dlBtn;
             binding.CanDownload = !subscribed;
             ToolTipService.SetToolTip(dlBtn, subscribed
@@ -2128,32 +2214,26 @@ internal sealed partial class WorkshopSubscribeDialog : ContentDialog
         return new CornerRadius(4);
     }
 
-    private static SolidColorBrush ResolvePaletteCardBrush() =>
-        WindowMaterialHelper.CreateCardBrush(ThemeService.Active);
-
-    private static SolidColorBrush ResolveAdaptiveSecondaryBrush()
-    {
-        var palette = WindowMaterialHelper.ComputeSurfacePalette(
-            WindowMaterialHelper.CaptureSecondaryThemeSignature(ThemeService.Active));
-        return new SolidColorBrush(WindowMaterialHelper.ToWinUiColor(
-            ThemeService.Active.IsHighContrast ? palette.TextPrimary : palette.TextSecondary));
-    }
-
     private static Stretch FillPreviewStretch() => Stretch.Uniform;
 
-    private static Border MakeOverlayPill(string text, Brush background, Brush foreground, CornerRadius cornerRadius) => new()
+    private static Border MakeOverlayPill(string text, Brush background, Brush foreground, CornerRadius cornerRadius)
     {
-        Background = background,
-        CornerRadius = cornerRadius,
-        Padding = new Thickness(6, 2, 6, 2),
-        Child = new TextBlock
+        var label = new TextBlock
         {
             Text = text,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = foreground
-        }
-    };
+        };
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(label, FontNumeralAlignment.Tabular);
+        return new Border
+        {
+            Background = background,
+            CornerRadius = cornerRadius,
+            Padding = new Thickness(6, 2, 6, 2),
+            Child = label
+        };
+    }
 
     private static string LocalizedTypeName(string? type) => (type ?? "").ToLowerInvariant() switch
     {
