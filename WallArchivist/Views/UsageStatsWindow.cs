@@ -89,6 +89,7 @@ internal sealed partial class UsageStatsWindow : Window
     private int _quickFindIndex = -1;
     private readonly ScrollViewer _contentScroll;
     private readonly StackPanel _contentHost;
+    private readonly Border _scrollBottomFade;
     private readonly Border _statusBar;
     private readonly TextBlock _statusText;
     private readonly Dictionary<UsageStatsTab, Button> _tabButtons = new();
@@ -122,6 +123,7 @@ internal sealed partial class UsageStatsWindow : Window
     private LinearGradientBrush? _glassRimBrush;
     private LinearGradientBrush? _headerScrimBrush;
     private LinearGradientBrush? _footerScrimBrush;
+    private LinearGradientBrush? _scrollBottomFadeBrush;
     private Brush _activeRimBrush;
 
     private UsageStatsTab _activeTab = UsageStatsTab.Overview;
@@ -424,7 +426,7 @@ internal sealed partial class UsageStatsWindow : Window
         _contentHost = new StackPanel
         {
             Spacing = 14,
-            Padding = new Thickness(20, 14, 20, 20)
+            Padding = new Thickness(20, 14, 20, 36)
         };
         _contentScroll = new ScrollViewer
         {
@@ -434,6 +436,16 @@ internal sealed partial class UsageStatsWindow : Window
         };
         Grid.SetRow(_contentScroll, 1);
         bodyStack.Children.Add(_contentScroll);
+        // 32px bottom fade sits directly above the status footer so scrolled rows soften cleanly instead of overprinting footer text.
+        _scrollBottomFade = new Border
+        {
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
+            Background = _transparentBrush
+        };
+        Grid.SetRow(_scrollBottomFade, 1);
+        bodyStack.Children.Add(_scrollBottomFade);
         Grid.SetRow(bodyStack, 2);
         _root.Children.Add(bodyStack);
 
@@ -555,6 +567,7 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
+        _leaderboardWide = null;
         _quickFindMatches.Clear();
         _contentHost.Children.Clear();
         _healthReport = null;
@@ -770,6 +783,9 @@ internal sealed partial class UsageStatsWindow : Window
         _footerScrimLayer.Background = useScrim
             ? WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _footerScrimBrush, palette, bottomToTop: true) ?? _transparentBrush
             : _transparentBrush;
+        _scrollBottomFade.Background = useScrim
+            ? UpdateScrollBottomFadeBrush(ref _scrollBottomFadeBrush, _isLight)
+            : _transparentBrush;
 
         _headerIcon.Foreground = _accentBrush;
         _titleText.Foreground = _textPrimaryBrush;
@@ -960,6 +976,7 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
+        _leaderboardWide = null;
         _contentHost.Children.Clear();
 
         switch (_activeTab)
@@ -1198,16 +1215,45 @@ internal sealed partial class UsageStatsWindow : Window
         return wb;
     }
 
+    private static LinearGradientBrush UpdateScrollBottomFadeBrush(ref LinearGradientBrush? cached, bool isLight)
+    {
+        byte peak = isLight ? (byte)168 : (byte)132;
+        byte mid = isLight ? (byte)76 : (byte)58;
+        byte r = isLight ? (byte)248 : (byte)10;
+        byte g = isLight ? (byte)250 : (byte)14;
+        byte b = isLight ? (byte)253 : (byte)22;
+        if (cached is null || cached.GradientStops.Count != 3)
+        {
+            cached = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1)
+            };
+            cached.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Color.FromArgb(0, r, g, b) });
+            cached.GradientStops.Add(new GradientStop { Offset = 0.55, Color = Color.FromArgb(mid, r, g, b) });
+            cached.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Color.FromArgb(peak, r, g, b) });
+            return cached;
+        }
+        cached.GradientStops[0].Color = Color.FromArgb(0, r, g, b);
+        cached.GradientStops[1].Color = Color.FromArgb(mid, r, g, b);
+        cached.GradientStops[2].Color = Color.FromArgb(peak, r, g, b);
+        return cached;
+    }
+
     private FrameworkElement BuildApplyActionButton(WallpaperInfo wallpaper, bool compact = true)
     {
-        var padding = compact ? new Thickness(10, 4, 10, 4) : new Thickness(12, 6, 12, 6);
+        var padding = new Thickness(12, 0, 12, 0);
         if (_monitors.Count > 1)
         {
             var split = new SplitButton
             {
                 Content = UiText.Get("设为壁纸"),
+                Height = 32,
+                MinHeight = 32,
                 Padding = padding,
-                FontSize = 12
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                CornerRadius = new CornerRadius(6)
             };
             split.Click += (_, _) =>
             {
@@ -1241,10 +1287,26 @@ internal sealed partial class UsageStatsWindow : Window
         var btn = new Button
         {
             Content = UiText.Get("设为壁纸"),
+            Height = 32,
+            MinWidth = 56,
             Padding = padding,
+            VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 12,
             CornerRadius = new CornerRadius(6)
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var compactStyleObj) == true
+            && compactStyleObj is Style compactStyle)
+        {
+            btn.Style = compactStyle;
+            btn.Height = 32;
+            btn.MinWidth = 56;
+            btn.Padding = padding;
+            btn.VerticalContentAlignment = VerticalAlignment.Center;
+            btn.FontSize = 12;
+        }
+        btn.Background = _cardSubtleBrush;
+        btn.BorderBrush = _borderBrush;
+        btn.Foreground = _textPrimaryBrush;
         btn.Click += (_, _) =>
         {
             UiSoundService.Shared.Play(UiSoundCue.Confirm);
@@ -1255,16 +1317,33 @@ internal sealed partial class UsageStatsWindow : Window
 
     private Button BuildLocateButton(WallpaperInfo wallpaper, bool compact = true)
     {
+        var padding = new Thickness(12, 0, 12, 0);
         var btn = new Button
         {
             Content = UiText.Get("定位"),
-            Padding = compact ? new Thickness(10, 4, 10, 4) : new Thickness(12, 6, 12, 6),
+            Height = 32,
+            MinWidth = 56,
+            Padding = padding,
+            VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
             Background = _cardSubtleBrush,
             BorderBrush = _borderBrush,
             Foreground = _textPrimaryBrush
         };
+        if (Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var compactStyleObj) == true
+            && compactStyleObj is Style compactStyle)
+        {
+            btn.Style = compactStyle;
+            btn.Height = 32;
+            btn.MinWidth = 56;
+            btn.Padding = padding;
+            btn.VerticalContentAlignment = VerticalAlignment.Center;
+            btn.FontSize = 12;
+            btn.Background = _cardSubtleBrush;
+            btn.BorderBrush = _borderBrush;
+            btn.Foreground = _textPrimaryBrush;
+        }
         ToolTipService.SetToolTip(btn, UiText.Get("在主图库中定位并选中此壁纸"));
         btn.Click += (_, _) =>
         {
@@ -1359,6 +1438,7 @@ internal sealed partial class UsageStatsWindow : Window
         _kpiGrid = null;
         _kpiCards = null;
         _kpiTwoByTwo = null;
+        _leaderboardWide = null;
         _quickFindMatches.Clear();
         _contentHost.Children.Clear();
         WindowMaterialHelper.Detach(this, ref _backdrop);

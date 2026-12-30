@@ -47,6 +47,64 @@ internal static class UsageStatsFormatters
         return english ? $"{seconds}s" : UiText.Format($"{seconds}秒");
     }
 
+    internal readonly record struct MetricPart(string Text, bool IsNumber);
+
+    internal static MetricPart[] BuildDurationParts(long totalSeconds) =>
+        BuildDurationParts(totalSeconds, UiText.IsEnglish);
+
+    internal static MetricPart[] BuildDurationParts(long totalSeconds, bool english)
+    {
+        if (totalSeconds <= 0)
+            return [new("0", true), new(english ? "s" : "秒", false)];
+
+        long days = totalSeconds / 86_400;
+        long hours = (totalSeconds % 86_400) / 3_600;
+        long minutes = (totalSeconds % 3_600) / 60;
+        long seconds = totalSeconds % 60;
+
+        if (days > 0)
+        {
+            if (hours > 0)
+            {
+                return english
+                    ? [new($"{days:N0}", true), new("d ", false), new($"{hours}", true), new("h", false)]
+                    : [new($"{days:N0}", true), new("天 ", false), new($"{hours}", true), new("小时", false)];
+            }
+            return [new($"{days:N0}", true), new(english ? "d" : "天", false)];
+        }
+        if (hours > 0)
+        {
+            if (minutes > 0)
+            {
+                return english
+                    ? [new($"{hours}", true), new("h ", false), new($"{minutes}", true), new("m", false)]
+                    : [new($"{hours}", true), new("小时 ", false), new($"{minutes}", true), new("分", false)];
+            }
+            return [new($"{hours}", true), new(english ? "h" : "小时", false)];
+        }
+        if (minutes > 0)
+        {
+            if (seconds > 0 && minutes < 10)
+            {
+                return english
+                    ? [new($"{minutes}", true), new("m ", false), new($"{seconds}", true), new("s", false)]
+                    : [new($"{minutes}", true), new("分 ", false), new($"{seconds}", true), new("秒", false)];
+            }
+            return [new($"{minutes}", true), new(english ? "m" : "分", false)];
+        }
+        return [new($"{seconds}", true), new(english ? "s" : "秒", false)];
+    }
+
+    internal static MetricPart[] BuildSwitchCountParts(int switchCount) =>
+        BuildSwitchCountParts(switchCount, UiText.IsEnglish);
+
+    internal static MetricPart[] BuildSwitchCountParts(int switchCount, bool english)
+    {
+        if (english)
+            return [new($"{switchCount:N0}", true), new(switchCount == 1 ? " switch" : " switches", false)];
+        return [new($"{switchCount:N0}", true), new(" 次", false)];
+    }
+
     internal static string FormatDurationShort(long totalSeconds)
     {
         if (totalSeconds <= 0)
