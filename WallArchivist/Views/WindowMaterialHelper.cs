@@ -1209,15 +1209,71 @@ internal static class WindowMaterialHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint hWnd);
 
+    private const int GwlExStyle = -20;
+    private const nint WsExNoActivate = 0x08000000;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpFrameChanged = 0x0020;
+    private const int SwShowNoActivate = 4;
     private const int SwRestore = 9;
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtr64(nint hWnd, int nIndex, nint dwNewLong);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    /// <summary>
+    /// Shows a window without activating it or stealing foreground focus (used by isolated smoke launches).
+    /// Applies WS_EX_NOACTIVATE so even WinUI 3 UIA peers (e.g. TextBox ValuePattern) cannot pull OS focus.
+    /// </summary>
+    internal static void ShowNoActivate(Window? window)
+    {
+        if (window is null) return;
+        nint hwnd = 0;
+        try { hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        if (hwnd != 0)
+        {
+            nint exStyle = GetWindowLongPtr64(hwnd, GwlExStyle);
+            if ((exStyle & WsExNoActivate) == 0)
+            {
+                _ = SetWindowLongPtr64(hwnd, GwlExStyle, exStyle | WsExNoActivate);
+                _ = SetWindowPos(hwnd, 0, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoActivate | SwpFrameChanged);
+            }
+        }
+
+        try
+        {
+            if (window.AppWindow is { } appWindow)
+                appWindow.Show(activateWindow: false);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+
+        if (hwnd != 0)
+            _ = ShowWindow(hwnd, SwShowNoActivate);
+    }
 
     /// <summary>
     /// Reliably restores (if minimized), activates, and brings a WinUI Window to the top of the Z-order.
     /// Avoids the WinUI Window.Activate() pitfall where minimized or occluded windows remain behind the caller.
+    /// Respects <see cref="SmokeLaunchOptions.NoFocusSteal"/> so isolated UI tests never steal focus.
     /// </summary>
     internal static void BringToFront(Window? window)
     {
         if (window is null) return;
+        if (SmokeLaunchOptions.Current.NoFocusSteal)
+        {
+            ShowNoActivate(window);
+            return;
+        }
         try
         {
             if (window.AppWindow?.Presenter is OverlappedPresenter presenter

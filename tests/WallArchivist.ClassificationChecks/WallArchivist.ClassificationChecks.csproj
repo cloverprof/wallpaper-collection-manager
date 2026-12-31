@@ -32,6 +32,7 @@
     <Compile Include="..\..\WallArchivist\Services\FavoritesService.cs" Link="FavoritesService.cs" />
     <Compile Include="..\..\WallArchivist\Services\WorkshopWallpaperReference.cs" Link="WorkshopWallpaperReference.cs" />
     <Compile Include="..\..\WallArchivist\Services\LocalDataPaths.cs" Link="LocalDataPaths.cs" />
+    <Compile Include="..\..\WallArchivist\Services\SmokeLaunchOptions.cs" Link="SmokeLaunchOptions.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppIdentity.cs" Link="AppIdentity.cs" />
     <Compile Include="..\..\WallArchivist\Services\AppUpdateService.cs" Link="AppUpdateService.cs" />
     <Compile Include="..\..\WallArchivist\Services\DiagnosticsExporter.cs" Link="DiagnosticsExporter.cs" />

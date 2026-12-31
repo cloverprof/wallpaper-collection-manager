@@ -72,6 +72,7 @@ namespace WallArchivist.Views
         private bool _weIconLoadStarted;
         private bool _restoringBatchSelection;
         private bool _galleryHasFolders;
+        private bool _smokeScreenshotTriggered;
         private Action? _emptyRecoveryAction;
         private Action? _emptySecondaryRecoveryAction;
 
@@ -306,13 +307,23 @@ namespace WallArchivist.Views
                 _ = RefreshNowPlayingFromConfigIfNeededAsync(force: true);
 
                 // Show non-blocking welcome banner immediately without waiting for network checks.
-                _ = TryShowFirstRunWelcomeAsync();
+                bool smokeNoFocus = SmokeLaunchOptions.Current.NoFocusSteal;
+                if (!smokeNoFocus)
+                    _ = TryShowFirstRunWelcomeAsync();
                 UpdatePlaybackStatusDisplay();
-                await RefreshSortSubscriptionTimesAsync();
-                if (!CanTouchUi || !IsLoaded) return;
-                _ = CheckCommunityUpdateBannerOnStartupAsync();
-                _ = CheckRecoverableVaultBackupOnStartupAsync();
-                _ = CheckAppUpdateOnStartupAsync();
+                if (!smokeNoFocus)
+                {
+                    await RefreshSortSubscriptionTimesAsync();
+                    if (!CanTouchUi || !IsLoaded) return;
+                    _ = CheckCommunityUpdateBannerOnStartupAsync();
+                    _ = CheckRecoverableVaultBackupOnStartupAsync();
+                    _ = CheckAppUpdateOnStartupAsync();
+                }
+                if (!_smokeScreenshotTriggered && SmokeLaunchOptions.Current.ScreenshotPath is { } smokeScreenshotPath)
+                {
+                    _smokeScreenshotTriggered = true;
+                    _ = OpenSmokeScreenshotAsync(smokeScreenshotPath);
+                }
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     if (!CanTouchUi || App.Current.IsExiting) return;

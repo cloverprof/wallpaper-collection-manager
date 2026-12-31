@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
@@ -197,6 +198,7 @@ public sealed partial class WorkshopBrowserWindow
             }
         };
         _screenshotCardBorders.Add(dropZone);
+        AutomationProperties.SetAutomationId(dropZone, "WsScreenshotEmptyDropZone");
 
         dropZone.DragOver += (_, args) =>
         {
@@ -254,7 +256,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         else
         {
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(268) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(304) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
 
@@ -336,11 +338,14 @@ public sealed partial class WorkshopBrowserWindow
             VerticalContentAlignment = VerticalAlignment.Center,
             IsEnabled = !card.IsSkipped
         };
+        string cardIdSuffix = $"{card.BatchNumber}_{card.CardIndexInBatch}";
         if (Application.Current?.Resources.TryGetValue("GlassCompactTextBoxStyle", out var queryBoxStyleObj) == true
             && queryBoxStyleObj is Style queryBoxStyle)
         {
             queryBox.Style = queryBoxStyle;
         }
+        ToolTipService.SetToolTip(queryBox, queryBox.PlaceholderText);
+        AutomationProperties.SetAutomationId(queryBox, $"WsScreenshotCardQuery_{cardIdSuffix}");
         queryBox.TextChanged += (_, _) => _screenshotCoordinator?.UpdateEditableQuery(card, queryBox.Text);
         queryBox.KeyDown += async (_, args) =>
         {
@@ -365,6 +370,7 @@ public sealed partial class WorkshopBrowserWindow
             IsEnabled = !_screenshotBusy && !card.IsSkipped
         };
         ApplyScreenshotButtonStyle(retryBtn, "GlassCompactButtonStyle");
+        AutomationProperties.SetAutomationId(retryBtn, $"WsScreenshotCardRetry_{cardIdSuffix}");
         retryBtn.Click += async (_, _) => await RetrySingleScreenshotCardAsync(card);
         _screenshotRowControls.Add((retryBtn, !card.IsSkipped));
         leftActions.Children.Add(retryBtn);
@@ -381,6 +387,7 @@ public sealed partial class WorkshopBrowserWindow
             IsEnabled = !_screenshotBusy
         };
         ApplyScreenshotButtonStyle(skipBtn, "GlassCompactButtonStyle");
+        AutomationProperties.SetAutomationId(skipBtn, $"WsScreenshotCardSkip_{cardIdSuffix}");
         skipBtn.Click += (_, _) =>
         {
             card.IsSkipped = !card.IsSkipped;
@@ -407,6 +414,7 @@ public sealed partial class WorkshopBrowserWindow
                 IsEnabled = !_screenshotBusy
             };
             ApplyScreenshotButtonStyle(localBtn, "GlassCompactButtonStyle");
+            AutomationProperties.SetAutomationId(localBtn, $"WsScreenshotCardMatchLocal_{cardIdSuffix}");
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));
             localBtn.Click += async (_, _) => await MatchCardAgainstLocalLibraryAsync(card);
             _screenshotRowControls.Add((localBtn, true));
@@ -424,6 +432,7 @@ public sealed partial class WorkshopBrowserWindow
             IsEnabled = !_screenshotBusy
         };
         ApplyScreenshotButtonStyle(delBtn, "GlassCompactButtonStyle");
+        AutomationProperties.SetAutomationId(delBtn, $"WsScreenshotCardRemove_{cardIdSuffix}");
         delBtn.Click += (_, _) =>
         {
             _screenshotCoordinator?.RemoveCard(card.Key);
@@ -585,6 +594,7 @@ public sealed partial class WorkshopBrowserWindow
             Child = rowGrid
         };
         _screenshotCardBorders.Add(outerBorder);
+        AutomationProperties.SetAutomationId(outerBorder, $"WsScreenshotCard_{cardIdSuffix}");
         return outerBorder;
     }
 

@@ -1040,7 +1040,10 @@ public sealed partial class WorkshopBrowserWindow : Window
         UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
         if (!string.IsNullOrWhiteSpace(SearchInput.Text))
             OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
-        AppWindow.Show();
+        if (SmokeLaunchOptions.Current.NoFocusSteal)
+            WindowMaterialHelper.ShowNoActivate(this);
+        else
+            AppWindow.Show();
         WindowMaterialHelper.BringToFront(this);
         try
         {
@@ -1085,6 +1088,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         TryHideFlyout(QueueFlyout);
         TryHideFlyout(SettingsFlyout);
         TryHideFlyout(RatingSafetyFlyout);
+        TryHideFlyout(WorkCharactersOverflowFlyout);
         ReleaseDetailHeroResources();
         ClearCardsForHide();
         ClearQueueResourcesForHide();

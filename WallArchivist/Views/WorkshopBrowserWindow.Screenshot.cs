@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
@@ -305,8 +306,36 @@ public sealed partial class WorkshopBrowserWindow
         ScreenshotModePanel.Drop += ScreenshotModePanel_Drop;
 
         WireScreenshotEvents();
+        AssignScreenshotAutomationIds();
         RenderScreenshotGroups();
         UpdateScreenshotSelectionSummary();
+    }
+
+    private void AssignScreenshotAutomationIds()
+    {
+        AutomationProperties.SetAutomationId(_pasteScreenshotButton, "WsScreenshotPasteButton");
+        AutomationProperties.SetAutomationId(_pickScreenshotsButton, "WsScreenshotPickButton");
+        AutomationProperties.SetAutomationId(_batchSearchScreenshotsButton, "WsScreenshotBatchSearchButton");
+        AutomationProperties.SetAutomationId(_cancelScreenshotOpButton, "WsScreenshotCancelButton");
+        AutomationProperties.SetAutomationId(_clearScreenshotsButton, "WsScreenshotClearButton");
+        AutomationProperties.SetAutomationId(_screenshotTypeSceneCheck, "WsScreenshotTypeSceneCheck");
+        AutomationProperties.SetAutomationId(_screenshotTypeVideoCheck, "WsScreenshotTypeVideoCheck");
+        AutomationProperties.SetAutomationId(_screenshotTypeWebCheck, "WsScreenshotTypeWebCheck");
+        AutomationProperties.SetAutomationId(_screenshotTypeAppCheck, "WsScreenshotTypeAppCheck");
+        AutomationProperties.SetAutomationId(_screenshotMaxSizeBox, "WsScreenshotMaxSizeBox");
+        AutomationProperties.SetAutomationId(_screenshotSortBox, "WsScreenshotSortBox");
+        AutomationProperties.SetAutomationId(_screenshotHintText, "WsScreenshotHintText");
+        AutomationProperties.SetAutomationId(_screenshotStatusText, "WsScreenshotStatusText");
+        AutomationProperties.SetAutomationId(_ocrWarningBanner, "WsScreenshotOcrWarningBanner");
+        AutomationProperties.SetAutomationId(_unmatchedAlertBanner, "WsScreenshotUnmatchedBanner");
+        AutomationProperties.SetAutomationId(_copyCollageButton, "WsScreenshotCopyCollageButton");
+        AutomationProperties.SetAutomationId(_saveCollageButton, "WsScreenshotSaveCollageButton");
+        AutomationProperties.SetAutomationId(_copyUnmatchedTextButton, "WsScreenshotCopyUnmatchedTextButton");
+        AutomationProperties.SetAutomationId(_screenshotGroupsHost, "WsScreenshotGroupsHost");
+        AutomationProperties.SetAutomationId(_screenshotSelectHighBtn, "WsScreenshotSelectHighBtn");
+        AutomationProperties.SetAutomationId(_screenshotClearSelBtn, "WsScreenshotClearSelBtn");
+        AutomationProperties.SetAutomationId(_screenshotSelectionSummaryText, "WsScreenshotSelectionSummaryText");
+        AutomationProperties.SetAutomationId(_screenshotSubscribeBtn, "WsScreenshotSubscribeBtn");
     }
 
     private void WireScreenshotEvents()

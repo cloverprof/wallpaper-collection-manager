@@ -549,7 +549,8 @@ namespace WallArchivist
                 {
                     try
                     {
-                        AllowSetForegroundWindow(_instance.ProcessId);
+                        if (!SmokeLaunchOptions.Current.NoFocusSteal)
+                            AllowSetForegroundWindow(_instance.ProcessId);
                         await _instance.RedirectActivationToAsync(AppInstance.GetCurrent().GetActivatedEventArgs());
                     }
                     catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -621,7 +622,10 @@ namespace WallArchivist
                 }
                 else
                 {
-                    window.Activate();
+                    if (SmokeLaunchOptions.Current.NoFocusSteal)
+                        WallArchivist.Views.WindowMaterialHelper.ShowNoActivate(window);
+                    else
+                        window.Activate();
                     // WinUI needs a connected root before attaching the desktop composition target;
                     // deferring usage/vault/FX hooks past Activate() keeps first paint free of background store I/O.
                     window.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>

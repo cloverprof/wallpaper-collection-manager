@@ -384,7 +384,30 @@ public sealed partial class MainPage
                 MemoryTrimHelper.RegisterWindowClosed(compactLoh: true);
         };
         _workshopBrowserWindow = win;
-        win.Activate();
+        if (SmokeLaunchOptions.Current.NoFocusSteal)
+            WindowMaterialHelper.ShowNoActivate(win);
+        else
+            win.Activate();
+    }
+
+    private async Task OpenSmokeScreenshotAsync(string imagePath)
+    {
+        if (!CanTouchUi || !IsLoaded || string.IsNullOrWhiteSpace(imagePath)) return;
+        try
+        {
+            if (!File.Exists(imagePath))
+            {
+                System.Diagnostics.Debug.WriteLine($"Smoke screenshot file not found: {imagePath}");
+                return;
+            }
+            var file = await StorageFile.GetFileFromPathAsync(imagePath);
+            if (!CanTouchUi || !IsLoaded) return;
+            OpenWorkshopBrowserWindow(WorkshopBrowserTab.Screenshot, screenshotFiles: [file], autoPasteScreenshot: false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Smoke screenshot open failed: {ex.Message}");
+        }
     }
 
     private static string? ResolveWorkshopDownloadDriveRoot(

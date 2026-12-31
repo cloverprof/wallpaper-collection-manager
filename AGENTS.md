@@ -1,7 +1,7 @@
 # WallArchivist
 
 - **Before non-trivial work**: restate the user's goal and scope in 2-3 sentences before editing. Read `GLOSSARY.md` only when domain terminology is ambiguous. Historical UI/design docs are indexed in `.agent-handoff/DESIGN_AND_RESEARCH_INDEX.md` (**on-demand reference only — never bulk-read all research docs on session start**).
-- **Verification**: run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (`-Fast` skips `win-x64` Release publish). Test live UI only with an isolated `--profile` (read-only copy real `D:\AAA_Ddesk\games\WallArchivist\Library\appearance.json` into the temp profile; never mutate `Library\` or steal desktop focus without permission).
+- **Verification**: run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (`-Fast` skips `win-x64` Release publish). Test live UI only with an isolated `--profile` (read-only copy real `D:\AAA_Ddesk\games\WallArchivist\Library\appearance.json` into the temp profile; never mutate `Library\`). Drive UI smoke checks through `--smoke-screenshot <png>` + `tests/WallArchivist.UiSmoke` (`FlaUI.UIA3` + `PrintWindow`), never `SendKeys`, `SendInput`, `SetForegroundWindow`, or global `Clipboard` setters.
 - **Testing discipline (No Source-Grep Tests)**: test **behavior, invariants, and state machines** — **never add new `File.ReadAllText` / `ExtractMethodBody` / regex source-text snapshot tests** or artificial partial-file line-count fences.
 - **Continuous loop (Opt-in only)**: `/goal` applies only when explicitly invoked by the user and only for software engineering with objective tests/builds.
 
