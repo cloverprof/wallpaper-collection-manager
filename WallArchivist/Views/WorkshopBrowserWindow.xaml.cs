@@ -15,6 +15,7 @@ using WallArchivist.Classification;
 using WallArchivist.Controls;
 using WallArchivist.Services;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
@@ -63,14 +64,15 @@ internal sealed class WorkshopBrowserWindowOptions
     public Action? LaunchSteam { get; init; }
     public Action? LaunchWallpaperEngine { get; init; }
     public Func<WorkshopSearchQuery, CancellationToken, Task<WorkshopBrowsePage>>? RetryWebOnlyAsync { get; init; }
-    public Func<XamlRoot?, Window?, Task>? OpenScreenshotModeFallbackAsync { get; init; }
     public Func<XamlRoot?, Window?, Task>? OpenSharePackImportAsync { get; init; }
+    public Func<IReadOnlyList<WallpaperInfo>>? GetAllWallpapersSnapshot { get; init; }
     public WorkshopFilterPresetsStore? PresetsStore { get; init; }
     public Func<IReadOnlyList<WorkshopBrowserPresetEntry>>? LoadPresets { get; init; }
     public Action<IReadOnlyList<WorkshopBrowserPresetEntry>>? SavePresets { get; init; }
     public Func<ClassificationRules?>? GetClassificationRules { get; init; }
-    public UIElement? EmbeddedScreenshotView { get; init; }
     public string? InitialSearchText { get; init; }
+    public IReadOnlyList<StorageFile>? InitialScreenshotFiles { get; init; }
+    public bool AutoPasteScreenshotOnOpen { get; init; }
     public WorkshopBrowserTab InitialTab { get; init; } = WorkshopBrowserTab.Explore;
     public WallpaperRatingFilter InitialRatingFilter { get; init; } = WallpaperRatingFilter.Everyone;
 }
@@ -228,6 +230,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         InitializeCardsRepeater();
         InitializeDetailDrawer();
         InitializeQueueAndModes();
+        InitializeScreenshotView();
         ApplyLocalizedText();
         ApplyThemeResources();
         UpdateApiKeyStatusUi();
@@ -257,7 +260,11 @@ public sealed partial class WorkshopBrowserWindow : Window
         UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
         UpdateDiskSpaceSummary();
         UpdateSelectionSummary();
-        PushAndExecuteInitialBrowse();
+        if (_activeTab == WorkshopBrowserTab.Explore)
+            PushAndExecuteInitialBrowse();
+        else if (_activeTab == WorkshopBrowserTab.Screenshot
+            && (options.AutoPasteScreenshotOnOpen || options.InitialScreenshotFiles is { Count: > 0 }))
+            _ = RunInitialScreenshotInputAsync(options.InitialScreenshotFiles, options.AutoPasteScreenshotOnOpen);
     }
 
     private void ConfigureWindowChrome()
@@ -401,10 +408,6 @@ public sealed partial class WorkshopBrowserWindow : Window
         QueueLinksDirectButton.Content = UiText.Get("加入下载队列");
         LinksModeInfoText.Text = UiText.Get("解析到画廊后可继续按分级、类型、体积筛选并预览高清大图；直接加入队列会按 8 项分片提交订阅并触发 Steam 高优先级下载。");
 
-        ScreenshotHeading.Text = UiText.Get("从截图找壁纸");
-        ScreenshotDesc.Text = UiText.Get("粘贴壁纸分享截图或选择本地图片，自动拆卡识别标题并比对工坊封面后批量订阅。");
-        OpenScreenshotLegacyLabel.Text = UiText.Get("打开截图识图窗口");
-
         ToolTipService.SetToolTip(NavBackButton, UiText.Get("后退（Alt+←）"));
         ToolTipService.SetToolTip(NavForwardButton, UiText.Get("前进（Alt+→）"));
         ToolTipService.SetToolTip(ToggleFiltersButton, UiText.Get("展开或收起左侧筛选栏"));
@@ -500,8 +503,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         ApplyStudioAndPrimaryBrushes(theme, palette, signature, light);
 
         ModeSwitchContainer.BorderBrush = EmptyStatePanel.BorderBrush = ContextSeal.BorderBrush =
-            FilterRailCard.BorderBrush = DetailDrawerCard.BorderBrush = OverlayDrawerHost.BorderBrush =
-            ScreenshotPlaceholderPanel.BorderBrush = chromeRim;
+            FilterRailCard.BorderBrush = DetailDrawerCard.BorderBrush = OverlayDrawerHost.BorderBrush = chromeRim;
         TitleBarScrim.Background = WindowMaterialHelper.UpdateAdaptiveTextScrimBrush(ref _topScrimBrush, palette);
 
         if (!_themeBindingsInitialized)
@@ -530,6 +532,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         UpdateModeVisuals();
         UpdateRatingSafetyPill();
         UpdateDetailDrawerTheme(palette, darkLiveGlass);
+        SyncScreenshotThemeResources();
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
@@ -694,14 +697,18 @@ public sealed partial class WorkshopBrowserWindow : Window
             if (!ReferenceEquals(DetailDrawerCard.Parent, WorkspaceGrid))
                 RestoreDetailDrawerToColumn();
 
-            FilterColumnDef.Width = new GridLength(_filterRailExpanded ? FilterRailWidthDip : 0);
-            FilterRailCard.Visibility = _filterRailExpanded ? Visibility.Visible : Visibility.Collapsed;
-            DetailColumnDef.Width = new GridLength(_detailDrawerOpen ? DetailDrawerWidthDip : 0);
-            DetailDrawerCard.Visibility = _detailDrawerOpen ? Visibility.Visible : Visibility.Collapsed;
+            bool showFilterRail = _activeTab == WorkshopBrowserTab.Explore && _filterRailExpanded;
+            bool showDetailDrawer = _activeTab == WorkshopBrowserTab.Explore && _detailDrawerOpen;
+            FilterColumnDef.Width = new GridLength(showFilterRail ? FilterRailWidthDip : 0);
+            FilterRailCard.Visibility = showFilterRail ? Visibility.Visible : Visibility.Collapsed;
+            DetailColumnDef.Width = new GridLength(showDetailDrawer ? DetailDrawerWidthDip : 0);
+            DetailDrawerCard.Visibility = showDetailDrawer ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        bool showFilterGap = !narrow && _activeTab == WorkshopBrowserTab.Explore && _filterRailExpanded;
+        bool showDetailGap = !narrow && _activeTab == WorkshopBrowserTab.Explore && _detailDrawerOpen;
         CenterWorkspaceHost.Margin = new Thickness(
-            !narrow && _filterRailExpanded ? 10 : 0, 0, !narrow && _detailDrawerOpen ? 10 : 0, 0);
+            showFilterGap ? 10 : 0, 0, showDetailGap ? 10 : 0, 0);
     }
 
     private void StartInteractiveTour()
@@ -757,7 +764,15 @@ public sealed partial class WorkshopBrowserWindow : Window
         _activeTab = tab;
         UpdateModeVisuals();
         if (tab != WorkshopBrowserTab.Explore)
+        {
             StopAllHoverGifs();
+            CloseOverlayDrawer();
+        }
+        UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
+        if (tab == WorkshopBrowserTab.Explore && _currentPageData is null && !_isSearching)
+            PushAndExecuteInitialBrowse();
+        else if (tab == WorkshopBrowserTab.Screenshot)
+            RefreshScreenshotCandidateStates();
     }
 
     private void UpdateModeVisuals()
@@ -903,6 +918,12 @@ public sealed partial class WorkshopBrowserWindow : Window
         {
             e.Handled = true; SearchInput.Focus(FocusState.Keyboard); SearchInput.SelectAll(); return;
         }
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.V
+            && (_activeTab == WorkshopBrowserTab.Screenshot || !IsTextInputFocused()))
+        {
+            TryHandleScreenshotCtrlVAsync(IsTextInputFocused());
+            return;
+        }
         if (e.Key == VirtualKey.Escape)
         {
             if (_detailDrawerOpen || OverlayDrawerHost.Visibility == Visibility.Visible)
@@ -952,17 +973,27 @@ public sealed partial class WorkshopBrowserWindow : Window
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
     }
 
-    internal void ShowAndRefresh(WallpaperRatingFilter syncedRatingFilter)
+    internal void ShowAndRefresh(
+        WallpaperRatingFilter syncedRatingFilter,
+        WorkshopBrowserTab? targetTab = null,
+        IReadOnlyList<StorageFile>? screenshotFiles = null,
+        bool autoPasteScreenshot = false)
     {
         if (_isClosed) return;
         if (!_isHidden)
         {
+            if (targetTab is { } liveTab && _activeTab != liveTab)
+                SwitchTab(liveTab);
             WindowMaterialHelper.BringToFront(this);
+            if (_activeTab == WorkshopBrowserTab.Screenshot && (autoPasteScreenshot || screenshotFiles is { Count: > 0 }))
+                _ = RunInitialScreenshotInputAsync(screenshotFiles, autoPasteScreenshot);
             return;
         }
 
         _isHidden = false;
         MemoryTrimHelper.RegisterWindowOpened();
+        if (targetTab is { } nextTab)
+            _activeTab = nextTab;
         ApplyThemeResources();
 
         if (syncedRatingFilter == WallpaperRatingFilter.Everyone)
@@ -1006,6 +1037,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         }
         UpdateDiskSpaceSummary();
         UpdateSelectionSummary();
+        UpdateResponsiveLayout(Root.ActualWidth > 0 ? Root.ActualWidth : 1380);
         if (!string.IsNullOrWhiteSpace(SearchInput.Text))
             OnSearchTextChangedForAliases(SearchInput.Text, resetMultiAlias: true);
         AppWindow.Show();
@@ -1017,7 +1049,15 @@ public sealed partial class WorkshopBrowserWindow : Window
                 MaximizedStateChanged?.Invoke(true);
         }
         catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
-        PushAndExecuteInitialBrowse();
+        if (_activeTab == WorkshopBrowserTab.Explore)
+            PushAndExecuteInitialBrowse();
+        else if (_activeTab == WorkshopBrowserTab.Screenshot)
+        {
+            RenderScreenshotGroups();
+            UpdateScreenshotSelectionSummary();
+            if (autoPasteScreenshot || screenshotFiles is { Count: > 0 })
+                _ = RunInitialScreenshotInputAsync(screenshotFiles, autoPasteScreenshot);
+        }
     }
 
     private void HideForReuse()
@@ -1039,6 +1079,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         SaveLastBrowseStateOnClose();
         CleanupAliasesForHide();
         CleanupCreatorsForHide();
+        CleanupScreenshotForHide();
         CloseDetailDrawer();
         CloseOverlayDrawer();
         TryHideFlyout(QueueFlyout);
@@ -1144,6 +1185,7 @@ public sealed partial class WorkshopBrowserWindow : Window
         CancelActiveSearch();
         DisposeAliasesOnClose();
         DisposeCreatorsOnClose();
+        DisposeScreenshotOnClose();
         StopQueuePolling();
         StopAllHoverGifs();
         try { _windowCts.Cancel(); } catch (ObjectDisposedException) { }

@@ -1070,29 +1070,9 @@
                     </Grid>
                 </Border>
 
-                <!-- Mode 3: Screenshot Wallpaper Finder (hosts integrated view or centered glass drop-zone bridge card) -->
-                <Border x:Name="ScreenshotModePanel" CornerRadius="10" BorderThickness="1" Padding="16" Visibility="Collapsed">
-                    <Grid x:Name="ScreenshotHostGrid">
-                        <Border x:Name="ScreenshotPlaceholderPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Padding="36,28" CornerRadius="10" BorderThickness="1" MaxWidth="460">
-                            <StackPanel Spacing="10">
-                                <FontIcon x:Name="ScreenshotIcon" Glyph="&#xE722;" FontSize="36" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="ScreenshotHeading" FontSize="16" FontWeight="SemiBold"
-                                           HorizontalAlignment="Center" TextAlignment="Center" />
-                                <TextBlock x:Name="ScreenshotDesc" FontSize="13" TextWrapping="Wrap"
-                                           HorizontalAlignment="Center" TextAlignment="Center" LineHeight="20" />
-                                <Button x:Name="OpenScreenshotLegacyButton"
-                                        HorizontalAlignment="Center" Margin="0,4,0,0"
-                                        Style="{StaticResource GlassHeroPrimaryButtonStyle}"
-                                        Click="OpenScreenshotLegacyButton_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE722;" FontSize="13" />
-                                        <TextBlock x:Name="OpenScreenshotLegacyLabel" />
-                                    </StackPanel>
-                                </Button>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
+                <!-- Mode 3: Screenshot Wallpaper Finder (native embedded view hosted in ScreenshotHostGrid) -->
+                <Border x:Name="ScreenshotModePanel" CornerRadius="10" BorderThickness="1" Padding="14" Visibility="Collapsed">
+                    <Grid x:Name="ScreenshotHostGrid" />
                 </Border>
             </Grid>
 

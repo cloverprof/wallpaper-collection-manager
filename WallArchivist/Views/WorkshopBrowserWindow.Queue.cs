@@ -48,11 +48,6 @@ public sealed partial class WorkshopBrowserWindow
         _queuePollTimer.Tick += OnQueuePollTimerTick;
         _refreshDebounceTimer.Tick += OnRefreshDebounceTimerTick;
 
-        if (_options.EmbeddedScreenshotView is { } embedded)
-        {
-            ScreenshotPlaceholderPanel.Visibility = Visibility.Collapsed;
-            ScreenshotHostGrid.Children.Add(embedded);
-        }
         UpdateBatchLinksCount();
     }
 
@@ -667,15 +662,5 @@ public sealed partial class WorkshopBrowserWindow
                 id, $"#{id}", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, [], "",
                 WallpaperContentRating.Unknown, null, null, null, false, false))).ToArray();
         EnqueueItems(stubs, startImmediately: true);
-    }
-
-    private async void OpenScreenshotLegacyButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_isClosed || _options.OpenScreenshotModeFallbackAsync is not { } handler) return;
-        try { await handler(Root.XamlRoot, this); }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            if (!_isClosed) _options.ShowToast?.Invoke(UiText.Get("操作失败"), FormatFriendlyError(ex));
-        }
     }
 }

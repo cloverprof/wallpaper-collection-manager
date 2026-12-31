@@ -302,13 +302,13 @@ internal static class W11FlagshipUxChecks
             && screenshotSvc.Contains("stream.Size > (ulong)MaxImageFileBytes", StringComparison.Ordinal),
             "W11.2 P1-2: ScreenshotOcrService enforces 16-file batch cap and 32 MB file/stream size cap");
 
-        string screenshotDlg = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string screenshotDlg = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         check(screenshotDlg.Contains("ScreenshotOcrService.MaxBatchImageFiles", StringComparison.Ordinal)
             && screenshotDlg.Contains("ScreenshotOcrService.MaxImageFileBytes", StringComparison.Ordinal)
-            && screenshotDlg.Contains("_dialogLifetimeCts.Token", StringComparison.Ordinal)
+            && screenshotDlg.Contains("_windowCts.Token", StringComparison.Ordinal)
             && !screenshotDlg.Contains("DecodeImageFileAsync(file.Path, CancellationToken.None)", StringComparison.Ordinal)
             && !screenshotDlg.Contains("DecodeImageStreamAsync(stream, CancellationToken.None)", StringComparison.Ordinal),
-            "W11.2 P1-2: WorkshopSubscribeDialog.Screenshot enforces batch/size caps and dialog lifetime CancellationToken");
+            "W11.2 P1-2: WorkshopBrowserWindow.Screenshot enforces batch/size caps and window lifetime CancellationToken");
 
         check(shellSrc.Contains("VirtualKey.B", StringComparison.Ordinal)
             && shellSrc.Contains("VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift", StringComparison.Ordinal)
@@ -324,7 +324,8 @@ internal static class W11FlagshipUxChecks
             && wsSub.Contains("StandardDataFormats.Bitmap", StringComparison.Ordinal)
             && wsSub.Contains("MainGrid_ImageDrop", StringComparison.Ordinal)
             && wsSub.Contains("TryPasteClipboardImageFilesAsync", StringComparison.Ordinal)
-            && wsSub.Contains("OpenScreenshotModeFallbackAsync", StringComparison.Ordinal)
+            && wsSub.Contains("OpenWorkshopBrowserWindow", StringComparison.Ordinal)
+            && wsSub.Contains("WorkshopBrowserTab.Screenshot", StringComparison.Ordinal)
             && mainGridEl is not null
             && string.Equals(CheckTestHelpers.XamlAttr(mainGridEl, "AllowDrop"), "True", StringComparison.OrdinalIgnoreCase),
             "W11 F3 / s4-045: All 4 screenshot entry points & MainGrid AllowDrop are wired with gallery-drag and text-input guards");

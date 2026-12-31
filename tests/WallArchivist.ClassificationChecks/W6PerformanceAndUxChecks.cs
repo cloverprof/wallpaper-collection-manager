@@ -165,15 +165,10 @@ internal static class W6PerformanceAndUxChecks
         check(wsQueue.Contains("await handler(Root.XamlRoot, this);", StringComparison.Ordinal),
             "W6.2: WorkshopBrowserWindow passes its own XamlRoot & Window to modal dialog callbacks");
 
-        string subDlg = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
-        string subShot = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
-        check(!subDlg.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
-            && !subShot.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
-            && subDlg.Contains("_ownerWindow", StringComparison.Ordinal),
-            "W6.2: WorkshopSubscribeDialog parents FilePickers to caller _ownerWindow instead of hardcoding MainWindow");
+        string subShot = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        check(!subShot.Contains("GetWindowHandle(App.Current.MainWindow)", StringComparison.Ordinal)
+            && subShot.Contains("WindowNative.GetWindowHandle(this)", StringComparison.Ordinal),
+            "W6.2: WorkshopBrowserWindow.Screenshot parents FilePickers to WindowNative.GetWindowHandle(this) instead of hardcoding MainWindow");
 
         foreach (string file in new[]
         {

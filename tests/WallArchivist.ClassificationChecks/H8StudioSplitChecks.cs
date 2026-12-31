@@ -30,19 +30,19 @@ internal static class H8StudioSplitChecks
                 $"H8 StudioV2 size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
         }
 
-        // 1b. H9 regression fences: WorkshopSubscribeDialog & PersonalDataVaultService cohesive partials, each <= 900 lines
-        string[] subscribeFiles = Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs", SearchOption.TopDirectoryOnly)
+        // 1b. H9/s4-045 regression fences: WorkshopBrowserWindow.Screenshot & PersonalDataVaultService cohesive partials, each <= 900 lines
+        string[] screenshotFiles = Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs", SearchOption.TopDirectoryOnly)
             .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        check(subscribeFiles.Length >= 7,
-            $"H9 WorkshopSubscribeDialog split: Expected >= 7 cohesive partial files (found {subscribeFiles.Length})");
+        check(screenshotFiles.Length >= 3,
+            $"s4-045 WorkshopBrowserWindow.Screenshot split: Expected >= 3 cohesive partial files (found {screenshotFiles.Length})");
 
-        foreach (string file in subscribeFiles)
+        foreach (string file in screenshotFiles)
         {
             int lineCount = File.ReadLines(file).Count();
             string name = Path.GetFileName(file);
             check(lineCount <= MaxPartialLines,
-                $"H9 WorkshopSubscribeDialog size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
+                $"s4-045 WorkshopBrowserWindow.Screenshot size fence: {name} must be <= {MaxPartialLines} lines (actual: {lineCount})");
         }
 
         string[] vaultFiles = Directory.GetFiles(servicesDir, "PersonalDataVaultService*.cs", SearchOption.TopDirectoryOnly)
@@ -71,9 +71,9 @@ internal static class H8StudioSplitChecks
               && actionsSrc.Contains("VerticalContentAlignment = VerticalAlignment.Center", StringComparison.Ordinal),
             "H8 StudioV2 CJK buttons: WallpaperConfigPanel.Actions.cs share buttons use GlassCompactButtonStyle with Height=32 and Padding(12,0)");
 
-        // 3. Zero static DO/Brush/InputCursor fields across all touched StudioV2 / Actions / ConfigWindow / Subscribe / Vault files
+        // 3. Zero static DO/Brush/InputCursor fields across all touched StudioV2 / Actions / ConfigWindow / Screenshot / Vault files
         string configWindowPath = Path.Combine(viewsDir, "WallpaperConfigWindow.cs");
-        string[] touchedFiles = [..studioFiles, actionsPath, configWindowPath, ..subscribeFiles, ..vaultFiles];
+        string[] touchedFiles = [..studioFiles, actionsPath, configWindowPath, ..screenshotFiles, ..vaultFiles];
         var staticUiObjFieldRx = new Regex(
             @"\bstatic\s+(?:readonly\s+)?(?:SolidColorBrush|LinearGradientBrush|AcrylicBrush|Brush|DependencyObject|Microsoft\.UI\.Input\.InputCursor|InputCursor)\??\s+\w+\s*(?:=|;)");
         foreach (string file in touchedFiles)

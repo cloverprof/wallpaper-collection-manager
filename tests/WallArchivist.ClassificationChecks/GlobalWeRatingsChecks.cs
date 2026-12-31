@@ -287,10 +287,10 @@ internal static class GlobalWeRatingsChecks
                 $"W5: {reusable} unsubscribes RatingLabels.ModeChanged inside HideForReuse()");
         }
 
-        // Deleted methods on WallpaperContentRatings stay deleted; WorkshopSubscribeDialog has no mapping disclaimer;
+        // Deleted methods on WallpaperContentRatings stay deleted; WorkshopBrowserWindow.Screenshot has no mapping disclaimer;
         // P1-8: WallpaperShareDialogs.SetRunning keeps _rateR18 enabled for Nsfw-only packs in WE mode
         string ratingsCs = File.ReadAllText(Path.Combine(repoRoot.FullName, "WallArchivist", "Services", "WallpaperContentRatings.cs"));
-        string subCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string subCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
         int setRunIdx = shareCs.IndexOf("private void SetRunning(", StringComparison.Ordinal);
         int setRunEnd = setRunIdx >= 0 ? shareCs.IndexOf("private void ShowStatus(", setRunIdx, StringComparison.Ordinal) : -1;

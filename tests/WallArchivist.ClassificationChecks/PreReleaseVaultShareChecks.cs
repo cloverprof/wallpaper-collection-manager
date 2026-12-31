@@ -561,7 +561,7 @@ internal static class PreReleaseVaultShareChecks
             ("WallArchivist/Views/WallpaperConfigPanel.Controls.cs", 2),
             ("WallArchivist/Views/WallpaperConfigPanel.cs", 1),
             ("WallArchivist/Views/WallpaperConfigPanel.StudioV2.cs", 1),
-            ("WallArchivist/Views/WorkshopSubscribeDialog.Screenshot.Actions.cs", 1),
+            ("WallArchivist/Views/WorkshopBrowserWindow.Screenshot.Actions.cs", 1),
         ];
         bool allDecorated = true;
         foreach (var (rel, expected) in decoratedFlyoutFiles)

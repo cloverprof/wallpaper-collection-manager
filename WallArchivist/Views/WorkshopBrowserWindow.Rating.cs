@@ -191,8 +191,21 @@ public sealed partial class WorkshopBrowserWindow
         if (rev.RemovedIds.Length > 0)
             PurgePreviewEntries(rev.RemovedIds);
         UpdateSelectionSummary();
+        if (_screenshotCoordinator is not null)
+        {
+            foreach (var card in _screenshotCoordinator.Cards)
+            {
+                if (card.SelectedCandidateId is { } selId
+                    && card.Candidates.FirstOrDefault(c => c.Item.Id == selId) is { } chosen
+                    && !CanPreview(chosen.Item.Rating))
+                {
+                    card.SelectedCandidateId = null;
+                }
+            }
+            RefreshScreenshotCandidateStates();
+        }
 
-        if (rev.Widened)
+        if (rev.Widened && _activeTab == WorkshopBrowserTab.Explore)
             _ = ExecuteBrowseAsync(BuildCurrentQuery(page: 1), pushHistory: false);
     }
 

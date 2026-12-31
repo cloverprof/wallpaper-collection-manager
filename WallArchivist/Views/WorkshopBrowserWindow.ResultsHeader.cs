@@ -66,7 +66,7 @@ public sealed partial class WorkshopBrowserWindow
         QueueRetryAllButton.Foreground = _accentBrush;
         OverlayScrim.Background = _veilBrush;
         EmptyStatePanel.Background = DetailDrawerCard.Background = OverlayDrawerHost.Background = _raisedBrush;
-        SearchProgress.Foreground = ContextIcon.Foreground = ScreenshotIcon.Foreground = _accentBrush;
+        SearchProgress.Foreground = ContextIcon.Foreground = _accentBrush;
         ContextHeader.BorderBrush = LinksModePanel.BorderBrush = LinksModeInfoCard.BorderBrush = ScreenshotModePanel.BorderBrush = _borderHairlineBrush;
         ContextSeal.Background = _tabActiveBgBrush;
         ContextCaption.Foreground = QueueEmpty.Foreground = EmptyStateIcon.Foreground = EmptyStateSubtitle.Foreground = _textSecondaryBrush;
@@ -77,15 +77,15 @@ public sealed partial class WorkshopBrowserWindow
         SearchInput.PlaceholderForeground = _textSecondaryBrush;
         Typography.SetNumeralAlignment(Root, FontNumeralAlignment.Tabular);
         FilterRailCard.Background = LinksModePanel.Background = ScreenshotModePanel.Background = _panelBrush;
-        LinksModeInfoCard.Background = ScreenshotPlaceholderPanel.Background = _panelSubtleBrush;
+        LinksModeInfoCard.Background = _panelSubtleBrush;
         ToggleFiltersButton.Foreground = NavBackButton.Foreground = NavForwardButton.Foreground =
             DensityToggleButton.Foreground = ShortcutsHelpButton.Foreground = SettingsButton.Foreground = _textPrimaryBrush;
         ApplyDiagnosticThemeResources();
         ApplyAliasThemeResources();
         PasteHintBanner.Background = _infoBlueBgBrush;
         PasteHintBanner.BorderBrush = _borderHairlineBrush;
-        PasteHintText.Foreground = LinksModeHeading.Foreground = ScreenshotHeading.Foreground = _textPrimaryBrush;
-        LinksModeHint.Foreground = BatchLinksCountText.Foreground = LinksModeInfoText.Foreground = ScreenshotDesc.Foreground = _textSecondaryBrush;
+        PasteHintText.Foreground = LinksModeHeading.Foreground = _textPrimaryBrush;
+        LinksModeHint.Foreground = BatchLinksCountText.Foreground = LinksModeInfoText.Foreground = _textSecondaryBrush;
     }
 
     private void ApplyResultsHeaderTheme(bool darkLiveGlass, bool isHighContrast)

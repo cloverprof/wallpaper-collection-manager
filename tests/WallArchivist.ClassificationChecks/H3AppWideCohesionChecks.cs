@@ -154,7 +154,7 @@ internal static class H3AppWideCohesionChecks
         string configWindowCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigWindow.cs"));
         string playlistXaml = File.ReadAllText(Path.Combine(viewsDir, "PlaylistEditorDialog.xaml"));
         string poolsCs = File.ReadAllText(Path.Combine(viewsDir, "RandomPickDeckWindow.Pools.cs"));
-        string screenshotSubCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string screenshotSubCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         check(nowPlayingCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
               && studioV2Cs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
@@ -170,7 +170,7 @@ internal static class H3AppWideCohesionChecks
               && !poolsCs.Contains("Height = 28", StringComparison.Ordinal)
               && poolsCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
               && screenshotSubCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal),
-            "H3-C CJK Sweep: PlaylistEditorDialog, RandomPickDeckWindow.Pools, and WorkshopSubscribeDialog eliminate <30 DIP CJK buttons");
+            "H3-C CJK Sweep: PlaylistEditorDialog, RandomPickDeckWindow.Pools, and WorkshopBrowserWindow.Screenshot eliminate <30 DIP CJK buttons");
 
         // 6. Secondary Windows Metrics & 4-Piece Glass Parity
         string usageDashCs = File.ReadAllText(Path.Combine(viewsDir, "UsageStatsWindow.Dashboard.cs"));
@@ -184,7 +184,7 @@ internal static class H3AppWideCohesionChecks
         string playlistCs = File.ReadAllText(Path.Combine(viewsDir, "PlaylistEditorDialog.xaml.cs"));
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subscribeCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string wsBrowserCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
         string dialogGlassCs = File.ReadAllText(Path.Combine(viewsDir, "DialogGlassChrome.cs"));
 
         check(usageDashCs.Contains("BuildProgressBar(ratio, barBrush, height: 3)", StringComparison.Ordinal)
@@ -242,7 +242,9 @@ internal static class H3AppWideCohesionChecks
               && playlistCs.Contains("DialogGlassChrome", StringComparison.Ordinal)
               && namingCs.Contains("DialogGlassChrome", StringComparison.Ordinal)
               && shareCs.Contains("DialogGlassChrome", StringComparison.Ordinal)
-              && subscribeCs.Contains("DialogGlassChrome", StringComparison.Ordinal),
+              && wsBrowserCs.Contains("UpdateGlassRimBrush(", StringComparison.Ordinal)
+              && wsBrowserCs.Contains("UpdateAdaptiveTextScrimBrush(", StringComparison.Ordinal)
+              && wsBrowserCs.Contains("ApplyReadabilityTextShadows(", StringComparison.Ordinal),
             "H3-C Glass Parity: All 9 target secondary windows & dialogs complete 4-piece glass parity (Rim/Scrim/TextShadow)");
 
         Console.WriteLine("H3 app-wide cohesion checks passed.");

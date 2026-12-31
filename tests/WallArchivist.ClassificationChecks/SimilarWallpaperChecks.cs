@@ -255,7 +255,7 @@ internal static class SimilarWallpaperChecks
         string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
         string wsRating = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Rating.cs"));
         string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
-        string wsSub = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string wsSub = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         string simWin = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.xaml.cs"));
         string simCards = File.ReadAllText(Path.Combine(viewsDir, "SimilarWallpapersWindow.Cards.cs"));
         string statsWin = File.ReadAllText(Path.Combine(viewsDir, "UsageStatsWindow.cs"));

@@ -40,7 +40,7 @@ internal static class WorkshopControllerChecks
 
         string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
         string wsQueue = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
-        string shotSrc = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string shotSrc = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         string imgCache = File.ReadAllText(Path.Combine(servicesDir, "ImageCacheService.cs"));
         string vmClass = File.ReadAllText(Path.Combine(vmDir, "MainViewModel.Classification.cs"));
 

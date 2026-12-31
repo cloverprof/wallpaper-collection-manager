@@ -16,7 +16,7 @@ internal static class V14DialogsAndBiliUxChecks
         string viewsDir = Path.Combine(repoRoot, "WallArchivist", "Views");
 
         CheckBilibiliHarvestWindow(viewsDir, check);
-        CheckWorkshopSubscribeDialog(viewsDir, check);
+        CheckWorkshopScreenshotView(viewsDir, check);
         CheckShareNamingCropperDialogs(viewsDir, check);
         CheckUiTextEncoding(repoRoot, check);
     }
@@ -76,25 +76,19 @@ internal static class V14DialogsAndBiliUxChecks
             "V14DialogsAndBili: BilibiliHarvestWindow keeps button labels non-selectable, enables status/QR/drawer text selection, and raises hit targets to >=30 DIP");
     }
 
-    private static void CheckWorkshopSubscribeDialog(string viewsDir, Action<bool, string> check)
+    private static void CheckWorkshopScreenshotView(string viewsDir, Action<bool, string> check)
     {
-        string subCs = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
-        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
-        int subCount = CountOccurrences(subCs, "IsTextSelectionEnabled = true");
         int shotCount = CountOccurrences(shotCs, "IsTextSelectionEnabled = true");
-        check(subCount >= 7, $"V14DialogsAndBili: WorkshopSubscribeDialog.cs enables selectable text (count={subCount})");
-        check(shotCount >= 11, $"V14DialogsAndBili: WorkshopSubscribeDialog.Screenshot.cs enables selectable text (count={shotCount})");
+        check(shotCount >= 11, $"V14DialogsAndBili: WorkshopBrowserWindow.Screenshot enables selectable text (count={shotCount})");
 
         // Never enable IsTextSelectionEnabled inside MakeScreenshotButtonContent (preserves button click hit-testing)
         int helperIdx = shotCs.IndexOf("private static StackPanel MakeScreenshotButtonContent(", StringComparison.Ordinal);
         int endIdx = helperIdx >= 0 ? shotCs.IndexOf("private static void ApplyGlassToolbarButtonStyle(", helperIdx, StringComparison.Ordinal) : -1;
         string helperBody = helperIdx >= 0 && endIdx > helperIdx ? shotCs[helperIdx..endIdx] : "";
         check(helperBody.Length > 0 && !helperBody.Contains("IsTextSelectionEnabled", StringComparison.Ordinal),
-            "V14DialogsAndBili: WorkshopSubscribeDialog button labels keep IsTextSelectionEnabled off for hit-testing");
+            "V14DialogsAndBili: WorkshopBrowserWindow.Screenshot button labels keep IsTextSelectionEnabled off for hit-testing");
     }
 
     private static void CheckShareNamingCropperDialogs(string viewsDir, Action<bool, string> check)

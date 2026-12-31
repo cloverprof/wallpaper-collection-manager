@@ -852,6 +852,7 @@ public sealed partial class WorkshopBrowserWindow
             if (!IsClosingOrHidden && holder.Root.IsLoaded && holder.BoundItem is { } bi)
                 ApplyCardStateVisuals(holder, bi);
         }
+        RefreshScreenshotCandidateStates();
     }
 
     private void DetachPreviewElements(IReadOnlyCollection<ulong> ids)

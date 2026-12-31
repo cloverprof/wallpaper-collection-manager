@@ -84,10 +84,7 @@ internal static class H7DialogsGlassChecks
         string shortcutCs = File.ReadAllText(Path.Combine(viewsDir, "ShortcutHelpDialog.cs"));
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string namingPreviewCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
-        string subCs = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
+        string wsWinCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
 
         check(inputCs.Contains("WindowMaterialHelper.ComputeSurfacePalette(", StringComparison.Ordinal)
             && inputCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(", StringComparison.Ordinal)
@@ -140,18 +137,13 @@ internal static class H7DialogsGlassChecks
             && namingPreviewCs.Contains("_cardRimBrush = null;", StringComparison.Ordinal),
             "H7-A Glass Lifecycle: WallpaperNamingDialog wires Opened-scoped ThemeChanged, ScrollViewer scrolledTargets separation, and clean Clear/Dispose");
 
-        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
-        check(subCs.Contains("_glassChrome.WrapDialogContent(", StringComparison.Ordinal)
-            && subCs.Contains("_glassChrome.ApplyToContentDialog(", StringComparison.Ordinal)
-            && subCs.Contains("WindowMaterialHelper.UpdateGlassRimBrush(ref _cardRimBrush", StringComparison.Ordinal)
-            && subCs.Contains("SyncDialogGlassTheme();", StringComparison.Ordinal)
-            && subCs.Contains("SyncScreenshotCardBorders();", StringComparison.Ordinal)
-            && subCs.Contains("WindowMaterialHelper.SetBrushColor(_reviewNoteFgBrush", StringComparison.Ordinal)
-            && subCs.Contains("_cardRimBrush = null;", StringComparison.Ordinal)
-            && subCs.Contains("_glassChrome.Clear();", StringComparison.Ordinal)
-            && shotCs.Contains("Foreground = _reviewNoteFgBrush,", StringComparison.Ordinal)
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        check(wsWinCs.Contains("SyncScreenshotThemeResources", StringComparison.Ordinal)
+            && wsWinCs.Contains("WindowMaterialHelper.Detach(", StringComparison.Ordinal)
+            && shotCs.Contains("private void SyncScreenshotThemeResources()", StringComparison.Ordinal)
+            && shotCs.Contains("_screenshotCardBorders.Clear();", StringComparison.Ordinal)
             && !shotCs.Contains("RatingMatureInkBrush", StringComparison.Ordinal),
-            "H7-A Glass Lifecycle: WorkshopSubscribeDialog wires 4-piece glass chrome, owned reviewNote/card/rim/badge brushes, screenshot border refresh, and cleanup");
+            "H7-A Glass Lifecycle: WorkshopBrowserWindow.Screenshot wires SyncScreenshotThemeResources, border cleanup, and Detach lifecycle");
     }
 
     private static void CheckZeroStaticBrushesAndZeroGlareCtas(string viewsDir, Action<bool, string> check)
@@ -165,13 +157,9 @@ internal static class H7DialogsGlassChecks
             "WallpaperNamingDialog.cs",
             "WallpaperNamingDialog.Presets.cs",
             "WallpaperNamingDialog.Preview.cs",
-            "WorkshopSubscribeDialog.cs",
-            "WorkshopSubscribeDialog.Workflows.cs",
-            "WorkshopSubscribeDialog.Cards.cs",
-            "WorkshopSubscribeDialog.Screenshot.cs",
-            "WorkshopSubscribeDialog.Screenshot.Actions.cs",
-            "WorkshopSubscribeDialog.Screenshot.Cards.cs",
-            "WorkshopSubscribeDialog.PreviewCache.cs"
+            "WorkshopBrowserWindow.Screenshot.cs",
+            "WorkshopBrowserWindow.Screenshot.Actions.cs",
+            "WorkshopBrowserWindow.Screenshot.Cards.cs"
         ];
 
         var staticBrushHits = csFiles
@@ -182,20 +170,14 @@ internal static class H7DialogsGlassChecks
         check(staticBrushHits.Length == 0,
             "H7-A Zero Static DOs: Zero static Brush/DependencyObject fields across all H7-A dialog files (" + string.Join(", ", staticBrushHits) + ")");
 
-        string subCs = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
-        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
-        check(!subCs.Contains("button.Background = accent;", StringComparison.Ordinal)
-            && !shotCs.Contains("_batchSearchScreenshotsButton.Background = primaryBrush;", StringComparison.Ordinal)
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        check(!shotCs.Contains("_batchSearchScreenshotsButton.Background = primaryBrush;", StringComparison.Ordinal)
             && !shotCs.Contains("pasteCta.Background = accentBrush;", StringComparison.Ordinal)
             && !shotCs.Contains("ColorHelper.FromArgb(255, 220, 38, 38)", StringComparison.Ordinal)
             && !shotCs.Contains("ColorHelper.FromArgb(255, 217, 119, 6)", StringComparison.Ordinal)
-            && subCs.Contains("GlassPrimaryButtonStyle", StringComparison.Ordinal)
-            && subCs.Contains("GlassHeroPrimaryButtonStyle", StringComparison.Ordinal)
-            && shotCs.Contains("GlassPrimaryButtonStyle", StringComparison.Ordinal),
-            "H7-A Anti-Glare CTAs: WorkshopSubscribeDialog uses GlassPrimary/GlassHeroPrimary styles and theme brushes (0 raw opaque PrimaryBrush CTAs)");
+            && shotCs.Contains("GlassPrimaryButtonStyle", StringComparison.Ordinal)
+            && shotCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal),
+            "H7-A Anti-Glare CTAs: WorkshopBrowserWindow.Screenshot uses GlassPrimary/GlassCompact styles and theme brushes (0 raw opaque PrimaryBrush CTAs)");
     }
 
     private static void CheckGridHeightsAndCjkButtons(string viewsDir, Action<bool, string> check)
@@ -210,12 +192,9 @@ internal static class H7DialogsGlassChecks
             "ShortcutHelpDialog.cs",
             "WallpaperNamingDialog.cs",
             "WallpaperNamingDialog.Preview.cs",
-            "WorkshopSubscribeDialog.cs",
-            "WorkshopSubscribeDialog.Workflows.cs",
-            "WorkshopSubscribeDialog.Cards.cs",
-            "WorkshopSubscribeDialog.Screenshot.cs",
-            "WorkshopSubscribeDialog.Screenshot.Actions.cs",
-            "WorkshopSubscribeDialog.Screenshot.Cards.cs"
+            "WorkshopBrowserWindow.Screenshot.cs",
+            "WorkshopBrowserWindow.Screenshot.Actions.cs",
+            "WorkshopBrowserWindow.Screenshot.Cards.cs"
         ];
 
         var height34Hits = allFiles
@@ -226,11 +205,7 @@ internal static class H7DialogsGlassChecks
 
         string inputXaml = File.ReadAllText(Path.Combine(viewsDir, "InputDialog.xaml"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subCs = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
-        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         check(inputXaml.Contains("x:Name=\"InputBox\"", StringComparison.Ordinal)
             && inputXaml.Contains("Height=\"32\"", StringComparison.Ordinal),
@@ -238,11 +213,9 @@ internal static class H7DialogsGlassChecks
 
         check(!Regex.IsMatch(shareCs, @"\bHeight\s*=\s*30\b")
             && shareCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
-            && !Regex.IsMatch(subCs, @"\bHeight\s*=\s*30\b")
-            && subCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal)
             && !Regex.IsMatch(shotCs, @"\bHeight\s*=\s*30\b")
             && shotCs.Contains("GlassCompactButtonStyle", StringComparison.Ordinal),
-            "H7-A CJK Buttons: Zero raw Height=30 CJK buttons in ShareDialogs and WorkshopSubscribeDialog (all >=32 DIP with GlassCompactButtonStyle)");
+            "H7-A CJK Buttons: Zero raw Height=30 CJK buttons in ShareDialogs and WorkshopBrowserWindow.Screenshot (all >=32 DIP with GlassCompactButtonStyle)");
     }
 
     private static void CheckLineHeightTabularAndSelection(string viewsDir, Action<bool, string> check)
@@ -252,11 +225,7 @@ internal static class H7DialogsGlassChecks
         string namingCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.cs"));
         string namingPreviewCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperNamingDialog.Preview.cs"));
         string shareCs = File.ReadAllText(Path.Combine(viewsDir, "WallpaperShareDialogs.cs"));
-        string subCs = string.Concat(
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Workflows.cs")),
-            File.ReadAllText(Path.Combine(viewsDir, "WorkshopSubscribeDialog.Cards.cs")));
-        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
+        string shotCs = string.Concat(Directory.GetFiles(viewsDir, "WorkshopBrowserWindow.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
 
         // 1. Wrapped TextBlocks in InputDialog.xaml & PlaylistEditorDialog.xaml have explicit LineHeight.
         check(Regex.IsMatch(inputXaml, @"x:Name=""DialogTitle""[^>]*LineHeight=""22""")
@@ -272,18 +241,16 @@ internal static class H7DialogsGlassChecks
             "H7-A Typography: Zero half-pixel FontSize and explicit LineHeight on code-created wrapped TextBlocks");
 
         // 3. Tabular numeral alignment across numeric IDs/counts/sizes.
-        int subTabular = CountOccurrences(subCs, "FontNumeralAlignment.Tabular");
         int shotTabular = CountOccurrences(shotCs, "FontNumeralAlignment.Tabular");
         int namingTabular = CountOccurrences(namingCs, "FontNumeralAlignment.Tabular")
             + CountOccurrences(namingPreviewCs, "FontNumeralAlignment.Tabular");
         int shareTabular = CountOccurrences(shareCs, "FontNumeralAlignment.Tabular");
         int playlistTabular = CountOccurrences(playlistXaml, "Typography.NumeralAlignment=\"Tabular\"");
-        check(subTabular >= 7
-            && shotTabular >= 5
+        check(shotTabular >= 5
             && namingTabular >= 5
             && shareTabular >= 5
             && playlistTabular >= 4,
-            $"H7-A Tabular Numerals: Tabular alignment applied across Workshop({subTabular}+{shotTabular}), Naming({namingTabular}), Share({shareTabular}), Playlist({playlistTabular})");
+            $"H7-A Tabular Numerals: Tabular alignment applied across WorkshopScreenshot({shotTabular}), Naming({namingTabular}), Share({shareTabular}), Playlist({playlistTabular})");
 
         // 4. Selectable titles/IDs/paths/status without breaking button labels or ListView row interaction.
         var listViewTemplateBlocks = Regex.Matches(playlistXaml, @"<ListView\.ItemTemplate>[\s\S]*?</ListView\.ItemTemplate>");
@@ -292,7 +259,7 @@ internal static class H7DialogsGlassChecks
         check(listViewTemplatesClean
             && Regex.IsMatch(playlistXaml, @"x:Name=""PlaybackStatusText""[^>]*IsTextSelectionEnabled=""True""")
             && Regex.IsMatch(playlistXaml, @"x:Name=""WeStatusText""[\s\S]*?IsTextSelectionEnabled=""True""")
-            && subCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
+            && shotCs.Contains("IsTextSelectionEnabled = true", StringComparison.Ordinal)
             && namingCs.Contains("_error.IsTextSelectionEnabled = true;", StringComparison.Ordinal),
             "H7-A Selection: Status/error/title text enables IsTextSelectionEnabled cleanly with zero selection inside ListView.ItemTemplate");
     }

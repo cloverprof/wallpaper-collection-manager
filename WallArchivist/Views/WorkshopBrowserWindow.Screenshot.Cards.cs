@@ -1,79 +1,111 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using WallArchivist.Classification;
 using WallArchivist.Services;
-using WallArchivist.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
-using Windows.Storage.Pickers;
 using Windows.System;
-using Windows.UI.Core;
-using WinRT.Interop;
 
 namespace WallArchivist.Views;
 
-internal sealed partial class WorkshopSubscribeDialog
+public sealed partial class WorkshopBrowserWindow
 {
+    private void DetachScreenshotPreviewImages()
+    {
+        foreach (var img in _boundScreenshotPreviewImages)
+        {
+            try { img.Source = null; }
+            catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex)) { }
+        }
+        _boundScreenshotPreviewImages.Clear();
+    }
+
     private void RenderScreenshotGroups()
     {
-        if (!_isScreenshotMode || _dialogClosed) return;
+        if (!_screenshotInitialized || IsClosingOrHidden) return;
 
-        try { _screenshotRenderCts.Cancel(); }
-        catch (ObjectDisposedException) { }
-        _screenshotRenderCts.Dispose();
-        _screenshotRenderCts = new CancellationTokenSource();
+        if (_screenshotRenderCts is { } oldCts)
+        {
+            try { oldCts.Cancel(); } catch (ObjectDisposedException) { }
+            oldCts.Dispose();
+        }
+        _screenshotRenderCts = CancellationTokenSource.CreateLinkedTokenSource(_windowCts.Token);
 
         if (!_ocrProbed)
             UpdateOcrBanner(ScreenshotOcrService.ProbeOcrAvailability());
 
+        DetachScreenshotPreviewImages();
         _screenshotGroupsHost.Children.Clear();
         _screenshotRowControls.Clear();
         _screenshotCardBorders.Clear();
+
         var cards = _screenshotCoordinator?.Cards;
         if (cards is null || cards.Count == 0)
         {
             _unmatchedAlertBanner.Visibility = Visibility.Collapsed;
-            _emptyHint.Visibility = Visibility.Collapsed;
             _screenshotGroupsHost.Children.Add(BuildScreenshotEmptyDropZone());
-            SetScreenshotBusy(_isBusy);
+            SetScreenshotBusy(_screenshotBusy);
             return;
         }
 
-        _emptyHint.Visibility = Visibility.Collapsed;
         var summary = _screenshotCoordinator!.BuildSummary();
         UpdateUnmatchedAlertBanner();
-        var cardBrush = _cardBrush;
-        var borderBrush = _cardBorderBrush ?? _borderHairlineBrush;
-        var secBrush = _secondaryBrush;
-        var badgeBgBrush = _badgeBgBrush;
-        var badgeFgBrush = _badgeFgBrush;
-        var badgeRadius = ResolveBadgeCornerRadius();
-        var previewStretch = FillPreviewStretch();
-        bool narrow = (XamlRoot?.Size.Width ?? 960) < 700;
+        var borderBrush = (Brush?)_glassRimBrush ?? _borderHairlineBrush;
+        var badgeRadius = ResolveScreenshotBadgeCornerRadius();
+        bool narrow = (Root.ActualWidth > 0 ? Root.ActualWidth : 1200) < 760;
 
         foreach (var card in cards)
         {
             _screenshotGroupsHost.Children.Add(BuildScreenshotGroupRow(
-                card, summary, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch, narrow));
+                card, summary, borderBrush, badgeRadius, narrow));
         }
-        SetScreenshotBusy(_isBusy);
+        SetScreenshotBusy(_screenshotBusy);
     }
+
+    private void SyncScreenshotThemeResources()
+    {
+        if (!_screenshotInitialized) return;
+        var borderBrush = (Brush?)_glassRimBrush ?? _borderHairlineBrush;
+        foreach (var border in _screenshotCardBorders)
+            border.BorderBrush = borderBrush;
+        if (_screenshotFooterBar is not null)
+            _screenshotFooterBar.BorderBrush = borderBrush;
+        if (_activeScreenshotFlyout is not null)
+            UiFlyouts.RefreshTheme(_activeScreenshotFlyout);
+    }
+
+    private static CornerRadius ResolveScreenshotBadgeCornerRadius()
+    {
+        if (Application.Current?.Resources.TryGetValue("BadgeCornerRadius", out var obj) == true && obj is CornerRadius r)
+            return r;
+        return new CornerRadius(4);
+    }
+
+    private static Border MakeScreenshotPill(string text, Brush bg, Brush fg, CornerRadius radius) => new()
+    {
+        Background = bg,
+        CornerRadius = radius,
+        Padding = new Thickness(6, 2, 6, 2),
+        Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            LineHeight = 16,
+            Foreground = fg,
+            IsTextSelectionEnabled = true
+        }
+    };
 
     private Border BuildScreenshotEmptyDropZone()
     {
-        var cardBrush = _cardBrush;
-        var borderBrush = _cardBorderBrush ?? _borderHairlineBrush;
-        var accentBrush = Application.Current.Resources.TryGetValue("PrimaryBrush", out var p) ? p as Brush : null;
-        var secBrush = _secondaryBrush;
+        var borderBrush = (Brush?)_glassRimBrush ?? _borderHairlineBrush;
 
         var heading = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -82,7 +114,7 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             Glyph = "\uE722",
             FontSize = 20,
-            Foreground = accentBrush,
+            Foreground = _accentBrush,
             VerticalAlignment = VerticalAlignment.Center
         });
         var title = new TextBlock
@@ -91,22 +123,24 @@ internal sealed partial class WorkshopSubscribeDialog
             FontSize = 15,
             LineHeight = 22,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(title, 1);
         heading.Children.Add(title);
+
         var subtitle = new TextBlock
         {
             Text = UiText.Get("支持 PNG / JPG / WebP / BMP，先本地拆卡识别标题，核对后再批量比对工坊封面。"),
             FontSize = 12,
-            LineHeight = 18,
+            LineHeight = 22,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Foreground = secBrush
+            Foreground = _textSecondaryBrush
         };
 
         var pasteCta = new Button
@@ -116,9 +150,9 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(6),
             Content = MakeScreenshotButtonContent("\uE77F", UiText.Get("粘贴剪贴板截图"), semiBold: true),
-            IsEnabled = !_isBusy
+            IsEnabled = !_screenshotBusy
         };
-        ApplyButtonStyle(pasteCta, "GlassPrimaryButtonStyle");
+        ApplyScreenshotButtonStyle(pasteCta, "GlassPrimaryButtonStyle");
         pasteCta.Click += async (_, _) => await PasteScreenshotFromClipboardAsync(invokedFromShortcut: false);
         _screenshotRowControls.Add((pasteCta, true));
 
@@ -129,7 +163,7 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(6),
             Content = MakeScreenshotButtonContent("\uE8B9", UiText.Get("选择本地图片…")),
-            IsEnabled = !_isBusy
+            IsEnabled = !_screenshotBusy
         };
         ApplyGlassToolbarButtonStyle(pickCta);
         pickCta.Click += async (_, _) => await PickScreenshotFilesAsync();
@@ -137,7 +171,7 @@ internal sealed partial class WorkshopSubscribeDialog
 
         var actions = new StackPanel
         {
-            Orientation = XamlRoot.Size.Width < 480 ? Orientation.Vertical : Orientation.Horizontal,
+            Orientation = Orientation.Horizontal,
             Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 4, 0, 0),
@@ -148,56 +182,58 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Background = cardBrush,
-            Padding = new Thickness(20, 16, 20, 16),
-            Margin = new Thickness(0, 4, 0, 4),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = _cardBrush,
+            BorderBrush = borderBrush,
+            Padding = new Thickness(24, 22, 24, 22),
+            Margin = new Thickness(0, 24, 0, 4),
+            HorizontalAlignment = HorizontalAlignment.Center,
             MaxWidth = 560,
             AllowDrop = true,
             Child = new StackPanel
             {
-                Spacing = 8,
+                Spacing = 10,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children = { heading, subtitle, actions }
             }
         };
-        if (borderBrush is not null) dropZone.BorderBrush = borderBrush;
         _screenshotCardBorders.Add(dropZone);
 
         dropZone.DragOver += (_, args) =>
         {
-            if (_isBusy || _dialogClosed) return;
+            if (_screenshotBusy || IsClosingOrHidden) return;
             if (args.DataView.Contains(StandardDataFormats.StorageItems))
             {
                 args.AcceptedOperation = DataPackageOperation.Copy;
-                if (accentBrush is not null) dropZone.BorderBrush = accentBrush;
+                dropZone.BorderBrush = _accentBrush;
             }
         };
         dropZone.DragLeave += (_, _) =>
         {
-            dropZone.BorderBrush = _cardBorderBrush ?? _borderHairlineBrush;
+            dropZone.BorderBrush = (Brush?)_glassRimBrush ?? _borderHairlineBrush;
         };
         dropZone.Drop += async (_, args) =>
         {
-            dropZone.BorderBrush = _cardBorderBrush ?? _borderHairlineBrush;
-            if (_isBusy || _screenshotInputBusy || _dialogClosed) return;
+            args.Handled = true;
+            dropZone.BorderBrush = (Brush?)_glassRimBrush ?? _borderHairlineBrush;
+            if (_screenshotBusy || _screenshotInputBusy || IsClosingOrHidden) return;
             if (!args.DataView.Contains(StandardDataFormats.StorageItems)) return;
             try
             {
                 var items = await args.DataView.GetStorageItemsAsync();
-                if (_dialogClosed) return;
+                if (IsClosingOrHidden) return;
                 var imageFiles = items.OfType<StorageFile>()
-                    .Where(f => SupportedImageExtensions.Contains(Path.GetExtension(f.Name)))
+                    .Where(f => SupportedScreenshotImageExtensions.Contains(Path.GetExtension(f.Name)))
                     .ToArray();
                 if (imageFiles.Length > 0)
-                    await LoadImageFilesAsync(imageFiles);
+                    await LoadScreenshotImageFilesAsync(imageFiles);
                 else
-                    ShowStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP / GIF）。"));
+                    ShowScreenshotStatus(UiText.Get("未检测到支持的图片文件（PNG / JPG / WebP / BMP / GIF）。"));
             }
             catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException)
             {
-                if (!_dialogClosed) ShowStatus(UiText.Format($"读取拖拽图片失败。{ex.Message}"));
+                if (!IsClosingOrHidden)
+                    ShowScreenshotStatus(UiText.Format($"读取拖拽图片失败。{ex.Message}"));
             }
         };
         return dropZone;
@@ -206,13 +242,8 @@ internal sealed partial class WorkshopSubscribeDialog
     private UIElement BuildScreenshotGroupRow(
         ScreenshotSourceCard card,
         ScreenshotSelectionSummary summary,
-        Brush cardBrush,
-        Brush? borderBrush,
-        Brush secBrush,
-        Brush badgeBgBrush,
-        Brush badgeFgBrush,
+        Brush borderBrush,
         CornerRadius badgeRadius,
-        Stretch previewStretch,
         bool narrow)
     {
         var rowGrid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
@@ -227,34 +258,24 @@ internal sealed partial class WorkshopSubscribeDialog
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
 
-        // LEFT: Original screenshot card (cover + raw OCR + editable search term + actions)
+        // LEFT: Original screenshot card
         var leftPanel = new StackPanel { Spacing = 6 };
         var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        badgeRow.Children.Add(MakeOverlayPill($"#{card.BatchNumber}-{card.CardIndexInBatch}", badgeBgBrush, badgeFgBrush, badgeRadius));
+        badgeRow.Children.Add(MakeScreenshotPill($"#{card.BatchNumber}-{card.CardIndexInBatch}", CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
 
         if (card.IsSkipped)
-        {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("已跳过"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            badgeRow.Children.Add(MakeScreenshotPill(UiText.Get("已跳过"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ExactWorkshopId)
-        {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("工坊 ID"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            badgeRow.Children.Add(MakeScreenshotPill(UiText.Get("工坊 ID"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ReviewShowcaseOrCollection)
-        {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("疑似合集/展示"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            badgeRow.Children.Add(MakeScreenshotPill(UiText.Get("疑似合集/展示"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.TruncatedOrIncomplete)
-        {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("底部残缺"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            badgeRow.Children.Add(MakeScreenshotPill(UiText.Get("底部残缺"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else if (card.Analysis.Suitability == ScreenshotCardSuitability.ImageOnlyNoTitle)
-        {
-            badgeRow.Children.Add(MakeOverlayPill(UiText.Get("仅封面无标题"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            badgeRow.Children.Add(MakeScreenshotPill(UiText.Get("仅封面无标题"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
 
         foreach (string spec in card.Analysis.ExtractedSpecs.Take(3))
-            badgeRow.Children.Add(MakeOverlayPill(spec, badgeBgBrush, badgeFgBrush, badgeRadius));
+            badgeRow.Children.Add(MakeScreenshotPill(spec, CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         leftPanel.Children.Add(badgeRow);
 
         var coverImg = new Image
@@ -265,13 +286,16 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalAlignment = VerticalAlignment.Center
         };
         if (_sourceCoverBitmaps.TryGetValue(card.Key, out var srcBmp))
+        {
             coverImg.Source = srcBmp;
+            _boundScreenshotPreviewImages.Add(coverImg);
+        }
 
         var coverBtn = new Button
         {
             Padding = new Thickness(0),
             BorderThickness = new Thickness(0),
-            Background = cardBrush,
+            Background = _cardBrush,
             CornerRadius = new CornerRadius(6),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -290,12 +314,12 @@ internal sealed partial class WorkshopSubscribeDialog
                 Text = UiText.Format($"原文：{rawDisplay}"),
                 FontSize = 12,
                 LineHeight = 18,
+                Foreground = _textSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 IsTextSelectionEnabled = true
             };
-            rawBlock.Foreground = secBrush;
             ToolTipService.SetToolTip(rawBlock, rawDisplay);
             leftPanel.Children.Add(rawBlock);
         }
@@ -305,7 +329,7 @@ internal sealed partial class WorkshopSubscribeDialog
             Text = card.EditableQuery,
             PlaceholderText = UiText.Get("搜索词或工坊 ID（修改后回车重搜）…"),
             Height = 32,
-            MinHeight = 30,
+            MinHeight = 32,
             Padding = new Thickness(8, 0, 8, 0),
             CornerRadius = new CornerRadius(6),
             FontSize = 12,
@@ -317,13 +341,10 @@ internal sealed partial class WorkshopSubscribeDialog
         {
             queryBox.Style = queryBoxStyle;
         }
-        queryBox.TextChanged += (_, _) =>
-        {
-            _screenshotCoordinator?.UpdateEditableQuery(card, queryBox.Text);
-        };
+        queryBox.TextChanged += (_, _) => _screenshotCoordinator?.UpdateEditableQuery(card, queryBox.Text);
         queryBox.KeyDown += async (_, args) =>
         {
-            if (args.Key == VirtualKey.Enter && !_isBusy)
+            if (args.Key == VirtualKey.Enter && !_screenshotBusy)
             {
                 args.Handled = true;
                 await RetrySingleScreenshotCardAsync(card);
@@ -331,9 +352,6 @@ internal sealed partial class WorkshopSubscribeDialog
         };
         leftPanel.Children.Add(queryBox);
 
-        var compactBtnStyle = Application.Current?.Resources.TryGetValue("GlassCompactButtonStyle", out var cStyleObj) == true
-            ? cStyleObj as Style
-            : null;
         var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         var retryBtn = new Button
         {
@@ -344,9 +362,9 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
-            IsEnabled = !_isBusy && !card.IsSkipped
+            IsEnabled = !_screenshotBusy && !card.IsSkipped
         };
-        if (compactBtnStyle is not null) retryBtn.Style = compactBtnStyle;
+        ApplyScreenshotButtonStyle(retryBtn, "GlassCompactButtonStyle");
         retryBtn.Click += async (_, _) => await RetrySingleScreenshotCardAsync(card);
         _screenshotRowControls.Add((retryBtn, !card.IsSkipped));
         leftActions.Children.Add(retryBtn);
@@ -360,15 +378,15 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
-            IsEnabled = !_isBusy
+            IsEnabled = !_screenshotBusy
         };
-        if (compactBtnStyle is not null) skipBtn.Style = compactBtnStyle;
+        ApplyScreenshotButtonStyle(skipBtn, "GlassCompactButtonStyle");
         skipBtn.Click += (_, _) =>
         {
             card.IsSkipped = !card.IsSkipped;
             if (card.IsSkipped) card.SelectedCandidateId = null;
             RenderScreenshotGroups();
-            UpdateSelectionSummary();
+            UpdateScreenshotSelectionSummary();
         };
         _screenshotRowControls.Add((skipBtn, true));
         leftActions.Children.Add(skipBtn);
@@ -383,10 +401,10 @@ internal sealed partial class WorkshopSubscribeDialog
                 Padding = new Thickness(10, 0, 10, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
-                Style = compactBtnStyle,
                 CornerRadius = new CornerRadius(6),
-                IsEnabled = !_isBusy
+                IsEnabled = !_screenshotBusy
             };
+            ApplyScreenshotButtonStyle(localBtn, "GlassCompactButtonStyle");
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));
             localBtn.Click += async (_, _) => await MatchCardAgainstLocalLibraryAsync(card);
             _screenshotRowControls.Add((localBtn, true));
@@ -402,114 +420,118 @@ internal sealed partial class WorkshopSubscribeDialog
             VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = 12,
             CornerRadius = new CornerRadius(6),
-            IsEnabled = !_isBusy
+            IsEnabled = !_screenshotBusy
         };
-        if (compactBtnStyle is not null) delBtn.Style = compactBtnStyle;
+        ApplyScreenshotButtonStyle(delBtn, "GlassCompactButtonStyle");
         delBtn.Click += (_, _) =>
         {
             _screenshotCoordinator?.RemoveCard(card.Key);
             RemoveSourceCoverBitmap(card.Key);
             _localMatchResults.Remove(card.Key);
             RenderScreenshotGroups();
-            UpdateSelectionSummary();
+            UpdateScreenshotSelectionSummary();
         };
         _screenshotRowControls.Add((delBtn, true));
         leftActions.Children.Add(delBtn);
         leftPanel.Children.Add(leftActions);
 
-        // RIGHT: Candidate results for THIS source card
+        // RIGHT: Candidate results
         var rightPanel = new StackPanel { Spacing = 6 };
         if (card.IsSkipped)
         {
-            var skippedText = new TextBlock { Text = UiText.Get("已跳过此卡片，批量搜索和订阅均会忽略。"), FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap };
-            skippedText.Foreground = secBrush;
-            rightPanel.Children.Add(skippedText);
+            rightPanel.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("已跳过此卡片，批量搜索和订阅均会忽略。"),
+                FontSize = 12,
+                LineHeight = 18,
+                Foreground = _textSecondaryBrush,
+                TextWrapping = TextWrapping.Wrap
+            });
         }
         else if (card.SearchState == ScreenshotCardSearchState.Searching)
         {
-            var searchingText = new TextBlock { Text = UiText.Get("正在搜索工坊并比对封面…"), FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap };
-            searchingText.Foreground = secBrush;
-            rightPanel.Children.Add(searchingText);
+            rightPanel.Children.Add(new TextBlock
+            {
+                Text = UiText.Get("正在搜索工坊并比对封面…"),
+                FontSize = 12,
+                LineHeight = 18,
+                Foreground = _textSecondaryBrush,
+                TextWrapping = TextWrapping.Wrap
+            });
         }
         else if (card.SearchState == ScreenshotCardSearchState.Failed)
         {
             string err = card.ErrorMessage ?? UiText.Get("搜索失败");
-            var errText = new TextBlock
+            rightPanel.Children.Add(new TextBlock
             {
                 Text = UiText.Format($"该行搜索失败：{err}"),
                 FontSize = 12,
                 LineHeight = 18,
-                Foreground = ThemeService.Brush("ErrorBrush"),
+                Foreground = _dangerRedBrush,
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true
-            };
-            rightPanel.Children.Add(errText);
+            });
         }
         else if (card.SearchState == ScreenshotCardSearchState.Pending)
         {
-            var pendingText = new TextBlock
+            rightPanel.Children.Add(new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(card.ReviewNote)
                     ? UiText.Get("待搜索：请先核对左侧原封面与搜索词，再点击上方“批量搜索”或左侧“重搜”。")
                     : card.ReviewNote,
                 FontSize = 12,
                 LineHeight = 18,
+                Foreground = _textSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true
-            };
-            pendingText.Foreground = secBrush;
-            rightPanel.Children.Add(pendingText);
+            });
         }
         else
         {
             if (!string.IsNullOrWhiteSpace(card.ReviewNote))
             {
-                var noteText = new TextBlock
+                rightPanel.Children.Add(new TextBlock
                 {
                     Text = card.ReviewNote,
                     FontSize = 12,
                     LineHeight = 18,
-                    Foreground = _reviewNoteFgBrush,
+                    Foreground = _warnAmberBrush,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true
-                };
-                rightPanel.Children.Add(noteText);
+                });
             }
 
             if (card.Candidates.Count == 0)
             {
-                var noResText = new TextBlock
+                rightPanel.Children.Add(new TextBlock
                 {
                     Text = UiText.Get("未找到匹配候选，请修改左侧搜索词后点击“重搜”。"),
                     FontSize = 12,
                     LineHeight = 18,
+                    Foreground = _textSecondaryBrush,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true
-                };
-                noResText.Foreground = secBrush;
-                rightPanel.Children.Add(noResText);
+                });
             }
             else
             {
                 foreach (var cand in card.Candidates)
                 {
-                    rightPanel.Children.Add(BuildScreenshotCandidateRow(
-                        card, cand, summary, cardBrush, borderBrush, secBrush, badgeBgBrush, badgeFgBrush, badgeRadius, previewStretch));
+                    rightPanel.Children.Add(BuildScreenshotCandidateRow(card, cand, summary, borderBrush, badgeRadius));
                 }
             }
         }
 
-        // Local library preview match results (for image-only or unmatched cards)
         if (_localMatchResults.TryGetValue(card.Key, out var localHits) && localHits.Count > 0)
         {
-            var localHeader = new TextBlock
+            rightPanel.Children.Add(new TextBlock
             {
                 Text = UiText.Get("本地已入库相似预览："),
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
+                Foreground = _textPrimaryBrush,
                 Margin = new Thickness(0, 4, 0, 0)
-            };
-            rightPanel.Children.Add(localHeader);
+            });
             foreach (var (wp, score) in localHits)
             {
                 int pct = Math.Clamp((int)MathF.Round(score * 100f), 0, 100);
@@ -519,10 +541,11 @@ internal sealed partial class WorkshopSubscribeDialog
                 {
                     Text = UiText.Format($"{wpTitle}（本地已入库 · 封面 {pct}%）"),
                     FontSize = 12,
+                    Foreground = _textPrimaryBrush,
                     IsTextSelectionEnabled = true,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(hitText, FontNumeralAlignment.Tabular);
+                Typography.SetNumeralAlignment(hitText, FontNumeralAlignment.Tabular);
                 hitRow.Children.Add(hitText);
                 if (wp.ProjectJsonPath is { Length: > 0 } pPath)
                 {
@@ -535,8 +558,8 @@ internal sealed partial class WorkshopSubscribeDialog
                         FontSize = 12,
                         CornerRadius = new CornerRadius(6)
                     };
-                    if (compactBtnStyle is not null) openDir.Style = compactBtnStyle;
-                    openDir.Click += (_, _) => WallpaperItem.OpenWallpaperLocation(pPath);
+                    ApplyScreenshotButtonStyle(openDir, "GlassCompactButtonStyle");
+                    openDir.Click += (_, _) => _options.OpenWallpaperLocation?.Invoke(pPath);
                     hitRow.Children.Add(openDir);
                 }
                 rightPanel.Children.Add(hitRow);
@@ -554,43 +577,28 @@ internal sealed partial class WorkshopSubscribeDialog
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10),
             Opacity = card.IsSkipped ? 0.62 : 1.0,
-            Background = cardBrush,
+            Background = _cardBrush,
+            BorderBrush = borderBrush,
             Child = rowGrid
         };
-        if (borderBrush is not null) outerBorder.BorderBrush = borderBrush;
         _screenshotCardBorders.Add(outerBorder);
         return outerBorder;
-    }
-
-    private void SyncScreenshotCardBorders()
-    {
-        var brush = _cardBorderBrush ?? _borderHairlineBrush;
-        foreach (var border in _screenshotCardBorders)
-            border.BorderBrush = brush;
     }
 
     private UIElement BuildScreenshotCandidateRow(
         ScreenshotSourceCard sourceCard,
         RankedCandidateResult cand,
         ScreenshotSelectionSummary summary,
-        Brush cardBrush,
-        Brush? borderBrush,
-        Brush secBrush,
-        Brush badgeBgBrush,
-        Brush badgeFgBrush,
-        CornerRadius badgeRadius,
-        Stretch previewStretch)
+        Brush borderBrush,
+        CornerRadius badgeRadius)
     {
         var item = cand.Item;
         bool isSelected = sourceCard.SelectedCandidateId == item.Id;
-        var installedWp = _viewModel.FindInstalledWallpaperByWorkshopId(item.Id);
-        _latestStatuses.TryGetValue(item.Id, out var live);
-
-        bool locallyInstalled = installedWp is not null;
-        bool steamInstalled = live?.IsInstalled == true || item.IsInstalledOnSteam;
-        bool downloading = live?.IsDownloading == true;
-        bool pending = live?.IsDownloadPending == true;
-        bool subscribed = live?.IsSubscribed == true || item.IsSubscribedOnSteam || _trackedDownloads.Contains(item.Id);
+        bool locallyInstalled = _options.IsLocallyInstalled?.Invoke(item.Id) == true;
+        bool downloading = IsItemDownloading(item.Id, out _);
+        bool queued = IsItemQueuedOrSubscribed(item.Id);
+        bool steamInstalled = item.IsInstalledOnSteam;
+        bool subscribed = item.IsSubscribedOnSteam || queued;
         bool alreadyOwned = locallyInstalled || steamInstalled || subscribed;
 
         var grid = new Grid { ColumnSpacing = 8 };
@@ -599,10 +607,11 @@ internal sealed partial class WorkshopSubscribeDialog
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var activeFilter = BuildActiveCandidateFilter();
+        var activeFilter = BuildScreenshotCandidateFilter();
         bool overSize = activeFilter.IsOverSizeLimit(item);
         bool typeExcluded = activeFilter.IsTypeExcluded(item);
-        bool blockedByFilter = overSize || typeExcluded;
+        bool ratingBlocked = !CanPreview(item.Rating);
+        bool blockedByFilter = overSize || typeExcluded || ratingBlocked;
 
         bool canSelectCandidate = !alreadyOwned && !blockedByFilter;
         var selectCheck = new CheckBox
@@ -610,23 +619,25 @@ internal sealed partial class WorkshopSubscribeDialog
             MinWidth = 0,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
-            IsChecked = isSelected,
-            IsEnabled = canSelectCandidate && !_isBusy
+            IsChecked = isSelected && canSelectCandidate,
+            IsEnabled = canSelectCandidate && !_screenshotBusy
         };
         _screenshotRowControls.Add((selectCheck, canSelectCandidate));
         ToolTipService.SetToolTip(selectCheck, alreadyOwned
             ? UiText.Get("该壁纸已入库或已订阅，批量下载会自动跳过。")
-            : overSize
-                ? UiText.Get("该壁纸超过当前体积上限，已自动跳过（可调大体积上限后再勾选）。")
-                : typeExcluded
-                    ? UiText.Get("该壁纸类型不在当前勾选的筛选类型中。")
-                    : UiText.Get("每个原卡最多勾选一个候选项；再次点击可取消选择。"));
+            : ratingBlocked
+                ? UiText.Get("当前分级筛选已限制该分级，请先调整右上角分级设置。")
+                : overSize
+                    ? UiText.Get("该壁纸超过当前体积上限，已自动跳过（可调大体积上限后再勾选）。")
+                    : typeExcluded
+                        ? UiText.Get("该壁纸类型不在当前勾选的筛选类型中。")
+                        : UiText.Get("每个原卡最多勾选一个候选项；再次点击可取消选择。"));
         selectCheck.Click += (_, _) =>
         {
             if (_screenshotCoordinator is null) return;
             _screenshotCoordinator.SelectCandidate(sourceCard, selectCheck.IsChecked == true ? item.Id : null);
             RenderScreenshotGroups();
-            UpdateSelectionSummary();
+            UpdateScreenshotSelectionSummary();
         };
 
         var thumbImg = new Image
@@ -635,17 +646,9 @@ internal sealed partial class WorkshopSubscribeDialog
             Height = 90,
             Stretch = Stretch.Uniform
         };
-        if (TryGetCachedBitmap(item.Id, out var cachedBmp))
-        {
-            AttachCachedBitmap(item.Id, thumbImg, cachedBmp);
-        }
-        else
-        {
-            byte[]? preloaded = _screenshotCoordinator is not null &&
-                _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes) && cachedBytes is { Length: > 0 }
-                ? cachedBytes : null;
-            _ = LoadWorkshopPreviewAsync(item, thumbImg, decodeHeight: 180, preloaded, _screenshotRenderCts.Token);
-        }
+        _boundScreenshotPreviewImages.Add(thumbImg);
+        if (!ratingBlocked)
+            BindScreenshotCandidatePreview(item, thumbImg, decodeHeight: 180);
 
         var thumbBtn = new Button
         {
@@ -654,13 +657,12 @@ internal sealed partial class WorkshopSubscribeDialog
             Width = 128,
             Height = 90,
             CornerRadius = new CornerRadius(6),
-            Background = cardBrush,
+            Background = _cardBrush,
             Content = thumbImg
         };
         ToolTipService.SetToolTip(thumbBtn, UiText.Get("点击并排放大对照原截图封面与工坊预览。"));
         thumbBtn.Click += (_, _) => ShowZoomComparisonFlyout(thumbBtn, sourceCard, cand);
 
-        // Info stack (show full title, size, type, resolution, approval, subscriptions, author & ID upfront)
         var infoStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var titleBlock = new TextBlock
         {
@@ -668,16 +670,15 @@ internal sealed partial class WorkshopSubscribeDialog
             FontSize = 12,
             LineHeight = 18,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _textPrimaryBrush,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 2,
             IsTextSelectionEnabled = true
         };
-        string detailTip = BuildItemDetailTooltip(item, locallyInstalled, subscribed, live);
-        ToolTipService.SetToolTip(titleBlock, detailTip);
         infoStack.Children.Add(titleBlock);
 
-        string authorName = _viewModel.CachedWorkshopAuthorName(item.OwnerSteamId)
+        string authorName = _options.GetCachedAuthorName?.Invoke(item.OwnerSteamId)
             ?? (item.OwnerSteamId != 0 ? item.OwnerSteamId.ToString(CultureInfo.InvariantCulture) : "-");
         var metaParts = new List<string>();
         string typeName = LocalizedTypeName(item.WallpaperType);
@@ -687,15 +688,9 @@ internal sealed partial class WorkshopSubscribeDialog
         string ratingShort = RatingLabels.WorkshopBadge(item.Rating);
         if (ratingShort.Length > 0) metaParts.Add(ratingShort);
         if (item.ApprovalPercent > 0)
-        {
-            int pct = item.ApprovalPercent;
-            metaParts.Add(UiText.Format($"{pct}% 好评"));
-        }
+            metaParts.Add(UiText.Format($"{item.ApprovalPercent}% 好评"));
         if (item.Subscriptions > 0)
-        {
-            string subStr = FormatCompactCount(item.Subscriptions);
-            metaParts.Add(UiText.Format($"{subStr} 订阅"));
-        }
+            metaParts.Add(UiText.Format($"{FormatScreenshotCompactCount(item.Subscriptions)} 订阅"));
         metaParts.Add(UiText.Format($"作者：{authorName}"));
         metaParts.Add($"ID {item.Id}");
 
@@ -704,45 +699,41 @@ internal sealed partial class WorkshopSubscribeDialog
             Text = string.Join(" · ", metaParts),
             FontSize = 12,
             LineHeight = 18,
+            Foreground = _textSecondaryBrush,
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsTextSelectionEnabled = true
         };
-        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(metaBlock, FontNumeralAlignment.Tabular);
-        metaBlock.Foreground = secBrush;
+        Typography.SetNumeralAlignment(metaBlock, FontNumeralAlignment.Tabular);
         infoStack.Children.Add(metaBlock);
 
         var pillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        // Status pill (unified CoverBadge token)
-        if (locallyInstalled || (steamInstalled && !downloading && !pending))
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("已入库"), badgeBgBrush, badgeFgBrush, badgeRadius));
+        if (locallyInstalled || (steamInstalled && !downloading))
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Get("已入库"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else if (downloading)
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("正在下载"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        else if (pending || subscribed)
-            pillRow.Children.Add(MakeOverlayPill(pending ? UiText.Get("等待下载") : UiText.Get("已订阅"), badgeBgBrush, badgeFgBrush, badgeRadius));
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Get("正在下载"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
+        else if (subscribed)
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Get("已订阅"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         else
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("未订阅"), badgeBgBrush, badgeFgBrush, badgeRadius));
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Get("未订阅"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
 
         if (overSize)
         {
             string sz = WallpaperDiskSize.FormatCompact(item.FileSizeBytes);
-            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"超体积上限 ({sz})"), badgeBgBrush, badgeFgBrush, badgeRadius));
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Format($"超体积上限 ({sz})"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         }
         if (typeExcluded)
-            pillRow.Children.Add(MakeOverlayPill(UiText.Get("类型不符"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        if (_animatedPreviewIds.Contains(item.Id))
-            pillRow.Children.Add(MakeOverlayPill("GIF", badgeBgBrush, badgeFgBrush, badgeRadius));
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Get("类型不符"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
+        if (_screenshotAnimatedPreviewIds.Contains(item.Id))
+            pillRow.Children.Add(MakeScreenshotPill("GIF", CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
 
-        pillRow.Children.Add(MakeOverlayPill(cand.EvidenceSummary, badgeBgBrush, badgeFgBrush, badgeRadius));
+        pillRow.Children.Add(MakeScreenshotPill(cand.EvidenceSummary, CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
 
         if (isSelected && summary.SelectionRefCounts.TryGetValue(item.Id, out int refCount) && refCount > 1)
-        {
-            pillRow.Children.Add(MakeOverlayPill(UiText.Format($"共 {refCount:N0} 处来源 · 底部计 1 张"), badgeBgBrush, badgeFgBrush, badgeRadius));
-        }
+            pillRow.Children.Add(MakeScreenshotPill(UiText.Format($"共 {refCount:N0} 处来源 · 底部计 1 张"), CoverBadgeBgBrush, CoverBadgeTextBrush, badgeRadius));
         infoStack.Children.Add(pillRow);
 
-        // Right actions (Zoom compare + Open Workshop page)
         var actionCol = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         var zoomBtn = new Button
         {
@@ -753,18 +744,17 @@ internal sealed partial class WorkshopSubscribeDialog
             FontSize = 12,
             CornerRadius = new CornerRadius(6)
         };
-        ApplyButtonStyle(zoomBtn, "GlassCompactButtonStyle");
+        ApplyScreenshotButtonStyle(zoomBtn, "GlassCompactButtonStyle");
         zoomBtn.Click += (_, _) => ShowZoomComparisonFlyout(zoomBtn, sourceCard, cand);
         actionCol.Children.Add(zoomBtn);
 
-        var pageLink = new HyperlinkButton
+        actionCol.Children.Add(new HyperlinkButton
         {
             Content = UiText.Get("工坊页"),
             Padding = new Thickness(4, 1, 4, 1),
             FontSize = 12,
             NavigateUri = new Uri($"https://steamcommunity.com/sharedfiles/filedetails/?id={item.Id}")
-        };
-        actionCol.Children.Add(pageLink);
+        });
 
         grid.Children.Add(selectCheck);
         Grid.SetColumn(thumbBtn, 1);
@@ -779,18 +769,101 @@ internal sealed partial class WorkshopSubscribeDialog
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(isSelected ? 2 : 1),
             Padding = new Thickness(6),
+            Background = _panelSubtleBrush,
+            BorderBrush = isSelected ? _accentBrush : borderBrush,
             Child = grid
         };
-        if (isSelected && Application.Current.Resources.TryGetValue("PrimaryBrush", out var acc) && acc is Brush accBrush)
-        {
-            candBorder.BorderBrush = accBrush;
-        }
-        else if (borderBrush is not null)
-        {
-            candBorder.BorderBrush = borderBrush;
+        if (!isSelected)
             _screenshotCardBorders.Add(candBorder);
-        }
 
         return candBorder;
     }
+
+    private void BindScreenshotCandidatePreview(WorkshopRemoteItem item, Image target, int decodeHeight)
+    {
+        if (_screenshotCandidateBitmaps.TryGetValue(item.Id, out var cached))
+        {
+            target.Source = cached;
+            return;
+        }
+        var ct = _screenshotRenderCts?.Token ?? _windowCts.Token;
+        byte[]? preloaded = _screenshotCoordinator is not null
+            && _screenshotCoordinator.TryGetCachedPreviewBytes(item.Id, out var cachedBytes)
+            && cachedBytes is { Length: > 0 }
+            ? cachedBytes
+            : null;
+        _ = LoadScreenshotCandidatePreviewAsync(item, target, decodeHeight, preloaded, ct);
+    }
+
+    private async Task LoadScreenshotCandidatePreviewAsync(
+        WorkshopRemoteItem item,
+        Image target,
+        int decodeHeight,
+        byte[]? preloadedBytes,
+        CancellationToken ct)
+    {
+        int hideEpoch = Volatile.Read(ref _hideEpoch);
+        try
+        {
+            byte[]? bytes = preloadedBytes;
+            if (bytes is null && !string.IsNullOrWhiteSpace(item.PreviewUrl) && _previewDownloader is not null)
+            {
+                var dl = await _previewDownloader.DownloadCardPreviewAsync(item.PreviewUrl, ct).ConfigureAwait(false);
+                bytes = dl.Bytes;
+            }
+            if (bytes is null || bytes.Length == 0 || IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
+                return;
+
+            bool isGif = WorkshopPreviewFormatHelper.IsGifBytes(bytes);
+            if (isGif)
+            {
+                var firstFrame = await ScreenshotOcrService.DecodeImageBytesAsync(bytes, ct).ConfigureAwait(false);
+                if (firstFrame is null || firstFrame.BgraPixels.Length == 0 || ct.IsCancellationRequested) return;
+                bytes = await ScreenshotOcrService.EncodeBgraToPngBytesAsync(firstFrame.BgraPixels, firstFrame.Width, firstFrame.Height).ConfigureAwait(false);
+                if (bytes.Length == 0 || ct.IsCancellationRequested) return;
+            }
+
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
+                    return;
+                try
+                {
+                    using var ras = await ThemeArtwork.ToNativeMemoryStreamAsync(bytes);
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
+                        return;
+                    var bmp = new BitmapImage
+                    {
+                        DecodePixelHeight = decodeHeight,
+                        DecodePixelType = DecodePixelType.Physical
+                    };
+                    await bmp.SetSourceAsync(ras);
+                    if (IsClosingOrHidden || Volatile.Read(ref _hideEpoch) != hideEpoch || ct.IsCancellationRequested)
+                        return;
+
+                    if (isGif) _screenshotAnimatedPreviewIds.Add(item.Id);
+                    if (_screenshotCandidateBitmaps.Count >= 64)
+                        _screenshotCandidateBitmaps.Clear();
+                    _screenshotCandidateBitmaps[item.Id] = bmp;
+                    target.Source = bmp;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Screenshot preview bind skipped ({item.Id}): {ex.GetType().Name}");
+                }
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"Screenshot preview download skipped ({item.Id}): {ex.GetType().Name}");
+        }
+    }
+
+    private static string FormatScreenshotCompactCount(ulong count) => count switch
+    {
+        >= 1_000_000 => $"{count / 1_000_000.0:0.#}M",
+        >= 1_000 => $"{count / 1_000.0:0.#}K",
+        _ => count.ToString(CultureInfo.InvariantCulture)
+    };
 }

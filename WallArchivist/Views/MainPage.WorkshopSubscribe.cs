@@ -140,7 +140,7 @@ public sealed partial class MainPage
                 ShowToastNotification(UiText.Get("从截图找壁纸"), UiText.Get("仅支持拖入图片文件以截图找壁纸"));
                 return;
             }
-            await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, initialImageFiles: imageFiles);
+            OpenWorkshopBrowserWindow(WorkshopBrowserTab.Screenshot, screenshotFiles: imageFiles);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -165,7 +165,7 @@ public sealed partial class MainPage
             if (data.Contains(StandardDataFormats.Bitmap))
             {
                 e.Handled = true;
-                _ = OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, autoPasteClipboard: true);
+                OpenWorkshopBrowserWindow(WorkshopBrowserTab.Screenshot, autoPasteScreenshot: true);
                 return;
             }
             if (data.Contains(StandardDataFormats.StorageItems))
@@ -190,7 +190,7 @@ public sealed partial class MainPage
                 .Take(ScreenshotOcrService.MaxBatchImageFiles + 1)
                 .ToArray();
             if (imageFiles.Length == 0) return;
-            await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, initialImageFiles: imageFiles);
+            OpenWorkshopBrowserWindow(WorkshopBrowserTab.Screenshot, screenshotFiles: imageFiles);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -243,7 +243,13 @@ public sealed partial class MainPage
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }
 
-    private void SubscribeWorkshopButton_Click(object sender, RoutedEventArgs e)
+    private void SubscribeWorkshopButton_Click(object sender, RoutedEventArgs e) =>
+        OpenWorkshopBrowserWindow(WorkshopBrowserTab.Explore);
+
+    private void OpenWorkshopBrowserWindow(
+        WorkshopBrowserTab initialTab = WorkshopBrowserTab.Explore,
+        IReadOnlyList<StorageFile>? screenshotFiles = null,
+        bool autoPasteScreenshot = false)
     {
         if (ViewModel.IsLoading) return;
 
@@ -253,7 +259,7 @@ public sealed partial class MainPage
 
         if (_workshopBrowserWindow is { } existing)
         {
-            existing.ShowAndRefresh(syncedRating);
+            existing.ShowAndRefresh(syncedRating, initialTab, screenshotFiles, autoPasteScreenshot);
             return;
         }
 
@@ -269,9 +275,13 @@ public sealed partial class MainPage
         {
             Gateway = gateway,
             PresetsStore = new WorkshopFilterPresetsStore(),
+            InitialTab = initialTab,
+            InitialScreenshotFiles = screenshotFiles,
+            AutoPasteScreenshotOnOpen = autoPasteScreenshot,
             InitialRatingFilter = ViewModel.GeneralSceneryOnly
                 ? WallArchivist.Services.WallpaperRatingFilter.Everyone
                 : WallArchivist.Services.WallpaperContentRatings.ToWorkshopFilter(ViewModel.AgeRatings),
+            GetAllWallpapersSnapshot = () => ViewModel.AllWallpapersSnapshot,
             IsLocallyInstalled = id => ViewModel.FindInstalledWallpaperByWorkshopId(id) is not null,
             ResolveLocalProjectPath = id => ViewModel.FindInstalledWallpaperByWorkshopId(id)?.ProjectJsonPath,
             GetCachedAuthorName = ownerId => ViewModel.CachedWorkshopAuthorName(ownerId),
@@ -356,11 +366,6 @@ public sealed partial class MainPage
             {
                 await OpenSharePackImportPickerAsync(hostRoot, hostWin);
                 _workshopBrowserWindow?.RefreshExternalLibraryState();
-            },
-            OpenScreenshotModeFallbackAsync = async (hostRoot, hostWin) =>
-            {
-                await OpenLegacyWorkshopSubscribeDialogAsync(startInScreenshotMode: true, hostXamlRoot: hostRoot, hostWindow: hostWin);
-                _workshopBrowserWindow?.RefreshExternalLibraryState();
             }
         };
 
@@ -404,57 +409,6 @@ public sealed partial class MainPage
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
         {
             return null;
-        }
-    }
-
-    private async Task OpenLegacyWorkshopSubscribeDialogAsync(
-        bool startInScreenshotMode,
-        XamlRoot? hostXamlRoot = null,
-        Window? hostWindow = null,
-        bool autoPasteClipboard = false,
-        IReadOnlyList<StorageFile>? initialImageFiles = null)
-    {
-        XamlRoot? targetRoot = hostXamlRoot ?? XamlRoot;
-        if (_editingClassification || _batchOperationRunning || ViewModel.IsLoading || targetRoot is not { } root) return;
-        Window targetWindow = hostWindow ?? App.Current.MainWindow;
-        WindowMaterialHelper.BringToFront(targetWindow);
-        _editingClassification = true;
-        bool openShareImport = false;
-        try
-        {
-            WorkshopSubscribeDialog? dialog = null;
-            try
-            {
-                var wallpaperService = App.Current.Services.GetService(typeof(IWallpaperService)) as IWallpaperService;
-                dialog = new WorkshopSubscribeDialog(ViewModel, wallpaperService, root, () =>
-                {
-                    DispatcherQueue.TryEnqueue(() => UpdateUI());
-                }, startInScreenshotMode: startInScreenshotMode, ownerWindow: targetWindow,
-                   autoPasteOnOpen: autoPasteClipboard, initialImageFiles: initialImageFiles);
-                await dialog.ShowAsync();
-                openShareImport = dialog.RequestedSharePackImport;
-                if (dialog.HasUnrefreshedDownloads && !ViewModel.IsLoading)
-                {
-                    try { await ViewModel.CheckNewSubscriptionsAsync(); }
-                    catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Debug.WriteLine($"Post-dialog refresh skipped: {ex.Message}"); }
-                    UpdateUI();
-                }
-                else if (dialog.LibraryRefreshed)
-                {
-                    UpdateUI();
-                }
-            }
-            finally
-            {
-                dialog?.CleanupOnClose();
-                _editingClassification = false;
-            }
-            if (openShareImport)
-                await OpenSharePackImportPickerAsync(hostXamlRoot, hostWindow);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            System.Diagnostics.Debug.WriteLine($"Workshop subscribe dialog failed: {ex}");
         }
     }
 }
