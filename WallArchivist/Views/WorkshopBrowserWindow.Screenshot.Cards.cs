@@ -254,7 +254,7 @@ public sealed partial class WorkshopBrowserWindow
         }
         else
         {
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(252) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(268) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         }
 
@@ -391,13 +391,15 @@ public sealed partial class WorkshopBrowserWindow
         _screenshotRowControls.Add((skipBtn, true));
         leftActions.Children.Add(skipBtn);
 
+        Button? localBtn = null;
         if (card.CoverProfile is not null && (card.Analysis.Suitability == ScreenshotCardSuitability.ImageOnlyNoTitle || card.Candidates.Count == 0))
         {
-            var localBtn = new Button
+            localBtn = new Button
             {
                 Content = UiText.Get("比对本地库"),
                 Height = 32,
                 MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(10, 0, 10, 0),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 FontSize = 12,
@@ -408,7 +410,6 @@ public sealed partial class WorkshopBrowserWindow
             ToolTipService.SetToolTip(localBtn, UiText.Get("与本地已入库壁纸预览图比对（不会上传图片，也不能以图反搜整个工坊）。"));
             localBtn.Click += async (_, _) => await MatchCardAgainstLocalLibraryAsync(card);
             _screenshotRowControls.Add((localBtn, true));
-            leftActions.Children.Add(localBtn);
         }
 
         var delBtn = new Button
@@ -434,6 +435,8 @@ public sealed partial class WorkshopBrowserWindow
         _screenshotRowControls.Add((delBtn, true));
         leftActions.Children.Add(delBtn);
         leftPanel.Children.Add(leftActions);
+        if (localBtn is not null)
+            leftPanel.Children.Add(localBtn);
 
         // RIGHT: Candidate results
         var rightPanel = new StackPanel { Spacing = 6 };

@@ -42,10 +42,10 @@ public sealed partial class WorkshopBrowserWindow
 
     private readonly ComboBox _screenshotSortBox = new() { MinWidth = 118, Height = 32, VerticalAlignment = VerticalAlignment.Center };
     private readonly ComboBox _screenshotMaxSizeBox = new() { MinWidth = 112, Height = 32, VerticalAlignment = VerticalAlignment.Center };
-    private readonly CheckBox _screenshotTypeSceneCheck = new() { IsChecked = true, MinWidth = 0, Padding = new Thickness(4, 0, 6, 0) };
-    private readonly CheckBox _screenshotTypeVideoCheck = new() { IsChecked = true, MinWidth = 0, Padding = new Thickness(4, 0, 6, 0) };
-    private readonly CheckBox _screenshotTypeWebCheck = new() { IsChecked = true, MinWidth = 0, Padding = new Thickness(4, 0, 6, 0) };
-    private readonly CheckBox _screenshotTypeAppCheck = new() { IsChecked = true, MinWidth = 0, Padding = new Thickness(4, 0, 6, 0) };
+    private readonly CheckBox _screenshotTypeSceneCheck = new() { IsChecked = true, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 0, 8, 0) };
+    private readonly CheckBox _screenshotTypeVideoCheck = new() { IsChecked = true, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 0, 8, 0) };
+    private readonly CheckBox _screenshotTypeWebCheck = new() { IsChecked = true, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 0, 8, 0) };
+    private readonly CheckBox _screenshotTypeAppCheck = new() { IsChecked = true, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(6, 0, 8, 0) };
 
     private readonly TextBlock _screenshotHintText = new() { FontSize = 12, LineHeight = 22, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly TextBlock _screenshotStatusText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
@@ -234,9 +234,6 @@ public sealed partial class WorkshopBrowserWindow
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var headerStack = new StackPanel { Spacing = 8 };
-        var topToolbar = new Grid { ColumnSpacing = 8 };
-        topToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topToolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var actionButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         actionButtons.Children.Add(_pasteScreenshotButton);
@@ -244,19 +241,17 @@ public sealed partial class WorkshopBrowserWindow
         actionButtons.Children.Add(_batchSearchScreenshotsButton);
         actionButtons.Children.Add(_cancelScreenshotOpButton);
         actionButtons.Children.Add(_clearScreenshotsButton);
-        topToolbar.Children.Add(actionButtons);
 
-        var filterBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var filterBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         filterBar.Children.Add(_screenshotTypeSceneCheck);
         filterBar.Children.Add(_screenshotTypeVideoCheck);
         filterBar.Children.Add(_screenshotTypeWebCheck);
         filterBar.Children.Add(_screenshotTypeAppCheck);
         filterBar.Children.Add(_screenshotMaxSizeBox);
         filterBar.Children.Add(_screenshotSortBox);
-        Grid.SetColumn(filterBar, 1);
-        topToolbar.Children.Add(filterBar);
 
-        headerStack.Children.Add(topToolbar);
+        headerStack.Children.Add(actionButtons);
+        headerStack.Children.Add(filterBar);
         headerStack.Children.Add(_screenshotHintText);
         layout.Children.Add(headerStack);
 
