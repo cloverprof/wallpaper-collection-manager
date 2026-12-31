@@ -185,7 +185,7 @@ internal static class W24TrayAndBilibiliLogicChecks
 
     private static void CheckTrayPublicModeSourceGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W24: Located repo root for tray Public Mode guards");
         if (repoRoot is null) return;
 
@@ -220,6 +220,4 @@ internal static class W24TrayAndBilibiliLogicChecks
             IReadOnlyList<ulong> ids, bool expandCollections, bool triggerDownload, IProgress<int>? progress, CancellationToken ct) =>
             Task.FromResult(new WorkshopSubscribeResult(new HashSet<ulong>(ids), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>(), new HashSet<ulong>()));
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

@@ -138,7 +138,7 @@ internal static class W30HealthAndGlassChecks
 
     private static void CheckHealthScanLifecycleAndDarkGlassGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W30: Located repository root for static lifecycle guards");
         if (repoRoot is null) return;
 
@@ -152,6 +152,4 @@ internal static class W30HealthAndGlassChecks
             && usageHealthCs.Contains("LibraryHealthScanProgress", StringComparison.Ordinal),
             "W30 UsageStats.Health: CancelHealthScan resets scanning flag and wires live progress");
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

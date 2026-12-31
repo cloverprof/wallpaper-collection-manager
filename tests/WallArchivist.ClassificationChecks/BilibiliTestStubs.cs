@@ -1,7 +1,17 @@
+using System.Net.Http;
 using WallArchivist.Classification;
 using WallArchivist.Services;
 
 namespace WallArchivist.ClassificationChecks;
+
+internal sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+{
+    public DelegateHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder)
+        : this((req, _) => responder(req)) { }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        responder(request, cancellationToken);
+}
 
 internal class StubBilibiliApiClient : IBilibiliApiClient
 {

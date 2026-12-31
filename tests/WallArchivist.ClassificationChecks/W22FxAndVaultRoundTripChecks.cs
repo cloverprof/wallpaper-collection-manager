@@ -217,7 +217,7 @@ internal static class W22FxAndVaultRoundTripChecks
 
     private static void CheckW22UiPolishGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W22: Located repo root for UI polish guards");
         if (repoRoot is null) return;
 
@@ -236,6 +236,4 @@ internal static class W22FxAndVaultRoundTripChecks
             && updaterCs.Contains("HyperlinkButtonForegroundPointerOver", StringComparison.Ordinal),
             "W22A #2: About+Updater replaces corner brackets with standard quotes and lifts link readability");
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

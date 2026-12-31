@@ -118,7 +118,7 @@ internal static class BilibiliHarvestChecks
             bool failPinnedComment = false;
             var recordedRequests = new List<(HttpMethod Method, string Url, string? Cookie, string? Body)>();
 
-            using var handler = new FakeHttpHandler(async req =>
+            using var handler = new DelegateHttpHandler(async req =>
             {
                 string url = req.RequestUri!.ToString();
                 string? cookie = req.Headers.TryGetValues("Cookie", out var cVals) ? string.Join("; ", cVals) : null;
@@ -777,12 +777,6 @@ internal static class BilibiliHarvestChecks
         return outBuf;
     }
 
-    private sealed class FakeHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            responder(request);
-    }
-
     private sealed class MockBilibiliClient(
         IReadOnlyList<BilibiliVideoItem> watchLater,
         Dictionary<long, string> pinnedComments,
@@ -997,7 +991,7 @@ internal static class BilibiliHarvestChecks
         var tempDir = Directory.CreateTempSubdirectory("wallarchivist-bili-timeout-");
         try
         {
-            using var timeoutHandler = new FakeHttpHandler(_ => throw new TaskCanceledException("Simulated HttpClient.Timeout"));
+            using var timeoutHandler = new DelegateHttpHandler(_ => throw new TaskCanceledException("Simulated HttpClient.Timeout"));
             using var apiClient = new BilibiliApiClient(tempDir.FullName, timeoutHandler, minRequestInterval: TimeSpan.Zero);
             string? pinnedTimeout = await apiClient.GetPinnedCommentTextAsync(5002, CancellationToken.None);
             byte[]? coverTimeout = await apiClient.DownloadCoverBytesAsync("https://i0.hdslb.com/bfs/archive/slow.jpg", CancellationToken.None);
@@ -1554,7 +1548,7 @@ internal static class BilibiliHarvestChecks
                 $"P1-18: Favorite pagination continues past deleted-only page 1 to fetch page 2 (pages={string.Join(",", pagedBili.RequestedPages)})");
 
             // 6. P1-16: BilibiliApiClient handles data:null Watch Later & HTTP 502 HTML nav cleanly
-            using var apiEdgeHandler = new FakeHttpHandler(req =>
+            using var apiEdgeHandler = new DelegateHttpHandler(req =>
             {
                 string url = req.RequestUri!.ToString();
                 if (url.Contains("/x/v2/history/toview/web"))

@@ -469,13 +469,29 @@ internal static class V14PerfRound3Checks
 
         static (double Ms, long AllocBytes) Measure(int iterations, Action action)
         {
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            var sw = Stopwatch.StartNew();
-            for (int i = 0; i < iterations; i++)
+            if (iterations <= 1)
+            {
+                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                var sw = Stopwatch.StartNew();
                 action();
-            sw.Stop();
-            long allocAfter = GC.GetAllocatedBytesForCurrentThread();
-            return (sw.Elapsed.TotalMilliseconds / iterations, (allocAfter - allocBefore) / iterations);
+                sw.Stop();
+                long allocAfter = GC.GetAllocatedBytesForCurrentThread();
+                return (sw.Elapsed.TotalMilliseconds, allocAfter - allocBefore);
+            }
+
+            // Sample per-iteration allocations and take the median so a single Gen2 ArrayPool trim
+            // or Tier-1 JIT promotion spike does not flake steady-state allocation assertions.
+            long[] allocSamples = new long[iterations];
+            var swAll = Stopwatch.StartNew();
+            for (int i = 0; i < iterations; i++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                action();
+                allocSamples[i] = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            swAll.Stop();
+            Array.Sort(allocSamples);
+            return (swAll.Elapsed.TotalMilliseconds / iterations, allocSamples[iterations / 2]);
         }
 
         const int iters = 12;

@@ -1269,12 +1269,6 @@ internal static class BilibiliWave1OverhaulChecks
             VisualScorerVersion: visualScorerVersion,
             VisualCalibrationRevision: visualCalibRev);
 
-    private sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> fn) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            fn(request, cancellationToken);
-    }
-
     private sealed class StallingReadStream : Stream
     {
         public override bool CanRead => true;

@@ -24,7 +24,7 @@ internal static class DockAndStudioSidebarChecks
         }
 
         // 2. Source-level UI regression guards for Dock Mode & Studio Right-Sidebar fixes
-        var repoRoot = LocateRepoRoot();
+        var repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "Locate repository root for Dock/Studio sidebar regression checks");
         if (repoRoot is null) return;
 
@@ -79,6 +79,4 @@ internal static class DockAndStudioSidebarChecks
 
         Console.WriteLine("Dock and Studio sidebar checks passed.");
     }
-
-    private static string? LocateRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

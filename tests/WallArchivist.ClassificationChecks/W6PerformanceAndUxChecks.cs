@@ -102,7 +102,7 @@ internal static class W6PerformanceAndUxChecks
 
     private static void CheckSourceGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W6: Located repository root for source guards");
         if (repoRoot is null) return;
 
@@ -308,6 +308,4 @@ internal static class W6PerformanceAndUxChecks
         check(missing.Count == 0,
             "W6: Every non-Application local Resources[\"...\"] lookup exists in its paired XAML (" + string.Join("; ", missing) + ")");
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

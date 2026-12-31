@@ -119,7 +119,7 @@ internal static class W33SimilarScannerPerfChecks
 
     private static void CheckSimilarWindowUiGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W33: Located repository root for SimilarWallpapersWindow UI guards");
         if (repoRoot is null) return;
 
@@ -237,6 +237,4 @@ internal static class W33SimilarScannerPerfChecks
         }
         return buf;
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

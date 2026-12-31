@@ -1378,12 +1378,6 @@ internal static class BilibiliHarvestV2Checks
             HasVoteCounts = true
         };
 
-    private sealed class DelegateHttpHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            responder(request);
-    }
-
     private sealed class V2MockBilibiliClient(
         IReadOnlyList<BilibiliVideoItem> videos,
         Dictionary<string, BilibiliVideoDetail>? details = null,

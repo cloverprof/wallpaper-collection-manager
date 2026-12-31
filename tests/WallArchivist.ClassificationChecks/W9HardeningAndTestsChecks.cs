@@ -99,7 +99,7 @@ internal static class W9HardeningAndTestsChecks
 
     private static void CheckW9SourceGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W9.1: Located repo root for W9 source guards");
         if (repoRoot is null) return;
 
@@ -175,6 +175,4 @@ internal static class W9HardeningAndTestsChecks
         check(bannedHits.Count == 0,
             "W10.1: Zero remaining banned term '非工坊' across WallArchivist/ (" + string.Join(", ", bannedHits) + ")");
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

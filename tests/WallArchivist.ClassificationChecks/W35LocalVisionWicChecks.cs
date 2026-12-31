@@ -176,7 +176,7 @@ internal static class W35LocalVisionWicChecks
 
     private static void CheckStaticLocalVisionGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W35: Located repository root for LocalVision static guards");
         if (repoRoot is null) return;
 
@@ -270,6 +270,4 @@ internal static class W35LocalVisionWicChecks
         }
         bw.Write(new byte[pixelBytes]);
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

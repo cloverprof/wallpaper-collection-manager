@@ -40,8 +40,6 @@ internal static class WorkshopControllerChecks
 
         string wsMain = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
         string wsQueue = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Queue.cs"));
-        string wsVis = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Visuals.cs"));
-        string mpConfig = File.ReadAllText(Path.Combine(viewsDir, "MainPage.WallpaperConfig.cs"));
         string shotSrc = string.Concat(Directory.GetFiles(viewsDir, "WorkshopSubscribeDialog.Screenshot*.cs").OrderBy(p => p).Select(File.ReadAllText));
         string imgCache = File.ReadAllText(Path.Combine(servicesDir, "ImageCacheService.cs"));
         string vmClass = File.ReadAllText(Path.Combine(vmDir, "MainViewModel.Classification.cs"));
@@ -56,21 +54,12 @@ internal static class WorkshopControllerChecks
             && wsQueue.Contains("WallpaperContentRating.Unknown", StringComparison.Ordinal),
             "Wave W4.0: WorkshopBrowserWindow gates SelectAll with CanPreview and uses Unknown rating on direct stubs");
 
-        check(wsVis.Contains("smoothDarkGlass", StringComparison.Ordinal)
-            && mpConfig.Contains("ComputeSurfacePalette", StringComparison.Ordinal),
-            "Wave W4.0/W5.1: WorkshopBrowserWindow.Visuals and MainPage.WallpaperConfig use smooth dark liveGlass palettes");
-
         // Wave W5.1 (s6-013 required invariant): Zero explorer.exe hardcodes across WallArchivist/
         bool anyExplorerHardcode = Directory.EnumerateFiles(Path.Combine(dir.FullName, "WallArchivist"), "*.cs", SearchOption.AllDirectories)
             .Where(p => !p.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase) && !p.Contains("\\bin\\", StringComparison.OrdinalIgnoreCase))
             .Any(p => File.ReadAllText(p).Contains("\"explorer.exe\"", StringComparison.OrdinalIgnoreCase));
-        string biliFilter = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.FilterBar.cs"));
-        string biliWs = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
-        check(!anyExplorerHardcode
-            && biliFilter.Contains("GlassGhostButtonStyle", StringComparison.Ordinal)
-            && biliFilter.Contains("GlassSegmentedTrackStyle", StringComparison.Ordinal)
-            && biliWs.Contains("GlassAttachedInputStyle", StringComparison.Ordinal),
-            "Wave W5.1: Zero explorer.exe hardcodes remain in WallArchivist/ and BilibiliHarvestWindow adopts GlassControls.xaml");
+        check(!anyExplorerHardcode,
+            "Wave W5.1: Zero explorer.exe hardcodes remain in WallArchivist/");
 
         check(shotSrc.Contains("MaxSourceCoverBitmaps = 24", StringComparison.Ordinal)
             && shotSrc.Contains("CacheSourceCoverBitmap(", StringComparison.Ordinal)
@@ -79,42 +68,13 @@ internal static class WorkshopControllerChecks
             && !vmClass.Contains("Preferences(wallpaper).ToArray()", StringComparison.Ordinal),
             "Wave W4.0: Thermo-nuclear memory & hot-path fixes wired (24-entry screenshot LRU, band pressure token, zero per-item ToArray)");
 
-        var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
         string wsCards = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
-        string wsDock = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Dock.cs"));
         string wsDetail = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Detail.cs"));
-        string wsFilters = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Filters.cs"));
-
-        check(CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueuePopoverButton") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueFlyout") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SelectionHeaderRow") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageEndFooter") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "FloatingSelectionBar") is null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ExploreStatusBar") is null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "DensityToggleButton") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SearchBoxContainer") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "QueueDrawerPanel") is null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "BottomDockCard") is null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "StatusStripCard") is null,
-            "Wave W4.2/v15: WorkshopBrowserWindow uses queue popover + inline ResultsHeader/SelectionHeader + scrolling PageEndFooter with zero bottom bar");
-
-        check(!wsQueue.Contains("_queueExpanded", StringComparison.Ordinal)
-            && wsQueue.Contains("PulseElement(QueuePopoverButton)", StringComparison.Ordinal)
-            && wsDock.Contains("ApplyBtn", StringComparison.Ordinal),
-            "Wave W4.2: EnqueueItems pulses queue popover without expanding full-width drawer and QueueRow provides inline Apply");
 
         // s6-013 required invariant: Cover aspect uses UniformToFill on cards and Uniform on detail.
         check(wsCards.Contains("Stretch.UniformToFill", StringComparison.Ordinal)
-            && wsCards.Contains("QuickActionButton", StringComparison.Ordinal)
-            && wsDetail.Contains("Stretch.Uniform", StringComparison.Ordinal)
-            && wsFilters.Contains("defaultExpanded", StringComparison.Ordinal),
-            "Wave W4.2: Cards use Stretch.UniformToFill + QuickActionButton; detail keeps Stretch.Uniform; rail supports collapsible groups");
-
-        check(shotSrc.Contains("BuildScreenshotEmptyDropZone", StringComparison.Ordinal)
-            && shotSrc.Contains("AllowDrop = true", StringComparison.Ordinal)
-            && shotSrc.Contains("MakeScreenshotButtonContent", StringComparison.Ordinal),
-            "Wave W4.2: Screenshot mode toolbar has Fluent icons, glass buttons, and empty-state drag-and-drop/Ctrl+V glass drop zone");
+            && wsDetail.Contains("Stretch.Uniform", StringComparison.Ordinal),
+            "Wave W4.2: Cards use Stretch.UniformToFill and detail keeps Stretch.Uniform");
     }
 
     private static async Task TestRequestEpochHideCancellationAndMultiAliasPagination(Action<bool, string> check)

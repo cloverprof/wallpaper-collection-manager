@@ -249,7 +249,7 @@ internal static class W17PersistenceRecoveryChecks
 
     private static void CheckW17SourceGuards(Action<bool, string> check)
     {
-        string? repoRoot = FindRepoRoot();
+        string? repoRoot = CheckTestHelpers.FindRepoRoot();
         check(repoRoot is not null, "W17: Located repo root for persistence recovery guards");
         if (repoRoot is null) return;
 
@@ -272,6 +272,4 @@ internal static class W17PersistenceRecoveryChecks
             && classStore.Contains("Could not clean up temporary file", StringComparison.Ordinal),
             "W17 P2: ClassificationStore.WriteAtomic guards temp cleanup in finally");
     }
-
-    private static string? FindRepoRoot() => CheckTestHelpers.FindRepoRoot();
 }

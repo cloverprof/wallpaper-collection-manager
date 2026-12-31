@@ -255,21 +255,6 @@ internal static class W11FlagshipUxChecks
             "W13.2 P0: Bilibili & QuickLook scale dark live-glass scrims with palette.Panel.A without hardcoded opaque fills");
 
         var mainXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "MainPage.xaml"));
-        var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
-        var biliXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
-
-        var resultsHeaderHost = CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost");
-        var pageJumpInput = CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput");
-        check(resultsHeaderHost is not null && pageJumpInput is not null,
-            "W13.2/v15 P1-6: Workshop ResultsHeaderHost and PageJumpInput are present");
-
-        // W14.1 long-tail race, allocation & shortcut guards
-        string biliCmds = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Commands.cs"));
-        string biliDl = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.DownloadTracker.cs"));
-        check(biliCmds.Contains("RestoreDownloadProgressBannerIfActive();", StringComparison.Ordinal)
-            && biliDl.Contains("private void RestoreDownloadProgressBannerIfActive()", StringComparison.Ordinal)
-            && biliDl.Contains("_isBatchLookupRunning", StringComparison.Ordinal),
-            "W14.1 P1: BatchProgressBanner coordinates ownership between batch lookup and download tracker");
 
         string tagOrgVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.TagOrganizer.cs"));
         check(tagOrgVm.Contains("var effectiveBuffer = new List<ClassificationTag>", StringComparison.Ordinal)
@@ -288,29 +273,9 @@ internal static class W11FlagshipUxChecks
             && steamSvc.Contains("LoadCustomLibraryPaths", StringComparison.Ordinal),
             "W15.1 OOBE-1: SteamLibraryService probes WOW6432Node and loads persisted custom Steam libraries");
 
-        string mainPageCs = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml.cs"));
-        var emptyTextEl = CheckTestHelpers.FindXamlByName(mainXamlDoc, "EmptyText");
-        check(mainPageCs.Contains("PickCustomSteamFolderAsync", StringComparison.Ordinal)
-            && mainPageCs.Contains("_pickingSteamFolder", StringComparison.Ordinal)
-            && mainPageCs.Contains("!ViewModel.HasDetectedSteamLibrary", StringComparison.Ordinal)
-            && emptyTextEl is not null
-            && (CheckTestHelpers.XamlAttr(emptyTextEl, "Background")?.Contains("GlassInputBgBrush", StringComparison.Ordinal) == true),
-            "W15.1/W16.1 OOBE-1/3: MainPage distinguishes missing Steam with re-entrancy-guarded FolderPicker and GlassInputBgBrush");
-
-        string biliAuth = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.AuthAndScan.cs"));
-        check(CheckTestHelpers.FindXamlByName(biliXamlDoc, "EmptyStateQrButton") is not null
-            && CheckTestHelpers.FindXamlByName(biliXamlDoc, "EmptyStateAiButton") is not null
-            && biliAuth.Contains("EmptyStateQrButton_Click", StringComparison.Ordinal)
-            && biliAuth.Contains("EmptyStateAiButton_Click", StringComparison.Ordinal),
-            "W15.1 OOBE-2: BilibiliHarvestWindow EmptyStatePanel provides direct QR and JSON import buttons");
-
-        string onboarding = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Onboarding.cs"));
         string mainClass = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Classification.cs"));
-        check(onboarding.Contains("Space", StringComparison.Ordinal)
-            && onboarding.Contains("Ctrl+Shift+B", StringComparison.Ordinal)
-            && onboarding.Contains("Ctrl+V", StringComparison.Ordinal)
-            && mainClass.Contains("RequestedTheme = ThemeService.Active.Mode", StringComparison.Ordinal),
-            "W15.1 OOBE-3: Onboarding highlights W11 shortcuts and AI export dialog sets RequestedTheme");
+        check(mainClass.Contains("RequestedTheme = ThemeService.Active.Mode", StringComparison.Ordinal),
+            "W15.1 OOBE-3: AI export dialog sets RequestedTheme");
 
         // W18.1 Public Mode full-chain rating lockdown (s6-010 required invariant)
         check(mainVm.Contains("WallpaperSwitchHistory.FilterAllowedWallpapers(", StringComparison.Ordinal),

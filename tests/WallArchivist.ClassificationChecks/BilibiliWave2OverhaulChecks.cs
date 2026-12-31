@@ -258,7 +258,7 @@ internal static class BilibiliWave2OverhaulChecks
             check(reloadedCp is not null && reloadedCp.AnalyzedItems.Length == 3,
                 "E2E AI protocol: modified checkpoint loads losslessly via BilibiliHarvestCheckpointStore.LoadForAccount");
 
-            using var coord = new BilibiliHarvestCoordinator(new StubBiliApi(), new StubGateway());
+            using var coord = new BilibiliHarvestCoordinator(new StubBilibiliApiClient(), new StubWorkshopSearchGateway());
             coord.RestoreFromCheckpoint(reloadedCp!);
 
             // Re-apply active policy (70% NeedsReview gate) to prove ManualSoftOverrides protects the 62% AI pick!
@@ -428,8 +428,4 @@ internal static class BilibiliWave2OverhaulChecks
 
     private static WorkshopRemoteItem MakeWs(ulong id, string title, string type, long size) =>
         new(id, title, "", 0, 0, 0, size, 10, 0, 0.9f, 500, 0, [type, "3840 x 2160"], "", WallpaperContentRating.Everyone, type, "3840 x 2160", null, false, false);
-
-    private sealed class StubBiliApi : StubBilibiliApiClient;
-
-    private sealed class StubGateway : StubWorkshopSearchGateway;
 }
