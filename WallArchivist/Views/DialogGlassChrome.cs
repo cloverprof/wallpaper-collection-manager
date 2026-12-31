@@ -19,7 +19,6 @@ internal sealed class DialogGlassChrome
     private Border? _topScrimBorder;
     private ContentDialog? _dialog;
     private Grid? _shadowHost;
-    private Border? _extraRimTarget;
     private ScrollViewer? _scrollViewer;
     private IReadOnlyList<TextBlock>? _shadowTargets;
     private IReadOnlyList<TextBlock>? _scrolledTargets;
@@ -70,7 +69,6 @@ internal sealed class DialogGlassChrome
         _dialog = dialog;
         if (topScrimTarget is not null)
             _topScrimBorder = topScrimTarget;
-        _extraRimTarget = extraRimTarget;
         _shadowTargets = shadowTargets;
         _scrollViewer = scrollViewer;
         _scrolledTargets = scrolledTargets;
@@ -181,7 +179,6 @@ internal sealed class DialogGlassChrome
         _glassRimBrush = null;
         _dialog = null;
         _shadowHost = null;
-        _extraRimTarget = null;
         _scrollViewer = null;
         _shadowTargets = null;
         _scrolledTargets = null;

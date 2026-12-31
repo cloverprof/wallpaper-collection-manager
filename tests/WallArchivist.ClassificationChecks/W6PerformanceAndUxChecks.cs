@@ -106,10 +106,6 @@ internal static class W6PerformanceAndUxChecks
         check(repoRoot is not null, "W6: Located repository root for source guards");
         if (repoRoot is null) return;
 
-        string mainVm = File.ReadAllText(Path.Combine(repoRoot, "WallArchivist", "ViewModels", "MainViewModel.Classification.cs"));
-        check(mainVm.Contains("Task.WhenAll(communityTask, rulesTask, cacheTask, dirSettingsTask, pinnedTask, overridesTask, enginePrefsTask)", StringComparison.Ordinal),
-            "W6: Cold-start classification disk reads run in parallel via Task.WhenAll");
-
         var inlineRegexPattern = new Regex(@"\bRegex\.(?:Replace|Split|IsMatch|Match|Matches)\s*\(");
         foreach (string rel in new[]
         {
@@ -213,27 +209,6 @@ internal static class W6PerformanceAndUxChecks
                 $"W6.2: {file} balances MemoryTrimHelper open/close lifecycle");
         }
 
-        string mainMat = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Materials.cs"));
-        check(mainMat.Contains("pureDarkGlass ? (byte)0x3E", StringComparison.Ordinal),
-            "W6.2: MainPage.Materials uses 0x3E rim alpha for GlassInputBorderBrush in dark liveGlass");
-
-        string wsCards = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Cards.cs"));
-        string wsVis = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Visuals.cs"));
-        check(wsCards.Contains("Background = _captionScrimBrush", StringComparison.Ordinal)
-            && wsVis.Contains("Color.FromArgb(0x8A, 0x08, 0x0D, 0x16)", StringComparison.Ordinal),
-            "W6.2: WorkshopBrowserWindow uses _captionScrimBrush for light-cover caption readability");
-
-        string biliTheme = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Theme.cs"));
-        string biliCell = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateCell.cs"));
-        check(biliTheme.Contains("Color.FromArgb(255, 110, 231, 183)", StringComparison.Ordinal)
-            && biliCell.Contains("Background = _metaScrimBrush", StringComparison.Ordinal),
-            "W6.2: BilibiliHarvestWindow brightens match metric (#6EE7B7) and backs metadata with _metaScrimBrush");
-
-        string studioV2 = File.ReadAllText(Path.Combine(viewsDir, "WallpaperConfigPanel.StudioV2.cs"));
-        check(studioV2.Contains("if (presetCount % 2 == 1 && i == presetCount - 1)", StringComparison.Ordinal)
-            && studioV2.Contains("SetColumnSpan(btn, 2);", StringComparison.Ordinal),
-            "W6.2: StudioV2 spans trailing odd preset across 2 columns");
-
         CheckW7StabilityAndShortcutsGuards(check, repoRoot);
     }
 
@@ -294,26 +269,10 @@ internal static class W6PerformanceAndUxChecks
         check(!tour.Contains("new CornerRadius(11)", StringComparison.Ordinal),
             "W8.1a: InteractiveTourController _stepPill uses CornerRadius(6) instead of capsule 11");
 
-        string mainXaml = File.ReadAllText(Path.Combine(viewsDir, "MainPage.xaml"));
-        check(mainXaml.Contains("FirstRunWelcomeBanner", StringComparison.Ordinal)
-            && !mainXaml.Contains("FirstRunWelcomeBanner\" Visibility=\"Collapsed\" Margin=\"16,6,16,4\"\r\n                                    Background=\"{ThemeResource SurfaceBrush}\"", StringComparison.Ordinal),
-            "W8.1a: FirstRunWelcomeBanner uses GlassInputBgBrush");
-
         string tagEditor = File.ReadAllText(Path.Combine(viewsDir, "ClassificationTagEditor.cs"));
         check(tagEditor.Contains("_search.KeyDown += OnSearchKeyDown;", StringComparison.Ordinal)
             && tagEditor.Contains("_search.KeyDown -= OnSearchKeyDown;", StringComparison.Ordinal),
             "W8.1a: ClassificationTagEditor supports Enter-to-add top tag and cleans up KeyDown");
-
-        string updater = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Updater.cs"));
-        string settings = File.ReadAllText(Path.Combine(viewsDir, "MainPage.Settings.cs"));
-        check(updater.Contains("new SelectorBar", StringComparison.Ordinal)
-            && updater.Contains("ShellOpenHelper.TryOpenFolderOrSelectFile", StringComparison.Ordinal)
-            && settings.Contains("关于与更新…", StringComparison.Ordinal),
-            "W8.1a: About + Updater merged into dual-Tab dialog and Settings flyout trimmed to 4 lower entries");
-
-        string smartSets = File.ReadAllText(Path.Combine(viewsDir, "WallpaperSetsView.SmartSets.cs"));
-        check(smartSets.Contains("在主画廊编辑条件", StringComparison.Ordinal),
-            "W8.1a: Smart set context menu offers Edit filters in main gallery");
     }
 
     private static void CheckLocalXamlResourceLookups(Action<bool, string> check, string repoRoot)

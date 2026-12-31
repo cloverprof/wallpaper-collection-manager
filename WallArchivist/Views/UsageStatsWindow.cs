@@ -1009,7 +1009,7 @@ internal sealed partial class UsageStatsWindow : Window
         else
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (!_isClosed)
+                if (!_isClosed && !_isHidden)
                     _contentScroll.ChangeView(null, savedOffset, null, disableAnimation: true);
             });
     }

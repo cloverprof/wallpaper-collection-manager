@@ -558,7 +558,7 @@ public sealed partial class WorkshopBrowserWindow
             {
                 try
                 {
-                    DispatcherQueue.TryEnqueue(() =>
+                    bool cleanupQueued = DispatcherQueue.TryEnqueue(() =>
                     {
                         if (ReferenceEquals(holder.HoverGifCts, cts))
                         {
@@ -566,6 +566,10 @@ public sealed partial class WorkshopBrowserWindow
                             try { cts.Dispose(); } catch (ObjectDisposedException) { }
                         }
                     });
+                    if (!cleanupQueued)
+                    {
+                        try { cts.Dispose(); } catch (ObjectDisposedException) { }
+                    }
                 }
                 catch (Exception ex) when (IsRoClosedOrWindowDestroyed(ex))
                 {

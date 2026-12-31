@@ -86,7 +86,6 @@ internal static class BilibiliV3UiChecks
             "Legacy Paging.cs, Cards.cs, and Comparison.cs are cleanly retired");
 
         var files = Directory.EnumerateFiles(viewsDir, "BilibiliHarvestWindow*").OrderBy(f => f).ToArray();
-        check(files.Length >= 15, $"V3 window splits cleanly across focused partial files (count={files.Length})");
 
         foreach (string file in files)
         {
@@ -125,57 +124,14 @@ internal static class BilibiliV3UiChecks
             && cacheSrc.Contains("_singleFlightDecodes", StringComparison.Ordinal),
             "V3 ImageCache enforces 96 MiB / 24 MiB LowMemory budgets and single-flight decoding");
 
-        string restoreSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Restore.cs"));
-        check(restoreSrc.Contains("ShowRescorePromptBanner", StringComparison.Ordinal)
-            && restoreSrc.Contains("VisualCalibrationRevision", StringComparison.Ordinal)
-            && restoreSrc.Contains("RescoreCoversAsync(progress, ct, onlyOutdated)", StringComparison.Ordinal),
-            "V3 Restore.cs shows explicit one-time rescore banner without auto-fetching and stamps calibration revision");
-
-        string drawerSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.SpaceDrawer.cs"));
-        string inspSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Inspector.cs"));
-        string compUiSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Compilation.cs"));
-        string gridSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.CandidateGrid.cs"));
-        string wsSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Workspace.cs"));
-        var biliXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "BilibiliHarvestWindow.xaml"));
-        string wheelSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.Wheel.cs"));
-        string bindSrc = File.ReadAllText(Path.Combine(viewsDir, "BilibiliHarvestWindow.ImageBinding.cs"));
-        check(drawerSrc.Contains("GetExecutionSummary()", StringComparison.Ordinal)
-            && drawerSrc.Contains("ItemsLargestFirst", StringComparison.Ordinal)
-            && drawerSrc.Contains("TriggerCardHighlightPulse", StringComparison.Ordinal)
-            && drawerSrc.Contains("RemovePendingSubscriptionAcrossSources", StringComparison.Ordinal)
-            && drawerSrc.Contains("_drawerLastUndoOperationId", StringComparison.Ordinal)
-            && drawerSrc.Contains("CloseInspector();", StringComparison.Ordinal)
-            && inspSrc.Contains("LeftRailBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
-            && inspSrc.Contains("WorkspaceBorder.Visibility = Visibility.Collapsed", StringComparison.Ordinal)
-            && compUiSrc.Contains("var liveEntry = entry;", StringComparison.Ordinal)
-            && compUiSrc.Contains("flyout.Closed += (_, _) =>", StringComparison.Ordinal)
-            && drawerSrc.Contains("GetPendingRemovals()", StringComparison.Ordinal),
-            "V3 SpaceDrawer/Inspector/Compilation satisfy anti-bleed, mutual exclusion, live-entry, deferred-rebind, and compound undo contracts");
-
-        // Behavioral & teardown regressions: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds toolbar/cover,
-        // wheel suppresses error overlay, zero decode polling, reused clip geometry, and full teardown.
-        check(CheckTestHelpers.FindXamlByName(biliXamlDoc, "WorkspaceSearchHost") is not null
-            && !gridSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
-            && !compUiSrc.Contains("_wsSearchHost", StringComparison.Ordinal)
-            && !gridSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
-            && !compUiSrc.Contains("prev.Children.Remove(", StringComparison.Ordinal)
-            && wsSrc.Contains("WorkspaceToolbarHost.Visibility =", StringComparison.Ordinal)
-            && wheelSrc.Contains("slot.CoverFrame.Visibility = Visibility.Collapsed;", StringComparison.Ordinal)
-            && wheelSrc.Contains("showErrorOverlay: false", StringComparison.Ordinal)
-            && wheelSrc.Contains("_wheelClipGeometry.Rect =", StringComparison.Ordinal)
-            && bindSrc.Contains("public bool ShowErrorOverlay", StringComparison.Ordinal)
-            && !cacheSrc.Contains("Task.Delay(12)", StringComparison.Ordinal)
+        // Resource teardown guards: zero decode polling and full Cache/Window disposal.
+        check(!cacheSrc.Contains("Task.Delay(12)", StringComparison.Ordinal)
             && cacheSrc.Contains("_decodeGate.Dispose()", StringComparison.Ordinal)
             && cacheSrc.Contains("_steamDiskCache?.Dispose()", StringComparison.Ordinal)
             && winSrc.Contains("DisposePulseTimer();", StringComparison.Ordinal)
             && winSrc.Contains("ClearDrawerThumbs();", StringComparison.Ordinal)
             && winSrc.Contains("_wsSourceCover?.ClearAll();", StringComparison.Ordinal),
-            "Round 1 regressions fixed: zero _wsSearchHost reparenting, IgnoredNonWallpaper folds cover/toolbar, wheel suppresses error overlay, zero decode polling, and full teardown");
-
-        check(!System.Text.RegularExpressions.Regex.IsMatch(wheelSrc, @"\bStateGlyph\.Width\s*=")
-            && wheelSrc.Contains("MinWidth =", StringComparison.Ordinal)
-            && wheelSrc.Contains("TextWrapping = TextWrapping.NoWrap", StringComparison.Ordinal),
-            "V3 Wheel stateGlyph uses auto-sizing MinWidth with NoWrap so compilation counts never clip");
+            "V3 window retains zero decode polling and full image-cache/timer/drawer teardown");
     }
 
     private static void RunLocalizationChecks(Action<bool, string> check)

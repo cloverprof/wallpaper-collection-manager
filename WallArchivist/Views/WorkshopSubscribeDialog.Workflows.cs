@@ -129,7 +129,7 @@ internal sealed partial class WorkshopSubscribeDialog
             else await SubscribeSelectedAsync();
         };
 
-        _downloadPollTimer.Tick += async (_, _) => await PollActiveDownloadsAsync();
+        _downloadPollTimer.Tick += OnDownloadPollTimerTick;
         Opened += (_, _) =>
         {
             if (!_tourThemeSubscribed && !_dialogClosed)
@@ -143,6 +143,9 @@ internal sealed partial class WorkshopSubscribeDialog
         };
         Closed += (_, _) => CleanupOnClose();
     }
+
+    private async void OnDownloadPollTimerTick(object? sender, object e) =>
+        await PollActiveDownloadsAsync();
 
     private async Task RunInitialScreenshotInputAsync()
     {
@@ -224,6 +227,7 @@ internal sealed partial class WorkshopSubscribeDialog
         _tourChrome?.Dispose();
         _tourChrome = null;
         _downloadPollTimer.Stop();
+        _downloadPollTimer.Tick -= OnDownloadPollTimerTick;
         try { _activeOpCts?.Cancel(); }
         catch (ObjectDisposedException ex) { System.Diagnostics.Debug.WriteLine($"Workshop op CTS already disposed: {ex.Message}"); }
         try { _previewCts.Cancel(); }

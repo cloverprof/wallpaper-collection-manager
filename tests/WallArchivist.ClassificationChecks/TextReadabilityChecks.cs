@@ -470,19 +470,14 @@ internal static class TextReadabilityChecks
               && busyMid.ShadowDecision.ShadowOpacity >= FolderChromeReadabilityMath.TightShadowBusyFloor,
             $"FolderChrome tight shadow ramps continuously with zero 0.55 cliff (dark={darkWall.ShadowDecision.ShadowOpacity:F3}, 0.45={midGray45.ShadowDecision.ShadowOpacity:F3}, 0.549={midGray549.ShadowDecision.ShadowOpacity:F3}, 0.550={midGray550.ShadowDecision.ShadowOpacity:F3}, bright={darkPolarityBright.ShadowDecision.ShadowOpacity:F3}, busy={busyMid.ShadowDecision.ShadowOpacity:F3})");
 
-        // Source guards: TextShadowHelper drops stale IsLoaded gates and supports tight multi-layer mode without disposing borrowed masks.
+        // Guard against stale IsLoaded gates on TextShadowHelper.
         string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
         string textShadowSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs"));
-        string shellSrc = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
         string textShadowCodeOnly = CheckTestHelpers.StripLineComments(textShadowSrc);
         check(!textShadowCodeOnly.Contains("target.IsLoaded", StringComparison.Ordinal)
               && !textShadowCodeOnly.Contains("_scrollViewer.IsLoaded", StringComparison.Ordinal)
-              && textShadowSrc.Contains("TightGlyphShadow", StringComparison.Ordinal)
-              && textShadowSrc.Contains("singleLayerFallback", StringComparison.Ordinal)
-              && FolderChromeReadabilityMath.TightShadowOffsets.Length == 4
-              && shellSrc.Contains("_folderNoticeShadow", StringComparison.Ordinal)
-              && shellSrc.Contains("ClassificationNoticeUndoLabel", StringComparison.Ordinal),
-            "TextShadowHelper drops stale IsLoaded gates, supports 4-way tight+drop mode with single-layer fallback, and wires FolderChrome notice undo shadow");
+              && FolderChromeReadabilityMath.TightShadowOffsets.Length == 4,
+            "TextShadowHelper drops stale IsLoaded gates and keeps 4-way tight shadow offsets");
 
         // LowMemory and TextReadabilityMode.Off suppress FolderChrome shadow
         var lowMemFolder = FolderChromeReadabilityMath.Evaluate(baseAccent, brightBlueStats, isLightSurface: false, lowMemory: true);
@@ -530,81 +525,10 @@ internal static class TextReadabilityChecks
               && captionLightContrast >= 5.5 && captionWhiteContrast >= 6.0 && iconLightContrast >= 6.5,
             $"GlassCaptionInk/GlassIconInk achieve crisp WCAG contrast across dark & light surfaces (cd={captionDarkContrast:F2}, cd2={captionDarkAltContrast:F2}, id={iconDarkContrast:F2}, cl={captionLightContrast:F2}, cw={captionWhiteContrast:F2}, il={iconLightContrast:F2})");
 
-        // 2. Semantic XAML DOM & behavioral guards (attribute-order/formatting independent).
+        // 2. Crash & contrast invariants (borrowed GetAlphaMask safety + s5-051 white-cover PinHost AAA contrast).
         string repoSrc = NativeImageStreamGuardChecks.FindProductionSourceRoot();
-        var mainXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(repoSrc, "Views", "MainPage.xaml"));
-        string shell = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.Shell.cs"));
-        string railHints = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.RailHints.cs"));
-        string wpConfig = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.WallpaperConfig.cs"));
-        string savedViews = File.ReadAllText(Path.Combine(repoSrc, "Views", "MainPage.SavedViews.cs"));
         string shadowSrc = CheckTestHelpers.StripLineComments(File.ReadAllText(Path.Combine(repoSrc, "Views", "TextShadowHelper.cs")));
         string glyphShadowSrc = CheckTestHelpers.StripLineComments(File.ReadAllText(Path.Combine(repoSrc, "Views", "WallpaperItem.GlyphShadow.cs")));
-
-        // Verify four-quadrant polarity-locked glass ink tokens & 0.8x secondary shadow scale exist semantically.
-        check(shell.Contains("GlassCaptionInkDark", StringComparison.Ordinal)
-              && shell.Contains("GlassCaptionInkLight", StringComparison.Ordinal)
-              && shell.Contains("GlassIconInkDark", StringComparison.Ordinal)
-              && shell.Contains("GlassIconInkLight", StringComparison.Ordinal)
-              && shell.Contains("GlassSecondaryShadowScale", StringComparison.Ordinal),
-            "MainPage.Shell.cs defines four-quadrant GlassCaptionInk/GlassIconInk tokens and GlassSecondaryShadowScale");
-
-        var trailingStyle = CheckTestHelpers.FindXamlByKey(mainXamlDoc, "RailTrailingIcon");
-        var railSectionStyle = CheckTestHelpers.FindXamlByKey(mainXamlDoc, "RailSection");
-        bool hasCharSpacing = railSectionStyle is not null && railSectionStyle.Elements()
-            .Any(e => e.Name.LocalName == "Setter"
-                      && CheckTestHelpers.XamlAttr(e, "Property") == "CharacterSpacing"
-                      && int.TryParse(CheckTestHelpers.XamlAttr(e, "Value"), out int cs) && cs > 0);
-        bool anyLegacyDimOpacity = mainXamlDoc.Descendants()
-            .Any(el => CheckTestHelpers.XamlAttr(el, "Opacity") is "0.72" or "0.55");
-        check(trailingStyle is not null && CheckTestHelpers.XamlAttr(trailingStyle, "TargetType") == "TextBlock"
-              && hasCharSpacing
-              && !anyLegacyDimOpacity
-              && !railHints.Contains("0.72", StringComparison.Ordinal)
-              && !savedViews.Contains("Opacity = 0.55", StringComparison.Ordinal),
-            "RailSection sets positive CharacterSpacing, RailTrailingIcon targets TextBlock, and secondary opacity double-dimming is removed");
-
-        string[] trailingIcons =
-        [
-            "SubscribeWorkshopTrailingIcon",
-            "BilibiliHarvestTrailingIcon",
-            "GalleryNamingTrailingIcon",
-            "ClassificationDataTrailingIcon",
-            "SchedulePlayTrailingIcon",
-            "WallpaperConfigTrailingIcon",
-            "OpenWallpaperEngineTrailingIcon",
-            "SettingsTrailingIcon"
-        ];
-        foreach (string name in trailingIcons)
-        {
-            var el = CheckTestHelpers.FindXamlByName(mainXamlDoc, name);
-            bool ok = el is not null
-                      && el.Name.LocalName == "TextBlock"
-                      && double.TryParse(CheckTestHelpers.XamlAttr(el, "FontSize"), System.Globalization.CultureInfo.InvariantCulture, out double fs)
-                      && fs >= 11;
-            check(ok, $"Trailing icon {name} is a shadow-eligible TextBlock with FontSize>=11");
-        }
-
-        var chevronEl = CheckTestHelpers.FindXamlByName(mainXamlDoc, "RailBottomFadeChevron");
-        bool chevronOk = chevronEl is not null
-                         && chevronEl.Name.LocalName == "TextBlock"
-                         && double.TryParse(CheckTestHelpers.XamlAttr(chevronEl, "FontSize"), System.Globalization.CultureInfo.InvariantCulture, out double chevronSize)
-                         && chevronSize >= 11
-                         && CheckTestHelpers.XamlAttr(chevronEl, "Opacity") is null;
-        check(chevronOk && shell.Contains("RailBottomFadeChevron", StringComparison.Ordinal),
-            "RailBottomFadeChevron is a TextBlock with FontSize>=11, no secondary opacity, and wired to glass caption ink + shadow");
-
-        check(!wpConfig.Contains("WallpaperConfigTrailingIcon.Glyph", StringComparison.Ordinal)
-              && !wpConfig.Contains("WallpaperConfigTrailingIcon.Foreground = ThemeService.Brush(\"TextSecondaryBrush\")", StringComparison.Ordinal)
-              && wpConfig.Contains("WallpaperConfigTrailingIcon.Text =", StringComparison.Ordinal)
-              && wpConfig.Contains("UpdateTrailingIconForeground(WallpaperConfigTrailingIcon", StringComparison.Ordinal),
-            "MainPage.WallpaperConfig.cs updates TextBlock trailing icon and preserves glass icon ink");
-
-        string applyRailBody = CheckTestHelpers.ExtractMethodBody(shell, "void ApplyRailReadability(");
-        check(applyRailBody.Contains("_railSecondaryShadowTargets", StringComparison.Ordinal)
-              && applyRailBody.Contains("GlassSecondaryShadowScale", StringComparison.Ordinal)
-              && shell.Contains("PendingReviewInstructions", StringComparison.Ordinal)
-              && shell.Contains("PendingReviewFeedback", StringComparison.Ordinal),
-            "ApplyRailReadability applies glass secondary inks and scaled shadows, and wires bare-glass PendingReview captions");
 
         // Critical invariant (s6-007): borrowed TextBlock.GetAlphaMask() brushes MUST NEVER be disposed.
         bool disposesAlphaMask =

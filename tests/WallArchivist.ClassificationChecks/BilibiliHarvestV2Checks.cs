@@ -690,7 +690,7 @@ internal static class BilibiliHarvestV2Checks
             }
         });
         string voteSsrHtml = $"<!DOCTYPE html><html><body><script type=\"application/json\" id=\"valve-ssr-data\">{JsonSerializer.Serialize(new { route = "/workshop/browse", renderContext = new { queryData = voteSsrInner } })}</script></body></html>";
-        var voteParsed = WorkshopSubscriptions.ParseBrowseHtml(voteSsrHtml);
+        var voteParsed = WorkshopSsrParser.ParseBrowseHtml(voteSsrHtml, allowCollections: false);
         check(voteParsed.HydratedItems is { Count: 2 }
             && voteParsed.HydratedItems[0].HasVoteCounts == true
             && voteParsed.HydratedItems[0].VotesUp == 842u

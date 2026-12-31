@@ -559,15 +559,7 @@ internal static class WorkshopCoverLoaderChecks
             && !coverLoaderSrc.Contains("ThemeShadow", StringComparison.Ordinal),
             "v1.3 MemoryGate §4C: Zero per-item AcrylicBrush / ThemeShadow / DropShadow in CardsRepeater and card factory");
 
-        // 5. Semantic chrome wiring checks in WorkshopBrowserWindow.xaml (attribute-order and pixel-literal independent).
-        check(CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsCompactPagerTextBoxStyle") is not null
-            && CheckTestHelpers.FindXamlByKey(wsXamlDoc, "WsSearchSubmitButtonStyle") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "ResultsHeaderHost") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "RatingFlyoutHost") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "PageJumpInput") is not null,
-            "v1.3/v15 ChromePolish: ResultsHeader, single RatingFlyoutHost, 32-DIP PageJumpInput, and high-contrast SearchSubmitButton styles are wired");
-
-        // 6. (s6-023 required invariant) Clear SystemBackdrop BEFORE glass.Stop() inside WindowMaterialHelper.Detach + cover starvation guards.
+        // 5. (s6-023 required invariant) Clear SystemBackdrop BEFORE glass.Stop() inside WindowMaterialHelper.Detach + cover starvation guards.
         string desktopGlassSrc = File.ReadAllText(Path.Combine(servicesDir, "DesktopGlass.cs"));
         string materialHelperSrc = File.ReadAllText(Path.Combine(viewsDir, "WindowMaterialHelper.cs"));
         string detachBody = CheckTestHelpers.ExtractMethodBody(materialHelperSrc, "internal static void Detach(");

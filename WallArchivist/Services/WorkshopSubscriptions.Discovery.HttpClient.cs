@@ -258,19 +258,4 @@ internal static partial class WorkshopSubscriptions
         }
         throw lastError ?? new HttpRequestException("Steam HTTP request failed.");
     }
-
-    private static string ReadJsonString(JsonElement obj, string prop) =>
-        WorkshopSsrParser.ReadJsonString(obj, prop);
-
-    private static int ReadJsonInt32(JsonElement obj, string prop) =>
-        WorkshopSsrParser.ReadJsonInt32(obj, prop);
-
-    private static long ReadJsonInt64(JsonElement obj, string prop) =>
-        WorkshopSsrParser.ReadJsonInt64(obj, prop);
-
-    private static ulong ReadJsonUInt64(JsonElement obj, string prop) =>
-        WorkshopSsrParser.ReadJsonUInt64(obj, prop);
-
-    private static bool TryReadJsonUInt64(JsonElement obj, string prop, out ulong value) =>
-        WorkshopSsrParser.TryReadJsonUInt64(obj, prop, out value);
 }

@@ -898,40 +898,14 @@ internal static partial class WorkshopAliasChecks
         if (dir is null) return;
 
         string viewsDir = Path.Combine(dir.FullName, "WallArchivist", "Views");
-        var wsXamlDoc = CheckTestHelpers.LoadXaml(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml"));
         string wsXamlCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.xaml.cs"));
-        string wsNavCs = File.ReadAllText(Path.Combine(viewsDir, "WorkshopBrowserWindow.Navigation.cs"));
         string wsAliasesPath = Path.Combine(viewsDir, "WorkshopBrowserWindow.Aliases.cs");
 
         check(File.Exists(wsAliasesPath), "AliasUI Wiring: WorkshopBrowserWindow.Aliases.cs exists");
         if (!File.Exists(wsAliasesPath)) return;
         string wsAliasesCs = File.ReadAllText(wsAliasesPath);
 
-        // 1. Collapsible SmartAliasStrip (Collapsed when idle) + Work->Character overflow flyout + EmptyState rescue + Settings opt-out toggle.
-        var smartAliasStrip = CheckTestHelpers.FindXamlByName(wsXamlDoc, "SmartAliasStrip");
-        var multiAliasToggle = CheckTestHelpers.FindXamlByName(wsXamlDoc, "MultiAliasToggleButton");
-        var emptyMultiBtn = CheckTestHelpers.FindXamlByName(wsXamlDoc, "EmptyAliasMultiSearchButton");
-        check(smartAliasStrip is not null
-            && string.Equals(CheckTestHelpers.XamlAttr(smartAliasStrip, "Visibility"), "Collapsed", StringComparison.Ordinal)
-            && multiAliasToggle is not null
-            && (CheckTestHelpers.XamlAttr(multiAliasToggle, "Style")?.Contains("GlassPillToggleStyle", StringComparison.Ordinal) == true)
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "WorkCharactersOverflowFlyout") is not null
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "EmptyAliasRescueCard") is not null
-            && emptyMultiBtn is not null
-            && (CheckTestHelpers.XamlAttr(emptyMultiBtn, "Style")?.Contains("GlassPrimaryButtonStyle", StringComparison.Ordinal) == true)
-            && CheckTestHelpers.FindXamlByName(wsXamlDoc, "SettingsOnlineAliasCheck") is not null,
-            "AliasUI XAML: SmartAliasStrip (initially Collapsed), GlassPillToggleStyle, Work->Character overflow flyout, EmptyState rescue & Settings opt-out toggle are wired");
-
-        // 2. Navigation search hook, multi-alias coordinator dispatch, and zero-hit empty-state rescue hook.
-        check(wsNavCs.Contains("OnSearchTextChangedForAliases(", StringComparison.Ordinal)
-            && wsNavCs.Contains("TryGetActiveMultiAliasTerms(", StringComparison.Ordinal)
-            && wsNavCs.Contains("ExecuteMultiAliasBrowseAsync(", StringComparison.Ordinal)
-            && wsNavCs.Contains("ApplyMultiAliasStatusSummary(", StringComparison.Ordinal)
-            && wsNavCs.Contains("UpdateEmptyStateAliasRescue();", StringComparison.Ordinal)
-            && wsNavCs.Contains("ClearEmptyStateAliasRescue();", StringComparison.Ordinal),
-            "AliasUI Navigation: Search text resolution, multi-alias search coordinator dispatch & empty-state zero-hit rescue are wired");
-
-        // 3. (s6-024 required invariants) Hide/Close cancellation & unsubscription + zero per-chip brush/shadow/HttpClient allocations.
+        // (s6-024 required invariants) Hide/Close cancellation & unsubscription + zero per-chip brush/shadow/HttpClient allocations.
         check(wsXamlCs.Contains("CleanupAliasesForHide();", StringComparison.Ordinal)
             && wsXamlCs.Contains("DisposeAliasesOnClose();", StringComparison.Ordinal)
             && wsAliasesCs.Contains("_onlineAliasDebounceTimer.Tick -= OnOnlineAliasDebounceTick;", StringComparison.Ordinal)

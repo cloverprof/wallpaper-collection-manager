@@ -10,17 +10,6 @@ namespace WallArchivist.Services;
 
 internal static partial class WorkshopSubscriptions
 {
-    internal static BrowsePageParseResult ParseBrowseHtml(string? html) =>
-        WorkshopSsrParser.ParseBrowseHtml(html, allowCollections: false);
-
-    private static string BuildBrowseUrl(
-        string searchText,
-        WorkshopSearchSort sort,
-        string? requiredTypeTag,
-        WallpaperRatingFilter ratingFilter,
-        uint page) =>
-        WorkshopSsrParser.BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, page);
-
     internal static Task<WorkshopDetailsLookupResult> QueryItemsByIdsHttpAsync(
         IReadOnlyList<ulong> rawIds,
         bool expandCollections,
@@ -74,30 +63,30 @@ internal static partial class WorkshopSubscriptions
             {
                 foreach (var entry in detailsEl.EnumerateArray())
                 {
-                    ulong id = ReadJsonUInt64(entry, "publishedfileid");
+                    ulong id = WorkshopSsrParser.ReadJsonUInt64(entry, "publishedfileid");
                     if (id == 0) continue;
-                    int result = ReadJsonInt32(entry, "result");
-                    uint consumerApp = (uint)ReadJsonInt32(entry, "consumer_app_id");
+                    int result = WorkshopSsrParser.ReadJsonInt32(entry, "result");
+                    uint consumerApp = (uint)WorkshopSsrParser.ReadJsonInt32(entry, "consumer_app_id");
                     if (result != 1 || consumerApp != AppId)
                         continue;
 
-                    string title = ReadJsonString(entry, "title");
-                    string descRaw = ReadJsonString(entry, "description");
-                    string filename = ReadJsonString(entry, "filename");
-                    long fileSize = ReadJsonInt64(entry, "file_size");
-                    ulong owner = ReadJsonUInt64(entry, "creator");
-                    uint created = (uint)ReadJsonUInt64(entry, "time_created");
-                    uint updated = (uint)ReadJsonUInt64(entry, "time_updated");
-                    bool hasSubs = TryReadJsonUInt64(entry, "subscriptions", out ulong subs);
-                    bool hasFavs = TryReadJsonUInt64(entry, "favorited", out ulong favs);
-                    string previewUrl = ReadJsonString(entry, "preview_url");
+                    string title = WorkshopSsrParser.ReadJsonString(entry, "title");
+                    string descRaw = WorkshopSsrParser.ReadJsonString(entry, "description");
+                    string filename = WorkshopSsrParser.ReadJsonString(entry, "filename");
+                    long fileSize = WorkshopSsrParser.ReadJsonInt64(entry, "file_size");
+                    ulong owner = WorkshopSsrParser.ReadJsonUInt64(entry, "creator");
+                    uint created = (uint)WorkshopSsrParser.ReadJsonUInt64(entry, "time_created");
+                    uint updated = (uint)WorkshopSsrParser.ReadJsonUInt64(entry, "time_updated");
+                    bool hasSubs = WorkshopSsrParser.TryReadJsonUInt64(entry, "subscriptions", out ulong subs);
+                    bool hasFavs = WorkshopSsrParser.TryReadJsonUInt64(entry, "favorited", out ulong favs);
+                    string previewUrl = WorkshopSsrParser.ReadJsonString(entry, "preview_url");
 
                     var tagList = new List<string>();
                     if (entry.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var tObj in tagsEl.EnumerateArray())
                         {
-                            string tg = ReadJsonString(tObj, "tag").Trim();
+                            string tg = WorkshopSsrParser.ReadJsonString(tObj, "tag").Trim();
                             if (tg.Length > 0) tagList.Add(tg);
                         }
                     }
@@ -201,15 +190,15 @@ internal static partial class WorkshopSubscriptions
                     {
                         foreach (var colObj in colArr.EnumerateArray())
                         {
-                            ulong colId = ReadJsonUInt64(colObj, "publishedfileid");
-                            if (colId == 0 || ReadJsonInt32(colObj, "result") != 1) continue;
+                            ulong colId = WorkshopSsrParser.ReadJsonUInt64(colObj, "publishedfileid");
+                            if (colId == 0 || WorkshopSsrParser.ReadJsonInt32(colObj, "result") != 1) continue;
                             if (!colObj.TryGetProperty("children", out var kidsEl) || kidsEl.ValueKind != JsonValueKind.Array)
                                 continue;
 
                             var kidIds = new List<ulong>();
                             foreach (var k in kidsEl.EnumerateArray())
                             {
-                                ulong kid = ReadJsonUInt64(k, "publishedfileid");
+                                ulong kid = WorkshopSsrParser.ReadJsonUInt64(k, "publishedfileid");
                                 if (kid != 0) kidIds.Add(kid);
                                 if (kidIds.Count >= 500) break;
                             }
@@ -304,7 +293,7 @@ internal static partial class WorkshopSubscriptions
         CancellationToken cancellation)
     {
         uint safePage = Math.Max(1u, page);
-        string url = BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, safePage);
+        string url = WorkshopSsrParser.BuildBrowseUrl(searchText, sort, requiredTypeTag, ratingFilter, safePage);
         var targetUri = new Uri(url);
 
         BrowsePageParseResult parsed;
@@ -317,7 +306,7 @@ internal static partial class WorkshopSubscriptions
                 targetUri).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
             string html = await resp.Content.ReadAsStringAsync(cancellation).ConfigureAwait(false);
-            parsed = ParseBrowseHtml(html);
+            parsed = WorkshopSsrParser.ParseBrowseHtml(html, allowCollections: false);
         }
         finally
         {
@@ -573,7 +562,7 @@ internal static partial class WorkshopSubscriptions
 
         async Task FetchSingleBrowseAsync(string term, CancellationToken ct, CancellationTokenSource? failFastCts)
         {
-            string url = BuildBrowseUrl(term, sort, requiredTypeTag, ratingFilter, page: 1);
+            string url = WorkshopSsrParser.BuildBrowseUrl(term, sort, requiredTypeTag, ratingFilter, page: 1);
             var targetUri = new Uri(url);
             await HttpSearchGate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -582,7 +571,7 @@ internal static partial class WorkshopSubscriptions
                     client => client.GetAsync(targetUri, ct), ct, targetUri).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
                 string html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                var parsed = ParseBrowseHtml(html);
+                var parsed = WorkshopSsrParser.ParseBrowseHtml(html, allowCollections: false);
                 if (parsed.IsChallengePage)
                     throw new WorkshopHttpChallengeException();
                 if (!parsed.IsRecognizedSteamPage)

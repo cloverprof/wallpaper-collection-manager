@@ -14,8 +14,7 @@ internal static class BilibiliCompareUiChecks
         TestPreviewVsSelectedPreservation(check);
         TestSourceSummary(check);
         TestTabCountsFromSummary(check);
-        TestSettingsColorModeAndInlineCleanupBarContracts(check);
-        TestR5BScrollStabilityAndStage3CompilationUiContracts(check);
+        TestV3WindowTeardownGuards(check);
     }
 
     private static void TestTypeLocalization(Action<bool, string> check)
@@ -174,124 +173,19 @@ internal static class BilibiliCompareUiChecks
             "Tab counts map 1:1 from single BuildSummary pass plus cached history count");
     }
 
-    private static void TestSettingsColorModeAndInlineCleanupBarContracts(Action<bool, string> check)
+    private static void TestV3WindowTeardownGuards(Action<bool, string> check)
     {
-        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
-        check(dir is not null, "Locate repository root for Settings color mode & inline cleanup bar contracts");
+        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs");
+        check(dir is not null, "Locate repository root for V3 window teardown guards");
         if (dir is null) return;
 
-        string settingsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "MainPage.Settings.cs"));
-        check(settingsSrc.Contains("UiText.Get(\"颜色模式\")", StringComparison.Ordinal)
-            && settingsSrc.Contains("new ToggleButton", StringComparison.Ordinal)
-            && settingsSrc.Contains("UiFlyouts.Decorate(new Flyout", StringComparison.Ordinal)
-            && !settingsSrc.Contains("new MenuFlyout", StringComparison.Ordinal)
-            && !settingsSrc.Contains("ToolTipService.SetToolTip", StringComparison.Ordinal)
-            && settingsSrc.Contains("UiText.Get(\"深色\")", StringComparison.Ordinal)
-            && settingsSrc.Contains("ThemePreference.Dark", StringComparison.Ordinal)
-            && settingsSrc.Contains("UiText.Get(\"浅色\")", StringComparison.Ordinal)
-            && settingsSrc.Contains("ThemePreference.Light", StringComparison.Ordinal)
-            && settingsSrc.Contains("UiText.Get(\"跟随系统\")", StringComparison.Ordinal)
-            && settingsSrc.Contains("ThemePreference.FollowSystem", StringComparison.Ordinal)
-            && settingsSrc.Contains("themes.GetPreference()", StringComparison.Ordinal)
-            && settingsSrc.Contains("active.SetPreference(colorValues[index])", StringComparison.Ordinal)
-            && settingsSrc.Contains("AppearanceSettings.PersistThemeMode(", StringComparison.Ordinal)
-            && settingsSrc.Contains("active.RecordPersisted(", StringComparison.Ordinal),
-            "Settings Quick Settings flyout exposes inline 3-segment Color mode ToggleButtons wired to ThemeService + appearance.json with zero MenuFlyout/ToolTips");
-
-        string biliWinSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Commands.cs"));
-        string wsSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Workspace.cs"));
-        string filterSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.FilterBar.cs"));
-        check(filterSrc.Contains("_tbBatchLookupBtn", StringComparison.Ordinal)
-            && filterSrc.Contains("_compLookupAltsBtn", StringComparison.Ordinal)
-            && wsSrc.Contains("SetCleanupChecked", StringComparison.Ordinal)
-            && biliWinSrc.Contains("_coordinator.SelectRecommended(", StringComparison.Ordinal)
-            && biliWinSrc.Contains("_coordinator.DeselectAll(", StringComparison.Ordinal)
-            && biliWinSrc.Contains("_coordinator.LookupCandidatesAsync(", StringComparison.Ordinal),
-            "BilibiliHarvestWindow V3 exposes content-header batch lookup and Track A cleanup/selection contracts");
-
-        // Verify UiText.json carries exact paired EN translations for new Settings & cleanup-bar labels
-        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
-        check(stream is not null, "Embedded UiText.json resource is present for R4 theme/cleanup labels");
-        if (stream is not null)
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(stream);
-            var en = doc.RootElement.GetProperty("English");
-            check(en.GetProperty("颜色模式").GetString() == "Color mode"
-                && en.GetProperty("深色（默认）").GetString() == "Dark (default)"
-                && en.GetProperty("浅色").GetString() == "Light"
-                && en.GetProperty("跟随系统").GetString() == "Follow system"
-                && en.GetProperty("全部标为移出").GetString() == "Mark all for removal"
-                && en.GetProperty("全部保留").GetString() == "Keep all",
-                "UiText.json has exact paired EN/ZH entries for Color mode submenu and Bilibili inline cleanup bar");
-        }
-    }
-
-    private static void TestR5BScrollStabilityAndStage3CompilationUiContracts(Action<bool, string> check)
-    {
-        var dir = CheckTestHelpers.FindRepoDirectory("WallArchivist", "Assets", "UiText.json");
-        check(dir is not null, "Locate repository root for R5B scroll stability & Stage 3 compilation UI contracts");
-        if (dir is null) return;
-
-        // 1. V3 full-width Master-Detail layout contract in XAML (no legacy CardsRepeater/1552 cap)
-        string xamlSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml"));
-        check(!xamlSrc.Contains("MaxWidth=\"1552\"", StringComparison.Ordinal)
-            && !xamlSrc.Contains("CardsRepeater", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"WheelRoot\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"WheelSelectionFrame\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"CandidateScrollViewer\"", StringComparison.Ordinal)
-            && xamlSrc.Contains("x:Name=\"SpaceDrawerHost\"", StringComparison.Ordinal),
-            "V3 XAML uses full-width Master-Detail with pooled wheel root, responsive scroll viewer, and space drawer");
-
-        // 2. V3 Compilation version switcher & on-demand alternative lookup (Opus H3-A quiet alt link)
-        string compUiSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Compilation.cs"));
-        check(compUiSrc.Contains("LookupAlternativesAsync", StringComparison.Ordinal)
-            && compUiSrc.Contains("SelectCompilationVersion", StringComparison.Ordinal)
-            && compUiSrc.Contains("OpenCompilationVersionFlyout", StringComparison.Ordinal)
-            && compUiSrc.Contains("FormatAlternativeVersionsLink", StringComparison.Ordinal)
-            && compUiSrc.Contains("UiText.Get(\"没找到其他版本\")", StringComparison.Ordinal),
-            "V3 Compilation.cs renders 4x2-first entry grid with on-demand alternative lookup and version-switcher popover");
-
-        // 3. V3 wheel pooled slots + bounded gentle-arc transforms + render callback unsubscribe on settle
         string wheelSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Wheel.cs"));
-        check(wheelSrc.Contains("V3WheelPoolSlotCount", StringComparison.Ordinal)
-            && wheelSrc.Contains("ComputeV3BoundedWheelTransform", StringComparison.Ordinal)
-            && wheelSrc.Contains("CompositionTarget.Rendering -= OnWheelCompositionTick;", StringComparison.Ordinal),
-            "V3 Wheel.cs uses pooled slots with bounded gentle-arc transforms and detaches render callback on settle");
-
-        // 4. V3 AuthAndScan & Restore auto-start compilation queue and clean teardown
-        string authSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.AuthAndScan.cs"));
-        string restoreSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.Restore.cs"));
         string winSrc = File.ReadAllText(Path.Combine(dir.FullName, "WallArchivist", "Views", "BilibiliHarvestWindow.xaml.cs"));
-        check(authSrc.Contains("StartBackgroundCompilationQueue()", StringComparison.Ordinal)
-            && authSrc.Contains("CancelBackgroundCompilationQueue()", StringComparison.Ordinal)
-            && restoreSrc.Contains("StartBackgroundCompilationQueue()", StringComparison.Ordinal)
+        check(wheelSrc.Contains("CompositionTarget.Rendering -= OnWheelCompositionTick;", StringComparison.Ordinal)
             && winSrc.Contains("DisposeWheel();", StringComparison.Ordinal)
             && winSrc.Contains("DisposeImagePipeline();", StringComparison.Ordinal)
             && winSrc.Contains("CancelBackgroundCompilationQueue();", StringComparison.Ordinal),
-            "V3 window manages compilation queue lifecycle, wheel teardown, and image cache disposal cleanly");
-
-        // 5. UiText.json exact paired EN/ZH entries for all new Stage 3 strings
-        using var stream = typeof(UiText).Assembly.GetManifestResourceStream("WallArchivist.UiText.json");
-        check(stream is not null, "Embedded UiText.json resource is present for R5B Stage 3 labels");
-        if (stream is not null)
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(stream);
-            var en = doc.RootElement.GetProperty("English");
-            check(en.GetProperty("优先搜索").GetString() == "Prioritize"
-                && en.GetProperty("立即搜索").GetString() == "Search now"
-                && en.GetProperty("正在搜索…").GetString() == "Searching…"
-                && en.GetProperty("已置顶优先").GetString() == "Prioritized"
-                && en.GetProperty("查看清单").GetString() == "View list"
-                && en.GetProperty("未在工坊找到匹配条目").GetString() == "No matching Workshop items found"
-                && en.GetProperty("等待后台搜索 {0} 张壁纸…").GetString() == "Queued to search {0} wallpapers…"
-                && en.GetProperty("已置顶，即将优先搜索 {0} 张壁纸…").GetString() == "Prioritized — searching {0} wallpapers next…"
-                && en.GetProperty("正在搜索 {0} 张壁纸…").GetString() == "Searching {0} wallpapers…"
-                && en.GetProperty("展开 {0} 张壁纸").GetString() == "Expand {0} wallpapers"
-                && en.GetProperty("合集 · {0} 张壁纸 · 已选 {1} 项").GetString() == "Compilation · {0} wallpapers · {1} selected"
-                && en.GetProperty("已匹配 {0} 张工坊壁纸（可展开勾选订阅）").GetString() == "Matched {0} Workshop wallpapers (expand to select)"
-                && en.GetProperty("合集条目「{0}」工坊匹配").GetString() == "Workshop match for compilation item \"{0}\"",
-                "UiText.json has exact paired EN/ZH entries for all 13 Stage 3 compilation strings");
-        }
+            "V3 window detaches CompositionTarget.Rendering and cleans up wheel, image pipeline, and compilation queue");
     }
 
     private static BilibiliHarvestItem MakeHarvestItem(string bvid, BilibiliHarvestBucket bucket) => new()

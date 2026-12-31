@@ -454,7 +454,7 @@ internal sealed partial class UsageStatsWindow
             try
             {
                 int cleaned = await Task.Run(() => LibraryHealthScanner.CleanupOrphanRecords(LocalDataPaths.ProfileDirectory, chosen));
-                if (cleaned > 0)
+                if (cleaned > 0 && !_isClosed)
                 {
                     _options.NotifyToast?.Invoke(
                         UiText.Get("孤立配置已清理"),
@@ -470,7 +470,8 @@ internal sealed partial class UsageStatsWindow
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                _options.NotifyToast?.Invoke(UiText.Get("清理失败"), ex.Message);
+                if (!_isClosed)
+                    _options.NotifyToast?.Invoke(UiText.Get("清理失败"), ex.Message);
             }
             finally
             {

@@ -97,6 +97,7 @@ public sealed partial class BilibiliHarvestWindow
         CloseSpaceDrawer();
         UpdateSourceOverlayBounds();
         UpdateSourcePanelVisibility();
+        if (_account is not { IsLoggedIn: true } && _activeQrKey is null) _ = RefreshQrCodeAsync();
     }
 
     private void EmptyStateAiButton_Click(object sender, RoutedEventArgs e)
@@ -942,7 +943,7 @@ public sealed partial class BilibiliHarvestWindow
                 await _coordinator.RunBackgroundCompilationQueueAsync(_compilationQueue, queueOptions, (item, state) =>
                 {
                     if (state == CompilationResolveState.Resolved)
-                        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && ReferenceEquals(CurrentItem, item)) BindWorkspaceForItem(item); });
+                        DispatcherQueue.TryEnqueue(() => { if (!_isClosed && !_isHidden && ReferenceEquals(CurrentItem, item)) BindWorkspaceForItem(item); });
                 }, cts.Token);
             }
             catch (OperationCanceledException) { }
